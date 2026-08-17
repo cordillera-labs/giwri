@@ -18,12 +18,14 @@ The repository is currently at the bootstrap / Milestone 0 stage. The technical 
 - **GIWRI is semantically opaque to node purpose.** It governs inputs, outputs, resources, capabilities, effects, reuse, gates, notifications, scheduling, and provenance; workflow authors decide what nodes mean.
 - **Engine-private state is not a workflow capability.** Physical CAS internals, authoritative provenance, retention roots, and reclamation controls are never workflow-addressable.
 - **A workflow may declare disposability; it may not perform historical reclamation.**
+- **Module names declare responsibility.** Generic `util`, `utils`, `helper`, and `helpers` buckets are forbidden rather than allowed to become dependency gravity wells.
 
 ## Documentation
 
 - [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local Draft 0.9 architecture snapshot; the full canonical specification remains maintained separately until it can be copied byte-for-byte.
-- [`docs/lore.md`](docs/lore.md) — GIWRI-focused canonical lore and CLI voice.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
+- [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.
+- [`docs/lore.md`](docs/lore.md) — GIWRI-focused canonical lore and CLI voice.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — development and 100% coverage policy.
 
 ## Development
@@ -40,7 +42,7 @@ Then run the same checks used by CI:
 ./scripts/check.sh
 ```
 
-The project requires **100% line, function, and region coverage** for executable Rust source. Pull requests are intended to require the `coverage-100` CI check before merge.
+The project requires **100% line, function, and region coverage** for executable Rust source. Pull requests are intended to require the `coverage-100` CI check before merge. Repository-specific architecture rules are also exercised locally and by the `quality` CI job.
 
 ## License
 
