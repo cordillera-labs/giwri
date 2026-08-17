@@ -2,7 +2,7 @@
 
 > **Nothing is dead. It is merely cached incorrectly.**
 >
-> — Skivrik Gravegrin, Senior Dependency Necromancer
+> - Skivrik Gravegrin, Senior Dependency Necromancer
 
 GIWRI is a Rust-first, local-first declarative graph engine for agentic loop engineering.
 
@@ -12,7 +12,23 @@ Its shortest product definition is:
 
 The repository is currently at the bootstrap / Milestone 0 stage. The technical design is intentionally ahead of the implementation; later roadmap features are documented so early identity, authority, storage, and lifecycle choices do not paint the implementation into a corner.
 
-## Relationship to Necro Engineering
+## Why GIWRI?
+
+GIWRI has two reasons to exist:
+- I want a system optimized for locally running large numbers of parallel agentic engineering experiments that delete, modify, and create code, images, binary files, etc that makes destructive software experimentation safe, robust, and reproducible.
+- I want a reasonably sized software project with enough complexity that it has a real possibility of collapsing under it's own weight from heavy agentic engineering that I am nonethless fine writing off as a total loss if it gets to a state where it can't be recovered, which I can experiment on with a set of automated destructive software engineering practices I am calling **Necro Engineering**.
+
+I do not guarantee that this project will survive, I hope to break it relentlessly so it can be resurrected better.
+
+## Necro Engineering: destroying your codebase to make it better
+
+[Necro Engineering](https://github.com/cordillera-labs/necro-engineering) is a proposed set of interlocking experimental destructive software maintenance engineering practices meant to automate software maintenance, which is pressing as the increased velocity of agentic engineering introduces complexity into a codebase faster than it removes it. Proposed practices include ablative reimplementation, mutation witness testing, rule witness testing, and architectural repartitioning. The intent is to intentionally destroy, damage, mutate, or remove parts of a codebase, test suite, or determinisitc rulesets (e.g. linting) in an attempt to rebuild them with less complexity, less legacy cruft, better architecture, etc.
+
+Necro Engineering as a proposed software engineering practice is distinct from refactoring in general in that the point is to reimplement bounded sections of a codebase without reference to the working code, while tracking the performance of tests, rules, required contracts and interfaces that define the required functional properties to attempt to target the parts of a codebase most in need of destructive reimplementation. As a discipline, it's goal is broader than simple 'reimplement a part of this codebase', but rather to try and codify a set of interlocking engineering practices which support eachother surrounding the intentional removal of code, tests, engineering rules, and legacy decisions which accumulate complexity over time so that software maintenance can be measured and automated as part of a self-renewing engineering practice. The velocity and sloppiness of software coding agents requires that attention move beyond the implementation of code to larger questions which are closer to an ecology of renewal and decay that governs a complex self adjusting system. 
+
+Necromancy seemed like an appropriate metaphor for intentionally destroying and rebuilding your codebase.
+
+## Necro Engineering's Patient Zero
 
 GIWRI has two roles in the [Necro Engineering](https://github.com/cordillera-labs/necro-engineering) research program: it is both a **tool for running long-horizon agentic engineering experiments** and the program's **first major self-hosting testbed**.
 
@@ -21,10 +37,13 @@ As an instrument, GIWRI is intended to provide generic graph execution, incremen
 As a specimen, GIWRI is itself intended to be subjected to Necro Engineering practices and measured over repeated generations. Those research practices include:
 
 - **Ablative Reimplementation** — deliberately remove or withhold bounded implementation and reconstruct required behavior from surviving evidence.
-- **Test Vitality Analysis / Woundkeeping** — maintain longitudinal evidence about which deliberately introduced faults individual tests have demonstrated an ability to detect.
-- **Architectural Repartitioning** — a later research track that challenges inherited module boundaries through bounded merge, repartitioning, and possible interface ablation.
+- **Mutation Witness Analysis** — maintain longitudinal evidence about which deliberately introduced faults individual tests have demonstrated an ability to detect.
+- **Rule Witness Analysis** — maintain longitudinal evidence about the enforcement of programmatic rules as an evidence base to assess whether a rule performance over time. 
+- **Architectural Repartitioning** — a later research track that challenges inherited module boundaries through bounded merge, repartitioning, and interface ablation.
 
-Necro Engineering owns the experimental methodology, evaluator meaning, acceptance policy, longitudinal analysis, and research conclusions. GIWRI remains semantically opaque to node purpose: an evaluator, reconstruction agent, scorer, renderer, compiler, or reviewer is an ordinary workflow participant with declared execution semantics rather than a privileged GIWRI node type.
+The goal of studying these techniques as a coherent whole is to synthesize an engineering practice that produces an automated self correcting and self interrogating software maintenance practice. A working development loop must do more than just add code, it must take it away. This is true of the implementation, the test suite, and the rules which guide the development trajectory of the codebase as a whole. Ignore any layer and complexity simply accumulates elsewhere.
+
+Necro Engineering owns the experimental methodology, evaluator meaning, acceptance policy, longitudinal analysis, and research conclusions. GIWRI remains a tool semantically opaque to purpose: an evaluator, reconstruction agent, scorer, renderer, compiler, or reviewer is an ordinary workflow participant with declared execution semantics rather than a privileged GIWRI node type.
 
 ## Experimental status and safety
 
@@ -43,6 +62,51 @@ Nothing in this repository should currently be treated as a stable API, file for
 - **Engine-private state is not a workflow capability.** Physical CAS internals, authoritative provenance, retention roots, and reclamation controls are never workflow-addressable.
 - **A workflow may declare disposability; it may not perform historical reclamation.**
 - **Module names declare responsibility.** Generic `util`, `utils`, `helper`, and `helpers` buckets are forbidden rather than allowed to become dependency gravity wells.
+
+## Contributing
+
+The research goals of Necro Engineering are intended to compensate for the weaknesses of high velocity agentic engineering. As such, contributions of all types are encouraged, both human and AI written. Before contributing, read the full [contributor guide](https://github.com/cordillera-labs/giwri/blob/main/CONTRIBUTING.md), and be mindful of meeting the requirements. As a standing rule, the project requires 100% code coverage for all PRs. This is to establish a baseline that all code paths have actually been tested. It does not guarantee correctness, and contributors are expected to exercise their own contributions thoroughly before submitting them, including the test suite. Additional contribution gates will be added as the project matures.
+
+If you believe this is a valuable project and want to support me in developing giwri or studying Necro Engineering in other ways, such as compute allocations for large scale experiments, access to preview LLM models, benchmarking, financial support, etc, please contact me at info@cordilleralabs.ca
+
+I will make a discord or matrix server if there's enough interest.
+
+## Lore
+
+giwri and the larger necro engineering project shares a fictional fantasy history grounded in necromancy as a metaphor for the software design, behaviour, commands, and systems engineering principles in the project. It has value as a mnemonic method of anchoring complex technical practices in a memorable way, but it's also just great fun!
+
+giwri was created in a boiler room deep beneath the ivory spires of the high wizards by the self taught goblin necromancer, Skivrik Gravegrin, as an illicit system of magical automations to route around the bureaucratic nonsense imposed on his municipal necropolis, Necroburough. 
+
+Skivrik called his invention:
+
+>    GIWRI — Gravegrin’s Inferior-but-Working Ritual Index
+
+The word inferior was a strategic choice. Skivrik knew the High Wizards would dismiss something that sounded important. He described GIWRI as a private list that happened to wake only the rituals actually required. It was also a prank. The official systems were technically sophisticated, highly ceremonial, and routinely over-eager. Skivrik wanted to prove that they could be outperformed by “a list.”
+
+The list worked.
+
+When the city became dependent on GIWRI, the High Ossuary could not bear to acknowledge that critical municipal infrastructure was called Gravegrin’s Inferior-but-Working Ritual Index. Renaming it would have broken source inscriptions, ritual interfaces, cache records, old seals, boiler-room signage, and a great deal of institutional pride. So the Wizards performed the most natural bureaucratic act available: they declared that the acronym had always meant something else.
+
+>    GIWRI — Grimoire Index of Warding, Ritual, and Interment
+
+The official institutional explanation is that giwri is and has always been a sanctioned project of the High Ossuary, given that it stared in their basement. Skivrik doesn't mind too much because his familiar Mori, Principal Raven of Cache Invalidation, reminds all bystanders where it came form.
+
+> “*IN-FER-IOR*.”
+>
+> - Mori, every single time. 
+
+Necroburough has been around for untold eons, filled with magic, monsters, and mayhem. But centuries ago the high wizards tamed it into a marvel of undead civilization through rigorous bureaucracy, self-enforcing magic with provable outcomes, and rigorous licensure and certification programs on the use of magic, production and enchantment of artifacts, and disposal of damaged, decaying, and wild magical artifacts and creatures. At least, that's what the wizards say. A djinn in the underspires might call it a stifling boot on the natural magical spirit of all living and unliving things. Do mind that the wizards have ruled that no one is to speak or listen to a djinn without at least 5 years of apprenticeship experience in the writing of Arcane Covenants and an 85% score on the Binding Arts & Rites (B.A.R.) Examination as a result of countless incidents. The wizards are not incompetent, per se, but their bureaucracy creaks and groans under it's own weight every minute of every moon. Their rules are just as likely to cause problems as to prevent them, and no one has time to read every tome anyway. But every rune has been written in blood that gives the rule itself a life of sorts to enforce it's edict, often in ways no one predicted and no one remembers how to change, given the age of most of them. And so, the wizards add yet more rules every time a problem arises, and Necroburough creaks along despite the difficulty of doing anything at all.
+
+giwri started as a 'little list' of magical incantations which summon the reanimated dead to do work around necroburough. It was neither rigorous nor certified, but it made the plumbing work. The dead are not the most reliable of agents, and the wizards distrust such things which lack their vital judgement and obliviousness to mortal danger. The undead are perfectly happy to build a bridge to nowhere over a lava pit and then route deliveries through it. Relying on the unreliable offends many wizards, but their own systems had broken down to the point where the mostly reliable undead were a substantial improvement in managing the mundane affairs of Necroburough. And so giwri become critical infrastructure, of exactly the kind that gains carve outs, exceptions, approvals, forgotten sections, and the circle of dead bureacracy starts to repeat again... 
+
+
+> Skivrik Gravegrin, Senior Dependency Necromancer, Unauthorized Reanimator of the Lesser Dead, Keeper of the Second Spare Key, and Repeatedly Barred from Six Cemeteries.
+> 
+> - Skivrik's legal title on Official Letterhead when he must produce a notarized Arcane Covenant.
+
+Skivrik is not evil in a grand, world-ending sense. He is a brilliant, observant, deeply unserious systems necromancer who learned the art because it gave him new and better ways to irritate pompous people.
+
+<INSERT COMPACT SKIVRIK LORE HERE>
 
 ## Documentation
 
