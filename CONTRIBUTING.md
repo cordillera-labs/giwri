@@ -1,0 +1,69 @@
+# Contributing to GIWRI
+
+GIWRI is correctness-sensitive infrastructure. Small, explicit changes with strong tests are preferred over broad speculative implementation.
+
+## Coverage is a merge invariant
+
+From the first executable line of Rust onward, GIWRI requires **100% line, function, and region coverage** across the workspace.
+
+The canonical local command is:
+
+```bash
+./scripts/coverage.sh
+```
+
+The canonical CI status is:
+
+```text
+coverage-100
+```
+
+Repository branch protection/rulesets should require that status before a pull request can merge. A temporarily unavailable CI service is not a reason to weaken the threshold; it means the required status cannot be produced yet.
+
+`cargo-llvm-cov` branch coverage is currently an unstable/nightly-only facility, so branch percentage is not part of the stable merge gate yet. Tests should nevertheless exercise meaningful conditional outcomes, and this policy may be strengthened when branch measurement is sufficiently reliable for the project.
+
+Do not exclude ordinary executable source from coverage merely to satisfy the threshold. Coverage exclusions require an explicit technical reason documented in the pull request and should be extremely rare.
+
+Coverage is the floor, not a claim of test quality. Tests should be capable of failing for the behavior they claim to constrain; see [`docs/engineering-rules.md`](docs/engineering-rules.md) for the repository's anti-vacuity and custom-gate policy.
+
+## Local setup
+
+```bash
+./scripts/bootstrap-dev.sh
+```
+
+This installs the repository Git hook path, ensures the required Rust components are present, and installs `cargo-llvm-cov` if needed.
+
+The pre-commit hook runs the aggregate repository check:
+
+1. repository-specific architecture-rule tests;
+2. repository-specific architecture rules;
+3. `cargo fmt --all --check`;
+4. `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
+5. the 100% coverage gate.
+
+Run all checks manually with:
+
+```bash
+./scripts/check.sh
+```
+
+The hook is a local feedback mechanism and can be bypassed. CI remains the merge authority.
+
+## Architectural discipline
+
+The technical specification is intentionally broader than the current implementation. Do not pull post-V1 features into an early milestone solely because their future shape is documented.
+
+In particular:
+
+- GIWRI does not encode experiment-specific roles such as candidate, evaluator, scorer, worker, or winner.
+- Workflows never receive physical CAS, authoritative provenance, retention-root, or reclamation access.
+- Planning, workflow execution, and historical reclamation remain separate authorities.
+- Later capabilities should fit the reserved identity and authority model rather than bypassing it.
+- Every module name states a coherent responsibility. Exact generic `util`, `utils`, `helper`, and `helpers` modules are rejected mechanically.
+
+When adding a repository-specific check, prefer a narrow rule with representative valid and invalid fixtures over a broad heuristic that creates false confidence. Heuristics such as complexity and duplication should be measured and calibrated before becoming merge gates.
+
+## Contributions and license
+
+Unless explicitly stated otherwise, intentionally submitted contributions are provided under the repository's Apache-2.0 license, consistent with Section 5 of that license.

@@ -1,0 +1,11 @@
+[package]
+name = "giwri-lore"
+description = "Deterministic lore selection boundary for GIWRI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
