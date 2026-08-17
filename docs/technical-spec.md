@@ -1,0 +1,161 @@
+# GIWRI Architecture Snapshot
+
+> **Nothing is dead. It is merely cached incorrectly.**
+>
+> — Skivrik Gravegrin, Senior Dependency Necromancer
+
+This is the repository-local implementation companion to the canonical GIWRI Draft 0.9 technical specification. It records the boundaries that matter before code exists. The complete technical specification is maintained separately until it can be copied into this repository byte-for-byte.
+
+## Product definition
+
+GIWRI is a **Rust-first, local-first declarative graph engine for agentic loop engineering**.
+
+Its shortest definition is:
+
+> **Build-system-style incrementality underneath an agent workflow control graph.**
+
+The generic substrate is intentionally mundane: shell commands connected by a declared engineering graph. Agents, compilers, tests, Blender renders, simulations, HTTP clients, evaluators, optimizers, and ordinary scripts are graph participants rather than privileged orchestration categories.
+
+GIWRI is deliberately **semantically opaque to node purpose**. Terms such as candidate, evaluator, scorer, worker, reviewer, or winner belong to workflow authors and higher-level systems, not the GIWRI execution ontology.
+
+GIWRI governs declared inputs, outputs, filesystem bindings, resources, capabilities, effects, reuse, scheduling, gates, attention, and provenance.
+
+## Core state law
+
+> **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
+
+A source tree or prior workflow state normally enters execution as immutable content-addressed state. An action that edits existing state receives a private descendant. Sibling actions may edit the same parent concurrently without sharing writes. Mutable host state such as a live checkout, database, device, or external service is an explicit effect.
+
+The filesystem binding algebra is:
+
+| Binding | Meaning |
+|---|---|
+| `read` | Immutable existing input |
+| `edit` | Private mutable descendant of immutable input |
+| `output` | Newly created durable artifact |
+| `scratch` | Private disposable activation state |
+| `effect` | Explicitly shared mutable external reality |
+
+## Workflow integrity and engine-private state
+
+GIWRI does not claim to sandbox hostile arbitrary code. It does, however, have an important workflow-integrity threat model: strongly objective-driven nodes may discover that corrupting parallel state, deleting history, modifying judgment inputs, or monopolizing resources improves an apparent objective.
+
+Therefore:
+
+> **Engine-authoritative state is outside the delegable workflow capability space.**
+
+Physical CAS objects, authoritative provenance/admin metadata, retention roots, reclamation controls, and equivalent engine internals are not workflow paths. A workflow binding that attempts to address one is a validation error, not an escalation opportunity.
+
+Workflow processes receive artifacts materialized into activation-local execution views. They do not receive the Stash Vault keys.
+
+A direct symlink from a workflow-visible path into the authoritative CAS is not an acceptable execution-view backend.
+
+## Planning, execution, and reclamation
+
+These authorities remain deliberately separate:
+
+> **Planning decides what should happen. Execution changes workflow state. Reclamation decides what may cease to be retained. None inherits the authority of the others.**
+
+Invalidation may declare state unusable; it must not itself mutate the state being invalidated.
+
+Scratch cleanup is part of activation execution semantics. Durable-history deletion is not.
+
+> **A workflow may declare disposability; it may not perform historical reclamation.**
+
+Reclamation occurs only through dedicated engine/administrative commands and APIs. Retention-root mutation and physical unreachable-object collection are distinct operations.
+
+## Storage model
+
+Logical semantic content identity is separate from physical storage representation:
+
+- `ContentDigest` identifies semantic bytes/state used by graph and reuse semantics.
+- `StorageObjectId` identifies immutable physical representations.
+- directory/project states use Merkle-style trees;
+- unchanged files and subtrees are shared among descendants;
+- large-object representation may later move from whole blobs to chunk manifests without changing logical identity.
+
+The storage corollary is:
+
+> **Logical histories may branch explosively; physical storage should grow mostly with novel content.**
+
+And, in Stash terminology:
+
+> **“Seven hundred references to the femur remain. There is still only one femur.”**
+>
+> — Stash reconciliation report
+
+## Generic action contract
+
+The eventual shell-action contract is:
+
+> `command + declared semantic inputs + runtime/capability contract + output/result contract + reuse policy = GIWRI action`
+
+GIWRI hashes what the workflow can name and records what it can observe. It does not claim the declared state exhausts reality.
+
+Reuse policy distinguishes exact substitution, evidence reuse, and never-reuse execution. Arbitrary shell actions should begin conservatively with `reuse = never` unless a stronger contract is deliberately declared.
+
+## Dependency and control graphs
+
+GIWRI separates three concepts:
+
+1. **Artifact dependency graph** — acyclic causal dependencies. Cycles are invalid chant circles.
+2. **Workflow control graph** — later may contain deliberate bounded recurrence.
+3. **Realized activation/provenance graph** — historical and always acyclic because each visit is a distinct activation.
+
+A retry is another attempt at one activation. A **revenance** is a new semantic visit.
+
+Graph definitions are intended eventually to be reusable components whose internals remain visible to the global scheduler, cache, provenance, and gate machinery.
+
+## Authority and escalation
+
+Authority narrows through delegation. A nested component may receive a subset of its caller's permitted envelope; it may not silently widen it.
+
+Future escalation is a generic request mechanism, not an agent-specific semantic:
+
+> **The dead may petition the living. They may not license themselves.**
+
+A node may be allowed to request additional judgment, budget, or a delegable capability. Making the request grants nothing. Engine-reserved authority is not grantable even through escalation.
+
+## Human gates and attention
+
+A future **Manual Gate** durably suspends workflow progress until structured human input arrives. In lore, the suspended state is a **Vigil**. No worker process should remain alive merely because human judgment is pending.
+
+The **Bell Tower** is a separate future attention system:
+
+- event log: what happened;
+- Bell Tower: what deserves attention;
+- Vigil/escalation: what human decision or authority is required.
+
+Delivery mechanisms must remain pluggable and non-authoritative.
+
+> **The Bell Tower may fail to ring. It may not change what happened.**
+
+A later daemon may deliver attention events or service waiting/scheduled work, but the daemon is not a V1 requirement and must not become the semantic source of truth.
+
+## Post-execution residue and crashes
+
+A future lifecycle hardening rule is:
+
+> **An action is not finished until its declared effects are committed and its residue is either gone or accounted for.**
+
+Process exit is not necessarily action completion. Child processes, sockets, mounts, leases, devices, temporary services, and other activation-owned resources may need quiescence accounting.
+
+Crash evidence must never masquerade as successful state. Core dumps are disabled by default because they are large and sensitive; later policies may opt into metadata, minidump, or core capture.
+
+## V1 boundary
+
+Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
+
+- static artifact graph and stable identity;
+- generic shell actions;
+- `read/edit/output/scratch/effect` semantics;
+- private execution views;
+- local immutable CAS/Merkle state;
+- ungrantable engine-private namespaces;
+- transactional output publication;
+- exact reuse for controlled contracts;
+- deterministic provenance/events and `--why`;
+- basic resource ceilings;
+- conservative dedicated reclamation.
+
+It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, content-defined chunking, remote CAS, lineage-aware statistics, or Woundkeeping decay scheduling.
