@@ -24,6 +24,8 @@ Repository branch protection/rulesets should require that status before a pull r
 
 Do not exclude ordinary executable source from coverage merely to satisfy the threshold. Coverage exclusions require an explicit technical reason documented in the pull request and should be extremely rare.
 
+Coverage is the floor, not a claim of test quality. Tests should be capable of failing for the behavior they claim to constrain; see [`docs/engineering-rules.md`](docs/engineering-rules.md) for the repository's anti-vacuity and custom-gate policy.
+
 ## Local setup
 
 ```bash
@@ -32,17 +34,21 @@ Do not exclude ordinary executable source from coverage merely to satisfy the th
 
 This installs the repository Git hook path, ensures the required Rust components are present, and installs `cargo-llvm-cov` if needed.
 
-The pre-commit hook runs:
+The pre-commit hook runs the aggregate repository check:
 
-1. `cargo fmt --all --check`
-2. `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-3. the 100% coverage gate
+1. repository-specific architecture-rule tests;
+2. repository-specific architecture rules;
+3. `cargo fmt --all --check`;
+4. `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
+5. the 100% coverage gate.
 
 Run all checks manually with:
 
 ```bash
 ./scripts/check.sh
 ```
+
+The hook is a local feedback mechanism and can be bypassed. CI remains the merge authority.
 
 ## Architectural discipline
 
@@ -54,6 +60,9 @@ In particular:
 - Workflows never receive physical CAS, authoritative provenance, retention-root, or reclamation access.
 - Planning, workflow execution, and historical reclamation remain separate authorities.
 - Later capabilities should fit the reserved identity and authority model rather than bypassing it.
+- Every module name states a coherent responsibility. Exact generic `util`, `utils`, `helper`, and `helpers` modules are rejected mechanically.
+
+When adding a repository-specific check, prefer a narrow rule with representative valid and invalid fixtures over a broad heuristic that creates false confidence. Heuristics such as complexity and duplication should be measured and calibrated before becoming merge gates.
 
 ## Contributions and license
 
