@@ -41,6 +41,18 @@ A gate that has only ever been observed green has weak evidence behind it. When 
 
 An architecture guard that silently stops recognizing its target is worse than no guard because it creates false confidence.
 
+This is the first layer of **Rule Witness Analysis**: preserve evidence that the rule can still detect a representative violation, then distinguish that synthetic challenge evidence from violations encountered in real proposed code.
+
+The planned repository-facing interface is:
+
+```text
+giwri-dev rules check
+giwri-dev rules challenge [RULE]
+giwri-dev rules report
+```
+
+See [`developer-tooling.md`](developer-tooling.md) for the `giwri-dev` boundary and intended command surface. The deeper research methodology for longitudinal rule evidence belongs to Necro Engineering rather than GIWRI's product ontology.
+
 ## Test integrity: coverage is necessary, not sufficient
 
 GIWRI requires 100% line, function, and region coverage for executable Rust, but execution coverage does not establish that an assertion can detect a defect.
@@ -63,9 +75,28 @@ Diagnostics should identify the violated path/object/invariant whenever practica
 
 ## Pre-commit is a seatbelt; CI is authority
 
-The repository hook exists for short feedback loops. It is bypassable and therefore cannot be the merge authority. `./scripts/check.sh` is the local aggregate check; CI independently enforces merge invariants.
+The repository hook exists for short feedback loops. It is bypassable and therefore cannot be the merge authority. `./scripts/check.sh` is the current local aggregate check; the intended long-term contributor interface is `giwri-dev check`. CI independently enforces merge invariants.
 
 Expensive or nonlocal checks should not be incorrectly narrowed merely to make a hook faster. A future duplication check, for example, generally needs both sides of a clone rather than only the staged side.
+
+## Rules are maintained software, not permanent law
+
+Custom engineering rules can themselves become architectural sediment. This risk is especially high in agentic development: an automated review can identify a local problem, another agent can generalize it into a lint, and future agents will then optimize around that lint indefinitely.
+
+Rule creation therefore needs the same skepticism as production code. An agent may propose a rule and produce its evidence package; permanent blocking authority should require deliberate review.
+
+At minimum, a proposed blocking rule should make clear:
+
+- the failure class it is intended to prevent;
+- representative real examples or a convincing reason the risk is structural;
+- why the condition can be recognized mechanically with acceptably low ambiguity;
+- valid and forbidden fixtures;
+- known false-positive boundaries;
+- current repository hits;
+- whether existing violations require a ratchet rather than an unconditional ban;
+- expected maintenance and execution cost.
+
+Longitudinal evidence should distinguish at least synthetic challenge witnesses, real field witnesses, relevant exposure, variances/waivers, false-positive reports, rule changes, and retirement. Zero field witnesses alone do not prove a rule useless: it may be deterring the pattern, irrelevant, or broken.
 
 ## Future ratchets
 
