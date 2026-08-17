@@ -25,6 +25,7 @@ The repository is currently at the bootstrap / Milestone 0 stage. The technical 
 - [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local Draft 0.9 architecture snapshot; the full canonical specification remains maintained separately until it can be copied byte-for-byte.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.
+- [`docs/developer-tooling.md`](docs/developer-tooling.md) — the planned `giwri-dev` repository self-inspection and maintenance interface.
 - [`docs/lore.md`](docs/lore.md) — GIWRI-focused canonical lore and CLI voice.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — development and 100% coverage policy.
 
@@ -43,6 +44,8 @@ Then run the same checks used by CI:
 ```
 
 The project requires **100% line, function, and region coverage** for executable Rust source. Pull requests are intended to require the `coverage-100` CI check before merge. Repository-specific architecture rules are also exercised locally and by the `quality` CI job.
+
+The long-term contributor interface is `giwri-dev`: one discoverable repository-maintenance command surface over checks, coverage, rule inspection, hooks, and other development operations. The current scripts remain bootstrap plumbing until that interface is implemented.
 
 ## License
 
