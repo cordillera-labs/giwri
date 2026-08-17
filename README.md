@@ -12,6 +12,30 @@ Its shortest product definition is:
 
 The repository is currently at the bootstrap / Milestone 0 stage. The technical design is intentionally ahead of the implementation; later roadmap features are documented so early identity, authority, storage, and lifecycle choices do not paint the implementation into a corner.
 
+## Relationship to Necro Engineering
+
+GIWRI has two roles in the [Necro Engineering](https://github.com/cordillera-labs/necro-engineering) research program: it is both a **tool for running long-horizon agentic engineering experiments** and the program's **first major self-hosting testbed**.
+
+As an instrument, GIWRI is intended to provide generic graph execution, incremental reuse, immutable/private state branching, provenance, gates, bounded recurrence, and other substrate needed to express experimental workflows without baking experiment-specific roles into the engine.
+
+As a specimen, GIWRI is itself intended to be subjected to Necro Engineering practices and measured over repeated generations. Those research practices include:
+
+- **Ablative Reimplementation** — deliberately remove or withhold bounded implementation and reconstruct required behavior from surviving evidence.
+- **Test Vitality Analysis / Woundkeeping** — maintain longitudinal evidence about which deliberately introduced faults individual tests have demonstrated an ability to detect.
+- **Architectural Repartitioning** — a later research track that challenges inherited module boundaries through bounded merge, repartitioning, and possible interface ablation.
+
+Necro Engineering owns the experimental methodology, evaluator meaning, acceptance policy, longitudinal analysis, and research conclusions. GIWRI remains semantically opaque to node purpose: an evaluator, reconstruction agent, scorer, renderer, compiler, or reviewer is an ordinary workflow participant with declared execution semantics rather than a privileged GIWRI node type.
+
+## Experimental status and safety
+
+> **GIWRI and the Necro Engineering practices it supports are experimental research software. They are not stable and are not intended for production use.**
+
+Necro Engineering deliberately studies **destructive maintenance practices**. Experiments may intentionally delete, damage, merge, repartition, or otherwise withhold portions of working implementations in bounded descendant states so they can be reconstructed and compared with a preserved healthy baseline.
+
+These practices are research hypotheses, **not established methods for improving software correctness, quality, safety, or maintainability**. Their value must be demonstrated empirically against appropriate controls and may be falsified by the research. Passing an evaluator after destructive reconstruction does not by itself prove that the resulting software is equivalent to, safer than, or better than the original.
+
+Nothing in this repository should currently be treated as a stable API, file format, execution contract, compatibility promise, security boundary, or production guarantee. Use GIWRI and destructive Necro Engineering workflows only in appropriately isolated, recoverable development or research environments with valuable state, credentials, and production systems kept outside the experiment's blast radius.
+
 ## Design laws
 
 - **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
