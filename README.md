@@ -41,7 +41,7 @@ As a specimen, GIWRI is itself intended to be subjected to Necro Engineering pra
 - **Rule Witness Analysis** — maintain longitudinal evidence about the enforcement of programmatic rules as an evidence base to assess whether a rule performance over time. 
 - **Architectural Repartitioning** — a later research track that challenges inherited module boundaries through bounded merge, repartitioning, and interface ablation.
 
-The goal of studying these techniques as a coherent whole is to synthesize an engineering practice that produces an automated self correcting and self interrogating software maintenance practice. A working development loop must do more than just add code, it must take it away. This is true of the implementation, the test suite, and the rules which guide the development trajectory of the codebase as a whole. Ignore any layer and complexity simply accumulates elsewhere.
+The goal of studying these techniques as a coherent whole is to synthesize an engineering practice that produces an automated self correcting and self interrogating software maintenance practice. A working development loop must do more than just add code, it must also take it away. This is true of the implementation, the test suite, and the rules which guide the development trajectory of the codebase as a whole. Ignore any layer and complexity simply accumulates elsewhere.
 
 Necro Engineering owns the experimental methodology, evaluator meaning, acceptance policy, longitudinal analysis, and research conclusions. GIWRI remains a tool semantically opaque to purpose: an evaluator, reconstruction agent, scorer, renderer, compiler, or reviewer is an ordinary workflow participant with declared execution semantics rather than a privileged GIWRI node type.
 
