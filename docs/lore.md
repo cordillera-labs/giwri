@@ -8,6 +8,14 @@ This document contains the GIWRI-focused lore needed by the implementation and C
 
 Technical semantics are authoritative. Lore may clarify, remember, or make fun of them; it must not secretly redefine them.
 
+## Why the metaphors exist
+
+The lore is partly for fun and partly a **systems-engineering memory layer**. Industry vocabulary changes much faster than the underlying problems. Build systems, workflow graphs, agent loops, orchestration frameworks, durable execution, and whatever category appears next repeatedly return to the same questions about identity, causality, state, authority, isolation, failure, recovery, and lifecycle.
+
+The lore gives recurring principles stable mental anchors while technical fashions rotate around them. A **Vigil** is easier to remember than “durably suspended execution awaiting external human judgment”; the **Dragon** makes an overly broad destructive effect difficult to mistake for ordinary invalidation; the **Stash Vaults** make the distinction between immutable retained state and a worker directory concrete.
+
+The metaphor must compress a real principle. It must never replace the definition. The industry may rename the department every six months; Necroburough keeps the filing cabinet.
+
 ## Names
 
 GIWRI began as **Gravegrin’s Inferior-but-Working Ritual Index**, Skivrik Gravegrin's boiler-room name for what he insists is “a list.”
@@ -36,6 +44,7 @@ The friendly technical product name is **Goblin Loop Engine**. Operators commonl
 | Ash Drawer | Retained failure/rejected-branch evidence |
 | Interment | Deliberate retirement of retained state |
 | Reliquarians | Custodians of provenance, retained remains, and reclamation policy |
+| Useful Bone Drawer | A generic `util` / `utils` / `helper` / `helpers` module that accumulates unrelated responsibilities |
 
 ## Skivrik Gravegrin
 
@@ -98,6 +107,26 @@ The canonical reconciliation report is:
 The joke is technically exact: many logical histories and references may share one unchanged physical object.
 
 A workflow receives relics brought out of the vault. It is not given the vault keys.
+
+## The Useful Bone Drawer
+
+The High Ossuary once maintained a drawer labeled **USEFUL BONES**. Anything useful that did not have an obvious departmental home went into it. Every item was, individually, useful. Nothing in the drawer shared a responsibility beyond having been inconvenient to classify.
+
+Over time, rituals across the city began depending on objects in the drawer. That made the drawer important, which made moving anything out of it risky, which made still more clerks put things there. Eventually nobody could explain what the drawer was *for* without listing half its contents.
+
+This is the canonical metaphor for generic `util`, `utils`, `helper`, and `helpers` modules.
+
+Skivrik's ruling is:
+
+> **“There is no such thing as a general-purpose femur.”**
+
+Also approved:
+
+> **“Useful is not a department.”**
+
+> **“If five departments depend on the junk drawer, you have not discovered a shared abstraction. You have discovered a drawer.”**
+
+The engineering rule is simpler than the story: modules are named for coherent responsibilities. Formatting belongs with formatting, time handling with time handling, path logic with paths, serialization with serialization, and so on. Generic buckets are rejected before dependency gravity turns them into accidental architecture.
 
 ## Reliquarians and reclamation
 
