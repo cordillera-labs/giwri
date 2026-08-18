@@ -24,7 +24,9 @@ impl fmt::Display for LogicalPathError {
         match self {
             Self::Empty => f.write_str("logical path must not be empty"),
             Self::Absolute => f.write_str("logical path must be relative"),
-            Self::DrivePrefix => f.write_str("logical path must not contain a Windows drive prefix"),
+            Self::DrivePrefix => {
+                f.write_str("logical path must not contain a Windows drive prefix")
+            }
             Self::EmptySegment => f.write_str("logical path must not contain empty segments"),
             Self::ParentTraversal => f.write_str("logical path must not contain '..' traversal"),
             Self::Backslash => f.write_str("logical paths use '/' separators, not backslashes"),
@@ -69,6 +71,10 @@ impl LogicalPath {
         Ok(Self(canonical.join("/")))
     }
 
+    pub(crate) fn from_canonical_static(value: &'static str) -> Self {
+        Self(value.to_owned())
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -109,7 +115,10 @@ mod tests {
         assert_eq!(LogicalPath::new("a//b"), Err(LogicalPathError::EmptySegment));
         assert_eq!(LogicalPath::new("a/../b"), Err(LogicalPathError::ParentTraversal));
         assert_eq!(LogicalPath::new(r"a\b"), Err(LogicalPathError::Backslash));
-        assert_eq!(LogicalPath::new("a\u{0000}b"), Err(LogicalPathError::ControlCharacter));
+        assert_eq!(
+            LogicalPath::new("a\u{0000}b"),
+            Err(LogicalPathError::ControlCharacter)
+        );
         assert_eq!(LogicalPath::new("./"), Err(LogicalPathError::EmptySegment));
         assert_eq!(LogicalPath::new("."), Err(LogicalPathError::Empty));
 
@@ -117,7 +126,10 @@ mod tests {
         assert_eq!(path.as_str(), "a/b");
         assert_eq!(path.to_string(), "a/b");
         assert_eq!(serde_json::to_string(&path).unwrap(), "\"a/b\"");
-        assert_eq!(serde_json::from_str::<LogicalPath>("\"a/./b\"").unwrap(), path);
+        assert_eq!(
+            serde_json::from_str::<LogicalPath>("\"a/./b\"").unwrap(),
+            path
+        );
     }
 
     #[test]
