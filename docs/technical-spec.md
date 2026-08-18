@@ -340,6 +340,172 @@ Scratch cleanup is part of activation execution semantics. Durable-history Inter
 
 Reclamation occurs only through dedicated engine/administrative commands and APIs. Retention claims, logical Interment, physical placement, and unreachable-object collection are distinct operations.
 
+## Project state, configuration, and Git coexistence
+
+GIWRI must coexist cleanly with repositories that already use Git and with agent harnesses that assume Git is present. The near-term architecture therefore gives Git and GIWRI distinct ownership domains rather than allowing both systems to mutate the same live state opportunistically.
+
+The central rule is:
+
+> **Workflow execution does not mutate the project root by default. The live project root is external mutable state and therefore an explicit effect.**
+
+A normal workflow imports or freezes project content into GIWRI-owned immutable state, executes against private descendants and newly created artifacts, and crosses back into the live project root only through an explicit publication/apply operation.
+
+Conceptually:
+
+```text
+live project root
+    |
+    | import / freeze
+    v
+GIWRI immutable state
+    |
+    +-- private descendant A
+    +-- private descendant B
+    +-- private descendant C
+             |
+             | explicit publish / apply effect
+             v
+       live project root
+```
+
+### Project and project-instance state
+
+A GIWRI **project** is defined by tracked, portable configuration at the project root. The default project configuration file is:
+
+```text
+giwri.toml
+```
+
+The directory containing `giwri.toml` is the GIWRI project root unless an explicit invocation selects another root.
+
+Runtime and historical state belongs to one local **project instance** and lives under an untracked engine-owned directory at that root:
+
+```text
+project/
+├── .git/             # Git-owned when present
+├── .giwri/           # local GIWRI instance state; not source-controlled
+│   ├── store/
+│   ├── runs/
+│   ├── provenance/
+│   ├── retention/
+│   └── admin/
+├── giwri.toml        # tracked project configuration
+├── .giwriignore      # optional tracked import exclusions
+└── ...
+```
+
+The exact `.giwri/` internal layout is engine-private and may evolve. Workflows may not address these paths merely because they are physically below the project root.
+
+A clone or Git worktree may share the same tracked `giwri.toml` while having a distinct `.giwri/` instance identity, run history, retention roots, and reclamation authority. Persistent project-instance identity must therefore not depend only on filesystem path, Git remote URL, or current branch name.
+
+### Project-local authoritative storage
+
+The default authoritative CAS, provenance, run history, retention roots, and administrative state are **project-instance local** under `.giwri/`.
+
+This is an authority decision, not a claim that every immutable byte must remain physically duplicated forever.
+
+Project-local ownership means:
+
+- deleting or moving one project's `.giwri/` does not invalidate another project's history;
+- reclamation for one project instance does not require consulting unrelated projects on the machine;
+- one experiment cannot silently create retention dependencies on another project's history;
+- copying a project together with its `.giwri/` state copies that local GIWRI history;
+- restoring or deleting one checkout does not require repairing a machine-wide retention database.
+
+A future user- or machine-scoped immutable object cache may deduplicate identical physical content across projects. Such a cache is **non-authoritative and opportunistic**. It may act as an object donor for copies, hardlinks, reflinks, or equivalent immutable sharing when safe, but project retention authority remains local.
+
+A project must not become unable to interpret its retained history merely because a global cache entry was evicted or another project was reclaimed.
+
+The same principle applies to future remote CAS tiers: remote storage may optimize transfer, sharing, or capacity without silently centralizing project retention authority unless a later explicit storage model says otherwise.
+
+### Import boundaries and `.giwriignore`
+
+GIWRI import semantics are not identical to Git tracking semantics.
+
+`.gitignore` answers whether Git should normally track a path. `.giwriignore` answers whether a path should normally participate in GIWRI project snapshots. They may overlap, but neither is an alias for the other.
+
+GIWRI must always exclude its own `.giwri/` engine state and must never import Git's `.git/` administrative state as ordinary project content.
+
+For Git-backed projects, Git metadata may inform sensible import defaults, but the semantic input set must remain explicit and inspectable. A useful default is tracked working-tree content plus current tracked modifications, with untracked or Git-ignored content included only when selected by GIWRI configuration or workflow input rules. Local datasets, generated assets, secrets, or other ignored files must not silently become semantic inputs merely because they exist below the repository root.
+
+### Git is provenance and integration, not GIWRI state identity
+
+GIWRI should understand Git when it is present, but Git repositories, branches, commits, indexes, worktrees, and object databases are not GIWRI's internal state model.
+
+When importing from a Git-backed project, GIWRI should record useful Git provenance such as:
+
+- starting commit when available;
+- current ref or detached-HEAD state when meaningful;
+- tracked modifications and dirty-state summary;
+- relevant index/submodule/LFS information where useful and observable.
+
+These observations explain where an imported state came from. They do not replace GIWRI content identity.
+
+`ContentDigest` continues to identify the actual semantic content imported into GIWRI. Two different Git repositories or commits that materialize the same declared content may therefore produce the same GIWRI semantic content identity.
+
+A Git branch changing after a run begins cannot retroactively change the imported GIWRI state used by that run.
+
+### Git-aware private execution views
+
+Many coding agents reasonably expect commands such as `git status`, `git diff`, `git log`, and `git show` to work. GIWRI should not solve this by exposing mutable access to the live repository's `.git` directory.
+
+A future Git-aware execution-view backend may provide activation-private Git metadata while reusing immutable Git history where safe. For example, an implementation may reuse or reference immutable Git objects while giving each activation private mutable HEAD, index, refs, and working-tree state.
+
+The semantic requirement is:
+
+> **Git mutations performed inside a private workflow execution view must not mutate the user's live Git repository unless an explicit Git/project-root effect was declared.**
+
+Git worktrees, alternates, synthetic repositories, or other techniques may be useful implementation mechanisms, but none define GIWRI semantics.
+
+GIWRI does not claim this is a hostile-code security sandbox. The boundary is a workflow-integrity design: ordinary workflow capabilities should not hand agents the mutable repository metadata that would let a routine `git reset`, branch deletion, commit, or checkout clobber unrelated live development state.
+
+### Publication back to the project root
+
+Mutating the live project root is useful and will be supported intentionally rather than left to ad hoc shell escapes. This is the **Publish** verb defined in [Capture, Commit, Materialize, and Publish](#capture-commit-materialize-and-publish); the rules below describe its project-root behavior.
+
+A publication/apply facility may be exposed as a built-in action or dedicated command, but it does **not** create a privileged semantic node role. It remains an ordinary GIWRI action whose contract includes an explicit project-root or Git-repository effect and whose implementation enforces publication safety.
+
+Publication should support destinations such as:
+
+- the current working tree;
+- a new Git branch;
+- a new Git worktree;
+- another explicitly selected filesystem target.
+
+The default safety rule is optimistic concurrency against an expected preimage.
+
+If a run imported live state `A` and produced descendant `B`, but the live project has independently moved to `C`, GIWRI must not silently replace `C` with `B`.
+
+At minimum, the publication operation should:
+
+1. record or identify the expected source/preimage used to construct the candidate;
+2. compare the live destination against that expectation;
+3. apply directly only when the destination is compatible;
+4. otherwise refuse safely or enter an explicit reconciliation path;
+5. never silently reset, revert, discard, or overwrite unrelated live Git/worktree changes.
+
+A later Git-aware publisher may use three-way reconciliation with `A`, `B`, and `C`, or may materialize `B` into a new branch/worktree instead of touching the current checkout.
+
+Commands that intentionally mutate live Git state—such as commit, reset, checkout/switch, ref mutation, branch deletion, or push—are external effects when they target the real repository. Merely running a similarly named command inside an isolated private Git execution view is not.
+
+### Git worktrees and future shared object caches
+
+Git worktrees fit the project/project-instance model naturally. Multiple worktrees may share Git history while each maintains independent `.giwri/` run history and retention roots.
+
+A future global immutable GIWRI object cache can then deduplicate common content across those project instances without coupling their administrative histories. Shared physical bytes do not imply shared reclamation authority.
+
+GIWRI may also use Git worktrees as one execution-view or publication backend where they are a good fit. This must remain an implementation choice rather than the semantic definition of branching, identity, or history inside GIWRI.
+
+### Long-term VCS direction
+
+GIWRI's immutable trees, branching descendants, provenance, diffs, publication boundaries, large-artifact support, and reconciliation needs overlap with capabilities traditionally provided by version-control systems.
+
+It is plausible that GIWRI may eventually subsume some or all source-history needs for workflows that choose to use it that way. That is a long-term architectural possibility, **not a V1 objective**.
+
+The near-term rule is:
+
+> **Integrate with Git deliberately without making Git necessary to GIWRI's internal state model, and avoid assumptions that would prevent GIWRI from growing richer history/publication capabilities later.**
+
 ## Generic action contract
 
 The eventual shell-action contract is:
@@ -439,9 +605,12 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 - private execution views;
 - storage-system-agnostic logical CAS/Merkle identity;
 - at least one simple immutable physical object-store adapter behind the storage abstraction;
+- project-local authoritative `.giwri/` instance state under a tracked root-level `giwri.toml` project configuration, with explicit import boundaries;
+- ordinary workflow execution cannot mutate the live project root;
+- Git metadata, when present, is captured as provenance rather than used as GIWRI content identity;
 - portable local materialization with reflink/clone fast path and ordinary-copy fallback;
 - standalone Capture of mutable project state into immutable history;
-- explicit Publish of selected immutable state to a mutable project root, including preservation-first safe/merge/force behavior at the semantic boundary;
+- explicit Publish of selected immutable state to a mutable project root, including preimage/divergence checks and preservation-first safe/merge/force behavior at the semantic boundary;
 - ungrantable engine-private namespaces, including lifecycle/retention/reclamation administration;
 - terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result commit;
 - deterministic provenance/events and `--why`;
@@ -450,6 +619,6 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 
 A static-only executable bootstrap is acceptable during implementation. The durable schema, however, must reserve the identities and record boundaries required by declared mapped expansion before it is frozen. Exact mapped-item identity, duplicate/reorder semantics, gather completion, and related record shapes remain explicit schema-freeze blockers in [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
 
-Minimal V1 does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+Minimal V1 does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, a global cross-project object cache, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
 
 The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.
