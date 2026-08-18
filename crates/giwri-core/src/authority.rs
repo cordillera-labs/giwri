@@ -75,7 +75,7 @@ pub struct EnginePrivateRoot(LogicalPath);
 impl EnginePrivateRoot {
     #[must_use]
     pub fn giwri_state() -> Self {
-        Self(LogicalPath::new(".giwri").expect("static engine-private root is canonical"))
+        Self(LogicalPath::from_canonical_static(".giwri"))
     }
 
     #[must_use]
