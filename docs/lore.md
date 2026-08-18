@@ -28,16 +28,18 @@ The friendly technical product name is **Goblin Loop Engine**. Operators commonl
 
 | Lore | Technical meaning |
 |---|---|
-| Ritual | Task/action |
+| Ritual | Workflow / workflow graph |
+| Summon | Declared node/action within a Ritual |
 | Ingredient | Input artifact |
 | Relic / loot | Output artifact |
-| Wake list | Execution plan |
+| Wake list | Execution plan / set of required Wakings |
+| Servitor | Runtime executor/worker that performs Wakings |
 | Stash | Content-addressed retained state/cache |
 | Rot Watch | Staleness and invalidation |
 | Chant circle | Illegal artifact-dependency cycle |
-| Séance | Deliberate controlled workflow recurrence |
-| Revenance | New semantic activation of a previously visited node |
-| Waking | One concrete activation |
+| Séance | Deliberate controlled recurrence within a Ritual |
+| Revenance | Later semantic Waking of a previously visited Summon |
+| Waking | One concrete activation of a Summon |
 | Mori’s Index | Provenance and `--why` explanation graph |
 | Vigil | Durable wait for human judgment/input |
 | Bell Tower | Durable human-attention routing, not workflow truth |
@@ -45,6 +47,22 @@ The friendly technical product name is **Goblin Loop Engine**. Operators commonl
 | Interment | Deliberate retirement of retained state |
 | Reliquarians | Custodians of provenance, retained remains, and reclamation policy |
 | Useful Bone Drawer | A generic `util` / `utils` / `helper` / `helpers` module that accumulates unrelated responsibilities |
+
+## Rituals, Summons, Wakings, and Servitors
+
+A **Ritual** is a complete workflow: a declared graph of work, dependencies, bindings, effects, gates, and later controlled recurrence.
+
+A **Summon** is one declared node/action within that Ritual. A Summon says what may be invoked and under what declared contract; it does not imply whether the underlying work is a shell command, compiler, renderer, agent, optimizer, HTTP request, manual gate, or something else.
+
+A **Waking** is one concrete activation of a Summon. The same Summon may wake more than once. A later semantic visit is a **Revenance**; bounded recurrence across a Ritual is a **Séance**.
+
+A **Servitor** is runtime machinery that performs Wakings. Servitors belong to scheduling and execution, not to the persistent graph definition. A Waking may be performed by any suitable Servitor, and a later Waking of the same Summon need not use the same Servitor.
+
+The CLI remains technically conventional: parallel execution is controlled with concepts such as `--jobs`, not by requiring users to count servitors in command-line flags. Lore may describe GIWRI as raising, resting, dismissing, or discovering unquiet Servitors, especially as runtime management grows to include local processes, remote executors, and cleanup of workers that fail to terminate cleanly.
+
+The useful distinction is:
+
+> **Rituals define the work. Summons declare what may wake. Wakings are what happened. Servitors are what performed them.**
 
 ## Skivrik Gravegrin
 
@@ -106,13 +124,13 @@ The canonical reconciliation report is:
 
 The joke is technically exact: many logical histories and references may share one unchanged physical object.
 
-A workflow receives relics brought out of the vault. It is not given the vault keys.
+A Ritual receives relics brought out of the vault. It is not given the vault keys.
 
 ## The Useful Bone Drawer
 
 The High Ossuary once maintained a drawer labeled **USEFUL BONES**. Anything useful that did not have an obvious departmental home went into it. Every item was, individually, useful. Nothing in the drawer shared a responsibility beyond having been inconvenient to classify.
 
-Over time, rituals across the city began depending on objects in the drawer. That made the drawer important, which made moving anything out of it risky, which made still more clerks put things there. Eventually nobody could explain what the drawer was *for* without listing half its contents.
+Over time, Summons across many Rituals began depending on objects in the drawer. That made the drawer important, which made moving anything out of it risky, which made still more clerks put things there. Eventually nobody could explain what the drawer was *for* without listing half its contents.
 
 This is the canonical metaphor for generic `util`, `utils`, `helper`, and `helpers` modules.
 
@@ -158,7 +176,7 @@ This must never be explained.
 
 ## Vigils, living authority, and the Bell Tower
 
-The **living** are responsible human operators/reviewers. The **reanimated dead** are delegated programs, agents, simulations, evaluators, and task activations. This distinction is about authority and responsibility, not moral worth.
+The **living** are responsible human operators/reviewers. The **reanimated dead** are delegated programs, agents, simulations, evaluators, Servitors, and Wakings. This distinction is about authority and responsibility, not moral worth.
 
 > **The living provide intent, judgment, and responsibility; the reanimated perform delegated work.**
 
