@@ -1,0 +1,170 @@
+use crate::{BindingError, LogicalPath};
+use serde::{Deserialize, Serialize};
+
+/// Whether authority can enter a workflow activation's delegable envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthorityClass {
+    Delegable,
+    EngineReserved,
+}
+
+impl AuthorityClass {
+    #[must_use]
+    pub const fn is_delegable(self) -> bool {
+        matches!(self, Self::Delegable)
+    }
+}
+
+/// Engine-owned authority namespaces that workflows may never acquire.
+///
+/// These are semantic authority classes, not public filesystem locations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReservedNamespace {
+    Cas,
+    Admin,
+    Provenance,
+    Reclamation,
+}
+
+/// A target that a workflow definition might attempt to bind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthorityTarget {
+    ProjectPath(LogicalPath),
+    Reserved(ReservedNamespace),
+}
+
+impl AuthorityTarget {
+    #[must_use]
+    pub const fn class(&self) -> AuthorityClass {
+        match self {
+            Self::ProjectPath(_) => AuthorityClass::Delegable,
+            Self::Reserved(_) => AuthorityClass::EngineReserved,
+        }
+    }
+}
+
+/// A validated workflow-visible binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowBinding {
+    path: LogicalPath,
+}
+
+impl WorkflowBinding {
+    pub fn new(target: AuthorityTarget) -> Result<Self, BindingError> {
+        match target {
+            AuthorityTarget::ProjectPath(path) => Ok(Self { path }),
+            AuthorityTarget::Reserved(namespace) => Err(BindingError::EngineReserved(namespace)),
+        }
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &LogicalPath {
+        &self.path
+    }
+}
+
+/// Engine-owned path root that is structurally unavailable to workflows.
+///
+/// This protects implementation state even though reserved authority is modeled
+/// independently from any particular on-disk layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnginePrivateRoot(LogicalPath);
+
+impl EnginePrivateRoot {
+    #[must_use]
+    pub fn giwri_state() -> Self {
+        Self(LogicalPath::new(".giwri").expect("static engine-private root is canonical"))
+    }
+
+    #[must_use]
+    pub fn classifies(&self, path: &LogicalPath) -> AuthorityClass {
+        let root = self.0.as_str();
+        let candidate = path.as_str();
+        if candidate == root
+            || candidate
+                .strip_prefix(root)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+        {
+            AuthorityClass::EngineReserved
+        } else {
+            AuthorityClass::Delegable
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authority_classes_are_explicit_and_serializable() {
+        assert!(AuthorityClass::Delegable.is_delegable());
+        assert!(!AuthorityClass::EngineReserved.is_delegable());
+        assert_eq!(
+            serde_json::to_string(&AuthorityClass::EngineReserved).unwrap(),
+            "\"engine_reserved\""
+        );
+        assert_eq!(
+            serde_json::from_str::<AuthorityClass>("\"delegable\"").unwrap(),
+            AuthorityClass::Delegable
+        );
+    }
+
+    #[test]
+    fn reserved_namespaces_have_stable_machine_names() {
+        let cases = [
+            (ReservedNamespace::Cas, "\"cas\""),
+            (ReservedNamespace::Admin, "\"admin\""),
+            (ReservedNamespace::Provenance, "\"provenance\""),
+            (ReservedNamespace::Reclamation, "\"reclamation\""),
+        ];
+        for (namespace, encoded) in cases {
+            assert_eq!(serde_json::to_string(&namespace).unwrap(), encoded);
+            assert_eq!(
+                serde_json::from_str::<ReservedNamespace>(encoded).unwrap(),
+                namespace
+            );
+            assert_eq!(
+                AuthorityTarget::Reserved(namespace).class(),
+                AuthorityClass::EngineReserved
+            );
+        }
+    }
+
+    #[test]
+    fn workflow_bindings_reject_every_reserved_namespace() {
+        for namespace in [
+            ReservedNamespace::Cas,
+            ReservedNamespace::Admin,
+            ReservedNamespace::Provenance,
+            ReservedNamespace::Reclamation,
+        ] {
+            assert_eq!(
+                WorkflowBinding::new(AuthorityTarget::Reserved(namespace)),
+                Err(BindingError::EngineReserved(namespace))
+            );
+        }
+
+        let path = LogicalPath::new("src/lib.rs").unwrap();
+        let target = AuthorityTarget::ProjectPath(path.clone());
+        assert_eq!(target.class(), AuthorityClass::Delegable);
+        let binding = WorkflowBinding::new(target).unwrap();
+        assert_eq!(binding.path(), &path);
+    }
+
+    #[test]
+    fn engine_private_paths_are_not_delegable() {
+        let root = EnginePrivateRoot::giwri_state();
+        let store = LogicalPath::new(".giwri/store/blob").unwrap();
+        let root_itself = LogicalPath::new(".giwri").unwrap();
+        let lookalike = LogicalPath::new(".giwri-old/store").unwrap();
+        let project = LogicalPath::new("src/lib.rs").unwrap();
+
+        assert_eq!(root.classifies(&store), AuthorityClass::EngineReserved);
+        assert_eq!(root.classifies(&root_itself), AuthorityClass::EngineReserved);
+        assert_eq!(root.classifies(&lookalike), AuthorityClass::Delegable);
+        assert_eq!(root.classifies(&project), AuthorityClass::Delegable);
+    }
+}
