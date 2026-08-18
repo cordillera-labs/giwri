@@ -106,7 +106,9 @@ giwri started as a 'little list' of magical incantations which summon the reanim
 
 Skivrik is not evil in a grand, world-ending sense. He is a brilliant, observant, deeply unserious systems necromancer who learned the art because it gave him new and better ways to irritate pompous people.
 
-<INSERT COMPACT SKIVRIK LORE HERE>
+Under the jokes, Skivrik has a stubbornly serious engineering ethic: wake only what needs waking, explain why it woke, keep known facts separate from guesses, and let failures happen only inside bounded blast radii. He distrusts ceremony without evidence and inherited rules without witnesses; if a High Wizard says “that cannot possibly happen,” Skivrik would rather build the smallest safe counterexample than argue about it for six meetings. His methods are irreverent, but the point is always causal clarity, reversible experiments, and less needless work for both the living and the dead.
+
+> **“The dead deserve rest. The living deserve short feedback loops.”**
 
 ## Documentation
 
