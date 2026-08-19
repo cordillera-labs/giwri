@@ -10,15 +10,21 @@ A graph instance should have a globally portable unique identity whose only job 
 
 > **Run identity answers "which exact run is this?" A run fingerprint answers "which runs are meaningfully comparable?"**
 
-The graph-instance identity should be generated independently of workflow contents, host details, or analytical assumptions. A time-sortable UUID such as UUIDv7 is a strong candidate because it provides effectively collision-free decentralized generation and useful chronological ordering without coordination. The exact UUID version remains an implementation choice, but durable identity must be globally portable and must survive replication unchanged.
+GIWRI should use a **time-sortable globally unique identifier for `GraphInstanceId`**, with UUIDv7 as the intended representation unless implementation experience exposes a concrete reason to change it before the persistence format is frozen.
 
 Conceptually:
 
 ```text
-GraphInstanceId = globally unique generated identity
+GraphInstanceId = time-sortable globally unique identity
 ```
 
-The UUID is not a claim that the run is reproducible or equivalent to any other run. Two independent executions of identical work receive different graph-instance identities.
+Time-sortability is useful beyond human-readable chronology. Long-lived empirical histories will commonly be scanned, indexed, exchanged, and merged by time range. A timestamp-ordered identifier can improve locality in ordered indexes, make append-heavy histories friendlier to storage engines, make chronological range queries cheap, and allow replication/merge implementations to identify broad "newer than this region" candidates without first sorting arbitrary random identifiers.
+
+These are optimizations rather than semantic shortcuts. UUID ordering is **not** a distributed causal clock. Clock skew or concurrent creation on separate machines can place near-simultaneous graph instances in an order that differs from causal or lineage relationships. Parent/continuation identities and explicit timestamps remain authoritative where causality matters.
+
+The graph-instance identity is generated independently of workflow contents, host details, or analytical assumptions. The UUID is not a claim that the run is reproducible or equivalent to any other run. Two independent executions of identical work receive different graph-instance identities.
+
+Start time remains explicit immutable metadata even when the identifier contains sortable time information. The timestamp encoded into an identifier is useful for ordering and storage locality; it should not become the only retained execution-time record.
 
 ## Run fingerprint
 
@@ -40,7 +46,7 @@ schema/fingerprint version
 
 The exact fields remain open and should be versioned so later GIWRI releases can refine what counts as comparable without rewriting historical identity.
 
-Start time, random graph-instance UUID, and other facts whose only purpose is to distinguish independent observations should **not** normally be part of the comparability fingerprint. Including them would make every independent run a unique cohort by construction.
+Start time, random/unique graph-instance identity, and other facts whose only purpose is to distinguish independent observations should **not** normally be part of the comparability fingerprint. Including them would make every independent run a unique cohort by construction.
 
 The fingerprint is therefore an analytical/provenance dimension, not the authoritative identity of the run.
 
@@ -159,6 +165,8 @@ different GraphInstanceIds + same run fingerprint
 ```
 
 This is the basis for merging long-term statistics across machines without double-counting copied evidence.
+
+Time-sortable IDs may make large merges more efficient by improving ordered-index locality and narrowing candidate ranges, but merge correctness still comes from stable identity and set-union semantics. A high-water mark or time range alone must never be treated as proof that all older objects are already shared between replicas.
 
 ## Design posture
 
