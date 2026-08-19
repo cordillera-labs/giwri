@@ -20,6 +20,43 @@ GIWRI is deliberately **semantically opaque to node purpose**. Terms such as can
 
 GIWRI governs declared inputs, outputs, filesystem bindings, resources, capabilities, effects, reuse, scheduling, gates, attention, and provenance.
 
+## Boring execution kernel, rich immutable evidence
+
+> **Boring execution kernel, rich immutable evidence.**
+
+This is a top-level architecture law.
+
+The execution kernel should remain deliberately narrow. It is responsible for planning and traversing the declared graph, materializing execution state, assigning work to compatible workers, enforcing execution/control semantics, publishing committed outcomes, and recording authoritative facts about what occurred.
+
+It should **not** contain the analytical meaning later derived from those facts.
+
+The kernel records facts. Higher layers interpret them.
+
+That means the kernel may record detailed immutable or append-only evidence such as:
+
+- exact workflow-definition revision and canonical elaborated graph identity;
+- normalized effective non-secret configuration and execution/treatment configuration;
+- graph-instance, Summon, activation, Waking, retry, and revenance identities;
+- ready, queue, start, finish, publication, and resolution timestamps;
+- retry, reuse, control-edge, and terminal-state decisions;
+- execution failure, contract failure, and declared-result classes;
+- committed artifact and retained-failure-evidence references;
+- declared runtime/resource contracts and observed resource use where practical;
+- fault/intervention provenance and other execution overlays;
+- enough engine/runtime identity to explain observations without pretending the declared state exhausts reality.
+
+The kernel should not own derived concepts such as path entropy, p90 latency, retry marginal value, edge importance, graph quality, workflow recommendations, counterfactual predictions, simulator models, or longitudinal research conclusions. Those belong to downstream analytics and research tooling and should be recomputable from retained evidence.
+
+> **Preserve observations; recompute interpretations.**
+
+Facts should flow outward from authoritative execution and definition history into analytics, simulation, visualization, and policy research. Analytical authority must not silently flow backward into historical execution.
+
+A later system may use historical evidence to propose a new Ritual revision, retry policy, evaluator placement, recovery path, or other graph change. That proposal becomes a new explicit definition revision and, when executed, a new experiment. The scheduler does not silently mutate the graph because an analytical layer decided a prior choice looked inefficient.
+
+This separation is the primary defense against integration coupling as GIWRI grows into richer graph measurement, longitudinal analysis, fault campaigns, workflow-definition lineage, and simulation tooling.
+
+Detailed evidence does not mean indiscriminate environment capture. Secrets and credentials must be referenced, redacted, or omitted rather than immortalized in provenance, and incidental host state should only be recorded where it is declared, observable, and useful to execution explanation or later analysis.
+
 ## Core state law
 
 > **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
