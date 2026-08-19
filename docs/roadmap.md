@@ -20,26 +20,34 @@ V1 must include:
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
 - transactional successful output publication and safe interruption recovery;
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
+- immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
+- detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
+- secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
 - basic resource/concurrency ceilings;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
-- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, and storage representations without redefining core identities.
+- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, and storage representations without redefining core identities.
 
-V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, lineage-aware statistical analysis, Woundkeeping decay scheduling, or Necropolis-specific workflow roles.
+V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, or Necropolis-specific workflow roles.
+
+The kernel should preserve durable raw observations even when V1 has no analysis layer that consumes them yet. Derived metrics should be recomputable from retained evidence rather than becoming execution-kernel state.
 
 ### Milestone 0: skeleton, identities, and reserved authority boundaries
 
 - Create workspace and crates.
 - Implement canonical ID/path types and serialization.
-- Reserve graph-definition, graph-instance, activation, gate/attention, and storage identity namespaces where needed without implementing all later features.
+- Reserve workflow-lineage, graph-definition revision, elaborated-graph revision, graph-instance, activation, attempt/Waking, gate/attention, and storage identity namespaces where needed without implementing all later features.
 - Define engine-private versus delegable authority classes.
-- Reject workflow bindings into CAS/admin/provenance/reclamation namespaces.
+- Reject workflow bindings into CAS/admin/provenance/definition-history/reclamation namespaces.
 - Add structured errors and deterministic machine envelopes.
+- Establish versioned typed record envelopes so later analytics can evolve independently of kernel execution code.
 
 ### Milestone 1: static graph and canonical identity
 
 - Implement artifact/task model, validation, artifact-derived edges, and order-only edges.
 - Implement canonical graph/config hashing and deterministic planning.
+- Persist or reference the normalized authored definition and canonical elaborated graph selected for a graph instance.
+- Record effective non-secret configuration/policy snapshots or stable references sufficient to explain the instance later.
 - Add output conflict and chant-circle diagnostics.
 - Implement `validate`, `inspect`, and `scheme --why`.
 
@@ -50,6 +58,8 @@ V1 explicitly does **not** require cyclic workflow control, graph composition, h
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
 - Implement task attempts, scratch cleanup, transactional publication, and interruption recovery.
+- Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative commit boundaries.
+- Keep secret values and indiscriminate host/process-environment dumps out of retained provenance by default.
 - Record basic cleanup outcome fields even before rich residue enforcement exists.
 - Add JSON/NDJSON output and `awaken`.
 
@@ -58,7 +68,8 @@ V1 explicitly does **not** require cyclic workflow control, graph composition, h
 - Add local CAS and Merkle-style directory/state trees.
 - Keep logical content identity independent of whole-file/chunk physical representation.
 - Implement exact reuse for controlled contracts and committed task records.
-- Add deterministic event log and typed provenance.
+- Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
+- Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Add storage telemetry for logical versus physical bytes.
 - Implement `giwri reclaim plan`, simple cache eviction, and unreachable-object collection through engine-only administrative APIs.
 - Ensure `stash` inspection cannot mutate historical retention.
