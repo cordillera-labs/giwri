@@ -71,11 +71,15 @@ Raw text editing remains supported. If the parsed/normalized working definition 
 
 Automatic similarity heuristics may suggest likely lineage relationships, but ambiguous correspondence must not silently become authoritative history.
 
-A valid workflow with no tracked history must remain executable through an explicit override. Even then, execution records the exact normalized definition and elaborated graph that ran. The missing information is lineage correspondence, not execution identity.
+If execution proceeds before those relationships are reconciled, GIWRI still creates or preserves an exact immutable definition revision. Its lineage is **unbound**: the graph that ran is known exactly, while some longitudinal correspondence remains unresolved.
+
+A complete Ritual arriving with no verifiable prior lineage may be reported as **apocryphal** without implying invalidity or unsafe code. It may execute, become a new lineage root, or later be attached to recovered provenance. Copy/paste is not inherently apocryphal: exact content identity may recover a known published or exported origin regardless of transport.
+
+> **Execution may proceed with unbound lineage. It should not proceed without preserving the definition.**
 
 > **Capture lineage intent when the workflow changes, not months later when analysis needs it.**
 
-The execution kernel does not need to understand authoring operations. It consumes a pinned normalized definition revision or an explicitly historyless definition snapshot and records what happens. The authoring/history layer owns definition mutation and longitudinal correspondence.
+The execution kernel does not need to understand authoring operations or lineage reconciliation. It consumes a pinned normalized definition revision and records what happens. Bound, unbound, and apocryphal status belong to the authoring/definition-history layer; they do not change the kernel's requirement to pin and preserve the exact definition that executed.
 
 See [`workflow-definition-lineage.md`](workflow-definition-lineage.md) for the detailed model.
 
