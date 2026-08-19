@@ -148,6 +148,88 @@ stats for Jim's experiment cohort
 
 without encoding those concepts into the graph-instance UUID.
 
+## Stable mnemonic renderings for author-facing identities
+
+Opaque UUIDs and content hashes are excellent canonical identities and poor things for humans to compare repeatedly. GIWRI should provide deterministic human-facing mnemonic renderings for appropriate IDs and hash prefixes while keeping the underlying opaque identity authoritative.
+
+A suitable default shape is a three-word phrase with deliberately necromantic/goblin vocabulary and a consistent grammatical form, for example:
+
+```text
+levitating-badger-mausoleum
+binding-goblin-femur
+haunting-servitor-ossuary
+raising-raven-reliquary
+```
+
+The tentative grammar is:
+
+```text
+verb-agentic_entity-object
+```
+
+The vocabulary should be funny enough to be memorable but constrained enough that phrases remain easy to read aloud, search, and compare in logs. The exact word lists are an interface detail rather than execution semantics.
+
+### Mnemonics are renderings, not identities
+
+The phrase must be derived deterministically from the canonical identity and must never replace it in persisted references.
+
+Conceptually:
+
+```text
+canonical identity
+    -> versioned deterministic mnemonic renderer
+    -> levitating-badger-mausoleum
+```
+
+For a UUID such as `GraphInstanceId`, the renderer should mix/hash the complete UUID with a domain separator before selecting words rather than naively consuming only the UUID's leading bits. UUIDv7 deliberately places time information at the front; directly mapping that prefix would cause runs created near one another to receive unnecessarily correlated mnemonic names.
+
+For content hashes or other already-uniform digests, selected digest bits may be mapped directly provided the mapping is domain-separated where different identity namespaces could otherwise be confused.
+
+### Stable dictionaries are part of the display contract
+
+Word dictionaries and their indexing order must be versioned and effectively immutable once released. Adding or reordering words in an existing dictionary version must not rename historical objects.
+
+A future vocabulary can introduce a new renderer version while old phrases remain reproducible from their original version.
+
+The mnemonic representation should therefore carry or imply a renderer version when persisted outside ephemeral terminal output.
+
+### Collision handling
+
+Three words are a mnemonic prefix, not a proof of uniqueness. With three independent 1,024-entry dictionaries, the display space contains roughly one billion combinations (30 bits), which is useful for human comparison but not sufficient to replace a globally unique ID at large scale.
+
+GIWRI should resolve ambiguity contextually rather than pretending the phrase is collision-free. For example:
+
+```text
+levitating-badger-mausoleum
+levitating-badger-mausoleum-7c4e
+```
+
+or expand the mnemonic with another deterministic word when a selected scope contains a collision.
+
+Commands should always accept the canonical opaque ID and may accept an unambiguous mnemonic within a well-defined scope. Error messages should surface the canonical prefix when ambiguity matters.
+
+### Appropriate uses
+
+Mnemonic renderings are especially useful for:
+
+- executor/machine fingerprints;
+- graph-instance IDs in interactive inspection;
+- definition revision or content-hash prefixes;
+- experiment/treatment IDs;
+- branch or temporary comparison labels where the canonical identity is still retained.
+
+A machine could therefore be represented in ordinary output as:
+
+```text
+executor: levitating-badger-mausoleum (0199...)
+```
+
+while raw JSON/NDJSON and stored provenance continue to carry the canonical identity.
+
+The design goal is the same as a short hash prefix: reduce human comparison errors without creating a second identity system.
+
+> **The bones keep their numbers. Humans get memorable epitaphs.**
+
 ## Decentralized merge invariant
 
 Graph-instance and observation identities must remain unchanged when project histories are copied or merged.
