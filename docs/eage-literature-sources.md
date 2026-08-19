@@ -150,3 +150,105 @@ Important assumptions or limits: HAZOP guide-word deviations rely on well-define
 Novelty-pressure note, if any: Systematic graph-driven failure scenario enumeration is mature safety-engineering prior art.  
 Reviewed by: process-systems pass
 
+### Process systems — hybrid monitoring, temporal models, and simulation/digital-twin calibration
+
+Domain: Process systems engineering / dynamic Bayesian network monitoring  
+Citation: Yu, J. (2013). *Dynamic Bayesian Network Based Networked Process Monitoring for Fault Propagation Identification and Root Cause Diagnosis of Complex Dynamic Processes*. IFAC Proceedings Volumes, 46(32), 678–683.  
+Primary URL / DOI: https://doi.org/10.3182/20131218-3-IN-2045.00114  
+Problem addressed: Combine process-network structure derived from flowsheet knowledge with conditional distributions learned from historical data for fault detection, pathway isolation, and root-cause diagnosis.  
+Why relevant to EAGE: A direct example of hybridizing declared structural knowledge with empirically learned transition/dependence parameters instead of choosing between a purely authored graph and a purely learned model.  
+Candidate transferable method / metric: Preserve the authored workflow graph as structural prior while learning conditional anomaly/failure propagation models from activation histories.  
+Important assumptions or limits: Learned conditional distributions depend on stable process structure/cohorts; process variables are densely sampled in time, unlike sparse heterogeneous workflow outcomes.  
+Novelty-pressure note, if any: Hybrid prior-structure + learned-probability graph models are established; EAGE should not claim novelty for that general modeling pattern.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / HMM–Bayesian hybrid FDD  
+Citation: *Dynamic process fault detection and diagnosis based on a combined approach of hidden Markov and Bayesian network model* (2019). Chemical Engineering Science, 201, 82–96.  
+Primary URL / DOI: https://doi.org/10.1016/j.ces.2019.01.060  
+Problem addressed: Detect changing process state from historical dynamics with a Hidden Markov Model and diagnose likely fault causes using a Bayesian network.  
+Why relevant to EAGE: Separates **state/anomaly detection** from **causal diagnosis**, a useful architectural warning against asking one graph metric to perform both jobs.  
+Candidate transferable method / metric: Distinct anomaly-state model plus posterior causal-diagnosis layer; preserve raw outcome sequences so both can be recomputed.  
+Important assumptions or limits: Finite latent-state Markov assumptions may poorly fit adaptive agents and long-context dependence; BN diagnosis remains model-dependent.  
+Novelty-pressure note, if any: Hybrid temporal-state detection plus probabilistic root-cause diagnosis is established prior art.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / hybrid qualitative-statistical diagnosis  
+Citation: *Fault Diagnosis Using the Hybrid Method of Signed Digraph and Partial Least Squares with Time Delay: The Pulp Mill Process* (2006). Industrial & Engineering Chemistry Research.  
+Primary URL / DOI: https://doi.org/10.1021/ie060793j  
+Problem addressed: Improve signed-digraph fault diagnosis by combining qualitative causal structure with statistical information and explicit propagation time delay.  
+Why relevant to EAGE: Reinforces that causal topology alone is insufficient; latency/order information can disambiguate propagating failures and should be retained as evidence.  
+Candidate transferable method / metric: Condition candidate propagation explanations on observed activation timing and plausible dependency delay rather than topology alone.  
+Important assumptions or limits: Physical open-loop response delays are much more stable than LLM/API workflow latencies; timing correlation can be heavily confounded by queues and resource contention.  
+Novelty-pressure note, if any: Combining graph structure, statistics, and time delay for diagnosis is established.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / hybrid PCA–Bayesian diagnosis  
+Citation: *Process system fault detection and diagnosis using a hybrid technique* (2018). Chemical Engineering Science, 189, 191–211.  
+Primary URL / DOI: https://doi.org/10.1016/j.ces.2018.05.045  
+Problem addressed: Combine statistical anomaly detection (PCA/T² and contribution information) with Bayesian-network evidence updating to improve fault localization.  
+Why relevant to EAGE: Supports an analysis-layer pattern in which generic execution telemetry first flags unusual behavior, after which structured graph/provenance evidence performs attribution.  
+Candidate transferable method / metric: Two-stage detection → attribution pipeline; do not force diagnostic causality into the execution kernel.  
+Important assumptions or limits: PCA assumptions and continuous multivariate measurements are poor direct matches to mixed categorical/semantic agent outcomes.  
+Novelty-pressure note, if any: Hybrid detection/diagnosis is mature; the transferable value is separation of concerns.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / hybrid model-based monitoring  
+Citation: Aghaee, M., Krau, S., Tamer, I. M., & Budman, H. (2024). *Unsupervised Hybrid Models Integrating Deep Autoencoders and Process Controllers’ Models for Enhanced Process Monitoring and Fault Detection*. Industrial & Engineering Chemistry Research, 63(33), 14748–14760.  
+Primary URL / DOI: https://doi.org/10.1021/acs.iecr.4c01980  
+Problem addressed: Improve fault monitoring by fusing learned representations with exactly known controller equations instead of training a larger black-box model alone.  
+Why relevant to EAGE: Strong analogy for retaining declared workflow/control semantics as known structure while learning only the uncertain behavioral components from empirical histories.  
+Candidate transferable method / metric: Hybrid simulator/monitor whose deterministic graph/control semantics are fixed and whose stochastic node/outcome distributions are learned.  
+Important assumptions or limits: Known controller equations are far richer mechanistic knowledge than GIWRI usually has for arbitrary actions; neural-model gains in these physical benchmarks do not establish usefulness for agent graphs.  
+Novelty-pressure note, if any: Hybrid mechanistic/data-driven modeling is established; EAGE’s novelty should not rest on combining authored structure and learned components.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / fault prognosis  
+Citation: *Process Fault Prognosis Using Hidden Markov Model–Bayesian Networks Hybrid Model* (2019). Industrial & Engineering Chemistry Research, 58(27), 12041–12053.  
+Primary URL / DOI: https://doi.org/10.1021/acs.iecr.9b00524  
+Problem addressed: Use historical state likelihoods to predict likely future fault state and Bayesian evidence to isolate root cause.  
+Why relevant to EAGE: Offers a mature analogue for moving from retrospective graph diagnosis toward probabilistic warnings about likely downstream failure/recovery outcomes.  
+Candidate transferable method / metric: Calibrated probability of terminal/recovery outcome conditioned on current realized frontier and recent activation history.  
+Important assumptions or limits: Markov state abstraction and predefined fault classes are restrictive; predictive accuracy is workload/cohort dependent and should not silently become control authority.  
+Novelty-pressure note, if any: Fault prognosis from historical process state is established; EAGE must distinguish empirical agent-graph cohorts and decision authority.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / anticipatory model-based alarms  
+Citation: *Hybrid Model-Based Framework for Alarm Anticipation* (2014). Industrial & Engineering Chemistry Research, 53(13), 5182–5193.  
+Primary URL / DOI: https://doi.org/10.1021/ie4014953  
+Problem addressed: Use dynamic process models to forecast impending threshold/alarm conditions and provide operators earlier warning.  
+Why relevant to EAGE: Suggests later analytical tooling can forecast likely graph failures or budget exhaustion from partial runtime evidence without changing authoritative execution semantics.  
+Candidate transferable method / metric: Time/probability-to-likely-failure or recurrence-budget exhaustion from current frontier.  
+Important assumptions or limits: Continuous deterministic short-horizon predictions are easier than forecasting semantic LLM outcomes; such predictions must carry uncertainty and model provenance.  
+Novelty-pressure note, if any: Model-based anticipatory warning is established process-control practice.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / active fault-tolerant control  
+Citation: *Integrated Data-Driven Process Monitoring and Explicit Fault-Tolerant Multiparametric Control* (2020). Industrial & Engineering Chemistry Research.  
+Primary URL / DOI: https://doi.org/10.1021/acs.iecr.9b04226  
+Problem addressed: Couple machine-learning process monitoring to an explicit model-predictive fault-tolerant controller that changes control action after detected faults.  
+Why relevant to EAGE: Clarifies an important boundary: diagnosis/recommendation and automatic adaptation are different authorities. EAGE may recommend a graph change; GIWRI should not silently mutate historical/control structure because an analyzer predicts improvement.  
+Candidate transferable method / metric: Explicit treatment/policy layer consuming diagnostic evidence, with adaptation recorded as a new policy/definition rather than hidden scheduler behavior.  
+Important assumptions or limits: Process-control objectives and admissible control actions are pre-specified and mathematically constrained; agent workflow redesign is much less bounded.  
+Novelty-pressure note, if any: Closed-loop monitor→controller adaptation is mature; EAGE should emphasize explicit revision/treatment provenance rather than claiming closed-loop optimization itself as new.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / nonstationary monitoring  
+Citation: *Incipient Fault Detection for Complex Industrial Processes with Stationary and Nonstationary Hybrid Characteristics* (2018). Industrial & Engineering Chemistry Research, 57(14), 5045–5057.  
+Primary URL / DOI: https://doi.org/10.1021/acs.iecr.8b00233  
+Problem addressed: Detect subtle abnormal behavior when normal process distributions themselves have time-varying mean/variance and mixed stationary/nonstationary components.  
+Why relevant to EAGE: Direct warning for longitudinal EAGE analysis: model/provider/tool/workload drift can masquerade as workflow-architecture effects or hide real regressions.  
+Candidate transferable method / metric: Explicit stationarity/drift diagnostics and cohort stratification before pooling historical graph evidence.  
+Important assumptions or limits: The proposed decomposition is specific to continuous industrial variables; the transferable lesson is the nonstationarity problem, not the exact algorithm.  
+Novelty-pressure note, if any: Monitoring under nonstationarity is established; EAGE must treat model/tool/version epoch as first-class analytical context.  
+Reviewed by: process-systems pass
+
+Domain: Process systems engineering / digital twins and online learning  
+Citation: Rebello, C. M., & Nogueira, I. B. R. (2025). *Digital twins in chemical engineering: An integrated framework for identification, implementation, online learning, and uncertainty assessment*. Computers & Chemical Engineering, 200, 109178.  
+Primary URL / DOI: https://doi.org/10.1016/j.compchemeng.2025.109178  
+Problem addressed: Build adaptive process digital twins that combine identification, online/transfer learning, Bayesian inference, Monte Carlo uncertainty analysis, and model reduction while tracking divergence between model and physical system.  
+Why relevant to EAGE: Strong support for treating a future GIWRI graph simulator as a **calibrated, versioned, uncertainty-bearing analytical model**, not an authoritative replay of reality.  
+Candidate transferable method / metric: Simulator calibration error, prediction interval/uncertainty, online recalibration by cohort, and explicit model-version provenance.  
+Important assumptions or limits: A physical process offers continuous state and mechanistic constraints absent from heterogeneous agent workflows. Online learning can also create a moving target that complicates reproducible experiments.  
+Novelty-pressure note, if any: Adaptive digital twins with uncertainty assessment are established; EAGE’s distinctive question is how to build such models from immutable agent-graph execution evidence.  
+Reviewed by: process-systems pass
+
