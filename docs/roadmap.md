@@ -23,6 +23,7 @@ V1 must include:
 - immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
 - exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
 - globally portable stable identities for mergeable definition and execution history so copied evidence can reconverge without double-counting;
+- time-sortable globally unique graph-instance identities, with UUIDv7 as the intended persisted representation, while keeping explicit timestamps and causal lineage separate from identifier ordering;
 - basic history-aware CLI operations for registering tracked Rituals, detecting raw-text divergence, reconciling lineage, and explicitly executing unreconciled definitions without losing exact revision identity;
 - detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
@@ -40,6 +41,8 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Create workspace and crates.
 - Implement canonical ID/path types and serialization.
 - Reserve workflow-lineage, graph-definition revision, elaborated-graph revision, graph-instance, activation, attempt/Waking, gate/attention, and storage identity namespaces where needed without implementing all later features.
+- Use a time-sortable globally unique `GraphInstanceId` representation suitable for decentralized generation and chronological index locality; UUIDv7 is the intended V1 representation.
+- Treat graph-instance identifier ordering as chronological locality only, never as authoritative distributed causality; explicit parent/continuation relationships and timestamps remain separate facts.
 - Ensure durable mergeable identities are globally portable and do not depend solely on machine-local database row numbers, insertion order, process IDs, or scheduler sequence numbers.
 - Reserve definition-history state capable of representing bound, unbound, and provenance-incomplete/apocryphal revisions without conflating lineage confidence with execution validity.
 - Define engine-private versus delegable authority classes.
