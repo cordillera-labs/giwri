@@ -24,6 +24,7 @@ The following decisions are already recorded elsewhere and should be treated as 
 - Author-facing mnemonics are deterministic versioned renderings of canonical IDs, never a second identity system.
 - Definition and execution record envelopes are versioned so historical meaning can outlive the GIWRI release that wrote them.
 - **Nothing in authoritative logical history is fully deleted.** Physical payloads and replaceable representations may be reclaimed, but an immutable tombstone must retain enough identity, causal Interment context, scope, and schema/digest information to participate correctly in future merge and resurrection-conflict resolution.
+- GIWRI's native history is broader than source control: workflow definitions, project/input states, graph instances, results, failures, lineage, and retained evidence participate in one experimental history. Git may be an origin/interoperability layer but is not required to remain GIWRI's historical authority.
 
 The detailed sources for these commitments are:
 
@@ -33,6 +34,7 @@ The detailed sources for these commitments are:
 - [`decentralized-project-state.md`](decentralized-project-state.md)
 - [`execution-identity-and-environment.md`](execution-identity-and-environment.md)
 - [`interment-resurrection-convergence.md`](interment-resurrection-convergence.md)
+- [`experimental-version-control.md`](experimental-version-control.md)
 - [`roadmap.md`](roadmap.md)
 
 ## Requirements to settle before durable schema freeze
@@ -130,12 +132,35 @@ Before schema freeze, content-derived identities should carry or imply enough in
 
 This extends the existing distinction between logical `ContentDigest` and physical `StorageObjectId`: physical representation may evolve, while historical semantic identity remains interpretable.
 
+### 6. Generic project-tree ancestry if GIWRI is Git-independent
+
+GIWRI already reserves immutable content-addressed project/source trees for execution. That is not by itself enough to make the GIWRI project self-sufficient without an external source VCS: anonymous snapshots do not say how arbitrary project states descend, branch, or merge.
+
+If the product promise is that a GIWRI experiment does not require Git in order to remember itself, the durable model must be able to represent generic project-state history in addition to Ritual-specific definition history.
+
+Before schema freeze, GIWRI needs record-level answers for:
+
+- exact immutable project-tree identity;
+- parent project state(s);
+- concurrent branches produced from one prior project state;
+- merge project states with multiple parents;
+- the exact project/source state pinned by each graph instance;
+- external-origin metadata such as a Git commit without making that external repository authoritative;
+- enough history to detect rather than overwrite incompatible concurrent edits;
+- checkout/materialization of a chosen historical project state independently of whether Git metadata exists.
+
+The exact file-level merge algorithm and source-control UX are not schema blockers. GIWRI may delegate sophisticated source merge, code review, blame, and other software-VCS porcelain to Git indefinitely. The persistence requirement is narrower: arbitrary project states must have durable ancestry if Git-independent experimental history is meant to be real rather than rhetorical.
+
+This supports the broader framing in [`experimental-version-control.md`](experimental-version-control.md):
+
+> **A GIWRI experiment should not need an external VCS in order to remember itself.**
+
 ## Important questions that are *not* yet schema blockers
 
 Several substantial future features remain intentionally open without preventing Milestone 0/1 work:
 
 - exact Ritual TOML/DSL syntax beyond the current canonical model direction;
-- exact CLI verbs for authoring, binding, import/export, branch, merge, and reconciliation;
+- exact CLI verbs for authoring, binding, import/export, branch, merge, reconciliation, and generic project-state checkout;
 - GUI workflow editing;
 - hosted synchronization services and wire protocols;
 - partial/lazy clones and remote artifact materialization;
@@ -143,6 +168,7 @@ Several substantial future features remain intentionally open without preventing
 - simulator implementation and statistical-analysis APIs;
 - Bell Tower delivery adapters and daemon architecture;
 - exact mnemonic word dictionaries beyond the requirement that released mappings be versioned/stable;
+- sophisticated line-oriented or language-aware source merge algorithms;
 - the physical database/storage engine layout.
 
 A globally stable top-level project/repository UUID is also **not assumed to be required yet**. Decentralized VCS systems can establish common history through shared immutable ancestry rather than repository identity. GIWRI should introduce a project-level identity only if concrete requirements—such as scoped trust, policy, or cross-history grafting—show that ancestry and explicit lineage roots are insufficient.
@@ -151,13 +177,14 @@ A globally stable top-level project/repository UUID is also **not assumed to be 
 
 GIWRI is ready to implement the skeleton now.
 
-It is ready to freeze its first durable schema when the five requirements above have concrete record-level answers and conformance fixtures demonstrate that:
+It is ready to freeze its first durable schema when the six requirements above have concrete record-level answers and conformance fixtures demonstrate that:
 
 1. independent replicas can create new history without identity collision;
 2. copied history reconverges idempotently;
 3. performance durations survive clock adjustment correctly;
 4. actor, executor, and environment dimensions remain distinguishable;
 5. local reclamation cannot erase the tombstone metadata required to interpret later distributed history or resurrection conflicts;
-6. old versioned identities remain interpretable and verifiable after schema/implementation evolution.
+6. old versioned identities remain interpretable and verifiable after schema/implementation evolution;
+7. arbitrary project/source states can branch and merge in history without relying on machine-local state or an external Git repository for ancestry.
 
 The goal is not to design every future GIWRI feature before writing code. It is to make sure the first bones are shaped so later systems do not have to break them to learn from the dead.
