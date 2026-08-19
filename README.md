@@ -136,6 +136,9 @@ Under the jokes, Skivrik has a stubbornly serious engineering ethic: wake only w
 ## Documentation
 
 - [`docs/empirical-agentic-graph-engineering.md`](docs/empirical-agentic-graph-engineering.md) — research framing for treating agentic graph architecture as a measurable, perturbable, and eventually simulatable experimental object.
+- [`docs/empirical-graph-literature-review-agenda.md`](docs/empirical-graph-literature-review-agenda.md) — prior-art agenda spanning manufacturing defect/quality propagation, process and chemical systems engineering, and direct CS empirical-workflow research.
+- [`docs/workflow-tooling-failure-matrix.md`](docs/workflow-tooling-failure-matrix.md) — comparative investigation of workflow-tool mechanisms by failure mode, ending in GIWRI adopt/adapt/reject decisions and reference invariants.
+- [`docs/control-execution-semantics.md`](docs/control-execution-semantics.md) — pre-format semantic decisions for topology, traversal, retries, revenance, reuse, outcomes, failure retention, fan-out, Vigils, resume, and fault campaigns.
 - [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local Draft 0.9 architecture snapshot; the full canonical specification remains maintained separately until it can be copied byte-for-byte.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.
