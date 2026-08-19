@@ -177,6 +177,47 @@ The branches do not need a central coordinator to remain meaningful. Definition 
 
 That makes version control part of the empirical method rather than merely a way to store the workflow file.
 
+## Closed-loop self-improvement is a composition test, not the core product
+
+GIWRI's architecture may eventually make an unusually complete self-hosting research loop possible:
+
+```text
+current GIWRI source + Rituals
+        ↓
+GIWRI executes development experiments
+        ↓
+candidate source/workflow descendants
+        ↓
+independent tests/evaluators/Necro treatments
+        ↓
+retained evidence + comparative analysis
+        ↓
+explicit promotion of an accepted descendant
+        ↓
+new source/workflow state
+        ↺
+```
+
+The same system could therefore version its source and workflows, run experiments over both, retain failures, compare descendants, and use accepted descendants as the basis for later experiments.
+
+That is a compelling **late self-hosting specimen** because it tests whether the architecture composes cleanly across execution, provenance, workflow lineage, project-state history, and experimental evaluation.
+
+It must not become a requirement that GIWRI core autonomously redesign, evaluate, or promote itself.
+
+The boundaries remain:
+
+- the **execution kernel** executes pinned graphs and records facts;
+- **history/storage** preserves versions, evidence, ancestry, and mergeable state;
+- **analytics/research tooling** derives comparisons and recommendations;
+- **Necro Engineering workflows** may generate, ablate, reconstruct, score, and compare candidate descendants using ordinary GIWRI primitives;
+- **promotion policy** determines whether a candidate becomes a new selected project/workflow head and remains explicit authority, potentially including a Vigil/human gate.
+
+A recommendation is not a mutation of history, and a statistically favored candidate does not acquire authority merely by scoring well.
+
+> **Self-hosting should prove the substrate, not define the substrate.**
+
+The architecture should permit the loop without requiring every layer of the loop to ship before GIWRI is useful.
+
 ## Scope guard
 
 GIWRI should resist turning "experimental VCS" into an obligation to reproduce every mature source-control feature before the workflow engine exists.
@@ -193,6 +234,8 @@ The immediate requirements are structural:
 8. eventual scalable storage for large duplicated experimental artifacts.
 
 Line-oriented source merge algorithms, blame UX, hosted code review, patch email workflows, and the rest of the software-VCS ecosystem can remain delegated to Git where useful.
+
+Likewise, automatic workflow search, autonomous code modification, evaluator construction, candidate selection, continuous self-improvement, hosted synchronization, and automated promotion are **not prerequisites for the core engine or V1**. They are higher-level workflows and research programs that may eventually use the substrate.
 
 The useful product claim is narrower and stronger:
 
