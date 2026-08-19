@@ -252,3 +252,54 @@ Important assumptions or limits: A physical process offers continuous state and 
 Novelty-pressure note, if any: Adaptive digital twins with uncertainty assessment are established; EAGE’s distinctive question is how to build such models from immutable agent-graph execution evidence.  
 Reviewed by: process-systems pass
 
+### Supporting methods — reliability importance, queueing, and rare-event estimation
+
+Domain: Reliability engineering / component and fault-tree importance  
+Citation: Barlow, R. E., & Proschan, F. (1975). *Importance of system components and fault tree events*. Stochastic Processes and their Applications, 3(2), 153–173.  
+Primary URL / DOI: https://doi.org/10.1016/0304-4149(75)90013-7  
+Problem addressed: Define component and basic-event importance measures for coherent systems/fault trees, including extensions to minimal cut sets and repairable systems.  
+Why relevant to EAGE: Direct prior art for ranking graph elements by contribution to a system-level reliability objective rather than by raw failure frequency or traversal count.  
+Candidate transferable method / metric: Define explicit graph-element importance estimands such as change in terminal success probability under a controlled change to one node/recovery mechanism.  
+Important assumptions or limits: Classical coherent-system models assume monotone binary component behavior and often independence; agentic nodes are multistate, dependent, adaptive, and can have beneficial negative outcomes. Importance is objective-specific and should not become one universal node score.  
+Novelty-pressure note, if any: Reliability importance is mature prior art. EAGE should distinguish its activation-level evidence, heterogeneous outcomes, and experimental interventions rather than claim novelty for “importance of a graph node.”  
+Reviewed by: methods pass
+
+Domain: Reliability engineering / lifetime-based importance  
+Citation: Natvig, B. (1979). *A suggestion of a new measure of importance of system components*. Stochastic Processes and their Applications, 9(3), 319–330.  
+Primary URL / DOI: https://doi.org/10.1016/0304-4149(79)90009-9  
+Problem addressed: Define component importance in terms of expected reduction in remaining system lifetime caused by component failure, contrasting it with earlier criticality-style measures.  
+Why relevant to EAGE: Demonstrates that “importance” depends on the system-level estimand: probability of terminal failure, expected lifetime/downtime, latency, cost, and quality can rank the same graph element differently.  
+Candidate transferable method / metric: Maintain a vector/family of graph importance measures tied to explicit objectives—e.g., marginal terminal-success effect, marginal latency effect, marginal cost effect, and recovery-time effect.  
+Important assumptions or limits: Developed for coherent reliability systems with component lifetime models, not stochastic semantic workflows; direct formulas generally do not transfer.  
+Novelty-pressure note, if any: EAGE should avoid presenting one scalar “graph importance” as generally meaningful without naming the counterfactual and objective.  
+Reviewed by: methods pass
+
+Domain: Operations research / fork-join queueing  
+Citation: Nelson, R. D., & Tantawi, A. N. (1988). *Approximate Analysis of Fork/Join Synchronization in Parallel Queues*. IEEE Transactions on Computers, 37(6), 739–743.  
+Primary URL / DOI: https://doi.org/10.1109/12.2213  
+Problem addressed: Approximate mean response time of homogeneous fork/join systems and characterize synchronization delay as fan-out width grows.  
+Why relevant to EAGE: A direct mathematical analogue for wide graph fan-out under bounded workers where completion waits for a join; parallelism does not make branch latency disappear, and stragglers/synchronization can dominate end-to-end latency.  
+Candidate transferable method / metric: Separate service-time, queue-time, and join/synchronization-delay contributions; model p95/p99 gather latency as a function of fan-out width and Servitor capacity.  
+Important assumptions or limits: Classical models use homogeneous servers and tractable arrival/service assumptions; GIWRI workloads are heterogeneous, resource-constrained, dynamically routed, and may use partial/early joins. Use queueing results as baselines or simulator checks, not exact predictions.  
+Novelty-pressure note, if any: Fork/join latency is a mature OR problem; EAGE’s opportunity is empirical characterization of heterogeneous agent graphs and measured scheduler/resource cohorts.  
+Reviewed by: methods pass
+
+Domain: Reliability engineering / rare-event simulation  
+Citation: Au, S.-K., & Beck, J. L. (2001). *Estimation of small failure probabilities in high dimensions by subset simulation*. Probabilistic Engineering Mechanics, 16(4), 263–277.  
+Primary URL / DOI: https://doi.org/10.1016/S0266-8920(01)00019-4  
+Problem addressed: Estimate very small failure probabilities by decomposing a rare event into a sequence of less-rare conditional events sampled efficiently.  
+Why relevant to EAGE: Rare recovery/failure paths may be too uncommon to characterize through ordinary production traces. A staged rare-event campaign can deliberately steer toward increasingly failure-prone states while preserving conditional probabilities.  
+Candidate transferable method / metric: Intermediate failure-severity thresholds; estimate rare terminal-failure probability as a product of conditional transition probabilities; allocate experimental budget toward informative near-failure trajectories.  
+Important assumptions or limits: Classical subset simulation relies on a scalar performance/limit-state function and Markov-chain sampling conditioned on nested events. Agentic semantic failures may not admit a stable scalar severity order, and adaptive interventions change the data-generating process.  
+Novelty-pressure note, if any: Rare-event probability estimation through staged conditional sampling is established; EAGE should treat its transfer as an experimental method, not a new statistical invention.  
+Reviewed by: methods pass
+
+Domain: Operations research / multilevel splitting  
+Citation: Glasserman, P., Heidelberger, P., Shahabuddin, P., & Zajic, T. (1999). *Multilevel Splitting for Estimating Rare Event Probabilities*. Operations Research, 47(4), 585–600.  
+Primary URL / DOI: https://doi.org/10.1287/opre.47.4.585  
+Problem addressed: Estimate rare-event probabilities efficiently by replicating promising paths at intermediate thresholds while controlling computational effort.  
+Why relevant to EAGE: Suggests an EAGE fault-campaign design that branches/replicates executions which enter diagnostically interesting near-failure regions instead of spending equal budget on overwhelmingly ordinary paths.  
+Candidate transferable method / metric: Adaptive experimental replication around rare graph frontiers; report conditional selection probabilities and weights so enriched failure samples are not mistaken for organic incidence.  
+Important assumptions or limits: Splitting creates deliberately dependent descendants sharing an upstream trajectory. Naïvely treating those descendants as IID observations badly understates uncertainty—the exact dependence problem EAGE mapped activations can exhibit.  
+Novelty-pressure note, if any: Selective replication of rare trajectories is mature; EAGE’s key requirement is provenance/weighting that keeps enriched samples analytically distinct from natural executions.  
+Reviewed by: methods pass
