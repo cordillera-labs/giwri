@@ -30,7 +30,10 @@ impl fmt::Display for BindingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EngineReserved(namespace) => {
-                write!(f, "workflow bindings cannot acquire engine-reserved {namespace:?} authority")
+                write!(
+                    f,
+                    "workflow bindings cannot acquire engine-reserved {namespace:?} authority"
+                )
             }
         }
     }

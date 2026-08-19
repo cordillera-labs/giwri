@@ -10,7 +10,6 @@ pub use authority::{
 };
 pub use error::{BindingError, ErrorCode};
 pub use identity::{
-    ActivationId, AttentionId, GateId, GraphDefinitionId, GraphInstanceId, IdError,
-    StorageObjectId,
+    ActivationId, AttentionId, GateId, GraphDefinitionId, GraphInstanceId, IdError, StorageObjectId,
 };
 pub use path::{LogicalPath, LogicalPathError};

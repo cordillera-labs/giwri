@@ -52,6 +52,12 @@ pub struct WorkflowBinding {
 }
 
 impl WorkflowBinding {
+    /// Creates a workflow-visible binding for a delegable authority target.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BindingError::EngineReserved`] when `target` identifies an
+    /// engine-reserved authority namespace.
     pub fn new(target: AuthorityTarget) -> Result<Self, BindingError> {
         match target {
             AuthorityTarget::ProjectPath(path) => Ok(Self { path }),
@@ -163,7 +169,10 @@ mod tests {
         let project = LogicalPath::new("src/lib.rs").unwrap();
 
         assert_eq!(root.classifies(&store), AuthorityClass::EngineReserved);
-        assert_eq!(root.classifies(&root_itself), AuthorityClass::EngineReserved);
+        assert_eq!(
+            root.classifies(&root_itself),
+            AuthorityClass::EngineReserved
+        );
         assert_eq!(root.classifies(&lookalike), AuthorityClass::Delegable);
         assert_eq!(root.classifies(&project), AuthorityClass::Delegable);
     }

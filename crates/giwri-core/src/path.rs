@@ -30,7 +30,9 @@ impl fmt::Display for LogicalPathError {
             Self::EmptySegment => f.write_str("logical path must not contain empty segments"),
             Self::ParentTraversal => f.write_str("logical path must not contain '..' traversal"),
             Self::Backslash => f.write_str("logical paths use '/' separators, not backslashes"),
-            Self::ControlCharacter => f.write_str("logical path must not contain control characters"),
+            Self::ControlCharacter => {
+                f.write_str("logical path must not contain control characters")
+            }
         }
     }
 }
@@ -38,6 +40,12 @@ impl fmt::Display for LogicalPathError {
 impl std::error::Error for LogicalPathError {}
 
 impl LogicalPath {
+    /// Creates a portable, canonical workflow-visible path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LogicalPathError`] when `value` is empty, absolute,
+    /// non-portable, or cannot be reduced to a safe canonical relative path.
     pub fn new(value: impl AsRef<str>) -> Result<Self, LogicalPathError> {
         let value = value.as_ref();
         if value.is_empty() {
@@ -110,10 +118,22 @@ mod tests {
     fn logical_paths_are_relative_portable_and_canonical() {
         assert_eq!(LogicalPath::new(""), Err(LogicalPathError::Empty));
         assert_eq!(LogicalPath::new("/root"), Err(LogicalPathError::Absolute));
-        assert_eq!(LogicalPath::new("C:/root"), Err(LogicalPathError::DrivePrefix));
-        assert_eq!(LogicalPath::new("z:relative"), Err(LogicalPathError::DrivePrefix));
-        assert_eq!(LogicalPath::new("a//b"), Err(LogicalPathError::EmptySegment));
-        assert_eq!(LogicalPath::new("a/../b"), Err(LogicalPathError::ParentTraversal));
+        assert_eq!(
+            LogicalPath::new("C:/root"),
+            Err(LogicalPathError::DrivePrefix)
+        );
+        assert_eq!(
+            LogicalPath::new("z:relative"),
+            Err(LogicalPathError::DrivePrefix)
+        );
+        assert_eq!(
+            LogicalPath::new("a//b"),
+            Err(LogicalPathError::EmptySegment)
+        );
+        assert_eq!(
+            LogicalPath::new("a/../b"),
+            Err(LogicalPathError::ParentTraversal)
+        );
         assert_eq!(LogicalPath::new(r"a\b"), Err(LogicalPathError::Backslash));
         assert_eq!(
             LogicalPath::new("a\u{0000}b"),
@@ -134,8 +154,14 @@ mod tests {
 
     #[test]
     fn path_error_messages_are_stable() {
-        assert_eq!(LogicalPathError::Empty.to_string(), "logical path must not be empty");
-        assert_eq!(LogicalPathError::Absolute.to_string(), "logical path must be relative");
+        assert_eq!(
+            LogicalPathError::Empty.to_string(),
+            "logical path must not be empty"
+        );
+        assert_eq!(
+            LogicalPathError::Absolute.to_string(),
+            "logical path must be relative"
+        );
         assert_eq!(
             LogicalPathError::DrivePrefix.to_string(),
             "logical path must not contain a Windows drive prefix"
@@ -160,8 +186,14 @@ mod tests {
 
     #[test]
     fn deserialization_cannot_bypass_path_validation() {
+        assert!(serde_json::from_str::<LogicalPath>("42").is_err());
+
         let absolute = serde_json::from_str::<LogicalPath>("\"/root\"").unwrap_err();
-        assert!(absolute.to_string().contains("logical path must be relative"));
+        assert!(
+            absolute
+                .to_string()
+                .contains("logical path must be relative")
+        );
 
         let drive = serde_json::from_str::<LogicalPath>("\"C:/root\"").unwrap_err();
         assert!(

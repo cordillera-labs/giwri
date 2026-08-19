@@ -46,6 +46,12 @@ macro_rules! define_id {
         pub struct $name(String);
 
         impl $name {
+            /// Creates an identifier after validating its canonical form.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`IdError`] when `value` is empty, has surrounding
+            /// whitespace, or contains a control character.
             pub fn new(value: impl Into<String>) -> Result<Self, IdError> {
                 let value = value.into();
                 validate_id(&value)?;
@@ -98,9 +104,18 @@ mod tests {
     #[test]
     fn id_errors_are_precise() {
         assert_eq!(GraphDefinitionId::new(""), Err(IdError::Empty));
-        assert_eq!(GraphDefinitionId::new(" x"), Err(IdError::SurroundingWhitespace));
-        assert_eq!(GraphDefinitionId::new("x\n"), Err(IdError::SurroundingWhitespace));
-        assert_eq!(GraphDefinitionId::new("x\u{0000}y"), Err(IdError::ControlCharacter));
+        assert_eq!(
+            GraphDefinitionId::new(" x"),
+            Err(IdError::SurroundingWhitespace)
+        );
+        assert_eq!(
+            GraphDefinitionId::new("x\n"),
+            Err(IdError::SurroundingWhitespace)
+        );
+        assert_eq!(
+            GraphDefinitionId::new("x\u{0000}y"),
+            Err(IdError::ControlCharacter)
+        );
 
         assert_eq!(IdError::Empty.to_string(), "identifier must not be empty");
         assert_eq!(
@@ -136,14 +151,37 @@ mod tests {
         assert_eq!(attention.to_string(), "attention-1");
         assert_eq!(storage.to_string(), "object-1");
 
-        assert_eq!(GraphDefinitionId::from_str("parsed-def").unwrap().as_str(), "parsed-def");
-        assert_eq!(GraphInstanceId::from_str("parsed-run").unwrap().as_str(), "parsed-run");
-        assert_eq!(ActivationId::from_str("parsed-activation").unwrap().as_str(), "parsed-activation");
-        assert_eq!(GateId::from_str("parsed-gate").unwrap().as_str(), "parsed-gate");
-        assert_eq!(AttentionId::from_str("parsed-attention").unwrap().as_str(), "parsed-attention");
-        assert_eq!(StorageObjectId::from_str("parsed-object").unwrap().as_str(), "parsed-object");
+        assert_eq!(
+            GraphDefinitionId::from_str("parsed-def").unwrap().as_str(),
+            "parsed-def"
+        );
+        assert_eq!(
+            GraphInstanceId::from_str("parsed-run").unwrap().as_str(),
+            "parsed-run"
+        );
+        assert_eq!(
+            ActivationId::from_str("parsed-activation")
+                .unwrap()
+                .as_str(),
+            "parsed-activation"
+        );
+        assert_eq!(
+            GateId::from_str("parsed-gate").unwrap().as_str(),
+            "parsed-gate"
+        );
+        assert_eq!(
+            AttentionId::from_str("parsed-attention").unwrap().as_str(),
+            "parsed-attention"
+        );
+        assert_eq!(
+            StorageObjectId::from_str("parsed-object").unwrap().as_str(),
+            "parsed-object"
+        );
 
-        assert_eq!(serde_json::to_string(&graph_definition).unwrap(), "\"graph-def\"");
+        assert_eq!(
+            serde_json::to_string(&graph_definition).unwrap(),
+            "\"graph-def\""
+        );
         assert_eq!(
             serde_json::from_str::<GraphDefinitionId>("\"graph-def\"").unwrap(),
             graph_definition
@@ -152,6 +190,14 @@ mod tests {
 
     #[test]
     fn deserialization_rejects_noncanonical_ids() {
+        assert!(serde_json::from_str::<GraphInstanceId>("42").is_err());
+        assert_eq!(
+            serde_json::from_str::<GraphInstanceId>("\"graph-run\"")
+                .unwrap()
+                .as_str(),
+            "graph-run"
+        );
+
         let empty = serde_json::from_str::<ActivationId>("\"\"").unwrap_err();
         assert!(empty.to_string().contains("identifier must not be empty"));
 
