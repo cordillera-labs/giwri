@@ -4,19 +4,27 @@
 >
 > - Skivrik Gravegrin, Senior Dependency Necromancer
 
-GIWRI is a Rust-first, local-first declarative graph engine for agentic loop engineering.
+GIWRI is a Rust-first, local-first declarative execution engine for **experimental agentic graph engineering**.
 
-Its shortest product definition is:
+Its two highest-level product definitions are:
 
+> **GIWRI is an execution engine in which the workflow itself can be treated as an experimental system.**
+>
 > **Build-system-style incrementality underneath an agent workflow control graph.**
 
-The repository is currently at the bootstrap / Milestone 0 stage. The technical design is intentionally ahead of the implementation; later roadmap features are documented so early identity, authority, storage, and lifecycle choices do not paint the implementation into a corner.
+GIWRI is designed both to **run experiments with agentic graphs** and to **run experiments on the graphs themselves**. It combines resumable incremental execution, retained provenance, explicit deterministic and nondeterministic reuse semantics, controlled perturbation, and later graph simulation so engineers can measure how agentic workflows actually behave rather than treating retry counts, recurrence limits, recovery branches, evaluator placement, fan-out, prompts, and other graph structure as untested convention.
+
+The long-term research target is the **empirical study of agentic graph architecture**: measuring real traversal, latency distributions, failures, retries, recurrence, resource use, branch utility, and recovery behavior; intentionally perturbing those graphs; and using observed distributions to simulate proposed structural changes. See [`docs/empirical-agentic-graph-engineering.md`](docs/empirical-agentic-graph-engineering.md).
+
+The repository is currently at an early implementation stage. The technical design is intentionally ahead of the implementation; later roadmap features are documented so early identity, authority, storage, and lifecycle choices do not paint the implementation into a corner.
 
 ## Why GIWRI?
 
 GIWRI has two reasons to exist:
-- I want a system optimized for locally running large numbers of parallel agentic engineering experiments that delete, modify, and create code, images, binary files, etc that makes destructive software experimentation safe, robust, and reproducible.
-- I want a reasonably sized software project with enough complexity that it has a real possibility of collapsing under it's own weight from heavy agentic engineering that I am nonethless fine writing off as a total loss if it gets to a state where it can't be recovered, which I can experiment on with a set of automated destructive software engineering practices I am calling **Necro Engineering**.
+- I want a system optimized for locally running large numbers of parallel agentic engineering experiments that delete, modify, and create code, images, binary files, etc that makes destructive software experimentation safe, robust, resumable, and measurable.
+- I want a reasonably sized software project with enough complexity that it has a real possibility of collapsing under its own weight from heavy agentic engineering that I am nonetheless fine writing off as a total loss if it gets to a state where it can't be recovered, which I can experiment on with a set of automated destructive software engineering practices I am calling **Necro Engineering**.
+
+The first goal has grown into a broader research question: **how should agentic graphs actually be engineered for different problems?** If a workflow has three retries, five recurrence passes, twenty parallel candidates, two evaluators, and a recovery branch, those choices are hypotheses about reliability, cost, latency, and output quality. GIWRI should make it possible to measure whether they are true, perturb them deliberately, and eventually simulate counterfactual graph designs from observed evidence.
 
 I do not guarantee that this project will survive, I hope to break it relentlessly so it can be resurrected better.
 
@@ -45,6 +53,8 @@ The goal of studying these techniques as a coherent whole is to synthesize an en
 
 Necro Engineering owns the experimental methodology, evaluator meaning, acceptance policy, longitudinal analysis, and research conclusions. GIWRI remains a tool semantically opaque to purpose: an evaluator, reconstruction agent, scorer, renderer, compiler, or reviewer is an ordinary workflow participant with declared execution semantics rather than a privileged GIWRI node type.
 
+GIWRI also provides a complementary kind of self-interrogation at the workflow layer. As its own Rituals accumulate retries, recurrence, evaluators, prompts, recovery paths, fan-out strategies, and historical exceptions, GIWRI should be able to measure and experimentally challenge those structures rather than preserving them merely because they are inherited. Necro Engineering can therefore study both the software that implements an automated engineering system and, through GIWRI, the graph architecture that organizes its work.
+
 ## Experimental status and safety
 
 > **GIWRI and the Necro Engineering practices it supports are experimental research software. They are not stable and are not intended for production use.**
@@ -59,6 +69,8 @@ Nothing in this repository should currently be treated as a stable API, file for
 
 - **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
 - **GIWRI is semantically opaque to node purpose.** It governs inputs, outputs, resources, capabilities, effects, reuse, gates, notifications, scheduling, and provenance; workflow authors decide what nodes mean.
+- **The authored graph is static; execution traverses it dynamically.** Configuration may elaborate graph structure before execution, but produced data does not rewrite the graph while it runs.
+- **The workflow is an experimental object.** Graph structure and policies should be measurable and, where practical, experimentally challengeable.
 - **Engine-private state is not a workflow capability.** Physical CAS internals, authoritative provenance, retention roots, and reclamation controls are never workflow-addressable.
 - **A workflow may declare disposability; it may not perform historical reclamation.**
 - **Module names declare responsibility.** Generic `util`, `utils`, `helper`, and `helpers` buckets are forbidden rather than allowed to become dependency gravity wells.
@@ -107,6 +119,10 @@ Skivrik's rise through the High Ossuary is less a story of institutional accepta
 
 The resulting carve-outs are now part of the same blood-written bureaucracy the Wizards intended to use to contain him. Skivrik finds this extremely funny. The High Ossuary does not. GIWRI becomes critical infrastructure of exactly the kind that gains exceptions, approvals, forgotten sections, and sacred compatibility requirements, and the circle of dead bureaucracy begins to repeat again.
 
+That is also where the technical recursion becomes literal. Once GIWRI's own Rituals accumulate enough retries, recovery paths, evaluator stages, prompts, exceptions, and inherited graph structure, Skivrik does not merely turn destructive software-maintenance techniques on GIWRI's source code. He turns the Index on its own operational doctrine: measure which paths are actually traversed, perturb rare failures, ablate inherited branches, compare alternative graph structures, and ask what evidence says each piece still deserves to exist.
+
+> **“Ah. We’ve become Wizards.”**
+
 > Skivrik Gravegrin, Senior Dependency Necromancer, Unauthorized Reanimator of the Lesser Dead, Keeper of the Second Spare Key, and Repeatedly Barred from Six Cemeteries.
 > 
 > - Skivrik's legal title on Official Letterhead when he must produce a notarized Arcane Covenant.
@@ -119,6 +135,7 @@ Under the jokes, Skivrik has a stubbornly serious engineering ethic: wake only w
 
 ## Documentation
 
+- [`docs/empirical-agentic-graph-engineering.md`](docs/empirical-agentic-graph-engineering.md) — research framing for treating agentic graph architecture as a measurable, perturbable, and eventually simulatable experimental object.
 - [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local Draft 0.9 architecture snapshot; the full canonical specification remains maintained separately until it can be copied byte-for-byte.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.
