@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of the eventual Ritual authoring syntax. It is intentionally **pre-format**: the field names and TOML representation remain open, but these behaviors should not be accidentally re-decided as surface-syntax questions later.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`roadmap.md`](roadmap.md), and [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`roadmap.md`](roadmap.md), [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md), and [`workflow-definition-lineage.md`](workflow-definition-lineage.md).
 
 ## Static topology, dynamic traversal
 
@@ -154,6 +154,8 @@ A Servitor killed before transactional publication does not create ambiguous par
 
 This behavior is especially important for large experimental fan-outs and long-running agentic studies.
 
+A graph instance is pinned to the exact workflow-definition revision and canonical elaborated graph from which it was created. Editing the source Ritual does not silently change the meaning of `resume`; continuation under a newer definition is an explicit migration/fork into a new graph instance with preserved provenance. See [`workflow-definition-lineage.md`](workflow-definition-lineage.md).
+
 ## Fan-out cardinality is not a semantic resource limit
 
 GIWRI should not impose a small arbitrary semantic ceiling on fan-out merely because a graph contains many nodes.
@@ -245,6 +247,7 @@ These commitments do **not** freeze:
 - fan-out shorthand syntax;
 - simulator implementation;
 - fault-family taxonomy;
+- exact workflow-definition history storage format and entity-lineage authoring mechanism;
 - later richer interactive-agent adapters.
 
 Those should be informed by the comparative literature review, reference workflow problems, and implementation experience.
