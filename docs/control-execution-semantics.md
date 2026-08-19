@@ -4,6 +4,42 @@ This document records semantic decisions that should survive independent of the 
 
 These commitments complement [`technical-spec.md`](technical-spec.md), [`roadmap.md`](roadmap.md), [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md), and [`workflow-definition-lineage.md`](workflow-definition-lineage.md).
 
+## Boring execution kernel, rich immutable evidence
+
+GIWRI's execution kernel should remain deliberately boring and independent of the higher-level machinery built around it.
+
+The kernel is responsible for executing a pinned graph definition, resolving activations, assigning physical Wakings, enforcing declared execution/control semantics, managing private state and transactional publication, and committing authoritative execution facts. It should **not** know how to calculate path entropy, decide whether a retry budget is statistically justified, compare graph architectures, fit a simulator, or optimize a Ritual from historical evidence.
+
+> **The kernel records facts. Higher layers interpret them.**
+
+This separation is a defense against integration collapse. Analytics, process-mining, experiment comparison, workflow-definition lineage analysis, simulation, and later recommendation/optimization machinery should primarily consume immutable definition and execution history rather than insert cross-cutting policy into the scheduler.
+
+The practical corollary is that the kernel should preserve **more typed evidence than minimal V1 immediately knows how to analyze**. Where practical, a graph instance and its activation/attempt history should retain or reference enough immutable information to reconstruct questions such as:
+
+- which exact authored definition revision and elaborated static graph governed the run;
+- which normalized execution configuration and policy values were effective;
+- which declared inputs, bindings, resources, capabilities, effects, reuse policy, retry policy, and result contract applied;
+- which activation, attempt/Waking, Servitor/runtime class, and parent/control identities were involved;
+- when work became ready, queued, started, ended, committed, retried, reused, blocked, or abandoned;
+- which structured outcome and failure class occurred;
+- which declared artifacts or retained failure evidence were published;
+- which resources and costs were requested and, where observable, consumed;
+- which runtime/tool/model/environment identities were declared or safely observable;
+- which fault campaign, treatment, or other execution overlay applied;
+- which control edge was traversed and why.
+
+These should be durable raw observations or references to durable snapshots. Derived quantities such as p90 latency, path density, retry marginal recovery, graph-importance scores, and simulation parameters should normally be recomputable and disposable.
+
+> **Preserve observations; recompute interpretations.**
+
+Detailed provenance must not become indiscriminate environment capture. Secrets, credentials, tokens, and sensitive values should remain outside retained plaintext snapshots; the engine should prefer stable references, redacted/typed metadata, explicit declarations, and narrowly justified observation over dumping process environments or host state wholesale.
+
+A useful dependency rule is:
+
+> **Facts may flow outward into analysis. Analytical authority must not silently flow back into historical execution.**
+
+A later analyzer may recommend a new Ritual revision based on evidence, but that produces a new definition and a new experiment rather than mutating the meaning of already recorded execution.
+
 ## Static topology, dynamic traversal
 
 A Ritual defines the complete graph of possible execution before runtime traversal begins.
