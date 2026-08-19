@@ -8,6 +8,8 @@ A content-addressed artifact store is not enough. Execution provenance can say w
 
 This document records the design direction before the exact storage format or authoring syntax is chosen.
 
+See [`decentralized-project-state.md`](decentralized-project-state.md) for the replication model that makes this history portable across machines while preserving branch structure and mergeable execution evidence.
+
 ## A separate authoritative state domain
 
 Workflow-definition history should be a distinct engine-authoritative state domain, separate from ordinary workflow artifacts and outside workflow capabilities.
@@ -329,7 +331,7 @@ But Git alone cannot provide the full longitudinal model GIWRI needs:
 - historical execution must remain meaningful even if the original external repository disappears or rewrites history;
 - GIWRI needs graph-instance pinning and entity correspondence tied directly to execution provenance.
 
-The likely design is therefore Git-like in some properties—immutable snapshots, content-addressed objects, parent history, branching—but specialized for workflow semantics and owned by the GIWRI engine.
+The design should therefore borrow the decentralized VCS model—complete local authority, immutable snapshots, portable object identity, branching, concurrent authoring, and explicit merges—while specializing the object model for workflow semantics and execution evidence. See [`decentralized-project-state.md`](decentralized-project-state.md).
 
 ## Retention and authority
 
@@ -366,7 +368,7 @@ Physical deduplication between them is an implementation detail. Semantic author
 This direction should be settled before persisted graph identity is difficult to change, but several details remain intentionally open:
 
 - exact names for Ritual lineage IDs and definition revision IDs;
-- exact CLI command vocabulary for workflow mutation, status, import, binding, and reconciliation;
+- exact CLI command vocabulary for workflow mutation, status, import, binding, reconciliation, clone/fetch/merge, and bundle exchange;
 - whether graph-entity lineage IDs appear in authoring syntax or sidecar/registry metadata;
 - how semantic rename/split/merge correspondence is proposed and confirmed;
 - whether control-edge lineage receives stable identity directly or is derived from endpoint/entity relationships plus edge role;
@@ -378,6 +380,8 @@ This direction should be settled before persisted graph identity is difficult to
 - how graph-definition branches and merges are represented;
 - how unbound sequences are bound into established lineage after raw editing;
 - how apocryphal imports are distinguished from intentionally new lineage roots;
+- exact replication/packing/transport protocol and trust/attestation model;
+- how divergent continuations of one unfinished graph instance are represented and resolved;
 - how long-lived histories are archived while retaining queryable semantics;
 - how simulator models and empirical cohorts pin the definition revisions from which they were learned.
 
