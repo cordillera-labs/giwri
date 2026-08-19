@@ -23,6 +23,7 @@ The following decisions are already recorded elsewhere and should be treated as 
 - Executor identity is pseudonymous by default and should not require IP addresses, MAC addresses, hardware serials, or other unnecessary identifying machine data.
 - Author-facing mnemonics are deterministic versioned renderings of canonical IDs, never a second identity system.
 - Definition and execution record envelopes are versioned so historical meaning can outlive the GIWRI release that wrote them.
+- **Nothing in authoritative logical history is fully deleted.** Physical payloads and replaceable representations may be reclaimed, but an immutable tombstone must retain enough identity, causal Interment context, scope, and schema/digest information to participate correctly in future merge and resurrection-conflict resolution.
 
 The detailed sources for these commitments are:
 
@@ -31,6 +32,7 @@ The detailed sources for these commitments are:
 - [`workflow-definition-lineage.md`](workflow-definition-lineage.md)
 - [`decentralized-project-state.md`](decentralized-project-state.md)
 - [`execution-identity-and-environment.md`](execution-identity-and-environment.md)
+- [`interment-resurrection-convergence.md`](interment-resurrection-convergence.md)
 - [`roadmap.md`](roadmap.md)
 
 ## Requirements to settle before durable schema freeze
@@ -94,19 +96,25 @@ Before schema freeze, GIWRI should reserve a privacy-conscious actor/origin dime
 
 The exact authentication or organizational identity system is not a V1 requirement. The durable records merely need somewhere correct to put this information without overloading executor identity.
 
-### 4. Decentralized reclamation must distinguish physical absence from replicated logical history
+### 4. Decentralized reclamation must preserve irreducible tombstones
 
-GIWRI's evidence merge model is intentionally set-union-like. Reclamation therefore needs an explicit decentralized interpretation or an old replica can appear to "resurrect" state that another replica physically deleted.
+GIWRI's evidence merge model is intentionally set-union-like. Reclamation therefore cannot mean deleting logical history from one replica and hoping absence will merge sensibly later.
 
-The architecture already separates reclamation authority from execution authority. Before schema freeze it must also distinguish at least:
+The architecture already separates reclamation authority from execution authority and now fixes the logical invariant:
+
+> **Physical state may disappear. Authoritative historical identity may not.**
+
+Before schema freeze the record model must distinguish at least:
 
 - **physical local reclamation/eviction** — a replica no longer materializes bytes locally;
-- **logical retained history** — the authoritative fact/object still exists in project history;
-- any future **logical retirement/tombstone** — a durable historical fact that must itself replicate if it is intended to affect merged project state.
+- **logical retained history** — the authoritative fact/object remains part of project history;
+- **logical Interment/tombstone** — an immutable replicated fact that some identity/lineage/reference was deliberately retired relative to a causal frontier.
 
-A missing local blob must not silently mean "this historical object never existed." Conversely, merely re-copying bytes from an old replica must not erase an explicit durable retirement decision if GIWRI later supports one.
+A tombstone must retain enough metadata to recognize the interred target and compare later-arriving history against the Interment. At minimum the schema needs room for the target identity/type/scope, Interment identity, causal parent/frontier, and versioned identity information required to recognize related descendants. Exact fields and compaction policy remain open.
 
-The exact replicated retention policy can remain conservative in V1. The important requirement is that physical garbage collection and logical history semantics are not represented by the same absence bit.
+A missing local blob must never mean "this historical object never existed." Conversely, re-copying old payload bytes from another replica must not erase the tombstone. If another replica contains concurrent descendants, the surviving tombstone is the evidence required to surface resurrection ambiguity rather than silently reviving or erasing one branch.
+
+The remaining schema question is therefore **how compact a tombstone may become while preserving convergence correctness**, not whether tombstones exist.
 
 ### 5. Canonical encoding and digest identity need version/domain agility
 
@@ -149,7 +157,7 @@ It is ready to freeze its first durable schema when the five requirements above 
 2. copied history reconverges idempotently;
 3. performance durations survive clock adjustment correctly;
 4. actor, executor, and environment dimensions remain distinguishable;
-5. local reclamation cannot silently rewrite distributed historical meaning;
+5. local reclamation cannot erase the tombstone metadata required to interpret later distributed history or resurrection conflicts;
 6. old versioned identities remain interpretable and verifiable after schema/implementation evolution.
 
 The goal is not to design every future GIWRI feature before writing code. It is to make sure the first bones are shaped so later systems do not have to break them to learn from the dead.
