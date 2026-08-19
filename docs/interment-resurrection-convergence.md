@@ -27,6 +27,36 @@ logical Interment
 
 An Interment event does not erase the immutable objects that preceded it. It becomes another immutable fact in the project history.
 
+## Nothing authoritative is fully deleted
+
+Within GIWRI's authoritative project history, logical deletion should never mean total erasure.
+
+Payload bytes, local materializations, derived indexes, caches, and other replaceable physical representations may be reclaimed. But once an identity or historical relationship is part of authoritative history, GIWRI must retain at least an irreducible immutable **tombstone** sufficient to preserve the fact that it existed and to participate correctly in later decentralized merge.
+
+A tombstone is therefore not merely a database marker meaning "row deleted." It is the minimum surviving historical object required to make deletion/interment causally meaningful.
+
+Conceptually it must preserve enough information to establish facts such as:
+
+```text
+what identity was interred
+what kind of object/lineage/reference it was
+the Interment event identity
+the causal parent/frontier observed by the Interment
+Interment target and scope
+schema/digest identity needed to recognize related history
+origin/actor metadata where required by provenance policy
+```
+
+The exact fields remain open, and compacted tombstones may be much smaller than the objects they describe. But they cannot be reduced below the point where an old replica or previously unknown descendant can no longer be compared against the Interment.
+
+This yields a strong persistence law:
+
+> **GIWRI may forget the body. It must not forget the grave.**
+
+A later replica that presents an old payload does not thereby undo the tombstone. A later replica that presents descendants concurrent with the tombstone creates the resurrection-ambiguity case described below. Without the tombstone, GIWRI would be unable to distinguish legitimate resurrection/continuation from accidental historical amnesia.
+
+This is also why reclamation cannot be modeled as removing an object from the replicated set. Replicated logical history remains monotonic/additive; reclamation changes physical availability, while Interment adds a durable historical fact.
+
 ## Interment is causally scoped
 
 A logical Interment must record enough parent/frontier information to say what history the actor had observed when the decision was made.
@@ -185,13 +215,17 @@ Before GIWRI freezes replicated retention/interment records, conformance cases s
 5. resolving ambiguity creates new history rather than mutating either branch;
 6. a continuation causally descended from an observed Interment is distinguishable from an unaware concurrent continuation;
 7. retained execution observations remain interpretable even when their producing artifact lineage is later interred;
-8. physical eviction/rematerialization cannot by itself create or erase logical Interment/resurrection state.
+8. physical eviction/rematerialization cannot by itself create or erase logical Interment/resurrection state;
+9. reclaiming an object's payload cannot erase the tombstone metadata required to recognize that identity and its causal Interment later;
+10. importing an old replica after local reclamation cannot turn historical absence into "never existed."
 
 ## Design posture
 
 Interment is not deletion of history. Resurrection is not rediscovery of bytes. Both are statements about the intended live state of a lineage relative to causal history.
 
 > **The dead may remain in the record without remaining in service.**
+
+> **GIWRI may forget the body. It must not forget the grave.**
 
 And the distributed corollary is:
 
