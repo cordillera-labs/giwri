@@ -21,6 +21,8 @@ V1 must include:
 - transactional successful output publication and safe interruption recovery;
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
 - immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
+- exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
+- basic history-aware CLI operations for registering tracked Rituals, detecting raw-text divergence, reconciling lineage, and explicitly executing unreconciled definitions without losing exact revision identity;
 - detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
@@ -28,7 +30,7 @@ V1 must include:
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
 - schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, and storage representations without redefining core identities.
 
-V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, or Necropolis-specific workflow roles.
+V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, or Necropolis-specific workflow roles.
 
 The kernel should preserve durable raw observations even when V1 has no analysis layer that consumes them yet. Derived metrics should be recomputable from retained evidence rather than becoming execution-kernel state.
 
@@ -37,17 +39,23 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Create workspace and crates.
 - Implement canonical ID/path types and serialization.
 - Reserve workflow-lineage, graph-definition revision, elaborated-graph revision, graph-instance, activation, attempt/Waking, gate/attention, and storage identity namespaces where needed without implementing all later features.
+- Reserve definition-history state capable of representing bound, unbound, and provenance-incomplete/apocryphal revisions without conflating lineage confidence with execution validity.
 - Define engine-private versus delegable authority classes.
 - Reject workflow bindings into CAS/admin/provenance/definition-history/reclamation namespaces.
 - Add structured errors and deterministic machine envelopes.
 - Establish versioned typed record envelopes so later analytics can evolve independently of kernel execution code.
 
-### Milestone 1: static graph and canonical identity
+### Milestone 1: static graph, canonical identity, and definition history
 
 - Implement artifact/task model, validation, artifact-derived edges, and order-only edges.
 - Implement canonical graph/config hashing and deterministic planning.
 - Persist or reference the normalized authored definition and canonical elaborated graph selected for a graph instance.
 - Record effective non-secret configuration/policy snapshots or stable references sufficient to explain the instance later.
+- Add the minimal authoritative workflow-definition revision store, separate from workflow-visible artifact state.
+- Add CLI-first tracked-Ritual registration/status and structured revision creation sufficient to capture basic lineage intent.
+- Detect parsed/normalized working definitions that diverge from the registered tracked revision and report unregistered workflow changes rather than silently inventing lineage.
+- Allow explicit execution of unreconciled definitions by preserving an exact immutable revision with unbound lineage; allow provenance-incomplete imports to become explicit new roots or remain marked apocryphal until origin is established.
+- Keep copy/paste transport independent from provenance status: exact content identity may recover a known published/imported origin.
 - Add output conflict and chant-circle diagnostics.
 - Implement `validate`, `inspect`, and `scheme --why`.
 
@@ -70,6 +78,7 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Implement exact reuse for controlled contracts and committed task records.
 - Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
+- Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
 - Add storage telemetry for logical versus physical bytes.
 - Implement `giwri reclaim plan`, simple cache eviction, and unreachable-object collection through engine-only administrative APIs.
 - Ensure `stash` inspection cannot mutate historical retention.
