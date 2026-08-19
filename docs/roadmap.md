@@ -22,15 +22,16 @@ V1 must include:
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
 - immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
 - exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
+- globally portable stable identities for mergeable definition and execution history so copied evidence can reconverge without double-counting;
 - basic history-aware CLI operations for registering tracked Rituals, detecting raw-text divergence, reconciling lineage, and explicitly executing unreconciled definitions without losing exact revision identity;
 - detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
 - basic resource/concurrency ceilings;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
-- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, and storage representations without redefining core identities.
+- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, decentralized replication, and storage representations without redefining core identities.
 
-V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, or Necropolis-specific workflow roles.
+V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, or Necropolis-specific workflow roles.
 
 The kernel should preserve durable raw observations even when V1 has no analysis layer that consumes them yet. Derived metrics should be recomputable from retained evidence rather than becoming execution-kernel state.
 
@@ -39,11 +40,12 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Create workspace and crates.
 - Implement canonical ID/path types and serialization.
 - Reserve workflow-lineage, graph-definition revision, elaborated-graph revision, graph-instance, activation, attempt/Waking, gate/attention, and storage identity namespaces where needed without implementing all later features.
+- Ensure durable mergeable identities are globally portable and do not depend solely on machine-local database row numbers, insertion order, process IDs, or scheduler sequence numbers.
 - Reserve definition-history state capable of representing bound, unbound, and provenance-incomplete/apocryphal revisions without conflating lineage confidence with execution validity.
 - Define engine-private versus delegable authority classes.
 - Reject workflow bindings into CAS/admin/provenance/definition-history/reclamation namespaces.
 - Add structured errors and deterministic machine envelopes.
-- Establish versioned typed record envelopes so later analytics can evolve independently of kernel execution code.
+- Establish versioned typed record envelopes so later analytics and replication can evolve independently of kernel execution code.
 
 ### Milestone 1: static graph, canonical identity, and definition history
 
@@ -53,6 +55,7 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Record effective non-secret configuration/policy snapshots or stable references sufficient to explain the instance later.
 - Add the minimal authoritative workflow-definition revision store, separate from workflow-visible artifact state.
 - Add CLI-first tracked-Ritual registration/status and structured revision creation sufficient to capture basic lineage intent.
+- Create workflow revisions against exact expected parent identities so concurrent authors naturally produce branches rather than last-writer-wins updates.
 - Detect parsed/normalized working definitions that diverge from the registered tracked revision and report unregistered workflow changes rather than silently inventing lineage.
 - Allow explicit execution of unreconciled definitions by preserving an exact immutable revision with unbound lineage; allow provenance-incomplete imports to become explicit new roots or remain marked apocryphal until origin is established.
 - Keep copy/paste transport independent from provenance status: exact content identity may recover a known published/imported origin.
@@ -67,6 +70,7 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Implement generic shell actions with `reuse=never` safe default.
 - Implement task attempts, scratch cleanup, transactional publication, and interruption recovery.
 - Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative commit boundaries.
+- Preserve stable graph-instance/activation/Waking observation identities suitable for later idempotent state merge.
 - Keep secret values and indiscriminate host/process-environment dumps out of retained provenance by default.
 - Record basic cleanup outcome fields even before rich residue enforcement exists.
 - Add JSON/NDJSON output and `awaken`.
@@ -79,6 +83,7 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
+- Ensure repeated import/merge of the same immutable observation can be idempotent by stable identity even before network synchronization exists.
 - Add storage telemetry for logical versus physical bytes.
 - Implement `giwri reclaim plan`, simple cache eviction, and unreachable-object collection through engine-only administrative APIs.
 - Ensure `stash` inspection cannot mutate historical retention.
@@ -98,8 +103,10 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Add whole-file/chunk storage descriptors if not already active.
 - Implement and benchmark content-defined large-object chunking before high-volume 3D/simulation adoption.
 - Add compression/storage-tier experiments and remote-CAS interface work as justified.
+- Add portable project-history bundle/export/import experiments before introducing hosted synchronization, preserving immutable identities across copies.
 - Exercise the system on substantial deterministic and 3D/asset-generation workloads.
 - Begin cohort-aware historical duration/resource/reuse telemetry.
+- Verify that evidence histories collected independently on multiple replicas can be unioned without double-counting copied observations and analyzed as one provenance-preserving corpus.
 
 ### Milestone 6: lifecycle hardening
 
