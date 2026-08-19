@@ -57,6 +57,28 @@ This separation is the primary defense against integration coupling as GIWRI gro
 
 Detailed evidence does not mean indiscriminate environment capture. Secrets and credentials must be referenced, redacted, or omitted rather than immortalized in provenance, and incidental host state should only be recorded where it is declared, observable, and useful to execution explanation or later analysis.
 
+## Workflow authoring is history-aware; execution is revision-pinned
+
+Workflow authoring and workflow execution are separate responsibilities.
+
+For a tracked Ritual, GIWRI's authoritative workflow-definition history should record immutable revisions and longitudinal entity correspondence. The human-readable workflow file remains important, but it should be treated as a **working projection of tracked definition state**, not as the only authority for historical meaning.
+
+The intended editing path is therefore through GIWRI's workflow-authoring commands. Those commands may add, remove, rename, split, merge, reconnect, or otherwise modify graph structures while recording lineage intent at the same time. The exact CLI vocabulary is not frozen.
+
+A later GUI editor should call the same structured authoring/history operations rather than maintaining a parallel model.
+
+Raw text editing remains supported. If the parsed/normalized working definition differs from the registered tracked revision, GIWRI should report **unregistered workflow changes** and offer reconciliation rather than guessing ancestry from names or textual similarity. Reconciliation may ask whether a newly observed Summon is new, a rename/continuation, a split, a replacement, or intentionally unrelated to existing entities.
+
+Automatic similarity heuristics may suggest likely lineage relationships, but ambiguous correspondence must not silently become authoritative history.
+
+A valid workflow with no tracked history must remain executable through an explicit override. Even then, execution records the exact normalized definition and elaborated graph that ran. The missing information is lineage correspondence, not execution identity.
+
+> **Capture lineage intent when the workflow changes, not months later when analysis needs it.**
+
+The execution kernel does not need to understand authoring operations. It consumes a pinned normalized definition revision or an explicitly historyless definition snapshot and records what happens. The authoring/history layer owns definition mutation and longitudinal correspondence.
+
+See [`workflow-definition-lineage.md`](workflow-definition-lineage.md) for the detailed model.
+
 ## Core state law
 
 > **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
