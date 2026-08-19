@@ -139,25 +139,56 @@ lineage reconciliation
 new immutable definition revision
 ```
 
-### Historyless execution remains an escape hatch
+### Unbound lineage
 
-GIWRI should still be able to execute a valid workflow that has no registered definition history. This is important for experimentation, one-off usage, imported workflows, interoperability, debugging, and gradual adoption.
+A raw edit to a previously tracked Ritual does not create "no history." If GIWRI sees or executes the changed definition, it should preserve an immutable exact definition revision even when the semantic relationship to the prior tracked lineage has not yet been reconciled.
 
-But historyless execution should be an explicit override rather than the intended mode for a maintained Ritual.
+The canonical term for this state is **unbound lineage**.
 
-Even under that override, GIWRI should preserve the exact normalized definition and canonical elaborated graph used by the graph instance. The missing fact is **longitudinal correspondence**, not the identity of what actually executed.
+An unbound revision or sequence may have exact definition identity and even an observable local revision sequence while lacking trusted claims about some longitudinal entity relationships or about where that sequence attaches to the established lineage.
 
 Conceptually:
 
 ```text
-tracked execution:
-  exact definition snapshot + lineage revision + entity correspondence
-
-historyless override:
-  exact definition snapshot + no trusted lineage correspondence
+tracked R42
+    |
+    X  unresolved lineage boundary
+    |
+unbound D43 -> D44 -> D45
 ```
 
-A historyless graph can later be imported into a lineage deliberately. GIWRI should not retroactively fabricate ancestry merely because a similar tracked workflow exists.
+If integrated authoring later resumes, GIWRI should reconcile the boundary and any ambiguous entity-level transitions rather than reconstructing the entire period from memory. Because the intermediate exact definitions were preserved, the system can walk semantic diffs one revision at a time and ask only for the authorial meaning that cannot be inferred safely.
+
+> **Execution may proceed with unbound lineage. It should not proceed without preserving the definition.**
+
+This is an important distinction: missing lineage is missing interpretation of continuity, not missing knowledge of what graph ran.
+
+### Apocryphal imports
+
+A different case occurs when a complete Ritual appears in a project with no locally verifiable definition history at all: for example, a large workflow copied from another machine after its GIWRI history store was lost, pasted from another organization, or recovered from text without the authoritative lineage data that originally accompanied it.
+
+The user-facing warning term for such a definition may be **apocryphal**.
+
+"Apocryphal" should describe uncertain or unavailable provenance, not invalidity. An apocryphal Ritual may be perfectly valid and executable. GIWRI should still snapshot its exact normalized definition and elaborated graph and may intentionally establish it as the root of a new local lineage.
+
+Import transport alone must not determine provenance quality. Copy/paste is not inherently apocryphal. If a pasted definition normalizes to the exact identity of a known published example, exported revision, registry entry, or otherwise verifiable source, GIWRI may recover that origin by content identity even though the user did not invoke a specialized import command.
+
+Conversely, an elaborate workflow imported through a formal command is still provenance-incomplete if the claimed historical lineage cannot actually be established.
+
+Conceptually:
+
+```text
+known published revision + exact digest match
+    -> known imported origin
+
+complete definition + no verifiable lineage
+    -> apocryphal import notice
+       -> execute as exact preserved revision
+       -> optionally establish new lineage root
+       -> or later bind to recovered evidence
+```
+
+GIWRI should avoid implying that apocryphal means unsafe, untrusted code, or semantically suspect. Code/workflow trust and lineage provenance are separate questions.
 
 ### Authoring and execution remain separate authorities
 
@@ -335,15 +366,18 @@ Physical deduplication between them is an implementation detail. Semantic author
 This direction should be settled before persisted graph identity is difficult to change, but several details remain intentionally open:
 
 - exact names for Ritual lineage IDs and definition revision IDs;
-- exact CLI command vocabulary for workflow mutation, status, import, and reconciliation;
+- exact CLI command vocabulary for workflow mutation, status, import, binding, and reconciliation;
 - whether graph-entity lineage IDs appear in authoring syntax or sidecar/registry metadata;
 - how semantic rename/split/merge correspondence is proposed and confirmed;
 - whether control-edge lineage receives stable identity directly or is derived from endpoint/entity relationships plus edge role;
 - how subgraph extraction/inlining affects entity lineage;
 - what constitutes the canonical authored-definition snapshot;
 - how elaboration/configuration identity is represented;
-- how external Git commits, generated definitions, and imported subgraphs are recorded as origins;
+- how external Git commits, generated definitions, published examples, exported revisions, and imported subgraphs are recorded as origins;
+- how content identity can recover provenance for copied/pasted definitions without requiring special transport tooling;
 - how graph-definition branches and merges are represented;
+- how unbound sequences are bound into established lineage after raw editing;
+- how apocryphal imports are distinguished from intentionally new lineage roots;
 - how long-lived histories are archived while retaining queryable semantics;
 - how simulator models and empirical cohorts pin the definition revisions from which they were learned.
 
