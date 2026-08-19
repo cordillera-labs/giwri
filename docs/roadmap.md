@@ -32,7 +32,7 @@ V1 must include:
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
 - schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, decentralized replication, and storage representations without redefining core identities.
 
-V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, or Necropolis-specific workflow roles.
+V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, autonomous code modification, autonomous workflow search, candidate-selection policy, automated promotion of descendants, or Necropolis-specific workflow roles.
 
 The kernel should preserve durable raw observations even when V1 has no analysis layer that consumes them yet. Derived metrics should be recomputable from retained evidence rather than becoming execution-kernel state.
 
@@ -142,3 +142,6 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Let the Necropolis repository define reconstruction, scoring/evaluation, Woundkeeping, selection, review, and treatment/control graph definitions from ordinary primitives.
 - Run GIWRI control and treatment histories through those external workflow definitions.
 - Preserve generic lineage/provenance sufficient for Necropolis to perform lineage-aware statistics and decay-aware Woundkeeping analysis.
+- Treat closed-loop self-development as an integration specimen: candidate source/workflow descendants may be generated and evaluated automatically, but evaluation does not itself grant authority to change the selected project/workflow head.
+- Keep promotion policy explicit and outside the execution kernel; it may be automated under a declared policy or require a Vigil/human decision, but the promoted descendant becomes a new explicit historical state rather than silently rewriting the system that evaluated it.
+- Use self-hosting to test composition across source/project history, workflow history, execution evidence, evaluation, and promotion boundaries rather than as a prerequisite for GIWRI's core usefulness.
