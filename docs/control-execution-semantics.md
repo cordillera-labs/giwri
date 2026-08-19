@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of the eventual Ritual authoring syntax. It is intentionally **pre-format**: the field names and TOML representation remain open, but these behaviors should not be accidentally re-decided as surface-syntax questions later.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`roadmap.md`](roadmap.md), [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md), and [`workflow-definition-lineage.md`](workflow-definition-lineage.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`roadmap.md`](roadmap.md), [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), and [`decentralized-project-state.md`](decentralized-project-state.md).
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -94,6 +94,18 @@ Summon A
 ```
 
 The realized provenance graph remains acyclic because each activation and attempt has a distinct historical identity even when control revisits the same Summon.
+
+## Execution identities are portable across replicas
+
+Durable graph-instance, activation, Waking, and related observation identities must survive copying and merging project state between machines.
+
+Machine-local database row numbers, insertion order, process IDs, scheduler sequence numbers, and similar implementation details may be useful metadata but must not be the sole identity of mergeable history.
+
+If a recorded observation is copied to another replica and later merged back, it must still be recognizable as the **same observation** so replicated history is not double-counted. Independent new executions of the same Ritual revision must receive distinct identities and remain distinct observations.
+
+This supports the decentralized project-state model in [`decentralized-project-state.md`](decentralized-project-state.md).
+
+A harder case remains intentionally open: if the same unfinished graph instance is copied and independently resumed on two replicas, the resulting continuations must not be silently collapsed. The persisted model must be able to detect or represent divergent continuations.
 
 ## Reuse and prior evidence are separate questions
 
@@ -284,6 +296,7 @@ These commitments do **not** freeze:
 - simulator implementation;
 - fault-family taxonomy;
 - exact workflow-definition history storage format and entity-lineage authoring mechanism;
+- exact project-state replication/transport protocol and divergent-continuation resolution mechanism;
 - later richer interactive-agent adapters.
 
 Those should be informed by the comparative literature review, reference workflow problems, and implementation experience.
