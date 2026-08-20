@@ -89,15 +89,54 @@ See [`workflow-definition-lineage.md`](workflow-definition-lineage.md) for the d
 
 A source tree or prior workflow state normally enters execution as immutable content-addressed state. An action that edits existing state receives a private descendant. Sibling actions may edit the same parent concurrently without sharing writes. Mutable host state such as a live checkout, database, device, or external service is an explicit effect.
 
-The filesystem binding algebra is:
+The filesystem binding algebra is defined by both origin and lifecycle:
 
-| Binding | Meaning |
-|---|---|
-| `read` | Immutable existing input |
-| `edit` | Private mutable descendant of immutable input |
-| `output` | Newly created durable artifact |
-| `scratch` | Private disposable activation state |
-| `effect` | Explicitly shared mutable external reality |
+| Binding | Initial state | Process authority | Persistence eligibility | Meaning |
+|---|---|---|---|---|
+| `read` | existing immutable content | read-only | none | input only |
+| `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
+| `output` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
+| `scratch` | fresh namespace | private writable | never | disposable execution state |
+| `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
+
+`output` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `output` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
+
+### Filesystem path scopes
+
+Filesystem bindings compose into one ordinary process-visible execution view.
+
+Directory scope is recursive by definition. A declaration such as:
+
+```text
+read /app/
+edit /app/src/
+```
+
+means the process can read the whole `/app/` tree and receives private writable authority over the contents of `/app/src/` recursively. It may modify existing descendants and create, delete, or rename descendants within that scope. No wildcard is required for recursive directory authority.
+
+More-specific path scopes may refine broader scopes only when their origin and lifecycle semantics are coherent. For example:
+
+```text
+read   /app/
+edit   /app/src/
+output /app/src/cli/
+```
+
+means `/app/` is inherited immutable state, `/app/src/` is a private editable descendant, and `/app/src/cli/` is a fresh output namespace that hides any inherited content at that narrower path.
+
+The reverse composition is invalid:
+
+```text
+read   /app/
+edit   /app/src/cli/
+output /app/src/
+```
+
+because the broader output scope intentionally removes inherited `/app/src/` state, so the narrower `edit` cannot simultaneously depend on inherited content beneath it.
+
+Equal-scope contradictions are validation errors rather than priority rules. Writable glob semantics are deferred; exact-file scopes and recursive-directory scopes are sufficient for the initial implementation.
+
+See [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) for the normative storage, materialization, path-scope, overlap, and harvesting semantics.
 
 ## Workflow integrity and engine-private state
 
@@ -109,9 +148,95 @@ Therefore:
 
 Physical CAS objects, authoritative provenance/admin metadata, retention roots, reclamation controls, and equivalent engine internals are not workflow paths. A workflow binding that attempts to address one is a validation error, not an escalation opportunity.
 
-Workflow processes receive artifacts materialized into activation-local execution views. They do not receive the Stash Vault keys.
+Workflow processes receive ordinary files and directories materialized into activation-local execution views. They do not receive the Stash Vault keys.
 
-A direct symlink from a workflow-visible path into the authoritative CAS is not an acceptable execution-view backend.
+A direct symlink, hardlink, writable mount, or other alias from a workflow-visible path into authoritative CAS storage is not an acceptable execution-view backend. Materialized or projected content must preserve the declared visibility and mutability contract without exposing engine-authoritative storage authority.
+
+## Storage, materialization, and authority boundaries
+
+The storage architecture separates logical identity, physical representation, authoritative execution facts, and sandbox materialization.
+
+> **GIWRI owns logical content identity and execution-view semantics. Storage backends own physical durability and retrieval. Materializers own how logical state becomes ordinary process-visible files.**
+
+Logical semantic content identity is separate from physical storage representation:
+
+- `ContentDigest` identifies semantic bytes/state used by graph, provenance, and reuse semantics.
+- `StorageObjectId` identifies an immutable physical representation.
+- directory/project states use Merkle-style trees so unchanged files and subtrees can be shared among descendants;
+- a logical file may move among whole-blob, chunked, compressed, packed, or other immutable physical representations without changing its `ContentDigest`;
+- content-defined chunking, delta packing, whole-file thresholds, and similar representation choices remain implementation decisions to be benchmarked rather than workflow semantics.
+
+The storage system has separate conceptual roles even if one implementation initially backs more than one of them:
+
+1. **Logical CAS layer** — owns `ContentDigest`, Merkle structure, integrity verification, reachability/retention references, and logical-to-physical representation mapping.
+2. **Physical object-store adapter** — stores and retrieves immutable physical objects through a deliberately narrow backend-neutral contract.
+3. **Authority store** — persists authoritative execution facts such as Waking results, activation resolutions, continuation records, retained-artifact references, and provenance roots.
+4. **Materialization layer** — reconstructs ordinary files/directories from logical state for a Waking without exposing authoritative storage directly.
+
+A physical object-store adapter must support the role's required guarantees rather than hiding backend differences behind a dishonest abstraction. In particular, immutable insertion must converge safely with an identical concurrent write and must never replace different existing bytes under the same identity.
+
+> **An object existing in physical storage does not mean a Waking published it. Publication requires an authoritative immutable reference from execution history.**
+
+This allows interrupted object insertion or pre-materialization to leave unreachable immutable objects without creating a half-published semantic result. Reclamation may later remove unreachable physical storage through dedicated administrative authority.
+
+The storage corollary is:
+
+> **Logical histories may branch explosively; physical storage should grow mostly with novel content.**
+
+And, in Stash terminology:
+
+> **“Seven hundred references to the femur remain. There is still only one femur.”**
+>
+> — Stash reconciliation report
+
+### Process materialization
+
+Ordinary workflow processes consume ordinary filesystem paths, not CAS APIs.
+
+The portable correctness path is intentionally simple:
+
+> **Attempt a native copy-on-write clone/reflink when available; otherwise perform an ordinary copy.**
+
+A disposable local materialization cache may hold fully expanded ordinary files even when authoritative storage uses chunks, compression, LAN transport, or a later remote backend. The cache is reconstructable acceleration state and is never the source of historical authority.
+
+All declared immutable inputs required by a Waking must be successfully materialized before user execution begins. Retrieval or materialization failure is an infrastructure/staging failure; GIWRI must not start the action with an accidentally incomplete declared input view.
+
+A Linux-native execution-view backend is an early optimization target. It should use read-only filesystem projections and narrow private writable projections where practical so broad immutable trees can be shared cheaply while declared write authority is mechanically enforced. Mounts, namespaces, overlays, reflinks, ordinary copies, or equivalent platform mechanisms are physical implementation choices and do not participate in workflow semantic identity.
+
+> **Materialization strategy is not semantic; the effective filesystem view is.**
+
+## Terminal harvesting and authoritative publication
+
+A Waking executes against private state. In-progress filesystem contents do not progressively become authoritative artifact state.
+
+The ordering is:
+
+```text
+Waking executes privately
+        |
+Waking becomes terminal
+        |
+terminal outcome is classified
+        |
+persistence policy is evaluated
+        |
+eligible edit/output state is harvested
+        |
+immutable content is stored
+        |
+authoritative immutable result record is committed
+```
+
+Binding type determines what is eligible to cross the sandbox/CAS boundary; terminal persistence policy determines which eligible state is actually retained for that outcome.
+
+- `read` content is input and is not republished merely because it appeared in the execution view.
+- `edit` and `output` state may be retained according to success/failure/result policy.
+- `scratch` content never enters the harvest candidate set.
+- external `effect` state is outside ordinary CAS harvesting and requires explicit effect semantics.
+
+> **Commit means durable preservation of selected terminal information, not successful execution.**
+
+A failed Waking may therefore commit useful immutable evidence without resolving its activation successfully. Retries add new immutable attempt evidence rather than overwriting prior Waking results.
 
 ## Planning, execution, and reclamation
 
@@ -126,26 +251,6 @@ Scratch cleanup is part of activation execution semantics. Durable-history delet
 > **A workflow may declare disposability; it may not perform historical reclamation.**
 
 Reclamation occurs only through dedicated engine/administrative commands and APIs. Retention-root mutation and physical unreachable-object collection are distinct operations.
-
-## Storage model
-
-Logical semantic content identity is separate from physical storage representation:
-
-- `ContentDigest` identifies semantic bytes/state used by graph and reuse semantics.
-- `StorageObjectId` identifies immutable physical representations.
-- directory/project states use Merkle-style trees;
-- unchanged files and subtrees are shared among descendants;
-- large-object representation may later move from whole blobs to chunk manifests without changing logical identity.
-
-The storage corollary is:
-
-> **Logical histories may branch explosively; physical storage should grow mostly with novel content.**
-
-And, in Stash terminology:
-
-> **“Seven hundred references to the femur remain. There is still only one femur.”**
->
-> — Stash reconciliation report
 
 ## Generic action contract
 
@@ -227,20 +332,27 @@ Process exit is not necessarily action completion. Child processes, sockets, mou
 
 Crash evidence must never masquerade as successful state. Core dumps are disabled by default because they are large and sensitive; later policies may opt into metadata, minidump, or core capture.
 
+A GIWRI crash before an authoritative terminal result is committed leaves the Waking unresolved/interrupted rather than half-successful. Physical immutable objects written during an interrupted harvest may remain unreachable and reclaimable; their mere presence does not establish publication.
+
 ## V1 boundary
 
 Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 
 - static artifact graph and stable identity;
 - generic shell actions;
-- `read/edit/output/scratch/effect` semantics;
+- resolved `read/edit/output/scratch/effect` execution-view semantics;
+- exact-file and recursive-directory binding scopes with deterministic overlap validation;
 - private execution views;
-- local immutable CAS/Merkle state;
+- storage-system-agnostic logical CAS/Merkle identity;
+- at least one simple immutable physical object-store adapter behind the storage abstraction;
+- portable local materialization with reflink/clone fast path and ordinary-copy fallback;
 - ungrantable engine-private namespaces;
-- transactional output publication;
+- terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result publication;
 - exact reuse for controlled contracts;
 - deterministic provenance/events and `--why`;
 - basic resource ceilings;
 - conservative dedicated reclamation.
 
-It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, content-defined chunking, remote CAS, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+
+The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.
