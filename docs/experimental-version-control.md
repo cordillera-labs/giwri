@@ -4,7 +4,7 @@ GIWRI's execution, storage, lineage, and replication requirements are converging
 
 > **GIWRI is becoming a version-control system for experimental workflows and their evidence.**
 
-This does not mean GIWRI must reimplement every feature of Git or make replacing Git for ordinary software development a product goal. It means a GIWRI project should be self-sufficient as the authoritative history of an experiment: workflow definitions, source/input states, execution instances, results, failures, provenance, lineage, Interments, and later analytical interpretations can all be related through one durable decentralized history.
+This does not mean GIWRI must reimplement every feature of Git or make replacing Git for ordinary software development a product goal. It means a GIWRI project should be self-sufficient as the authoritative history of an experiment: workflow definitions, source/input states, execution instances, results, failures, provenance, lineage, Interments, retention obligations, and later analytical interpretations can all be related through one durable decentralized history.
 
 Git remains useful prior art and may remain an excellent interoperability layer for source code. But GIWRI's own historical correctness should not depend on an external Git repository continuing to exist.
 
@@ -18,6 +18,7 @@ Experimental work has an awkward storage profile:
 - successive experiments often duplicate enormous amounts of prior state;
 - large directories may differ in only a few files;
 - large individual files may differ in only a few regions;
+- raw/intermediate scientific payload may be too large to keep resident on every workstation;
 - researchers therefore tend to accumulate copies rather than confidently delete data.
 
 GIWRI's storage/state architecture is matched to that problem:
@@ -26,10 +27,12 @@ GIWRI's storage/state architecture is matched to that problem:
 - Merkle-style directory/project states;
 - structural sharing between descendants;
 - later optional content-defined chunking/packing;
-- logical identity independent of physical representation;
+- logical identity independent of physical representation and location;
 - immutable execution/provenance records;
 - decentralized copy/branch/merge;
-- sparse/lazy physical materialization as an optimization;
+- authority-complete but payload-sparse replicas;
+- explicit payload-retention obligations separate from logical Interment;
+- later Archive/Hydrate and tiered storage without changing identity;
 - Interment/tombstones rather than historical erasure;
 - derived statistics that can be discarded/rebuilt;
 - explicit Capture/Publish boundaries between mutable working files and immutable history.
@@ -59,6 +62,7 @@ successful outputs
 retained failure/negative evidence
 lineage relationships
 Interment/resurrection history
+payload-retention obligations
 Capture/Publish boundary observations
 ```
 
@@ -86,11 +90,16 @@ large/binary artifacts
 Interment/tombstone history
     -> causal convergence plus explicit resurrection-conflict resolution
 
+retention claims/releases
+    -> identified additive obligations/releases; one release cannot erase unrelated claims
+
 derived statistics/indexes
     -> disposable; rebuild from authoritative history
 ```
 
-This type-aware merge model is a feature, not a failure of abstraction.
+Physical residency and mere payload absence are not another replicated logical merge domain. They are store-local/operational state governed by storage policy.
+
+This type-aware convergence model is a feature, not a failure of abstraction.
 
 ## Capture and Publish define the working-tree boundary
 
@@ -127,13 +136,15 @@ Entirely disjoint destination-only files may remain and become part of the next 
 
 The normative rules live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
 
-## Resurrection is not Publish
+## Resurrection is not Publish, Archive, or Hydrate
 
-GIWRI already uses **Resurrection** in the Interment model for intentional reopening/continuation of logically interred history.
+GIWRI uses **Resurrection** in the Interment model for intentional reopening/continuation of logically interred history.
 
 That meaning remains reserved.
 
-Publish means immutable-to-external-mutable filesystem projection. Resurrection means a causal historical decision about interred state. Keeping these terms separate prevents an ordinary working-tree operation from acquiring lifecycle/retirement meaning.
+Publish means immutable-to-external-mutable filesystem projection. Archive/Hydrate change physical payload placement. Resurrection means a causal historical decision about interred logical state.
+
+Fetching an Interred payload does not Resurrect it. Resurrecting a logical target does not require that its payload immediately become locally resident.
 
 ## A project can be self-contained without Git
 
@@ -177,16 +188,93 @@ Compression, packing, chunk representation, tiering, and remote materialization 
 
 "Never erase experimental history" should not require every byte on every disk forever.
 
-GIWRI distinguishes:
+GIWRI distinguishes four questions:
 
-- **authoritative historical fact** — identities, ancestry, execution evidence, Capture/Publish observations, Interments/tombstones;
-- **retained payload** — artifact bytes policy says remain worth preserving somewhere;
-- **local materialization** — reconstructable bytes currently present on a replica;
-- **derived state** — indexes/statistics/caches that can be regenerated.
+- **logical lifecycle** — is a logical object/lineage live, interred, or unresolved?
+- **payload retention** — must its bytes remain recoverable somewhere, and under what durability policy?
+- **store residency** — does this particular machine/store want a local physical copy?
+- **observed placement** — which stores currently have verified copies?
 
-Physical eviction, archival tiers, sparse replicas, and recomputable artifacts may reduce local storage without making the past cease to exist.
+These dimensions are orthogonal.
 
-> **GIWRI may forget the body. It must not forget the grave.**
+A common scientific state should be:
+
+```text
+logical history:         complete and queryable on laptop
+raw/intermediate payload retained: yes
+local payload residency: no
+archive placement:       NAS/S3 or other qualifying durable store(s)
+```
+
+The laptop remains authority-complete even though it is payload-sparse.
+
+### Archive/Hydrate and Embalm/Exhume
+
+The generic physical operations are:
+
+- **Archive** — establish policy-satisfying durable non-local/archive placement;
+- **Hydrate** — retrieve/verify archived payload into a physical store;
+- **Evict** — remove this store's copy while preservation remains satisfied elsewhere;
+- **Reclaim** — remove physical data no active preservation obligation requires this copy to satisfy.
+
+GIWRI reserves **Embalm** as the user-facing archive-and-optionally-evict metaphor and **Exhume** as the user-facing Hydrate metaphor.
+
+Conceptually:
+
+```text
+giwri embalm <logical-object>
+giwri exhume <logical-object>
+```
+
+Exact CLI syntax is not frozen.
+
+Embalm is preservation-first. If policy requires two qualifying durable copies and only one remote can be verified, if a provider is unreachable, or if integrity verification fails, the operation must fail **without evicting the local source payload**.
+
+> **Cold bytes may leave the workstation without leaving the experiment.**
+
+Normative semantics live in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
+
+## Reanalysis should not require manual Exhume
+
+Explicit Exhume is useful for inspection or prewarming, but a historical Ritual should be able to reference archived immutable input normally.
+
+When execution reaches an Activation requiring archived `ContentDigest X`:
+
+```text
+resolved immutable input X
+        |
+storage layer finds qualifying provider
+        |
+Hydrate/verify X locally
+        |
+Materialize X into private execution view
+        |
+Waking starts
+```
+
+The Waking never sees raw storage-admin APIs or provider credentials.
+
+This matters for long-lived scientific work. If a methodological error is discovered years later, the user should be able to correct a downstream Ritual step and run the revised workflow. Compatible upstream work may exact-reuse; only required archived inputs are retrieved; affected descendants recompute; the original flawed result remains historical evidence.
+
+The system is useful because it preserves the relationship among workflow definition, exact data state, execution history, and later reanalysis—not merely because it stores blobs.
+
+## Synchronization must not turn sparse storage into deletion
+
+Authority/history synchronization and physical payload placement are separate.
+
+A laptop can legitimately know that `X` is retained while keeping no local copy, and a NAS can legitimately hold the payload.
+
+> **Absence is not a deletion event.**
+
+History synchronization must not reason:
+
+```text
+"Laptop lacks X, therefore delete X from NAS"
+```
+
+and it must not force every authority replica to materialize every payload merely because another store has it.
+
+Retention obligations may converge. Per-store residency generally remains local policy. Physical placement is operational evidence, not eternal logical truth.
 
 ## Experimental branching is first-class
 
@@ -264,11 +352,12 @@ Immediate structural requirements are:
 6. idempotent evidence merge;
 7. permanent minimum tombstone/history metadata;
 8. Capture/Publish mutable-boundary semantics;
-9. eventual scalable storage for large duplicated artifacts.
+9. separation of logical lifecycle, payload retention, residency, and placement;
+10. eventual scalable/tiered storage for large duplicated artifacts.
 
 Line-oriented source merge, blame UX, hosted review, patch email workflows, and the rest of the source-control ecosystem may remain delegated to Git where useful.
 
-Likewise automatic workflow search, autonomous code modification, evaluator construction, candidate selection, continuous self-improvement, hosted synchronization, and automated Publish policy are not prerequisites for core GIWRI.
+Likewise remote Archive/Hydrate implementation, automatic workflow search, autonomous code modification, evaluator construction, candidate selection, continuous self-improvement, hosted synchronization, and automated Publish policy are not prerequisites for core GIWRI.
 
 The useful product claim remains:
 
