@@ -6,36 +6,38 @@ GIWRI's decentralized project-state model creates a difficult case that ordinary
 
 The answer must come from causal history rather than wall-clock ordering or merge direction.
 
-This document records the required semantics before exact storage records or CLI vocabulary are frozen.
+This document records the required logical-lifecycle semantics. Physical payload retention, residency, Archive/Hydrate, Embalm/Exhume, Evict/Reclaim, and remote-placement policy are defined separately in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
 
 ## Physical reclamation is not Interment
 
-A replica deleting local bytes because they are evictable is a physical storage decision. It does not create a project-wide historical statement.
+A replica deleting or evicting local bytes is a physical storage decision. It does not create a project-wide historical statement.
 
-Logical **Interment** is different. It is a durable project-history event expressing retirement intent for some target at a particular causal frontier.
+Logical **Interment** is different. It is a durable project-history event expressing retirement intent for a logical target at a particular causal frontier.
 
 Therefore GIWRI must distinguish:
 
 ```text
-physical local eviction
-    -> these bytes are not materialized here
+physical local eviction/reclamation
+    -> these payload bytes are not resident here
 
 logical Interment
-    -> this lineage/object/reference was deliberately retired
+    -> this logical object/lineage/reference was deliberately retired
        relative to an observed historical state
 ```
 
-An Interment event does not erase the immutable objects that preceded it. It becomes another immutable fact in the project history.
+An Interment event does not erase the immutable objects that preceded it. It becomes another immutable fact in project history.
+
+> **Interment is not a storage-tiering primitive.**
+
+If a user wants payload preserved on NAS/S3 but absent locally, that is an Archive/Embalm + residency decision, not Interment.
 
 ## Nothing authoritative is fully deleted
 
 Within GIWRI's authoritative project history, logical deletion should never mean total erasure.
 
-Payload bytes, local materializations, derived indexes, caches, and other replaceable physical representations may be reclaimed. But once an identity or historical relationship is part of authoritative history, GIWRI must retain at least an irreducible immutable **tombstone** sufficient to preserve the fact that it existed and to participate correctly in later decentralized merge.
+Payload bytes, local materializations, derived indexes, caches, and other replaceable physical representations may be reclaimed. But once an identity or historical relationship is part of authoritative history, GIWRI must retain at least irreducible immutable historical metadata sufficient to preserve the fact that it existed and to participate correctly in later decentralized merge.
 
-A tombstone is therefore not merely a database marker meaning "row deleted." It is the minimum surviving historical object required to make deletion/interment causally meaningful.
-
-Conceptually it must preserve enough information to establish facts such as:
+For an Interment, the surviving tombstone/history must preserve enough information to establish facts such as:
 
 ```text
 what identity was interred
@@ -47,15 +49,45 @@ schema/digest identity needed to recognize related history
 origin/actor metadata where required by provenance policy
 ```
 
-The exact fields remain open, and compacted tombstones may be much smaller than the objects they describe. But they cannot be reduced below the point where an old replica or previously unknown descendant can no longer be compared against the Interment.
+The exact fields remain open, and compacted tombstones may be much smaller than payloads they describe. They cannot be reduced below the point where an old replica or previously unknown descendant can no longer be compared against the Interment.
 
 This yields a strong persistence law:
 
 > **GIWRI may forget the body. It must not forget the grave.**
 
-A later replica that presents an old payload does not thereby undo the tombstone. A later replica that presents descendants concurrent with the tombstone creates the resurrection-ambiguity case described below. Without the tombstone, GIWRI would be unable to distinguish legitimate resurrection/continuation from accidental historical amnesia.
+A later replica that presents old payload bytes does not thereby undo the tombstone. A later replica that presents descendants concurrent with the tombstone creates the resurrection-ambiguity case described below.
 
-This is also why reclamation cannot be modeled as removing an object from the replicated set. Replicated logical history remains monotonic/additive; reclamation changes physical availability, while Interment adds a durable historical fact.
+Reclamation therefore cannot be modeled as removing an object from replicated logical history. Replicated history remains monotonic/additive; reclamation changes physical availability, while Interment adds a durable historical fact.
+
+Historical metadata surviving ordinary payload reclamation is not automatically an Interment tombstone. Interment records intentional logical retirement; reclamation merely changes physical availability while preserving enough authoritative history to remain interpretable.
+
+## Logical lifecycle state
+
+For one resolved logical target, the current interpretation is conceptually one of:
+
+```text
+LIVE
+INTERRED
+AMBIGUOUS
+```
+
+`Resurrection` is a transition/history event, not a fourth steady-state bit.
+
+```text
+LIVE
+  |
+  | Interment
+  v
+INTERRED
+  |
+  | Resurrection
+  v
+LIVE
+```
+
+Concurrent Interment and continuation may instead produce `AMBIGUOUS` after history convergence until explicitly reconciled.
+
+A single resolved head should never be represented as independently `live=true` and `interred=true`. If both causal claims remain unresolved, the state is ambiguity, not contradictory booleans.
 
 ## Interment is causally scoped
 
@@ -109,6 +141,8 @@ The ambiguity is not "which bytes exist?" The bytes and history may be perfectly
 > **Does the merged lineage remain intentionally retired, or should the concurrent continuation remain live?**
 
 That decision belongs to an explicit reconciliation operation.
+
+Physical placement cannot resolve this question. A payload may be present on ten stores while the lineage remains Interred, or absent locally while the lineage remains Live and recoverable remotely.
 
 ## Explicit resolution creates new history
 
@@ -167,7 +201,7 @@ must discover the same immutable objects, causal relationships, and resurrection
 
 It would be a serious design error if "merge B into A" meant the artifact remains interred while "merge A into B" meant it becomes live merely because one side was designated receiver.
 
-Local presentation may still be directional. For example, a command may preserve the receiving replica's current checkout/reference as the initially selected working view. But that local mutable reference is not authoritative merged history.
+Local presentation may still be directional. For example, a command may preserve the receiving replica's current working reference as the initially selected view. But that local mutable reference is not authoritative merged history.
 
 A useful law is:
 
@@ -175,38 +209,86 @@ A useful law is:
 
 Once a user or agent explicitly resolves the ambiguity, that resolution itself becomes new immutable history and may legitimately choose one interpretation.
 
-## Interment needs a target and scope
+## Interment needs a logical target and scope
 
-The word "artifact" can hide several different retirement targets. Before durable schema freeze GIWRI must be able to distinguish at least conceptually whether an Interment applies to:
+Interment applies to logical service/history targets, not storage-retention policy objects.
 
-- one exact immutable artifact/revision;
-- a longitudinal artifact lineage;
+Before durable schema freeze GIWRI must be able to distinguish at least conceptually whether an Interment applies to:
+
+- one exact immutable logical artifact/revision;
+- a longitudinal artifact or definition lineage;
 - a mutable convenience reference/head;
-- a retention root or publication state;
-- another explicitly named logical object.
+- another explicitly named logical object whose service/liveness state can be retired.
 
-These scopes have different consequences. Interring one immutable revision cannot mean that all unknown future descendants across disconnected replicas are retroactively erased.
+A **retention root/claim is not an Interment target merely because it affects reclamation eligibility**. Retention obligations have separate semantics and may remain active after the associated logical lineage is Interred.
+
+Likewise a physical publication/residency state is not an Interment target. Publish and storage placement have their own state machines.
+
+Interring one immutable revision cannot mean that all unknown future descendants across disconnected replicas are retroactively erased.
 
 A broad lineage Interment can express intent about the lineage as known at its causal frontier, but concurrent descendants remain concurrent facts that require reconciliation when discovered.
 
-## Reclamation and resurrection are separate layers
+## Interment, retention, and physical availability are orthogonal
 
-Logical resurrection does not necessarily imply that all historical physical payloads must be immediately rematerialized. Conversely, a physically present blob does not imply that its logical lineage is live.
+Logical Resurrection does not necessarily imply that all historical payloads must immediately become locally resident. Conversely, a physically present payload does not imply that its logical lineage is Live.
 
-The state model should therefore support combinations such as:
+The state model therefore supports combinations such as:
 
 ```text
-logically interred + physically present
-logically interred + physically evicted
-logically live     + physically present
-logically live     + payload referenced remotely/not materialized
+INTERRED + payload locally resident
+INTERRED + payload archived remotely
+INTERRED + payload reclaimed, history/tombstone remains
+LIVE     + payload locally resident
+LIVE     + payload archived/remotely recoverable
 ```
 
-This follows the broader rule that physical representation is not semantic authority.
+A physically fetched/Exhumed payload remains Interred until an explicit logical Resurrection event says otherwise.
+
+A logically Resurrected payload may remain archived/not local until execution or an explicit Exhume/Hydrate needs it.
+
+See [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
+
+## Interment does not cancel retention
+
+A scientific dataset may be logically retired from active service while its raw payload is intentionally retained for later audit/reanalysis.
+
+Conceptually:
+
+```text
+logical state:      INTERRED
+retention claim:    ACTIVE
+payload placement:  archived on qualifying store(s)
+```
+
+An Interment may remove an implicit liveness-derived reason to keep payload, but it must not cancel an independent explicit retention claim.
+
+Only the retention system's explicit release semantics may release that obligation.
+
+## Interment does not rewrite already-resolved execution inputs
+
+If an existing GraphInstance or Activation has already pinned/resolved immutable content `R17`, later administrative Interment of the corresponding lineage does not silently remove that content from the historical execution meaning.
+
+In particular, a retry of one Activation retains the same resolved input set even if an administrator inters a related live head while the retry is pending.
+
+Interment affects later logical service/reference resolution and history interpretation. It does not mutate existing committed causal facts.
+
+## Authority boundary
+
+Interment, Resurrection, and ambiguity reconciliation are history-administration operations. They are not ordinary Ritual/Waking operations.
+
+A Waking may consume materialized immutable inputs, but it must not receive ambient authority over:
+
+- Interment/Resurrection history;
+- authoritative lifecycle heads/references;
+- retention claims;
+- physical reclamation/eviction controls;
+- underlying CAS/object-store administration.
+
+Running a `giwri` executable inside a Waking must not bypass this boundary; the required authority/store endpoints are outside the Waking capability space.
 
 ## Convergence invariants
 
-Before GIWRI freezes replicated retention/interment records, conformance cases should demonstrate:
+Before GIWRI freezes replicated lifecycle records, conformance cases should demonstrate:
 
 1. concurrent Interment and continuation both survive project merge;
 2. wall-clock timestamp order does not override causal concurrency;
@@ -215,13 +297,18 @@ Before GIWRI freezes replicated retention/interment records, conformance cases s
 5. resolving ambiguity creates new history rather than mutating either branch;
 6. a continuation causally descended from an observed Interment is distinguishable from an unaware concurrent continuation;
 7. retained execution observations remain interpretable even when their producing artifact lineage is later interred;
-8. physical eviction/rematerialization cannot by itself create or erase logical Interment/resurrection state;
-9. reclaiming an object's payload cannot erase the tombstone metadata required to recognize that identity and its causal Interment later;
-10. importing an old replica after local reclamation cannot turn historical absence into "never existed."
+8. physical Evict/Reclaim/Hydrate/Exhume cannot by itself create or erase logical Interment/Resurrection state;
+9. reclaiming an object's payload cannot erase metadata required to recognize historical identity and causal Interment later;
+10. importing an old replica after local reclamation cannot turn historical absence into "never existed";
+11. an Interment cannot cancel an independent active retention claim;
+12. Interment cannot alter already-committed resolved inputs of an existing Activation/GraphInstance;
+13. a Waking cannot directly perform Interment/Resurrection or storage-administrative transitions through ambient engine authority.
 
 ## Design posture
 
-Interment is not deletion of history. Resurrection is not rediscovery of bytes. Both are statements about the intended live state of a lineage relative to causal history.
+Interment is not deletion of history. Resurrection is not rediscovery of bytes. Both are statements about the intended live state of a logical target relative to causal history.
+
+Physical preservation and placement use a separate vocabulary and state machine.
 
 > **The dead may remain in the record without remaining in service.**
 
