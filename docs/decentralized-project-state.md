@@ -10,19 +10,19 @@ This is a design direction for the authoritative state model. Exact CLI vocabula
 
 ## Full replication is the semantic baseline
 
-The baseline model is analogous to decentralized source control: a full clone has enough authoritative state to remain independently useful without a network connection.
+The baseline model is analogous to decentralized source control: a full authority replica has enough authoritative state to remain independently useful without a network connection.
 
-A complete replica should be able to:
+A complete authority replica should be able to:
 
 - inspect workflow-definition and lineage history;
 - author new workflow revisions and branches;
-- execute pinned definitions;
+- execute pinned definitions when required payload is locally resident or retrievable from configured stores;
 - preserve exact configuration and runtime evidence;
 - accumulate new graph instances, activations, Wakings, outcomes, and retained evidence;
 - perform local analysis over the evidence it possesses;
 - later exchange and merge state with another replica.
 
-Partial clones, sparse histories, lazy artifact retrieval, remote object stores, and tiered storage may later be valuable physical optimizations. They should not become the conceptual source of truth or require the execution kernel to behave as a thin client.
+Partial clones, sparse payload residency, lazy artifact retrieval, remote object stores, and tiered storage may later be valuable physical optimizations. They should not become the conceptual source of truth or require the execution kernel to behave as a thin client.
 
 The system should therefore be designed so that location is orthogonal to identity:
 
@@ -36,6 +36,20 @@ same immutable project objects
         +-- remote service/object endpoint
 ```
 
+## Authority completeness and payload completeness are different
+
+A replica can possess complete authoritative history without storing every retained payload byte locally.
+
+GIWRI should distinguish:
+
+- **authority-complete** — enough immutable project/history state is present to understand definitions, executions, ancestry, provenance, retention obligations, and logical object identity;
+- **payload-complete** — all payload bytes required by the relevant retained logical state are also resident locally;
+- **payload-sparse** — authoritative history is complete enough to reason about the project while some retained payloads are intentionally archived/promised elsewhere.
+
+A developer laptop may therefore be authority-complete and payload-sparse while a laboratory NAS or object store retains terabytes of cold experimental payload.
+
+This does not make the remote store the semantic owner of the project.
+
 ## Authoritative state is an immutable object graph plus movable references
 
 The natural convergence model is an immutable object graph containing at least:
@@ -47,6 +61,8 @@ The natural convergence model is an immutable object graph containing at least:
 - activation and Waking observations;
 - outcome, retry, reuse, traversal, treatment, and resource observations;
 - references to retained successful artifacts and failure evidence;
+- logical lifecycle events such as Interment/Resurrection;
+- replicated payload-retention claims/releases where those semantics are used;
 - schema/version metadata needed to interpret those records.
 
 Mutable convenience references such as a current workflow head may point into that immutable graph. Branching creates multiple legitimate descendants rather than overwriting history.
@@ -99,6 +115,42 @@ merged evidence:    { O1, O2, O3, OA, OB }
 This property is essential for long-term empirical analysis. Copying a project to five machines and later reconverging it must not quintuple the historical sample count.
 
 The authoritative empirical substrate should therefore be immutable observations, not incremented aggregate counters whose provenance cannot be reconstructed.
+
+## Retention claims converge; residency does not need to
+
+Payload preservation intent and payload location are separate distributed concerns.
+
+A durable retention claim may say that payload for logical object `X` must remain recoverable under some policy. Such claims participate in authoritative project history and can converge between authority replicas.
+
+Per-store residency preferences generally do not. A laptop may prefer `X` absent locally while a laboratory NAS requires `X` resident.
+
+Likewise physical absence is not an authoritative replicated deletion event.
+
+> **Synchronization converges what an object means and why it must be preserved; it does not force all replicas to converge on where its bytes physically live.**
+
+This implies:
+
+```text
+Laptop:
+    X retention claim = active
+    X payload = archived/not local
+
+NAS:
+    X retention claim = active
+    X payload = resident
+```
+
+is a normal converged logical state.
+
+Synchronization must never infer:
+
+```text
+"Laptop lacks X, therefore delete X from NAS"
+```
+
+or require the reverse download merely because the NAS has a copy.
+
+Exact retention/residency/archive semantics live in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
 
 ## Longitudinal statistics are rebuilt over converged evidence
 
@@ -160,9 +212,9 @@ A harder case is copying a project containing an unfinished graph instance and t
 
 GIWRI must not resolve such split execution with last-writer-wins semantics.
 
-The exact mechanism remains open, but the persisted identity model must be capable of detecting that two continuation histories descend from the same unresolved instance state. Possible later mechanisms include explicit continuation/fork identity, single-writer epochs, or preserving both continuations as divergent execution branches requiring an explicit resolution policy.
+The persisted identity model must detect that two continuation histories descend from the same unresolved instance state. `ExecutionContinuation` ancestry provides the required structure: independent resumes from one committed frontier create sibling continuations that survive merge.
 
-The early invariant is:
+The invariant is:
 
 > **Concurrent project histories may merge automatically; conflicting continuations of one graph instance must never be silently collapsed.**
 
@@ -170,19 +222,32 @@ The early invariant is:
 
 Synchronization should eventually support a transport-neutral object exchange model.
 
-A "remote" is another reachable project/object store, not the semantic owner of the project. The same logical operations should be possible through local copies, bundle files, peer transfer, or hosted services.
+A "remote" may be another authority replica, a payload object store, or both. Those roles are separate.
 
-The first implementation does not need a hosted synchronization service. A portable full-history bundle plus deterministic import/merge is sufficient to prove the state model before network protocol complexity is introduced.
+The same logical history exchange should be possible through local copies, bundle files, peer transfer, or hosted services. Payload replication may use NAS/object stores without requiring them to understand GIWRI's complete authority-history schema.
 
-Later fetch/push/clone-style interfaces should move immutable objects and references without changing their identities.
+The first implementation does not need a hosted synchronization service. A portable full-history bundle plus deterministic import/merge is sufficient to prove the authority-state model before network protocol complexity is introduced.
+
+Later fetch/push/clone-style interfaces should move immutable objects and references without changing identities.
 
 ## Artifact data and full logical state
 
-The semantic baseline is a complete project history. Large artifact payloads may dominate physical storage, so later implementations may distinguish the complete logical object graph from whether every referenced physical artifact blob is materialized locally at a particular moment.
+The semantic baseline is a complete logical project history. Large artifact payloads may dominate physical storage, so later implementations may distinguish complete authoritative object/history state from whether every retained physical artifact payload is resident locally at a particular moment.
 
-Any sparse/lazy representation must remain explicit. A replica must be able to say which retained objects are locally materialized and which are referenced elsewhere; missing physical payload must not be mistaken for missing provenance.
+Any sparse/lazy representation must remain explicit. A replica must be able to distinguish at least conceptually:
+
+```text
+resident payload
+archived/promised payload
+payload intentionally absent by policy
+required payload missing/degraded
+```
+
+Missing physical payload must never be mistaken for missing provenance.
 
 For definition history and execution observations themselves, full replication should remain the normal expectation because those records are the evidence needed for longitudinal analysis.
+
+Archive/Hydrate (GIWRI-facing Embalm/Exhume), Evict/Reclaim, retention claims, and provider-aware placement are defined in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
 
 ## Provenance and trust survive replication
 
@@ -198,7 +263,7 @@ An observation copied from another replica remains the same observation.
 
 Decentralized histories may outlive the GIWRI version that produced them.
 
-Persisted definition, lineage, graph-instance, and execution-observation envelopes therefore require explicit schema/version identity and migration/compatibility rules. A new replica must be able to ingest old objects without silently changing their semantic identity.
+Persisted definition, lineage, graph-instance, execution-observation, lifecycle, and retention envelopes therefore require explicit schema/version identity and migration/compatibility rules. A new replica must be able to ingest old objects without silently changing their semantic identity.
 
 Physical representation may evolve. Historical meaning must not.
 
@@ -212,16 +277,21 @@ This direction implies several early constraints:
 4. definition branches are preserved and merged explicitly rather than overwritten;
 5. raw execution evidence is authoritative while aggregate statistics remain derived;
 6. cohort/environment provenance survives evidence merging;
-7. project state must remain useful offline;
+7. project authority state must remain useful offline;
 8. remote/network storage is an optional transport/replication layer, not a required semantic dependency;
 9. retained execution evidence and the definition history needed to interpret it move together;
-10. schema/version compatibility is part of the persistence contract from the beginning.
+10. schema/version compatibility is part of the persistence contract from the beginning;
+11. physical absence is never interpreted as logical deletion intent;
+12. storage placement/residency is separate from logical liveness and replicated retention obligations;
+13. an authority-complete replica may legitimately be payload-sparse.
 
 ## Relationship to the boring-kernel law
 
 Decentralized replication should not make the execution kernel distributed.
 
-The kernel still consumes one pinned definition and writes detailed immutable observations into the local authoritative project state. Replication, branch reconciliation, history exchange, and cross-machine statistical analysis are higher-level state/history services around that kernel.
+The kernel still consumes one pinned definition and exact immutable inputs and writes detailed immutable observations into local authoritative project state. Replication, branch reconciliation, retention-policy convergence, history exchange, remote payload placement, and cross-machine statistical analysis are higher-level state/history/storage services around that kernel.
+
+A Materializer may ask the storage layer to Hydrate an archived required input before a Waking starts, but the Waking itself remains ignorant of distributed storage and receives only the ordinary execution view.
 
 > **Boring execution kernel, rich immutable evidence.**
 
