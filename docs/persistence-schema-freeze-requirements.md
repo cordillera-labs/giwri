@@ -1,190 +1,284 @@
 # Persistence schema-freeze requirements
 
-GIWRI's architecture is now specific enough to begin implementing the execution skeleton, definition-history store, and local immutable evidence model. The remaining risk is no longer that the project lacks a coherent architecture; it is that a few durable identity and record-shape requirements could be omitted from the first persisted schema and become expensive to retrofit later.
+GIWRI's architecture is now specific enough to begin implementing the execution skeleton, definition-history store, logical CAS, immutable dataflow model, and mutable/immutable filesystem boundary. The remaining risk is no longer architectural incoherence; it is omitting durable record shapes that would later be expensive to retrofit.
 
-This document is a **schema-freeze checklist**, not a new subsystem proposal. It distinguishes decisions that are already settled from requirements that must be represented before GIWRI treats its durable record model as stable.
+This document is a **schema-freeze checklist**, not a new subsystem proposal.
 
 ## Already-settled architectural commitments
 
-The following decisions are already recorded elsewhere and should be treated as established design constraints rather than reopened as storage-format questions:
+The following are established constraints rather than storage-format questions:
 
-- **Boring execution kernel, rich immutable evidence.** The kernel records authoritative execution facts; higher layers interpret them.
-- **Preserve observations; recompute interpretations.** Derived statistics, simulation models, and workflow recommendations are rebuildable analytical state rather than execution truth.
-- Workflow definitions have immutable exact revisions plus longitudinal lineage that may branch and merge.
-- GIWRI-mediated authoring is the intended edit path because it can capture rename/split/merge/replacement intent when the change is made.
-- Raw-text edits remain valid but may create **unbound lineage** until correspondence is reconciled.
-- A complete definition with unavailable or unverifiable prior provenance may be reported as **apocryphal** without implying invalidity or unsafe code.
-- Every executed graph instance pins and preserves its exact normalized definition, elaborated graph, effective non-secret configuration, and relevant treatment/runtime context.
-- Project history follows decentralized-VCS principles: complete replicas may work independently/offline and later merge.
-- Definition histories may require semantic merges; immutable execution evidence normally converges by stable-identity set union.
-- Longitudinal statistics are recomputed over converged evidence so copied history is not double-counted.
-- `GraphInstanceId` is a globally portable time-sortable identity, with UUIDv7 as the intended V1 representation.
-- Run identity, run comparability/fingerprint, and executor/environment cohort identity are separate concepts.
-- Executor identity is pseudonymous by default and should not require IP addresses, MAC addresses, hardware serials, or other unnecessary identifying machine data.
-- Author-facing mnemonics are deterministic versioned renderings of canonical IDs, never a second identity system.
-- Definition and execution record envelopes are versioned so historical meaning can outlive the GIWRI release that wrote them.
-- **Nothing in authoritative logical history is fully deleted.** Physical payloads and replaceable representations may be reclaimed, but an immutable tombstone must retain enough identity, causal Interment context, scope, and schema/digest information to participate correctly in future merge and resurrection-conflict resolution.
-- GIWRI's native history is broader than source control: workflow definitions, project/input states, graph instances, results, failures, lineage, and retained evidence participate in one experimental history. Git may be an origin/interoperability layer but is not required to remain GIWRI's historical authority.
+- **Boring execution kernel, rich immutable evidence.**
+- **Preserve observations; recompute interpretations.**
+- workflow definitions have immutable exact revisions plus longitudinal lineage that may branch/merge;
+- execution pins exact normalized definition/configuration rather than following mutable source;
+- project evidence follows decentralized-VCS principles and copied observations reconverge by stable identity;
+- GraphInstance continuation ancestry is explicit: root continuation, child continuation on resume, sibling continuations on divergent resume;
+- **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
+- `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
+- logical CAS, physical object storage, authoritative history storage, and process materialization are separate roles;
+- directory binding scope recurses by definition; `edit`, `output`, and `scratch` have distinct origin/lifecycle semantics;
+- **data flows through the graph by immutable value reference, never by mutable pathname or “latest result”;**
+- every Activation has a reconstructable immutable resolved input set before reuse planning/execution;
+- retries preserve that resolved input set; revenant Activations resolve inputs anew;
+- `WakingResult` and `ActivationResolution` are separate semantic roles;
+- exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
+- divergent branch state never merges implicitly;
+- **Commit** establishes authoritative immutable GIWRI history;
+- **Capture** imports mutable filesystem state and inherently commits it; standalone Capture exists conceptually outside Ritual execution;
+- **Materialize** reconstructs immutable state into a private Waking execution view;
+- **Publish** applies selected immutable state to an external mutable filesystem and is an explicit effect;
+- merge Publish captures the current destination, computes/commits a merge result, and only then mutates the destination;
+- force Publish bypasses reconciliation but not preservation: GIWRI-controlled displaced state must become recoverable immutable content before being made unreachable;
+- the mutable project root is a working projection, not authoritative GIWRI state;
+- **Resurrection** remains the Interment-history term and is not a synonym for Publish;
+- nothing in authoritative logical history is fully erased; physical payload reclamation preserves irreducible tombstone/history information.
 
-The detailed sources for these commitments are:
+Normative sources include:
 
 - [`technical-spec.md`](technical-spec.md)
 - [`control-execution-semantics.md`](control-execution-semantics.md)
+- [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
+- [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md)
+- [`definition-bundling-and-continuation-semantics.md`](definition-bundling-and-continuation-semantics.md)
 - [`workflow-definition-lineage.md`](workflow-definition-lineage.md)
 - [`decentralized-project-state.md`](decentralized-project-state.md)
 - [`execution-identity-and-environment.md`](execution-identity-and-environment.md)
 - [`interment-resurrection-convergence.md`](interment-resurrection-convergence.md)
 - [`experimental-version-control.md`](experimental-version-control.md)
-- [`roadmap.md`](roadmap.md)
 
-## Requirements to settle before durable schema freeze
+---
 
-### 1. Merge-safe identities below `GraphInstanceId`
+# Requirements to settle before durable schema freeze
 
-The design already requires activations, Wakings, and typed execution observations to survive decentralized copy/merge without double-counting. Their durable identity construction is not yet fixed.
+## 1. Merge-safe identities below `GraphInstanceId`
 
-Before schema freeze GIWRI must define enough identity structure to answer:
+Activations, Wakings, continuations, Capture/Publish observations, effect attempts, and other typed facts must survive decentralized copy/merge without identity collision or double-counting.
 
-- which exact activation is this?
-- which exact Waking/attempt belongs to that activation?
-- which exact observation/event is this?
-- how are retry and revenance relationships represented without relying on machine-local row numbers or scheduler order?
-- how is a copied observation recognized as the same observation after replication?
-- how can divergent continuations of one unfinished graph instance be detected rather than accidentally assigning the same local ordinal to two incompatible facts?
+Before schema freeze GIWRI needs concrete identity construction for at least:
 
-The exact representation may use composite identities, generated UUIDs, content-derived records, continuation/epoch identities, or another mechanism. The requirement is that independently mergeable history cannot depend on one process's insertion sequence as its sole durable identity.
+- Activation;
+- Waking;
+- `ExecutionContinuation`;
+- typed event/observation records;
+- Capture observation;
+- Publish/effect attempt;
+- expansion/mapped occurrence records where applicable.
 
-### 2. Wall-clock time, monotonic duration, and clock uncertainty are different facts
+Machine-local row numbers, insertion order, scheduler sequence, or PIDs cannot be sole durable identity.
 
-GIWRI wants long-term performance analysis across laptops, workstations, clusters, and historical software/runtime versions. Wall-clock timestamps alone are insufficient for accurate duration measurements because clocks may jump, slew, drift, or disagree across machines.
+Copied observations retain identity. Independent new observations receive distinct identity even when their semantic/content fingerprints match.
 
-The durable timing model should therefore preserve the distinction:
+## 2. Wall-clock chronology and monotonic duration are distinct
+
+Durable timing must preserve:
+
+- UTC wall-clock timestamps for chronology/correlation;
+- monotonic elapsed measurements or committed durations for queue/execution/commit/effect intervals;
+- enough clock epoch/source metadata to avoid comparing unrelated monotonic origins;
+- uncertainty/source metadata where useful for cross-machine chronology.
 
 > **Wall clock is for chronology and cross-system correlation. Monotonic time is for elapsed duration.**
 
-Before schema freeze, execution records need a representation capable of retaining:
+## 3. Actor/origin identity is distinct from executor identity
 
-- explicit UTC wall-clock timestamps for externally meaningful chronology;
-- monotonic elapsed measurements or committed durations for queue/execution/publication intervals;
-- enough epoch/source information to avoid comparing unrelated monotonic clocks as though they shared one origin;
-- clock/source metadata or uncertainty where useful for cross-machine ordering;
-- the existing rule that UUIDv7 ordering is chronological locality, not causal authority.
+`ExecutorInstanceId` identifies the pseudonymous execution host/process context, not who/what initiated or authored work.
 
-A later analysis should never have to estimate execution duration by subtracting two potentially adjusted wall clocks when the kernel could have recorded a monotonic duration directly.
+The persisted model needs a privacy-conscious actor/origin dimension capable of representing, where known:
 
-### 3. Actor/origin identity is distinct from executor identity
-
-`ExecutorInstanceId` answers which pseudonymous machine/executor produced an observation. It does not answer who or what initiated the experiment, authored the workflow change, or owns the experimental cohort.
-
-That distinction matters for queries such as:
-
-```text
-Jim's experiments
-runs executed on the shared cluster
-agent-authored workflow branches
-human-reviewed revisions
-nightly automated cohorts
-```
-
-A run may be initiated by Jim, authored partly by an agent, and physically executed on a shared cluster. These must not be collapsed into one `host_id` or inferred from mutable labels.
-
-Before schema freeze, GIWRI should reserve a privacy-conscious actor/origin dimension capable of representing, where known:
-
-- human initiator/author identity;
-- agent/tool author identity;
+- human initiator/author;
+- agent/tool author;
 - automation/service origin;
-- experiment/study/cohort ownership or explicit labels;
-- provenance/trust origin independent of execution host.
+- experiment/cohort ownership/labels;
+- provenance/trust origin independent of executor.
 
-The exact authentication or organizational identity system is not a V1 requirement. The durable records merely need somewhere correct to put this information without overloading executor identity.
+No comprehensive authentication/organization system is required for V1; the record model merely must not overload host identity.
 
-### 4. Decentralized reclamation must preserve irreducible tombstones
+## 4. Decentralized reclamation preserves irreducible tombstones
 
-GIWRI's evidence merge model is intentionally set-union-like. Reclamation therefore cannot mean deleting logical history from one replica and hoping absence will merge sensibly later.
-
-The architecture already separates reclamation authority from execution authority and now fixes the logical invariant:
+Physical local eviction and logical Interment are distinct.
 
 > **Physical state may disappear. Authoritative historical identity may not.**
 
-Before schema freeze the record model must distinguish at least:
+A tombstone must preserve enough information to recognize the interred target and compare later-arriving history against the Interment, including target identity/type/scope, Interment identity, causal parent/frontier, and versioned identity information needed for convergence.
 
-- **physical local reclamation/eviction** — a replica no longer materializes bytes locally;
-- **logical retained history** — the authoritative fact/object remains part of project history;
-- **logical Interment/tombstone** — an immutable replicated fact that some identity/lineage/reference was deliberately retired relative to a causal frontier.
+The remaining question is how compact a tombstone may become while preserving correctness.
 
-A tombstone must retain enough metadata to recognize the interred target and compare later-arriving history against the Interment. At minimum the schema needs room for the target identity/type/scope, Interment identity, causal parent/frontier, and versioned identity information required to recognize related descendants. Exact fields and compaction policy remain open.
+## 5. Canonical encoding and digest identity require version/domain agility
 
-A missing local blob must never mean "this historical object never existed." Conversely, re-copying old payload bytes from another replica must not erase the tombstone. If another replica contains concurrent descendants, the surviving tombstone is the evidence required to surface resurrection ambiguity rather than silently reviving or erasing one branch.
+Long-lived content-derived identities must retain or imply:
 
-The remaining schema question is therefore **how compact a tombstone may become while preserving convergence correctness**, not whether tombstones exist.
+- canonicalization/semantic-schema version;
+- digest algorithm/version;
+- domain separation where appropriate;
+- immutable-object verification on import/merge;
+- physical representation migration without semantic-identity loss.
 
-### 5. Canonical encoding and digest identity need version/domain agility
+This applies to logical content, Merkle structures, execution-envelope fingerprints, and other content-derived semantic identities.
 
-Content-addressed state and semantic definition identities will become long-lived external references. Their durable representation must not assume that one serialization or one hash algorithm can never change.
+## 6. Generic project-tree ancestry
 
-Before schema freeze, content-derived identities should carry or imply enough information to preserve:
+GIWRI's project/source trees are first-class immutable states, not anonymous cache blobs.
 
-- the canonicalization/semantic schema version used to produce the digest;
-- the digest algorithm/version;
-- domain separation between semantically distinct identity namespaces where appropriate;
-- verification of immutable objects on import/merge;
-- migration to new physical encodings without silently changing logical identity.
-
-This extends the existing distinction between logical `ContentDigest` and physical `StorageObjectId`: physical representation may evolve, while historical semantic identity remains interpretable.
-
-### 6. Generic project-tree ancestry if GIWRI is Git-independent
-
-GIWRI already reserves immutable content-addressed project/source trees for execution. That is not by itself enough to make the GIWRI project self-sufficient without an external source VCS: anonymous snapshots do not say how arbitrary project states descend, branch, or merge.
-
-If the product promise is that a GIWRI experiment does not require Git in order to remember itself, the durable model must be able to represent generic project-state history in addition to Ritual-specific definition history.
-
-Before schema freeze, GIWRI needs record-level answers for:
+The durable model must represent:
 
 - exact immutable project-tree identity;
 - parent project state(s);
-- concurrent branches produced from one prior project state;
-- merge project states with multiple parents;
-- the exact project/source state pinned by each graph instance;
-- external-origin metadata such as a Git commit without making that external repository authoritative;
-- enough history to detect rather than overwrite incompatible concurrent edits;
-- checkout/materialization of a chosen historical project state independently of whether Git metadata exists.
+- concurrent branch descendants;
+- merge states with multiple parents;
+- exact project state pinned by each GraphInstance;
+- external-origin metadata such as Git commit identity without making Git authoritative;
+- history sufficient to detect incompatible concurrent edits;
+- Capture provenance and selected historical-state materialization/Publish independent of Git.
 
-The exact file-level merge algorithm and source-control UX are not schema blockers. GIWRI may delegate sophisticated source merge, code review, blame, and other software-VCS porcelain to Git indefinitely. The persistence requirement is narrower: arbitrary project states must have durable ancestry if Git-independent experimental history is meant to be real rather than rhetorical.
+The exact line-oriented/source merge algorithm is not a schema blocker.
 
-This supports the broader framing in [`experimental-version-control.md`](experimental-version-control.md):
+## 7. Activation dataflow records
 
-> **A GIWRI experiment should not need an external VCS in order to remember itself.**
+The new dataflow freeze requires concrete record-level answers for the immutable bridge between graph topology and Waking execution.
 
-## Important questions that are *not* yet schema blockers
+The schema must be able to answer, for every Activation:
 
-Several substantial future features remain intentionally open without preventing Milestone 0/1 work:
+- which exact immutable semantic values were selected as inputs;
+- which causal predecessor resolution/output slot supplied each value;
+- which logical target path/binding/access semantics applied;
+- which mapped item or structured binding contributed where applicable;
+- which prior-evidence bindings were visible;
+- which effective semantic execution envelope was used for reuse/fault compatibility;
+- whether the Activation resolved through physical Waking(s) or exact substitution;
+- which semantic values the final `ActivationResolution` exposed downstream;
+- which historical result supplied an exact substitution when one occurred.
 
-- exact Ritual TOML/DSL syntax beyond the current canonical model direction;
-- exact CLI verbs for authoring, binding, import/export, branch, merge, reconciliation, and generic project-state checkout;
-- GUI workflow editing;
-- hosted synchronization services and wire protocols;
-- partial/lazy clones and remote artifact materialization;
-- cryptographic signing, organizational trust roots, and attestations;
-- simulator implementation and statistical-analysis APIs;
-- Bell Tower delivery adapters and daemon architecture;
-- exact mnemonic word dictionaries beyond the requirement that released mappings be versioned/stable;
-- sophisticated line-oriented or language-aware source merge algorithms;
-- the physical database/storage engine layout.
+The exact type names remain open (`ResolvedInputSet`, `ResolvedInputBinding`, etc.), but these distinctions do not.
 
-A globally stable top-level project/repository UUID is also **not assumed to be required yet**. Decentralized VCS systems can establish common history through shared immutable ancestry rather than repository identity. GIWRI should introduce a project-level identity only if concrete requirements—such as scoped trust, policy, or cross-history grafting—show that ancestry and explicit lineage roots are insufficient.
+A retry must point to the same immutable resolved input set as its Activation. A new/revenant Activation gets a newly resolved set.
 
-## Readiness criterion
+## 8. Commit and result lifecycle records
+
+CAS object presence is not authoritative history. The schema must represent the semantic commit boundary.
+
+At minimum, execution history must distinguish:
+
+1. Waking created/started;
+2. process terminal observation;
+3. output/result contract validation;
+4. terminal outcome classification;
+5. selected harvest/persistence policy;
+6. candidate immutable objects made durable;
+7. authoritative `WakingResult` commit;
+8. `ActivationResolution` commit.
+
+Retries append new Waking evidence rather than overwriting prior attempts.
+
+A crash before authoritative result commit leaves unresolved/interrupted work even if unreferenced CAS objects were written.
+
+## 9. Capture records
+
+Capture is not merely “calculate a tree digest.” It is an observable mutable-to-immutable boundary operation that inherently commits.
+
+The persisted model needs to represent enough to answer:
+
+- which immutable tree/content was captured;
+- what external source/root/scope was observed, using portable/safe references rather than assuming one machine path is universal identity;
+- why the capture occurred (manual, GraphInstance input, pre-Publish preservation, etc.) where useful without making those example labels mandatory schema vocabulary;
+- actor/origin and timestamp evidence;
+- source/project ancestry relationship when the capture becomes a new project-state revision;
+- whether multiple captures point to identical content while remaining distinct observations.
+
+Standalone Capture must not require fake GraphInstance/Activation/Waking identities.
+
+## 10. Publish and preservation-first effect records
+
+Publish is an explicit immutable-to-external-mutable effect.
+
+The schema must represent enough to reconstruct:
+
+- immutable source state/value;
+- external destination/scope;
+- semantic Publish mode (safe/create-only, merge, force, or equivalent);
+- expected/common base where merge/managed transition semantics require one;
+- captured/prepared destination pre-state used for preservation;
+- merge result identity when merge mode creates one;
+- Publish/effect-attempt identity;
+- effect outcome state (`confirmed`, `failed`, `unknown` or equivalent);
+- actor/origin/executor evidence;
+- whether the managed destination projection was verified after application;
+- linkage to preserved displaced state for recovery/inspection.
+
+Merge mode must be able to record that its resulting immutable state was committed before external mutation.
+
+Force mode must be able to prove that reconciliation was bypassed **without** bypassing displaced-state preservation.
+
+Publish should use/drive the generic external-effect model rather than create an untyped one-off exception.
+
+## 11. External-effect ambiguity, idempotency, and retry safety
+
+GIWRI cannot guarantee generic exactly-once behavior for mutable external reality, including Publish under process/system failure.
+
+The record model needs:
+
+- effect resource/operation identity;
+- effect-attempt identity;
+- associated Activation/Waking or standalone operation identity;
+- effect state including an explicit ambiguous/unknown state;
+- idempotency/deduplication strategy where available;
+- retry-safety basis;
+- optional compensation/recovery linkage.
+
+Automatic retry after an ambiguous effect is forbidden unless an explicit safety basis permits it.
+
+Publish is a concrete conformance case for this generic design.
+
+## 12. Mapped collection/gather identity remains a separate schema blocker
+
+The high-level mapped-expansion architecture is settled, but exact mapped occurrence identity, duplicate/reorder semantics, collection membership, gather completion, and nested-map representation still require their focused freeze.
+
+This state-transition work does not remove that blocker. It does constrain it: mapped children must still receive ordinary immutable resolved input values, and committed expansion membership must drive resume.
+
+---
+
+# Important questions that are not schema blockers
+
+The following remain intentionally open without preventing implementation of the skeleton:
+
+- exact Ritual TOML/DSL syntax;
+- exact CLI spelling for Capture, Publish, historical-state selection, merge, force, or inspection;
+- GUI workflow/project-history editing;
+- hosted synchronization/wire protocols;
+- partial/lazy clones and remote materialization;
+- cryptographic signing/trust roots;
+- simulator/statistical-analysis APIs;
+- exact mnemonic dictionaries;
+- sophisticated source-aware merge algorithms;
+- content-defined chunking/delta packing;
+- physical database/object-store engine layout;
+- Linux mount implementation details;
+- future clean/prune behavior for destination-only files.
+
+A top-level project UUID is also not assumed necessary. Shared immutable ancestry may be sufficient until concrete policy/trust/grafting requirements show otherwise.
+
+---
+
+# Readiness criterion
 
 GIWRI is ready to implement the skeleton now.
 
-It is ready to freeze its first durable schema when the six requirements above have concrete record-level answers and conformance fixtures demonstrate that:
+The first durable schema should be treated as frozen only when the requirements above have concrete record-level answers and conformance fixtures demonstrate at least that:
 
-1. independent replicas can create new history without identity collision;
+1. independent replicas create new history without identity collision;
 2. copied history reconverges idempotently;
-3. performance durations survive clock adjustment correctly;
+3. duration measurement survives wall-clock adjustment;
 4. actor, executor, and environment dimensions remain distinguishable;
-5. local reclamation cannot erase the tombstone metadata required to interpret later distributed history or resurrection conflicts;
-6. old versioned identities remain interpretable and verifiable after schema/implementation evolution;
-7. arbitrary project/source states can branch and merge in history without relying on machine-local state or an external Git repository for ancestry.
+5. reclamation cannot erase convergence-critical tombstones;
+6. old versioned identities remain interpretable/verifiable;
+7. arbitrary project/source states branch/merge without depending on external Git history;
+8. every Activation's exact immutable input routing and resolution is reconstructable;
+9. retry cannot silently consume a newly committed branch state;
+10. exact substitution remains distinct from content deduplication and produces a current ActivationResolution;
+11. Capture can commit external/manual state without a GraphInstance;
+12. merge Publish preserves/captures the destination and commits the merge result before external mutation;
+13. force Publish cannot make GIWRI-displaced state unrecoverable;
+14. ambiguous external effects remain explicit rather than being retried as if known-failed;
+15. mapped expansion/collection/gather identities satisfy their separately required conformance cases.
 
-The goal is not to design every future GIWRI feature before writing code. It is to make sure the first bones are shaped so later systems do not have to break them to learn from the dead.
+The goal is not to design every future feature before writing code. It is to make sure the first bones are shaped so later systems do not have to break them to learn from the dead.
