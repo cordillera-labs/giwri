@@ -1,238 +1,278 @@
 # Control and execution semantic commitments
 
-This document records semantic decisions that should survive independent of the eventual Ritual authoring syntax. It is intentionally **pre-format**: the field names and TOML representation remain open, but these behaviors should not be accidentally re-decided as surface-syntax questions later.
+This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`roadmap.md`](roadmap.md), [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), and [`decentralized-project-state.md`](decentralized-project-state.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), and [`decentralized-project-state.md`](decentralized-project-state.md).
 
 ## Boring execution kernel, rich immutable evidence
 
-GIWRI's execution kernel should remain deliberately boring and independent of the higher-level machinery built around it.
+GIWRI's execution kernel should remain deliberately boring and independent of higher-level analysis.
 
-The kernel is responsible for executing a pinned graph definition, resolving activations, assigning physical Wakings, enforcing declared execution/control semantics, managing private state and transactional publication, and committing authoritative execution facts. It should **not** know how to calculate path entropy, decide whether a retry budget is statistically justified, compare graph architectures, fit a simulator, or optimize a Ritual from historical evidence.
+The kernel executes a pinned graph definition, resolves activations, assigns physical Wakings, enforces declared execution/control semantics, manages private state, commits terminal results, and records authoritative execution facts. It should not calculate path entropy, decide whether a retry budget is statistically justified, compare graph architectures, fit a simulator, or optimize a Ritual from historical evidence.
 
 > **The kernel records facts. Higher layers interpret them.**
 
-This separation is a defense against integration collapse. Analytics, process-mining, experiment comparison, workflow-definition lineage analysis, simulation, and later recommendation/optimization machinery should primarily consume immutable definition and execution history rather than insert cross-cutting policy into the scheduler.
+Where practical, a graph instance and its activation/attempt history should retain or reference enough immutable information to reconstruct:
 
-The practical corollary is that the kernel should preserve **more typed evidence than minimal V1 immediately knows how to analyze**. Where practical, a graph instance and its activation/attempt history should retain or reference enough immutable information to reconstruct questions such as:
-
-- which exact authored definition revision and elaborated static graph governed the run;
-- which normalized execution configuration and policy values were effective;
-- which declared inputs, bindings, resources, capabilities, effects, reuse policy, retry policy, and result contract applied;
-- which activation, attempt/Waking, Servitor/runtime class, and parent/control identities were involved;
-- when work became ready, queued, started, ended, committed, retried, reused, blocked, or abandoned;
-- which structured outcome and failure class occurred;
-- which declared artifacts or retained failure evidence were published;
-- which resources and costs were requested and, where observable, consumed;
-- which runtime/tool/model/environment identities were declared or safely observable;
-- which fault campaign, treatment, or other execution overlay applied;
-- which control edge was traversed and why.
-
-These should be durable raw observations or references to durable snapshots. Derived quantities such as p90 latency, path density, retry marginal recovery, graph-importance scores, and simulation parameters should normally be recomputable and disposable.
+- exact definition revision and elaborated graph;
+- normalized effective execution configuration;
+- declared inputs, bindings, resources, capabilities, effects, reuse/retry policy, and result contract;
+- exact resolved semantic input values for each Activation;
+- Activation, Waking, retry, revenance, and continuation identities;
+- ready, queue, start, end, commit, retry, reuse, block, and abandonment facts;
+- structured outcome/failure class;
+- committed artifacts and retained failure evidence;
+- resource/runtime/tool/environment identities where useful and safe;
+- fault campaign/intervention evidence;
+- control-edge traversal and reason.
 
 > **Preserve observations; recompute interpretations.**
 
-Detailed provenance must not become indiscriminate environment capture. Secrets, credentials, tokens, and sensitive values should remain outside retained plaintext snapshots; the engine should prefer stable references, redacted/typed metadata, explicit declarations, and narrowly justified observation over dumping process environments or host state wholesale.
+Detailed provenance must not become indiscriminate environment capture. Secrets and credentials remain outside retained plaintext snapshots.
 
-A useful dependency rule is:
+---
 
-> **Facts may flow outward into analysis. Analytical authority must not silently flow back into historical execution.**
+## Static declaration, dynamic traversal and declared multiplicity
 
-A later analyzer may recommend a new Ritual revision based on evidence, but that produces a new definition and a new experiment rather than mutating the meaning of already recorded execution.
+The pinned definition declares executable templates, expansion sites, and permitted connectivity.
 
-## Static topology, dynamic traversal
+Runtime may traverse declared control and may instantiate finite mapped activations at declared expansion sites from committed finite collections. Runtime may not introduce undeclared executable definitions or connectivity relations.
 
-A Ritual defines the complete graph of possible execution before runtime traversal begins.
+Artifact causality remains acyclic even where the control graph contains explicit bounded recurrence.
 
-- Artifact dependencies are static and acyclic.
-- The later workflow-control graph may contain explicit bounded cycles.
-- Produced data may select among declared paths, but it does not create new nodes or edges during execution.
-- Configuration may elaborate repeated or parameterized structure into a complete graph before execution begins.
+---
 
-> **Configuration may elaborate the graph. Execution may only traverse it.**
+## Summons, Activations, Wakings, retries, and revenance
 
-The authored topology is therefore stable while the realized path may differ between graph instances because branches, retries, recurrence counts, outcomes, and reuse decisions differ.
+A **Summon** is a declared executable operation/template.
 
-This is both an inspectability rule and an empirical-research requirement: GIWRI should know the complete space of possible traversal before measuring which parts of that space were realized.
+An **Activation** is one semantic execution obligation/visit to a Summon within a realized graph instance.
 
-## Summons, activations, Wakings, retries, and revenance
+A **Waking** is one physical execution attempt for an Activation.
 
-A **Summon** is a declared node/action in a Ritual.
+A **retry** is another Waking for the **same Activation** after a retry-eligible prior attempt outcome.
 
-An **activation** is one semantic visit to a Summon within a realized graph instance.
-
-A **Waking** occurs when a Servitor actually begins an execution attempt for an activation.
-
-A **retry** is another Waking for the **same activation** after a retry-eligible prior attempt outcome. Retries are intended for transient or otherwise explicitly retryable failure and do not consume recurrence budget.
-
-A **revenance** is a new semantic activation of a Summon after an earlier activation of that Summon because control flow has returned to it through the graph. Revenance is therefore a property of cyclic traversal, not of transient execution failure.
-
-This makes declarations conceptually equivalent to:
-
-```text
-retries = 2
-revenances = 3
-```
-
-unambiguous: an activation may receive up to two additional attempts for retryable failure, while the control graph may later visit the Summon up to three additional times according to its recurrence policy.
-
-The operational distinction is important:
+A **revenance** is a new Activation created when control flow returns to a Summon through declared recurrence.
 
 > **Retries execute again. Revenances revisit.**
 
-A retry is another physical Waking of the same unresolved activation. Because retry exists specifically to attempt failed work again, a retry cannot be satisfied by exact substitution.
+A retry cannot be satisfied by exact substitution because retry specifically means another physical attempt at the same unresolved Activation.
 
-A revenance creates a new activation. That new activation undergoes ordinary reuse planning. If its effective inputs and reuse policy permit exact substitution, it may resolve from an earlier compatible committed result without a Servitor executing it again.
+A revenance creates a new Activation and undergoes ordinary input resolution and reuse planning.
 
-Conceptually:
+The realized provenance graph remains acyclic because each Activation and Waking has distinct historical identity even when control revisits one Summon.
+
+---
+
+## Activation dataflow is immutable value routing
+
+The CAS may contain many concurrent branch states. No Activation discovers ordinary graph inputs by searching for “latest,” by producer name, by pathname, or by object insertion order.
+
+> **Data flows through the graph by immutable value reference.**
+
+Before reuse planning or execution, each Activation receives an immutable resolved input set selected through its realized causal predecessors and declared sources.
+
+The same logical/process path may therefore differ between Activations:
 
 ```text
-Summon A
-  activation 1
-    Waking 1 -> retryable failure
-    Waking 2 -> success          # retry: physical execution required
-
-... control returns to A ...
-
-Summon A
-  activation 2                   # revenance
-    exact reuse                  # no Waking required
+Activation A17: /app -> TreeDigest R7
+Activation A18: /app -> TreeDigest R12
 ```
 
-Therefore:
+`read` means immutable within one resolved execution view. It does not mean globally constant across graph execution.
 
-> **A retry is always a new Waking. A revenance may or may not create a Waking.**
+A retry preserves the exact resolved input set of its Activation. New state committed by other branches while the retry is pending does not flow into that retry.
 
-The realized provenance graph remains acyclic because each activation and attempt has a distinct historical identity even when control revisits the same Summon.
+A revenant Activation resolves inputs anew from its new causal position.
+
+This ordering is frozen:
+
+```text
+causal predecessors resolve
+        |
+construct immutable resolved input set
+        |
+construct effective Activation envelope
+        |
+reuse/substitution decision
+        |
+        +-- substitute -> ActivationResolution, no Waking
+        |
+        +-- execute -> Waking(s) -> ActivationResolution
+```
+
+A cache/reuse decision never chooses which inputs an Activation receives.
+
+---
+
+## Waking results and Activation resolutions are distinct
+
+A `WakingResult` records the retained terminal facts from one physical attempt.
+
+An `ActivationResolution` records the semantic values that resolve the current Activation for downstream control/dataflow.
+
+An Activation may have multiple Wakings:
+
+```text
+Activation A
+    Waking W0 -> retryable failure
+    Waking W1 -> success
+
+ActivationResolution A
+    workspace -> R7
+    report    -> Q4
+    selected/result basis -> W1
+```
+
+Ordinary downstream dependencies consume Activation-resolution values. Retained evidence from W0 remains available as historical evidence but does not automatically become downstream input.
+
+---
 
 ## Execution identities are portable across replicas
 
-Durable graph-instance, activation, Waking, and related observation identities must survive copying and merging project state between machines.
+Durable graph-instance, continuation, Activation, Waking, and related observation identities must survive copying and merging project state between machines.
 
 Machine-local database row numbers, insertion order, process IDs, scheduler sequence numbers, and similar implementation details may be useful metadata but must not be the sole identity of mergeable history.
 
-If a recorded observation is copied to another replica and later merged back, it must still be recognizable as the **same observation** so replicated history is not double-counted. Independent new executions of the same Ritual revision must receive distinct identities and remain distinct observations.
+Copied observations preserve identity; independently executed work receives distinct observation identity even when content/fingerprints happen to match.
 
-This supports the decentralized project-state model in [`decentralized-project-state.md`](decentralized-project-state.md).
+Every GraphInstance has explicit `ExecutionContinuation` ancestry. Concurrent resumes from one committed frontier create distinct sibling continuations rather than being silently collapsed.
 
-A harder case remains intentionally open: if the same unfinished graph instance is copied and independently resumed on two replicas, the resulting continuations must not be silently collapsed. The persisted model must be able to detect or represent divergent continuations.
+---
 
-## Reuse and prior evidence are separate questions
+## Reuse, substitution, deduplication, and prior evidence are separate
 
 GIWRI must support deterministic and nondeterministic work without forcing both into one purity model.
 
-Two primitive questions are independent:
+Three questions are distinct:
 
-1. **May a prior compatible result substitute for execution?**
-2. **May prior results be exposed as evidence to a new execution?**
-
-The first governs substitution. The second governs historical evidence available to the action.
-
-Important combinations include:
+1. are two immutable values physically/content-identical and therefore deduplicable?
+2. may a prior compatible committed result substitute for current physical execution?
+3. may prior results/evidence be exposed as semantic context to a fresh execution?
 
 ### Exact substitution
 
-A prior compatible result may satisfy a new activation without physical execution.
+A prior compatible committed result may resolve a new Activation without a Waking.
 
-Typical examples include controlled compilation, immutable downloads, deterministic rendering, and other processes whose declared contract justifies exact reuse.
+Compatibility is evaluated against the current Activation's resolved semantic values and effective execution contract, not merely against historical node identity or CAS presence.
 
-Exact substitution applies when planning a new activation, including a revenant activation. It does not apply to a retry, because a retry is another physical attempt to resolve an activation whose prior Waking failed.
+A substituted Activation still receives a current-run `ActivationResolution` whose provenance records the historical substitution source. Downstream causality therefore remains through the current graph.
+
+Exact substitution applies to a new Activation, including revenance. It does not apply to retry.
 
 ### Always execute without prior evidence
 
-Every semantic activation executes even when its declared inputs match an earlier activation, and prior attempts are not automatically exposed.
+Every semantic Activation executes even when its resolved inputs match earlier work. Prior attempts are not automatically exposed.
 
-This supports independent stochastic replicates and repeated sampling where correlation through historical context is undesirable.
+This supports independent stochastic replicates.
 
 ### Always execute with prior evidence
 
-A new activation executes, but selected prior attempts or outcomes become declared evidence available to it.
+A new Activation executes, but selected historical evidence becomes an explicit declared input/evidence binding.
 
-A canonical agentic example is:
+The evidence therefore participates in the effective execution envelope where it can change behavior.
+
+> **CAS presence is not ambient context. Retained evidence flows only through explicit bindings.**
+
+---
+
+## Divergent branch state never merges implicitly
+
+Two parallel descendants such as:
 
 ```text
-same task + same source state + previous rejected attempt -> new agent attempt
+        R0
+       /  \
+     R1    R2
 ```
 
-The previous attempt does not substitute for execution; it becomes additional evidence informing the new execution.
+remain distinct immutable states.
 
-The eventual schema may provide convenient compound modes, but the underlying semantics should preserve the separation between **substitution** and **evidence availability**.
+A downstream node may consume `R1` and `R2` separately, or an explicit merge/reconciliation computation may produce `R3`.
+
+GIWRI must not combine state using completion order, last-writer-wins behavior, mutable pathname coincidence, or storage ordering.
+
+> **Combining divergent state is computation. It is never implicit storage behavior.**
+
+---
 
 ## Execution failure, contract failure, and declared outcomes
 
-Process exit status is not sufficient to define workflow success or failure.
+Process exit status is not sufficient to define workflow success/failure.
 
-GIWRI should distinguish at least three layers of outcome:
+GIWRI distinguishes at least:
 
-1. **Execution failure** — the action could not complete its execution contract: spawn failure, timeout, kill, resource exhaustion, infrastructure error, or similar.
-2. **Contract failure** — the process ran, but required declared outputs or structured-result requirements were not satisfied: missing artifact, malformed JSON, invalid schema, missing field, and similar.
-3. **Declared semantic outcome** — the process successfully produced a valid result whose meaning may be positive or negative: `accepted`, `rejected`, `invalid_candidate`, `score_below_threshold`, or another workflow-defined class.
+1. **Execution failure** — spawn failure, timeout, kill, resource exhaustion, infrastructure error, etc.
+2. **Contract failure** — process ran but declared outputs/result contract were not satisfied.
+3. **Declared semantic outcome** — process produced a valid result whose meaning may be positive or negative.
 
-A valid negative result is not necessarily a failed execution. An evaluator that successfully reports that a candidate is unacceptable may have performed its work correctly.
+A valid negative result is not necessarily failed execution.
 
-The generic engine should allow policy to map observed outcome classes to:
-
-- retry eligibility;
-- control edges;
-- artifact/evidence retention;
-- terminal graph state;
-- attention or later human review.
+Policy may map outcome classes to retry eligibility, control edges, evidence retention, terminal graph state, and attention/human review.
 
 GIWRI remains semantically opaque to domain meanings such as candidate, evaluator, or score.
 
-## Success publication, failure evidence, and scratch are distinct
+---
 
-A successful activation and a failed attempt should not publish into one undifferentiated artifact namespace.
+## Success result commit, failure evidence, and scratch are distinct
 
-Successful declared outputs enter normal durable artifact lineage according to the action contract.
+A successful Activation and a failed Waking must not collapse into one undifferentiated artifact namespace.
 
-Failed attempts may preserve configurable evidence separately from successful lineage. Different failures have very different research and debugging value: a partial failed download may be worthless, while a rejected agent patch, transcript, evaluator report, or malformed generated asset may be valuable negative evidence.
+Successful declared values enter normal durable lineage through the committed `ActivationResolution` and associated result records.
 
-Failure retention should therefore be configurable rather than one global keep/discard switch. The eventual policy may distinguish levels such as metadata only, selected declared outputs, or fuller attempt evidence, and may allow per-output choices.
+Failed Wakings may retain configurable evidence separately. Different failures have different research/debugging value.
 
-Scratch remains private disposable activation state. Retained failure evidence is not scratch merely because the attempt failed.
+Scratch remains disposable execution state and never becomes retained artifact/failure-evidence bytes.
 
-> **Failure publication and success publication are distinct commitments.**
+> **Commit means durable preservation, not successful execution.**
 
-## Partial resume is wake-list reconstruction
+A failed Waking may commit evidence without resolving the Activation successfully.
 
-Resume should not depend on retaining one live scheduler continuation.
+---
 
-Committed activation and attempt history is durable. If a long graph instance is interrupted, GIWRI replans against that history and reconstructs the set of unresolved activations that still require work.
+## Capture, Materialize, and Publish sit at explicit filesystem boundaries
 
-For example:
+The mutable project root is not ordinary graph state.
 
-```text
-2000 planned activations
-1173 durably resolved
-827 unresolved
-```
+- **Capture** observes mutable filesystem state and commits immutable content/history.
+- **Materialize** reconstructs immutable state into a private Waking execution view.
+- **Publish** applies selected immutable state to an external mutable filesystem and is an explicit effect.
 
-Restarting should preserve the 1,173 committed outcomes and construct a wake list for the unresolved remainder according to current graph-instance semantics.
+Ordinary output commit never implies Publish.
 
-A Servitor killed before transactional publication does not create ambiguous partial success. Its uncommitted execution state remains unresolved/residue rather than masquerading as a completed activation.
+Capture may be standalone with no GraphInstance. Publish may likewise select arbitrary retained historical trees/evidence, not only a final successful node.
 
-This behavior is especially important for large experimental fan-outs and long-running agentic studies.
+Merge Publish captures the current destination, computes/commits the merge result, and only then mutates the external root. Force Publish bypasses reconciliation but not preservation: displaced managed state must become recoverable immutable content before GIWRI makes it unreachable from the mutable filesystem.
 
-A graph instance is pinned to the exact workflow-definition revision and canonical elaborated graph from which it was created. Editing the source Ritual does not silently change the meaning of `resume`; continuation under a newer definition is an explicit migration/fork into a new graph instance with preserved provenance. See [`workflow-definition-lineage.md`](workflow-definition-lineage.md).
+Normative details live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
 
-## Fan-out cardinality is not a semantic resource limit
+---
 
-GIWRI should not impose a small arbitrary semantic ceiling on fan-out merely because a graph contains many nodes.
+## Partial resume reconstructs from committed facts
 
-A Ritual may intentionally elaborate hundreds, thousands, or more independent activations for experiments, simulation, rendering, testing, or stochastic replication. Large graph cardinality is primarily an authoring and operational decision.
+Resume must not depend on retaining one live scheduler continuation.
 
-Execution concurrency is controlled separately by available compatible Servitors and declared resources/capabilities.
+Committed Activation/Waking history, resolved input sets, collection/expansion membership, and Activation resolutions are durable.
 
-Conceptually:
+Restarting reconstructs unresolved work from the exact committed frontier under the pinned GraphInstance definition/configuration.
 
-```text
-20,000 ready activations + 4 compatible Servitors -> at most 4 execute concurrently
-```
+A Servitor killed before committing a terminal result leaves the Waking unresolved/interrupted rather than masquerading as completed work.
 
-Administrative safeguards may later impose planning-size, storage, cost, or resource ceilings, and GIWRI may warn about expensive plans. Those are operational controls rather than a claim that a wide graph is intrinsically invalid.
+Once a runtime collection and expansion membership are committed, ordinary resume uses those exact committed facts rather than rerunning a stochastic producer to discover a potentially different membership.
 
-Graph scale and execution concurrency should remain distinct concepts.
+Definition change during unfinished work requires explicit migration/fork into a new GraphInstance rather than silent reinterpretation.
+
+---
+
+## Fan-out cardinality is not concurrency
+
+GIWRI should not impose a small arbitrary semantic ceiling on fan-out merely because a graph contains many activations.
+
+Large graph cardinality is distinct from execution concurrency, which is controlled separately by compatible Servitors and declared resources/capabilities.
+
+Expansion membership itself must be durable before mapped children become eligible, so interruption/resume does not change which children exist.
+
+---
 
 ## Vigils are dedicated control nodes
 
@@ -241,120 +281,57 @@ The initial human-in-the-loop model is a dedicated **Manual Gate** node whose su
 A Vigil:
 
 - does not run an arbitrary shell command while waiting;
-- does not require a Servitor or child process to remain alive;
+- does not require a Servitor/process to remain alive;
 - durably records that graph progress requires structured human judgment;
-- may present prior artifacts/evidence to the human;
-- resolves by selecting or supplying one of the gate's declared control outcomes;
+- may present prior artifacts/evidence;
+- resolves by selecting/supplying one of its declared outcomes;
 - is separate from notification delivery.
 
-The Bell Tower may notify a person that a Vigil requires attention, but failure to deliver the notification must not change authoritative gate state.
+The Bell Tower may notify a person that a Vigil requires attention, but notification failure must not change authoritative gate state.
 
-This intentionally avoids making arbitrary interactive suspension of Claude Code, Codex, `pi`, shells, or other harnesses part of the core model. Such integrations require tool-specific adapters and are not necessary for the intended headless autonomous-node workflow model.
-
-The basic control shape is:
-
-```text
-machine work -> Vigil -> declared human-selected branch -> machine work
-```
+---
 
 ## Fault campaigns are execution overlays
 
-Fault injection should experiment on a Ritual without rewriting the Ritual definition itself.
+Fault injection experiments on a Ritual without rewriting its ordinary functional definition.
 
-Fault/intervention provenance is part of ordinary authoritative execution evidence whenever an intervention occurs. Injection itself is optional; recording an applied intervention is not.
-
-Conceptually:
-
-```text
-Ritual + workload                       -> ordinary execution
-Ritual + workload + fault campaign      -> faulted execution
-```
-
-Fault campaigns belong to execution configuration and provenance, not to the graph's ordinary functional definition. Generic run metadata may later group executions for engineering or research analysis, but descriptive metadata must not secretly alter execution or fault assignment.
-
-### Initial fault-engine scope: Wakings
+Fault/intervention provenance is ordinary authoritative execution evidence when an intervention occurs.
 
 The first fault-engine version targets **physical Wakings only**.
 
-This is deliberately narrower than a general facility for faulting arbitrary GIWRI state. Cache lookup bugs, incorrect reuse eligibility, CAS corruption, planner errors, scheduler loss, provenance corruption, and similar faults in GIWRI itself belong in GIWRI's own unit/property/fuzz/crash-injection infrastructure rather than ordinary Ritual fault campaigns.
-
-Important requirements are:
+Important requirements remain:
 
 - injected failures are distinguishable from organic failures;
-- campaign identity and fault family are preserved in provenance;
+- campaign identity and fault family are preserved;
 - reuse planning occurs before Waking-scoped fault assignment;
-- an Activation resolved by exact substitution has no Waking and therefore no Waking-scoped fault decision;
-- a retry always creates another Waking and therefore another retry-coordinate fault decision;
-- a revenance creates a new Activation, undergoes ordinary reuse planning, and receives a new revenance-coordinate fault decision only if it physically executes;
-- destructive fault authority remains separate from normal workflow, invalidation, reclamation, and engine-private authority.
+- exact-substituted Activations have no Waking and therefore no Waking-level fault decision;
+- retry always creates another Waking and retry-coordinate fault decision;
+- revenance creates a new Activation and receives a new revenance-coordinate fault decision only if it physically executes;
+- destructive fault authority remains separate from normal workflow, reclamation, Publish, and engine-private authority.
 
 > **A Waking-scoped intervention must not determine whether its target Waking exists.**
 
-A campaign must not calculate that a hypothetical Waking would fail and use that result to invalidate an otherwise-valid cache hit. If a future campaign deliberately needs to bypass exact substitution to exercise physical execution, that must be an explicit execution-overlay policy with separate provenance.
-
 ### Effective Waking fault locus
 
-The deterministic fault locus is the complete effective execution envelope presented to the sandbox before the injected perturbation is applied.
-
-The rule is:
+The deterministic fault locus is the complete effective execution envelope presented to the sandbox before perturbation.
 
 > **If a declared or bound value changes what the Waking can observe, execute, access, produce, or is permitted to do, it participates in the fault locus.**
 
-This includes, where applicable:
+This includes exact resolved semantic inputs, filesystem bindings/paths/access, mapped bindings, outputs/result contracts, capabilities, network/effect permissions, relevant runtime/resources, and other declared values that change the sandbox contract.
 
-- executable/command and arguments;
-- working-directory semantics;
-- effective non-secret environment values that are part of the declared execution contract;
-- exact semantic input/content identities;
-- filesystem bindings, logical paths, binding modes, and visibility/access scopes;
-- mapped-item bindings;
-- output target definitions and structured output/result contracts;
-- capabilities;
-- network-access policy;
-- effect permissions;
-- resource limits/classes that affect the sandbox execution contract;
-- declared runtime/tool/model identity where it is part of execution semantics;
-- secret/credential identity or version references when semantically relevant, without persisting secret material itself;
-- any future declared field that changes the effective sandbox environment.
+Historical identities and descriptive metadata such as GraphInstance/Activation/Waking IDs, scheduler order, wall time, titles/tags, and unrelated topology do not perturb fault assignment merely because they identify the observation.
 
-Historical identity and descriptive metadata are not part of the locus merely because they identify the observation. `GraphInstanceId`, historical Activation/Waking IDs, executor/Servitor identity unless exposed to the sandbox, scheduler order, wall-clock time, run titles, tags, experiment/study/control/treatment labels, mnemonics, and unrelated graph structure must not perturb the deterministic assignment.
+Retry and revenance coordinates do participate as semantic repeated-execution coordinates.
 
-The fault engine should derive from the canonical effective execution-envelope representation used by planning/provenance rather than maintaining an unrelated approximation of execution semantics.
+### Addressable deterministic randomness
 
-### Retry and revenance coordinates
+Fault randomness is addressable rather than consumed from a mutable global stream.
 
-Retry and revenance participate explicitly in deterministic fault derivation because they are semantic coordinates of deliberate repeated execution.
-
-Conceptually, an otherwise identical execution envelope must distinguish:
-
-```text
-revenance=0 retry=0
-revenance=0 retry=1
-revenance=0 retry=2
-revenance=1 retry=0
-revenance=1 retry=1
-revenance=2 retry=0
-```
-
-A retry and revenance coordinate must not alias merely because both could be described informally as the second execution of a Summon.
-
-For a revenant Activation resolved by exact substitution, no Waking exists and therefore no Waking-level retry coordinate or fault decision exists.
-
-### Schedule- and topology-independent reproducible randomness
-
-A seeded randomized campaign must not depend on the incidental order in which Servitors happen to acquire work, a mutable global PRNG stream, or a graph-order/global counter.
-
-Global counters are insufficient because inserting or deleting unrelated graph structure can renumber later draws.
-
-The architectural requirement is:
-
-> **Fault randomness is addressable, not consumptive.**
-
-A conceptual deterministic address includes:
+A conceptual address includes:
 
 ```text
 root seed
-+ random-derivation / PRNG algorithm version
++ random-derivation algorithm version
 + fault-policy revision
 + fault-family domain
 + effective Waking execution-envelope digest
@@ -362,51 +339,30 @@ root seed
 + retry coordinate
 ```
 
-The implementation may use a PRF, keyed hash, counter-based generator addressed independently per semantic locus, or another construction that satisfies these invariants. No particular cryptographic primitive is required by this document.
+Changing concurrency, scheduler interleaving, GraphInstance identity, or unrelated graph structure must not shift decisions at an otherwise unchanged semantic locus.
 
-Changing `--jobs`, scheduler interleaving, worker speed, GraphInstance identity, arbitrary metadata, or unrelated graph structure must not silently change a fault decision at an otherwise unchanged semantic Waking locus.
+The realized intervention itself is retained as historical truth.
 
-Different fault families/decision kinds must be domain-separated so introducing a new fault family does not shift random decisions for existing families.
+See [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md).
 
-Mapped work must ultimately use stable mapped semantic occurrence/binding identity rather than mapped ordinal alone; exact duplicate/reorder rules remain coupled to the separately reopened mapped-item identity design.
-
-### Fault provenance
-
-For every injected Waking fault, authoritative evidence must preserve or reference enough typed information to explain and reproduce the assignment:
-
-- fault campaign/configuration identity;
-- fault-policy revision;
-- fault family/domain;
-- root seed;
-- PRNG/random-derivation algorithm and version;
-- effective Waking execution-envelope digest plus canonicalization/version domain;
-- retry coordinate;
-- revenance coordinate;
-- realized intervention decision/parameters;
-- injected-versus-organic classification;
-- historical Waking identity to which the intervention was applied.
-
-The realized intervention is historical truth. Future GIWRI versions must not need to replay an obsolete random-derivation implementation merely to determine what occurred.
-
-The full normative requirements and architecture fixtures are in [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md).
+---
 
 ## What remains intentionally open
 
 These commitments do **not** freeze:
 
-- Ritual TOML field names or table structure;
-- the exact structured-result schema;
-- the exact vocabulary or granularity of retention policies;
-- the exact API for exposing prior evidence;
-- graph-elaboration syntax;
-- fan-out shorthand syntax;
+- Ritual TOML/table syntax;
+- exact structured-result schema;
+- exact retention-policy vocabulary;
+- exact persisted record names for resolved input sets;
+- exact API/syntax for prior-evidence bindings;
+- exact Capture/Publish CLI syntax;
+- exact project merge implementation;
+- exact fan-out shorthand syntax;
 - simulator implementation;
-- the concrete V1 fault-family taxonomy;
-- the exact keyed-random implementation/primitive provided it satisfies the normative invariants;
-- exact workflow-definition history storage format and entity-lineage authoring mechanism;
-- exact project-state replication/transport protocol and divergent-continuation resolution mechanism;
+- concrete fault-family taxonomy or keyed-random primitive;
+- physical storage/database layout;
+- replication transport protocol;
 - later richer interactive-agent adapters.
 
-Those should be informed by the comparative literature review, reference workflow problems, and implementation experience.
-
-The important boundary is that syntax should encode these semantics rather than accidentally determine them.
+The important boundary is that future syntax and implementation encode these semantics rather than accidentally redefine them.
