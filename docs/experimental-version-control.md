@@ -4,7 +4,7 @@ GIWRI's execution, storage, lineage, and replication requirements are converging
 
 > **GIWRI is becoming a version-control system for experimental workflows and their evidence.**
 
-This does not mean GIWRI must reimplement every feature of Git or make replacing Git for ordinary software development a product goal. It means a GIWRI project should be self-sufficient as the authoritative history of an experiment: workflow definitions, source/input states, execution instances, results, failures, provenance, lineage, Interments, retention obligations, and later analytical interpretations can all be related through one durable decentralized history.
+This does not mean GIWRI must reimplement every feature of Git or make replacing Git for ordinary software development a product goal. It means a GIWRI project should be self-sufficient as the authoritative history of an experiment: workflow definitions, source/input states, execution instances, results, failures, provenance, project-state ancestry, named selection lineages, Interments, retention obligations, and later analytical interpretations can all be related through one durable decentralized history.
 
 Git remains useful prior art and may remain an excellent interoperability layer for source code. But GIWRI's own historical correctness should not depend on an external Git repository continuing to exist.
 
@@ -26,14 +26,15 @@ GIWRI's storage/state architecture is matched to that problem:
 - immutable content identities;
 - Merkle-style directory/project states;
 - structural sharing between descendants;
+- explicit project-state ancestry;
+- named maintained state lineages only where selection matters;
 - later optional content-defined chunking/packing;
 - logical identity independent of physical representation and location;
 - immutable execution/provenance records;
 - decentralized copy/branch/merge;
 - authority-complete but payload-sparse replicas;
-- explicit payload-retention obligations separate from logical Interment;
+- explicit payload-retention obligations separate from named-lineage Interment;
 - later Archive/Hydrate and tiered storage without changing identity;
-- Interment/tombstones rather than historical erasure;
 - derived statistics that can be discarded/rebuilt;
 - explicit Capture/Publish boundaries between mutable working files and immutable history.
 
@@ -45,7 +46,7 @@ A software VCS primarily answers which source tree existed at a revision.
 
 An experimental VCS needs to answer:
 
-> **What exact state made this experiment possible, what happened when it ran, what did it produce, and how does all of that relate to later work?**
+> **What exact state made this experiment possible, what happened when it ran, what did it produce, what was selected to continue, and how does all of that relate to later work?**
 
 A GraphInstance may therefore bind together references to:
 
@@ -60,13 +61,160 @@ runtime/executor/environment cohort
 execution observations
 successful outputs
 retained failure/negative evidence
-lineage relationships
-Interment/resurrection history
+project-state ancestry
+nearest named lineage anchors
+Promotion/selection events
+Interment/resurrection history for maintained lineages
 payload-retention obligations
 Capture/Publish boundary observations
 ```
 
 Not every object has the same merge semantics. They nevertheless participate in one inspectable historical graph.
+
+## Selection, not integration, is the dominant experimental operation
+
+Conventional source-control workflows commonly assume that useful independent changes will ultimately be integrated into one maintained branch:
+
+```text
+main
+ |
+ +-- feature A --\
+ +-- feature B ---+--> integrated main
+ +-- feature C --/
+```
+
+Version-control systems can represent permanent divergence, but their common workflow model and porcelain are integration-oriented.
+
+Experimental and agentic workflows often have a different design center:
+
+```text
+accepted state
+ |
+ +-- experiment A -> no continuation
+ +-- experiment B -> no continuation
+ +-- experiment C -> SELECTED -> next accepted state
+ +-- experiment D -> failed but retained
+ +-- experiment E -> no continuation
+```
+
+The expected fate of most experimental descendants is **not** to merge back together.
+
+They exist to create variation. Evaluation and policy select one or a small number of descendants to continue. The rest remain evidence.
+
+> **Source-control workflows are commonly integration-oriented. GIWRI experimental history is selection-oriented.**
+
+This is the central philosophical distinction between an ordinary branch-oriented VCS and GIWRI's project-state history.
+
+## Project-state ancestry is the experimental phylogeny
+
+Committed project states form immutable ancestry:
+
+```text
+R0
+├── R1
+│   └── R4
+├── R2
+└── R3
+    ├── R5
+    └── R6
+```
+
+Explicit merge/reconciliation may create multiple-parent descendants:
+
+```text
+R4 ----\
+        M
+R6 ----/
+```
+
+This makes the useful conceptual model closer to a phylogeny or genealogy than to a list of temporary branches waiting to be merged.
+
+Named maintained project-state lineages are sparse accepted paths through a much larger historical population.
+
+For example:
+
+```text
+analysis/main @ R0
+        |
+        +-- R1 -> R4        no continuation
+        +-- R2              no continuation
+        +-- R3 -> R5 -> R7  SELECTED
+                           |
+                     Promote R7
+                           |
+                    analysis/main @ R7
+```
+
+The unnamed sister clades remain part of the experiment's historical record.
+
+The biological analogy remains coherent even with multiple-parent ancestry: recombination, hybridization, introgression, and horizontal transfer all produce reticulate ancestry rather than a strict tree.
+
+The persisted schema does not need biological terminology; the topology is the important part.
+
+Normative state-lineage semantics live in [`project-state-lineage-and-selection.md`](project-state-lineage-and-selection.md).
+
+## Promotion records explicit selection
+
+GIWRI distinguishes three acts that ordinary systems often blur:
+
+```text
+Commit
+    -> this immutable state/evidence exists
+
+Promotion / Advance
+    -> this selected immutable state continues named lineage L
+
+Publish
+    -> this immutable state is projected into an external mutable filesystem
+```
+
+> **Historical existence is not lineage membership. Successful execution is not promotion. Promotion is explicit selection.**
+
+A workflow may generate tens of thousands of candidates and promote none or exactly one.
+
+A high evaluator score, successful Waking, or last completion time is not enough to infer acceptance. A selection policy may recommend a candidate, but authoritative selection is a durable Promotion event.
+
+This also means failed/rejected work stays in the correct genealogy without accidentally joining future maintained lineages.
+
+## Named anchors give every anonymous experiment context
+
+An unnamed descendant can inherit meaningful genealogical context from the nearest promoted states in its ancestry.
+
+Conceptually:
+
+```text
+nearest_named_anchors(R928)
+    = { analysis/main @ R801 }
+```
+
+After multi-parent recombination/merge the result may contain multiple anchors.
+
+This gives humans and agents a powerful answer to:
+
+> **Which explicitly accepted state did this experiment most recently descend from?**
+
+It avoids needing a branch name for every candidate while still making ancestry legible.
+
+## Extinct branches are the fossil record
+
+A historical clade with no continuation into an active named project-state lineage is **extinct** in derived/UI terminology.
+
+No special deletion or Interment event is required.
+
+Its historical states may still be:
+
+- locally resident;
+- archived remotely;
+- retained as failure evidence;
+- physically reclaimed while irreducible provenance remains.
+
+Thus extinction/genealogy is orthogonal to storage retention.
+
+**Fossil record** is useful user-facing/lore language for the preserved ancestry of experiments that were tried but not selected to continue.
+
+> **GIWRI preserves the population; Promotion records selection.**
+
+> **The extinct branches are not garbage. They are the fossil record of the experiment.**
 
 ## Type-aware convergence
 
@@ -81,14 +229,14 @@ workflow definitions
 execution observations
     -> stable-identity set union
 
-source/project trees
-    -> immutable snapshot ancestry and explicit merge computation
+project states
+    -> immutable ancestry and explicit merge/reconciliation computation
+
+named project-state lineages
+    -> immutable Promotion/Interment history; concurrent heads preserved
 
 large/binary artifacts
     -> immutable identity and deduplicated storage; usually no semantic merge
-
-Interment/tombstone history
-    -> causal convergence plus explicit resurrection-conflict resolution
 
 retention claims/releases
     -> identified additive obligations/releases; one release cannot erase unrelated claims
@@ -101,28 +249,39 @@ Physical residency and mere payload absence are not another replicated logical m
 
 This type-aware convergence model is a feature, not a failure of abstraction.
 
-## Capture and Publish define the working-tree boundary
+## Capture, Promotion, and Publish define different boundaries
 
 The ordinary mutable project root is a working projection, not GIWRI's authoritative project state.
 
-GIWRI uses four distinct state-transition verbs:
+GIWRI uses distinct operations:
 
 - **Commit** — establish authoritative immutable GIWRI state/history;
 - **Capture** — observe mutable filesystem state and commit it as immutable state;
+- **Promotion / Advance** — select immutable state as the next accepted anchor of a named project-state lineage;
 - **Materialize** — reconstruct immutable state into a private Waking execution view;
 - **Publish** — apply selected immutable state to an external mutable filesystem.
 
-Capture may occur at Ritual start, before a preservation-first Publish, or as a standalone manual checkpoint without running any workflow.
+A user may Promote without Publish:
 
-Publish is likewise not limited to a final successful workflow result. A user or built-in Publish node may select a committed final result, intermediate branch, retained failure state, manually captured tree, or other historical immutable state.
+```text
+Promote R17 -> analysis/main
+```
 
-> **Committing a result does not make it the working tree. Publishing a result does.**
+which changes authoritative lineage history but does not touch the working tree.
 
-This is especially important for long-running parallel experiments. A user may Capture `R0`, continue editing/Git operations in the live tree, allow GIWRI to produce many immutable descendants, and later choose whether/how to Publish one selected state.
+A user may Publish without Promotion:
+
+```text
+Publish R23 -> ./debug-reproduction
+```
+
+which materializes historical state externally without declaring it accepted lineage.
+
+> **Committing a result does not select it. Promoting it selects it. Publishing it changes a mutable external projection.**
 
 ### Preservation-first Publish
 
-Publish is an explicit external effect.
+Publish remains an explicit external effect.
 
 Safe/create-only mode does not overwrite existing conflicting paths.
 
@@ -132,45 +291,48 @@ Force mode bypasses reconciliation but not preservation. Any managed mutable sta
 
 > **Force means “make this selected state win,” not “erase evidence that another state existed.”**
 
-Entirely disjoint destination-only files may remain and become part of the next Capture. Stronger clean/prune authority is separate.
+The normative filesystem-transition rules live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
 
-The normative rules live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
+## Interment is a named-lineage lifecycle operation
 
-## Resurrection is not Publish, Archive, or Hydrate
+Interment does not assign a live/dead state to every immutable project snapshot.
 
-GIWRI uses **Resurrection** in the Interment model for intentional reopening/continuation of logically interred history.
+For project state, it means deliberately retiring a maintained named lineage such as `analysis/old-method`.
 
-That meaning remains reserved.
+Historical states and unnamed experimental clades remain immutable ancestry.
 
-Publish means immutable-to-external-mutable filesystem projection. Archive/Hydrate change physical payload placement. Resurrection means a causal historical decision about interred logical state.
+This makes decentralized resurrection ambiguity concrete: one replica may Inter a named lineage while another, unaware of that event, concurrently Promotes a new descendant to the same lineage.
 
-Fetching an Interred payload does not Resurrect it. Resurrecting a logical target does not require that its payload immediately become locally resident.
+That disagreement requires explicit causal reconciliation.
+
+See [`interment-resurrection-convergence.md`](interment-resurrection-convergence.md).
 
 ## A project can be self-contained without Git
 
-GIWRI should not require Git for its own definition, execution, artifact, project-state, or provenance histories.
+GIWRI should not require Git for its own definition, execution, artifact, project-state, lineage-selection, or provenance histories.
 
-If a GIWRI project is copied to a machine that has no `.git` directory, its history should still answer what definitions/project states were executed, which branches exist, what evidence was produced, how states descend/merge, and how replicas converge.
+If a GIWRI project is copied to a machine that has no `.git` directory, its history should still answer what definitions/project states were executed, which ancestry exists, which states were selected to continue named lineages, what evidence was produced, and how replicas converge.
 
 Git-controlled source may still be imported as an origin and Git commit identities should be retained where available.
 
 > **Git may be an origin or interoperability layer. It is not GIWRI's historical authority.**
 
-Whether users eventually stop using Git for some GIWRI-native projects is an ecosystem outcome rather than a requirement to clone Git's entire porcelain.
-
 ## Generic project-state history is required
-
-Arbitrary project/source states need first-class historical ancestry rather than being anonymous CAS blobs.
 
 At minimum the persisted model must represent:
 
 - exact immutable project-tree identity;
 - parent project state(s);
-- branches created by concurrent edits;
-- merge project states with multiple parents;
+- concurrent descendants;
+- merge states with multiple parents;
 - source/project state pinned by each GraphInstance;
-- Capture observations that introduce/advance external mutable state;
-- Materialize/Publish selection of historical states;
+- stable named project-state lineage identity;
+- immutable Promotion/Advance events;
+- concurrent lineage heads rather than last-writer-wins pointers;
+- ancestry from unnamed states to nearest promoted anchor(s);
+- Interment/Resurrection against maintained named lineages;
+- Capture observations introducing external mutable state;
+- independent Materialize/Publish selection of historical states;
 - conflict reporting when generic merge cannot reconcile descendants;
 - origin metadata for Git commits/external snapshots without making that origin authoritative.
 
@@ -182,28 +344,26 @@ The exact source-merge UX can remain open. The identity/history shape cannot.
 
 Merkle directory trees deduplicate unchanged files/subtrees naturally. Whole-object content addressing deduplicates identical files regardless of path/run. For large incrementally changing files, content-defined chunking may later permit physical reuse below file granularity.
 
-Compression, packing, chunk representation, tiering, and remote materialization are physical choices. They must not change semantic identity.
+Compression, packing, chunk representation, tiering, and remote materialization are physical choices. They must not change semantic identity or ancestry.
 
 ## Historical retention and physical storage are intentionally asymmetric
 
 "Never erase experimental history" should not require every byte on every disk forever.
 
-GIWRI distinguishes four questions:
+GIWRI distinguishes:
 
-- **logical lifecycle** — is a logical object/lineage live, interred, or unresolved?
-- **payload retention** — must its bytes remain recoverable somewhere, and under what durability policy?
-- **store residency** — does this particular machine/store want a local physical copy?
+- **project-state genealogy** — immutable ancestry and named lineage selection;
+- **payload retention** — must bytes remain recoverable somewhere, and under what durability policy?;
+- **store residency** — does this particular machine/store want a physical copy?;
 - **observed placement** — which stores currently have verified copies?
 
-These dimensions are orthogonal.
-
-A common scientific state should be:
+A common scientific state is:
 
 ```text
-logical history:         complete and queryable on laptop
-raw/intermediate payload retained: yes
+history/ancestry:        complete and queryable on laptop
+raw payload retained:    yes
 local payload residency: no
-archive placement:       NAS/S3 or other qualifying durable store(s)
+archive placement:       qualifying durable store(s)
 ```
 
 The laptop remains authority-complete even though it is payload-sparse.
@@ -219,16 +379,7 @@ The generic physical operations are:
 
 GIWRI reserves **Embalm** as the user-facing archive-and-optionally-evict metaphor and **Exhume** as the user-facing Hydrate metaphor.
 
-Conceptually:
-
-```text
-giwri embalm <logical-object>
-giwri exhume <logical-object>
-```
-
-Exact CLI syntax is not frozen.
-
-Embalm is preservation-first. If policy requires two qualifying durable copies and only one remote can be verified, if a provider is unreachable, or if integrity verification fails, the operation must fail **without evicting the local source payload**.
+Embalm is preservation-first. If required remote durability cannot be proven, the operation must fail without evicting the local source payload.
 
 > **Cold bytes may leave the workstation without leaving the experiment.**
 
@@ -252,112 +403,96 @@ Materialize X into private execution view
 Waking starts
 ```
 
-The Waking never sees raw storage-admin APIs or provider credentials.
-
 This matters for long-lived scientific work. If a methodological error is discovered years later, the user should be able to correct a downstream Ritual step and run the revised workflow. Compatible upstream work may exact-reuse; only required archived inputs are retrieved; affected descendants recompute; the original flawed result remains historical evidence.
-
-The system is useful because it preserves the relationship among workflow definition, exact data state, execution history, and later reanalysis—not merely because it stores blobs.
 
 ## Synchronization must not turn sparse storage into deletion
 
 Authority/history synchronization and physical payload placement are separate.
 
-A laptop can legitimately know that `X` is retained while keeping no local copy, and a NAS can legitimately hold the payload.
-
 > **Absence is not a deletion event.**
-
-History synchronization must not reason:
-
-```text
-"Laptop lacks X, therefore delete X from NAS"
-```
-
-and it must not force every authority replica to materialize every payload merely because another store has it.
 
 Retention obligations may converge. Per-store residency generally remains local policy. Physical placement is operational evidence, not eternal logical truth.
 
 ## Experimental branching is first-class
 
-The decentralized model naturally supports experimental development:
+The decentralized model naturally supports populations of experiments:
 
 ```text
-                  shared state S
-                 /      |       \
-                /       |        \
-          treatment A baseline treatment B
-              |          |          |
-           evidence   evidence    evidence
-                \       |       /
-                 \      |      /
-                 converged history
-                         |
-                  comparative analysis
+                  promoted anchor S
+                 /   /   |   \   \
+                /   /    |    \   \
+               A   B     C     D   E
+                   |           |
+                evidence    evidence
+                    \         /
+                 comparative analysis
+                        |
+                    select C
+                        |
+                   Promotion
+                        |
+                 next named anchor
 ```
 
-Branches need no central coordinator to remain meaningful. Definition ancestry, project state, treatments, inputs, and execution evidence identify cohorts after histories converge.
+Branches need no central coordinator to remain meaningful. Definition ancestry, project-state ancestry, named anchors, treatments, inputs, and execution evidence identify cohorts after histories converge.
+
+The unselected branches remain empirical evidence rather than being treated as temporary garbage merely because they did not survive selection.
 
 ## Closed-loop self-improvement is a composition test, not the core product
 
 GIWRI's architecture may eventually support:
 
 ```text
-Capture current GIWRI source + Rituals
+Capture current source + Rituals
         ↓
 GIWRI executes development experiments
         ↓
-candidate immutable source/workflow descendants
+candidate immutable descendants
         ↓
-independent tests/evaluators/Necro treatments
+tests/evaluators/Necro treatments
         ↓
 retained evidence + comparative analysis
         ↓
 explicit selection / optional Vigil
         ↓
-Publish selected committed descendant
+Promotion of accepted descendant
         ↓
-new mutable working projection
+optional Publish to mutable working tree
         ↺
 ```
-
-The same system can therefore version its source/workflows, run experiments over both, retain failures, compare descendants, and explicitly Publish an accepted descendant.
-
-That is a compelling late self-hosting specimen because it tests composition across execution, provenance, workflow lineage, project-state history, state transitions, effects, and experimental evaluation.
-
-It must not become a requirement that GIWRI core autonomously redesign/evaluate/promote itself.
 
 The boundaries remain:
 
 - **execution kernel** executes pinned graphs and records facts;
 - **history/storage** preserves versions/evidence/ancestry;
 - **analytics/research tooling** derives comparisons/recommendations;
-- **Necro Engineering workflows** may generate/ablate/reconstruct/score candidates using ordinary GIWRI primitives;
-- **selection policy** determines which immutable candidate is desired;
-- **Publish authority** explicitly determines whether selected state modifies an external working projection.
+- **selection policy** recommends which immutable candidate is desired;
+- **Promotion authority** records accepted continuation of a named lineage;
+- **Publish authority** determines whether selected immutable state modifies an external working projection.
 
-A recommendation is not a mutation of history, and a statistically favored candidate does not acquire filesystem authority merely by scoring well.
+A statistically favored candidate does not acquire Promotion or filesystem authority merely by scoring well.
 
 > **Self-hosting should prove the substrate, not define the substrate.**
 
 ## Scope guard
 
-GIWRI should resist turning "experimental VCS" into an obligation to reproduce every mature source-control feature before the workflow engine exists.
-
 Immediate structural requirements are:
 
 1. immutable portable identities and ancestry;
 2. content-addressed structural sharing;
-3. branch-safe authoring;
-4. type-appropriate convergence;
-5. exact immutable-value execution/dataflow pinning;
-6. idempotent evidence merge;
-7. permanent minimum tombstone/history metadata;
-8. Capture/Publish mutable-boundary semantics;
-9. separation of logical lifecycle, payload retention, residency, and placement;
-10. eventual scalable/tiered storage for large duplicated artifacts.
+3. selection-oriented named project-state lineages;
+4. immutable Promotion/Advance events and concurrent lineage-head preservation;
+5. type-appropriate convergence;
+6. exact immutable-value execution/dataflow pinning;
+7. idempotent evidence merge;
+8. Capture/Promotion/Publish boundary separation;
+9. Interment scoped to maintained named lineages;
+10. separation of genealogy, payload retention, residency, and placement;
+11. eventual scalable/tiered storage for large duplicated artifacts.
 
 Line-oriented source merge, blame UX, hosted review, patch email workflows, and the rest of the source-control ecosystem may remain delegated to Git where useful.
 
-Likewise remote Archive/Hydrate implementation, automatic workflow search, autonomous code modification, evaluator construction, candidate selection, continuous self-improvement, hosted synchronization, and automated Publish policy are not prerequisites for core GIWRI.
+Likewise remote Archive/Hydrate implementation, automatic workflow search, autonomous code modification, evaluator construction, candidate selection, continuous self-improvement, hosted synchronization, and automated Promotion/Publish policy are not prerequisites for core GIWRI.
 
 The useful product claim remains:
 
