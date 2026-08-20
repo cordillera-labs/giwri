@@ -26,7 +26,7 @@ GIWRI governs declared inputs, outputs, filesystem bindings, resources, capabili
 
 This is a top-level architecture law.
 
-The execution kernel should remain deliberately narrow. It is responsible for planning and traversing the declared graph, materializing execution state, assigning work to compatible workers, enforcing execution/control semantics, publishing committed outcomes, and recording authoritative facts about what occurred.
+The execution kernel should remain deliberately narrow. It is responsible for planning and traversing the declared graph, materializing execution state, assigning work to compatible workers, enforcing execution/control semantics, committing terminal outcomes, and recording authoritative facts about what occurred.
 
 It should **not** contain the analytical meaning later derived from those facts.
 
@@ -37,7 +37,7 @@ That means the kernel may record detailed immutable or append-only evidence such
 - exact workflow-definition revision and canonical elaborated graph identity;
 - normalized effective non-secret configuration and execution/treatment configuration;
 - graph-instance, Summon, activation, Waking, retry, and revenance identities;
-- ready, queue, start, finish, publication, and resolution timestamps;
+- ready, queue, start, finish, commit, and resolution timestamps;
 - retry, reuse, control-edge, and terminal-state decisions;
 - execution failure, contract failure, and declared-result classes;
 - committed artifact and retained-failure-evidence references;
@@ -73,7 +73,7 @@ Automatic similarity heuristics may suggest likely lineage relationships, but am
 
 If execution proceeds before those relationships are reconciled, GIWRI still creates or preserves an exact immutable definition revision. Its lineage is **unbound**: the graph that ran is known exactly, while some longitudinal correspondence remains unresolved.
 
-A complete Ritual arriving with no verifiable prior lineage may be reported as **apocryphal** without implying invalidity or unsafe code. It may execute, become a new lineage root, or later be attached to recovered provenance. Copy/paste is not inherently apocryphal: exact content identity may recover a known published or exported origin regardless of transport.
+A complete Ritual arriving with no verifiable prior lineage may be reported as **apocryphal** without implying invalidity or unsafe code. It may execute, become a new lineage root, or later be attached to recovered provenance. Copy/paste is not inherently apocryphal: exact content identity may recover a known committed or exported origin regardless of transport.
 
 > **Execution may proceed with unbound lineage. It should not proceed without preserving the definition.**
 
@@ -170,14 +170,14 @@ The storage system has separate conceptual roles even if one implementation init
 
 1. **Logical CAS layer** — owns `ContentDigest`, Merkle structure, integrity verification, reachability/retention references, and logical-to-physical representation mapping.
 2. **Physical object-store adapter** — stores and retrieves immutable physical objects through a deliberately narrow backend-neutral contract.
-3. **Authority store** — persists authoritative execution facts such as Waking results, activation resolutions, continuation records, retained-artifact references, and provenance roots.
+3. **Authority store** — persists authoritative execution facts such as Waking results, activation resolutions, continuation records, retained-artifact references, capture/publish observations, and provenance roots.
 4. **Materialization layer** — reconstructs ordinary files/directories from logical state for a Waking without exposing authoritative storage directly.
 
 A physical object-store adapter must support the role's required guarantees rather than hiding backend differences behind a dishonest abstraction. In particular, immutable insertion must converge safely with an identical concurrent write and must never replace different existing bytes under the same identity.
 
-> **An object existing in physical storage does not mean a Waking published it. Publication requires an authoritative immutable reference from execution history.**
+> **An object existing in physical storage does not mean GIWRI committed it as an authoritative execution result. Commit requires an authoritative immutable reference from project history.**
 
-This allows interrupted object insertion or pre-materialization to leave unreachable immutable objects without creating a half-published semantic result. Reclamation may later remove unreachable physical storage through dedicated administrative authority.
+This allows interrupted object insertion or pre-materialization to leave unreachable immutable objects without creating a half-committed semantic result. Reclamation may later remove unreachable physical storage through dedicated administrative authority.
 
 The storage corollary is:
 
@@ -205,7 +205,51 @@ A Linux-native execution-view backend is an early optimization target. It should
 
 > **Materialization strategy is not semantic; the effective filesystem view is.**
 
-## Terminal harvesting and authoritative publication
+## Graph dataflow and activation state
+
+The CAS may contain enormous numbers of immutable branch states produced concurrently. Ordinary graph execution never discovers inputs by searching that storage for a producer name, pathname, newest object, or most recent completion.
+
+> **Data flows through the graph by immutable value reference.**
+
+Each Activation receives an immutable resolved input set selected from its realized causal predecessors and other declared sources before reuse planning or physical execution. The same process-visible path may therefore contain different immutable content in different activations:
+
+```text
+Activation A17: /app -> TreeDigest R7
+Activation A18: /app -> TreeDigest R12
+```
+
+`read` describes authority inside one execution view; it does not imply that `/app` is globally constant across the graph.
+
+A Waking records one physical attempt. An `ActivationResolution` records the semantic values that resolved the Activation for downstream dataflow. Downstream nodes consume those resolved values, not arbitrary retained Waking evidence.
+
+Retries preserve the exact resolved input set of their Activation. A retry cannot silently pick up newer state from another branch. Revenance creates a new Activation, resolves inputs again from its new causal position, and then undergoes ordinary exact-reuse planning.
+
+Exact substitution is likewise distinct from content deduplication. A current Activation may be resolved from a compatible historical committed result without a new Waking, but it still receives a current-run `ActivationResolution` whose outputs feed the current graph and whose provenance records the historical substitution source.
+
+Retained prior evidence becomes visible to a fresh execution only through an explicit evidence/input binding. CAS presence alone never makes evidence ambient context.
+
+Parallel branch states never merge implicitly. Combining divergent states is computation and requires an explicit merge/reconciliation operation or node.
+
+See [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) for the normative dataflow, retry/reuse, Capture, Commit, Materialize, and Publish semantics.
+
+## Capture, Commit, Materialize, and Publish
+
+GIWRI reserves four distinct state-transition verbs:
+
+- **Commit** — establish selected information as authoritative immutable GIWRI history.
+- **Capture** — observe mutable filesystem state, canonicalize it as immutable content, and commit that observation/state. Capture inherently commits and may be used standalone without a Ritual.
+- **Materialize** — project immutable content into a private Waking execution view.
+- **Publish** — apply selected immutable content to an external mutable filesystem such as the ordinary project root. Publish is an explicit effect and is never implied by commit.
+
+The mutable project root is therefore a working projection, not authoritative workflow state. A long-running workflow may Capture project state `R0`, generate and compare thousands of immutable descendants, and only optionally Publish a selected result back to the live project root.
+
+Publish must support a safe create-only mode and preservation-first merge/force semantics. Merge Publish captures the current destination, computes a merge from preserved immutable operands, commits the merged state, and only then applies it to the mutable destination. Force Publish bypasses reconciliation but **does not bypass preservation**: state that GIWRI would overwrite or delete must become recoverable immutable GIWRI state before it becomes unreachable from the live root.
+
+Entirely disjoint destination-only files need not be deleted by ordinary force publication; they may remain and become part of a later Capture. A future stronger clean/prune operation would require separate explicit authority.
+
+The existing term **Resurrection** remains reserved for reopening logically interred history; it is not a synonym for Publish.
+
+## Terminal harvesting and authoritative commit
 
 A Waking executes against private state. In-progress filesystem contents do not progressively become authoritative artifact state.
 
@@ -229,7 +273,7 @@ authoritative immutable result record is committed
 
 Binding type determines what is eligible to cross the sandbox/CAS boundary; terminal persistence policy determines which eligible state is actually retained for that outcome.
 
-- `read` content is input and is not republished merely because it appeared in the execution view.
+- `read` content is input and is not recommitted merely because it appeared in the execution view.
 - `edit` and `output` state may be retained according to success/failure/result policy.
 - `scratch` content never enters the harvest candidate set.
 - external `effect` state is outside ordinary CAS harvesting and requires explicit effect semantics.
@@ -276,7 +320,7 @@ The operational distinction is important:
 
 > **Retries execute again. Revenances revisit.**
 
-A retry is another physical Waking of the same unresolved Activation and therefore cannot be satisfied by exact substitution. A revenance creates a new Activation when bounded control returns to a Summon; that new Activation undergoes ordinary reuse planning and may resolve from a compatible committed result without any new Waking.
+A retry is another physical Waking of the same unresolved Activation and therefore cannot be satisfied by exact substitution. A revenance creates a new Activation when bounded control returns to a Summon; that new Activation resolves a fresh input set, undergoes ordinary reuse planning, and may resolve from a compatible committed result without any new Waking.
 
 Graph definitions are intended eventually to be reusable components whose internals remain visible to the global scheduler, cache, provenance, and gate machinery.
 
@@ -284,7 +328,7 @@ Graph definitions are intended eventually to be reusable components whose intern
 
 Fault campaigns are execution overlays rather than mutations of the ordinary functional Ritual definition. The first fault-engine version, planned after the minimal V1 release boundary, is intentionally narrow: **injected faults target physical Wakings**.
 
-Reuse planning therefore precedes Waking-scoped intervention assignment. If a new Activation resolves through exact substitution, no Waking exists and no Waking-level fault decision is evaluated. A retry necessarily creates another Waking and receives another retry-coordinate intervention decision. A revenance creates a new Activation and receives a new revenance-coordinate intervention decision only if that Activation actually requires physical execution.
+Reuse planning therefore precedes Waking-scoped intervention assignment. If a new Activation resolves through exact substitution, no Waking exists and no Waking-level fault decision is evaluated. A retry necessarily creates another Waking and receives another retry-coordinate intervention decision. A revenance creates a new Activation and receives a new revenance-coordinate fault decision only if that Activation actually requires physical execution.
 
 Deterministic fault assignment must be based on the complete effective execution envelope presented to the sandbox before the fault is applied: command and arguments, semantic inputs, filesystem bindings and visibility scopes, mapped bindings, output/result definitions, capabilities, network/effect permissions, relevant resources/runtime contracts, and any other declared value that changes what the Waking can observe, access, execute, or produce.
 
@@ -332,7 +376,7 @@ Process exit is not necessarily action completion. Child processes, sockets, mou
 
 Crash evidence must never masquerade as successful state. Core dumps are disabled by default because they are large and sensitive; later policies may opt into metadata, minidump, or core capture.
 
-A GIWRI crash before an authoritative terminal result is committed leaves the Waking unresolved/interrupted rather than half-successful. Physical immutable objects written during an interrupted harvest may remain unreachable and reclaimable; their mere presence does not establish publication.
+A GIWRI crash before an authoritative terminal result is committed leaves the Waking unresolved/interrupted rather than half-successful. Physical immutable objects written during an interrupted harvest may remain unreachable and reclaimable; their mere presence does not establish commit.
 
 ## V1 boundary
 
@@ -340,15 +384,19 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 
 - static artifact graph and stable identity;
 - generic shell actions;
+- immutable-value dataflow with reconstructable Activation input resolution;
+- `WakingResult` and `ActivationResolution` as separate execution/result roles;
+- exact reuse that resolves current Activations without conflating content deduplication with execution substitution;
 - resolved `read/edit/output/scratch/effect` execution-view semantics;
 - exact-file and recursive-directory binding scopes with deterministic overlap validation;
 - private execution views;
 - storage-system-agnostic logical CAS/Merkle identity;
 - at least one simple immutable physical object-store adapter behind the storage abstraction;
 - portable local materialization with reflink/clone fast path and ordinary-copy fallback;
+- standalone Capture of mutable project state into immutable history;
+- explicit Publish of selected immutable state to a mutable project root, including preservation-first safe/merge/force behavior at the semantic boundary;
 - ungrantable engine-private namespaces;
-- terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result publication;
-- exact reuse for controlled contracts;
+- terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result commit;
 - deterministic provenance/events and `--why`;
 - basic resource ceilings;
 - conservative dedicated reclamation.
