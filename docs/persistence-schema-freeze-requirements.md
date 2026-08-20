@@ -1,6 +1,6 @@
 # Persistence schema-freeze requirements
 
-GIWRI's architecture is now specific enough to begin implementing the execution skeleton, definition-history store, logical CAS, immutable dataflow model, and mutable/immutable filesystem boundary. The remaining risk is no longer architectural incoherence; it is omitting durable record shapes that would later be expensive to retrofit.
+GIWRI's architecture is now specific enough to begin implementing the execution skeleton, definition-history store, logical CAS, immutable dataflow model, mutable/immutable filesystem boundary, and local lifecycle/storage administration. The remaining risk is no longer architectural incoherence; it is omitting durable record shapes or abstraction boundaries that would later be expensive to retrofit.
 
 This document is a **schema-freeze checklist**, not a new subsystem proposal.
 
@@ -31,8 +31,15 @@ The following are established constraints rather than storage-format questions:
 - merge Publish captures the current destination, computes/commits a merge result, and only then mutates the destination;
 - force Publish bypasses reconciliation but not preservation: GIWRI-controlled displaced state must become recoverable immutable content before being made unreachable;
 - the mutable project root is a working projection, not authoritative GIWRI state;
-- **Resurrection** remains the Interment-history term and is not a synonym for Publish;
-- nothing in authoritative logical history is fully erased; physical payload reclamation preserves irreducible tombstone/history information.
+- **Interment/Resurrection** are logical lifecycle-history operations and are not physical storage operations;
+- **Resurrection** remains the Interment-history term and is not a synonym for Publish or for restoring remote bytes;
+- logical liveness, payload-retention obligation, per-store residency policy, and observed physical placement are separate dimensions;
+- physical absence is never authoritative deletion intent;
+- **Archive/Hydrate** are generic physical tiering/retrieval operations; **Embalm/Exhume** are their reserved GIWRI-facing metaphors;
+- **Evict** removes a local copy while preservation remains satisfied elsewhere; **Reclaim** removes physical data no active preservation obligation requires this copy to satisfy;
+- Archive/Embalm is preservation-first and must fail without local eviction if post-operation retention policy cannot be proven satisfied;
+- a Waking has no ambient authority over Interment, retention claims, raw CAS/object-store administration, Archive/Embalm, Evict, or Reclaim;
+- nothing in authoritative logical history is fully erased merely because physical payload is reclaimed.
 
 Normative sources include:
 
@@ -40,6 +47,7 @@ Normative sources include:
 - [`control-execution-semantics.md`](control-execution-semantics.md)
 - [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
 - [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md)
+- [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md)
 - [`definition-bundling-and-continuation-semantics.md`](definition-bundling-and-continuation-semantics.md)
 - [`workflow-definition-lineage.md`](workflow-definition-lineage.md)
 - [`decentralized-project-state.md`](decentralized-project-state.md)
@@ -94,17 +102,42 @@ The persisted model needs a privacy-conscious actor/origin dimension capable of 
 
 No comprehensive authentication/organization system is required for V1; the record model merely must not overload host identity.
 
-## 4. Decentralized reclamation preserves irreducible tombstones
+## 4. Interment history and retention obligations are distinct record families
 
-Physical local eviction and logical Interment are distinct.
+Logical Interment and physical payload retention solve different problems and must not share one overloaded `deleted/retained` flag.
 
-> **Physical state may disappear. Authoritative historical identity may not.**
+An Interment tombstone/history record must preserve enough information to recognize the logical target and compare later-arriving causal history, including target identity/type/scope, Interment identity, causal parent/frontier, and versioned identity information needed for convergence.
 
-A tombstone must preserve enough information to recognize the interred target and compare later-arriving history against the Interment, including target identity/type/scope, Interment identity, causal parent/frontier, and versioned identity information needed for convergence.
+A payload-retention obligation must separately be able to express, conceptually:
 
-The remaining question is how compact a tombstone may become while preserving correctness.
+- target logical content/object;
+- stable claim identity;
+- preservation requirements such as qualifying durable-copy count/storage constraints;
+- actor/origin/provenance where appropriate;
+- explicit release of that identified claim rather than mutation by absence;
+- coexistence with other independent/concurrent claims.
 
-## 5. Canonical encoding and digest identity require version/domain agility
+An Interment cannot silently cancel an independent retention claim. Releasing one retention claim cannot cancel another.
+
+The exact type names and policy language remain open.
+
+## 5. Physical placement and residency must not contaminate logical identity
+
+The first persistence/storage design must leave room to distinguish:
+
+- logical content identity;
+- authoritative history and retention obligations;
+- store-local residency policy/configuration;
+- observed/verified physical placement or replication attempts;
+- current degraded/missing status when a required payload is no longer recoverable.
+
+Per-store residency preferences generally remain local administrative state rather than replicated project-history truth.
+
+Physical placement observations are evidence about storage reality, not eternal assertions. A provider may later fail.
+
+A future authority-complete replica may therefore be payload-sparse without changing historical meaning.
+
+## 6. Canonical encoding and digest identity require version/domain agility
 
 Long-lived content-derived identities must retain or imply:
 
@@ -116,7 +149,7 @@ Long-lived content-derived identities must retain or imply:
 
 This applies to logical content, Merkle structures, execution-envelope fingerprints, and other content-derived semantic identities.
 
-## 6. Generic project-tree ancestry
+## 7. Generic project-tree ancestry
 
 GIWRI's project/source trees are first-class immutable states, not anonymous cache blobs.
 
@@ -129,13 +162,13 @@ The durable model must represent:
 - exact project state pinned by each GraphInstance;
 - external-origin metadata such as Git commit identity without making Git authoritative;
 - history sufficient to detect incompatible concurrent edits;
-- Capture provenance and selected historical-state materialization/Publish independent of Git.
+- Capture provenance and selected historical-state Materialize/Publish independent of Git.
 
 The exact line-oriented/source merge algorithm is not a schema blocker.
 
-## 7. Activation dataflow records
+## 8. Activation dataflow records
 
-The new dataflow freeze requires concrete record-level answers for the immutable bridge between graph topology and Waking execution.
+The dataflow freeze requires concrete record-level answers for the immutable bridge between graph topology and Waking execution.
 
 The schema must be able to answer, for every Activation:
 
@@ -153,7 +186,7 @@ The exact type names remain open (`ResolvedInputSet`, `ResolvedInputBinding`, et
 
 A retry must point to the same immutable resolved input set as its Activation. A new/revenant Activation gets a newly resolved set.
 
-## 8. Commit and result lifecycle records
+## 9. Commit and result lifecycle records
 
 CAS object presence is not authoritative history. The schema must represent the semantic commit boundary.
 
@@ -172,7 +205,7 @@ Retries append new Waking evidence rather than overwriting prior attempts.
 
 A crash before authoritative result commit leaves unresolved/interrupted work even if unreferenced CAS objects were written.
 
-## 9. Capture records
+## 10. Capture records
 
 Capture is not merely “calculate a tree digest.” It is an observable mutable-to-immutable boundary operation that inherently commits.
 
@@ -187,7 +220,7 @@ The persisted model needs to represent enough to answer:
 
 Standalone Capture must not require fake GraphInstance/Activation/Waking identities.
 
-## 10. Publish and preservation-first effect records
+## 11. Publish and preservation-first effect records
 
 Publish is an explicit immutable-to-external-mutable effect.
 
@@ -211,7 +244,7 @@ Force mode must be able to prove that reconciliation was bypassed **without** by
 
 Publish should use/drive the generic external-effect model rather than create an untyped one-off exception.
 
-## 11. External-effect ambiguity, idempotency, and retry safety
+## 12. External-effect ambiguity, idempotency, and retry safety
 
 GIWRI cannot guarantee generic exactly-once behavior for mutable external reality, including Publish under process/system failure.
 
@@ -229,7 +262,45 @@ Automatic retry after an ambiguous effect is forbidden unless an explicit safety
 
 Publish is a concrete conformance case for this generic design.
 
-## 12. Mapped collection/gather identity remains a separate schema blocker
+## 13. Archive/Hydrate abstraction must be reservable without making remote storage V1
+
+Minimal V1 does not need remote storage, Embalm/Exhume, provider-aware retention, or promised payloads.
+
+However, the first storage/persistence abstractions must not require later remote support to redefine logical identity or Waking semantics.
+
+The architecture needs room for later records/observations conceptually equivalent to:
+
+```text
+Archive/ReplicationAttempt
+    logical payload identity
+    source/target physical store identities
+    retention policy evaluated
+    provider durability acknowledgement
+    integrity verification result
+    outcome
+
+HydrateAttempt
+    logical payload identity
+    provider selected
+    integrity verification
+    local destination store
+    outcome
+
+Evict/ReclaimAttempt
+    logical payload identity
+    store whose copy is removed
+    active retention-policy evaluation
+    pre/post placement assessment
+    outcome
+```
+
+Exact records may be consolidated or represented differently; these distinctions must remain expressible.
+
+An Embalm operation must be able to prove that required qualifying remote copies were established and verified before local eviction became legal.
+
+A failed/ambiguous archive operation must leave the local source payload intact when retention requirements are not proven satisfied.
+
+## 14. Mapped collection/gather identity remains a separate schema blocker
 
 The high-level mapped-expansion architecture is settled, but exact mapped occurrence identity, duplicate/reorder semantics, collection membership, gather completion, and nested-map representation still require their focused freeze.
 
@@ -243,8 +314,11 @@ The following remain intentionally open without preventing implementation of the
 
 - exact Ritual TOML/DSL syntax;
 - exact CLI spelling for Capture, Publish, historical-state selection, merge, force, or inspection;
+- exact CLI selectors/options for Embalm/Exhume;
+- exact retention-policy language and storage-provider configuration;
 - GUI workflow/project-history editing;
 - hosted synchronization/wire protocols;
+- remote Archive/Hydrate implementation;
 - partial/lazy clones and remote materialization;
 - cryptographic signing/trust roots;
 - simulator/statistical-analysis APIs;
@@ -261,7 +335,7 @@ A top-level project UUID is also not assumed necessary. Shared immutable ancestr
 
 # Readiness criterion
 
-GIWRI is ready to implement the skeleton now.
+GIWRI is ready to implement the local skeleton now.
 
 The first durable schema should be treated as frozen only when the requirements above have concrete record-level answers and conformance fixtures demonstrate at least that:
 
@@ -269,16 +343,21 @@ The first durable schema should be treated as frozen only when the requirements 
 2. copied history reconverges idempotently;
 3. duration measurement survives wall-clock adjustment;
 4. actor, executor, and environment dimensions remain distinguishable;
-5. reclamation cannot erase convergence-critical tombstones;
-6. old versioned identities remain interpretable/verifiable;
-7. arbitrary project/source states branch/merge without depending on external Git history;
-8. every Activation's exact immutable input routing and resolution is reconstructable;
-9. retry cannot silently consume a newly committed branch state;
-10. exact substitution remains distinct from content deduplication and produces a current ActivationResolution;
-11. Capture can commit external/manual state without a GraphInstance;
-12. merge Publish preserves/captures the destination and commits the merge result before external mutation;
-13. force Publish cannot make GIWRI-displaced state unrecoverable;
-14. ambiguous external effects remain explicit rather than being retried as if known-failed;
-15. mapped expansion/collection/gather identities satisfy their separately required conformance cases.
+5. reclamation cannot erase convergence-critical history/tombstones;
+6. Interment cannot silently cancel independent retention obligations;
+7. old versioned identities remain interpretable/verifiable;
+8. arbitrary project/source states branch/merge without depending on external Git history;
+9. every Activation's exact immutable input routing and resolution is reconstructable;
+10. retry cannot silently consume a newly committed branch state;
+11. exact substitution remains distinct from content deduplication and produces a current ActivationResolution;
+12. Capture can commit external/manual state without a GraphInstance;
+13. merge Publish preserves/captures the destination and commits the merge result before external mutation;
+14. force Publish cannot make GIWRI-displaced state unrecoverable;
+15. ambiguous external effects remain explicit rather than being retried as if known-failed;
+16. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
+17. workflow Wakings cannot obtain lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
+18. mapped expansion/collection/gather identities satisfy their separately required conformance cases.
+
+Remote/tiered-storage conformance can arrive later, but before that feature ships it must additionally prove the cases in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md), especially preservation-first Embalm, independent retention claims, physical-absence non-propagation, and Hydrate-before-Materialize behavior.
 
 The goal is not to design every future feature before writing code. It is to make sure the first bones are shaped so later systems do not have to break them to learn from the dead.
