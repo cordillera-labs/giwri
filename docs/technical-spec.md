@@ -146,9 +146,9 @@ Therefore:
 
 > **Engine-authoritative state is outside the delegable workflow capability space.**
 
-Physical CAS objects, authoritative provenance/admin metadata, retention roots, reclamation controls, and equivalent engine internals are not workflow paths. A workflow binding that attempts to address one is a validation error, not an escalation opportunity.
+Physical CAS objects, authoritative provenance/admin metadata, retention roots/claims, Interment/Resurrection administration, reclamation controls, Archive/Hydrate/Evict/Reclaim administration, and equivalent engine internals are not workflow paths or ambient Waking capabilities. A workflow binding that attempts to address one is a validation error, not an escalation opportunity.
 
-Workflow processes receive ordinary files and directories materialized into activation-local execution views. They do not receive the Stash Vault keys.
+Workflow processes receive ordinary files and directories materialized into activation-local execution views. They do not receive the Stash Vault keys or remote-storage credentials merely because an input happened to be archived.
 
 A direct symlink, hardlink, writable mount, or other alias from a workflow-visible path into authoritative CAS storage is not an acceptable execution-view backend. Materialized or projected content must preserve the declared visibility and mutability contract without exposing engine-authoritative storage authority.
 
@@ -163,14 +163,14 @@ Logical semantic content identity is separate from physical storage representati
 - `ContentDigest` identifies semantic bytes/state used by graph, provenance, and reuse semantics.
 - `StorageObjectId` identifies an immutable physical representation.
 - directory/project states use Merkle-style trees so unchanged files and subtrees can be shared among descendants;
-- a logical file may move among whole-blob, chunked, compressed, packed, or other immutable physical representations without changing its `ContentDigest`;
+- a logical file may move among whole-blob, chunked, compressed, packed, local, LAN, or remote immutable physical representations without changing its `ContentDigest`;
 - content-defined chunking, delta packing, whole-file thresholds, and similar representation choices remain implementation decisions to be benchmarked rather than workflow semantics.
 
 The storage system has separate conceptual roles even if one implementation initially backs more than one of them:
 
 1. **Logical CAS layer** — owns `ContentDigest`, Merkle structure, integrity verification, reachability/retention references, and logical-to-physical representation mapping.
 2. **Physical object-store adapter** — stores and retrieves immutable physical objects through a deliberately narrow backend-neutral contract.
-3. **Authority store** — persists authoritative execution facts such as Waking results, activation resolutions, continuation records, retained-artifact references, capture/publish observations, and provenance roots.
+3. **Authority store** — persists authoritative execution facts such as Waking results, activation resolutions, continuation records, retained-artifact references, lifecycle/retention history, Capture/Publish observations, and provenance roots.
 4. **Materialization layer** — reconstructs ordinary files/directories from logical state for a Waking without exposing authoritative storage directly.
 
 A physical object-store adapter must support the role's required guarantees rather than hiding backend differences behind a dishonest abstraction. In particular, immutable insertion must converge safely with an identical concurrent write and must never replace different existing bytes under the same identity.
@@ -200,6 +200,8 @@ The portable correctness path is intentionally simple:
 A disposable local materialization cache may hold fully expanded ordinary files even when authoritative storage uses chunks, compression, LAN transport, or a later remote backend. The cache is reconstructable acceleration state and is never the source of historical authority.
 
 All declared immutable inputs required by a Waking must be successfully materialized before user execution begins. Retrieval or materialization failure is an infrastructure/staging failure; GIWRI must not start the action with an accidentally incomplete declared input view.
+
+A later storage layer may Hydrate an archived required payload from a qualifying remote store before Materialize constructs the execution view. That retrieval remains engine/storage behavior; it does not expose remote storage or CAS administration to the Waking.
 
 A Linux-native execution-view backend is an early optimization target. It should use read-only filesystem projections and narrow private writable projections where practical so broad immutable trees can be shared cheaply while declared write authority is mechanically enforced. Mounts, namespaces, overlays, reflinks, ordinary copies, or equivalent platform mechanisms are physical implementation choices and do not participate in workflow semantic identity.
 
@@ -249,6 +251,42 @@ Entirely disjoint destination-only files need not be deleted by ordinary force p
 
 The existing term **Resurrection** remains reserved for reopening logically interred history; it is not a synonym for Publish.
 
+## Retention, residency, Archive, and Hydrate
+
+GIWRI distinguishes four orthogonal storage/lifecycle questions:
+
+1. **logical liveness** — is a logical object/lineage `LIVE`, `INTERRED`, or unresolved/ambiguous?
+2. **payload-retention obligation** — must payload bytes remain recoverable somewhere, and under what durability constraints?
+3. **per-store residency policy** — does this installation/store want the payload resident here?
+4. **observed physical placement** — which stores currently have verified copies?
+
+> **Logical liveness, payload-retention obligation, per-store residency policy, and observed physical placement are not one state machine.**
+
+Interment/Resurrection are logical history operations. They are not storage-tiering operations. An Interred dataset may still have an active retention claim because raw data remains scientifically important for audit or later reanalysis.
+
+Retention claims are identified obligations that may coexist and converge across replicas. Releasing one claim must not silently cancel another independent claim.
+
+A future authority replica may be **authority-complete but payload-sparse**: it has enough history/provenance to understand the project while cold retained payload lives on qualifying remote object stores.
+
+The generic physical verbs are:
+
+- **Archive** — establish policy-satisfying durable non-local/archive placement;
+- **Hydrate** — retrieve and verify archived payload into a physical store;
+- **Evict** — remove this store's copy while preservation remains satisfied elsewhere;
+- **Reclaim** — remove physical data no active preservation obligation requires this copy to satisfy.
+
+GIWRI reserves **Embalm** as the user-facing archive-and-optionally-evict metaphor and **Exhume** as the user-facing Hydrate metaphor.
+
+Archive/Embalm is preservation-first. If remote providers do not respond, integrity verification fails, or the configured retention policy (for example a required durable-copy count) cannot be proven satisfied after local eviction, the operation fails and the local source payload remains.
+
+> **Absence is not a deletion event.**
+
+History synchronization may converge liveness and replicated retention intent. It must not interpret one replica's physical absence as an instruction to delete a remote copy, nor force every replica to have identical residency.
+
+Minimal V1 does not need remote object stores, Archive/Hydrate, Embalm/Exhume, or distributed retention claims. It must preserve abstraction boundaries so adding them later does not redefine `ContentDigest`, Waking semantics, Materialize, Interment, or authoritative history.
+
+See [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md) for the normative lifecycle/storage model and [`interment-resurrection-convergence.md`](interment-resurrection-convergence.md) for logical retirement/reconciliation.
+
 ## Terminal harvesting and authoritative commit
 
 A Waking executes against private state. In-progress filesystem contents do not progressively become authoritative artifact state.
@@ -286,15 +324,15 @@ A failed Waking may therefore commit useful immutable evidence without resolving
 
 These authorities remain deliberately separate:
 
-> **Planning decides what should happen. Execution changes workflow state. Reclamation decides what may cease to be retained. None inherits the authority of the others.**
+> **Planning decides what should happen. Execution changes workflow state. Lifecycle/storage administration decides what may be retired, archived, evicted, or reclaimed. None inherits the authority of the others.**
 
 Invalidation may declare state unusable; it must not itself mutate the state being invalidated.
 
-Scratch cleanup is part of activation execution semantics. Durable-history deletion is not.
+Scratch cleanup is part of activation execution semantics. Durable-history Interment, retention mutation, Archive/Embalm, Evict, and Reclaim are not.
 
-> **A workflow may declare disposability; it may not perform historical reclamation.**
+> **A workflow may declare disposability; it may not perform historical or physical-storage administration.**
 
-Reclamation occurs only through dedicated engine/administrative commands and APIs. Retention-root mutation and physical unreachable-object collection are distinct operations.
+Reclamation occurs only through dedicated engine/administrative commands and APIs. Retention claims, logical Interment, physical placement, and unreachable-object collection are distinct operations.
 
 ## Generic action contract
 
@@ -395,12 +433,12 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 - portable local materialization with reflink/clone fast path and ordinary-copy fallback;
 - standalone Capture of mutable project state into immutable history;
 - explicit Publish of selected immutable state to a mutable project root, including preservation-first safe/merge/force behavior at the semantic boundary;
-- ungrantable engine-private namespaces;
+- ungrantable engine-private namespaces, including lifecycle/retention/reclamation administration;
 - terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result commit;
 - deterministic provenance/events and `--why`;
 - basic resource ceilings;
-- conservative dedicated reclamation.
+- conservative dedicated local reclamation with retention logic separate from Interment.
 
-It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
 
 The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.
