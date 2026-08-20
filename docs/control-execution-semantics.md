@@ -76,7 +76,13 @@ revenances = 3
 
 unambiguous: an activation may receive up to two additional attempts for retryable failure, while the control graph may later visit the Summon up to three additional times according to its recurrence policy.
 
-A revenant activation does **not** necessarily require a Waking. If its effective inputs and reuse policy permit exact substitution, the new activation may resolve from an earlier compatible committed result without a Servitor executing it again.
+The operational distinction is important:
+
+> **Retries execute again. Revenances revisit.**
+
+A retry is another physical Waking of the same unresolved activation. Because retry exists specifically to attempt failed work again, a retry cannot be satisfied by exact substitution.
+
+A revenance creates a new activation. That new activation undergoes ordinary reuse planning. If its effective inputs and reuse policy permit exact substitution, it may resolve from an earlier compatible committed result without a Servitor executing it again.
 
 Conceptually:
 
@@ -84,14 +90,18 @@ Conceptually:
 Summon A
   activation 1
     Waking 1 -> retryable failure
-    Waking 2 -> success
+    Waking 2 -> success          # retry: physical execution required
 
 ... control returns to A ...
 
 Summon A
-  activation 2        <- revenance
-    exact reuse        <- no Waking required
+  activation 2                   # revenance
+    exact reuse                  # no Waking required
 ```
+
+Therefore:
+
+> **A retry is always a new Waking. A revenance may or may not create a Waking.**
 
 The realized provenance graph remains acyclic because each activation and attempt has a distinct historical identity even when control revisits the same Summon.
 
@@ -125,6 +135,8 @@ Important combinations include:
 A prior compatible result may satisfy a new activation without physical execution.
 
 Typical examples include controlled compilation, immutable downloads, deterministic rendering, and other processes whose declared contract justifies exact reuse.
+
+Exact substitution applies when planning a new activation, including a revenant activation. It does not apply to a retry, because a retry is another physical attempt to resolve an activation whose prior Waking failed.
 
 ### Always execute without prior evidence
 
@@ -249,39 +261,134 @@ machine work -> Vigil -> declared human-selected branch -> machine work
 
 Fault injection should experiment on a Ritual without rewriting the Ritual definition itself.
 
+Fault/intervention provenance is part of ordinary authoritative execution evidence whenever an intervention occurs. Injection itself is optional; recording an applied intervention is not.
+
 Conceptually:
 
 ```text
-Ritual + workload                      -> control cohort
-Ritual + same workload + fault campaign -> treatment cohort
+Ritual + workload                       -> ordinary execution
+Ritual + workload + fault campaign      -> faulted execution
 ```
 
-Fault campaigns belong to execution/treatment configuration and provenance, not to the graph's ordinary functional definition.
+Fault campaigns belong to execution configuration and provenance, not to the graph's ordinary functional definition. Generic run metadata may later group executions for engineering or research analysis, but descriptive metadata must not secretly alter execution or fault assignment.
 
-Important requirements include:
+### Initial fault-engine scope: Wakings
+
+The first fault-engine version targets **physical Wakings only**.
+
+This is deliberately narrower than a general facility for faulting arbitrary GIWRI state. Cache lookup bugs, incorrect reuse eligibility, CAS corruption, planner errors, scheduler loss, provenance corruption, and similar faults in GIWRI itself belong in GIWRI's own unit/property/fuzz/crash-injection infrastructure rather than ordinary Ritual fault campaigns.
+
+Important requirements are:
 
 - injected failures are distinguishable from organic failures;
 - campaign identity and fault family are preserved in provenance;
-- ordinary exact reuse must not silently erase an intervention that requires execution under faulted conditions;
-- destructive fault authority remains separate from normal workflow, invalidation, reclamation, and engine-private authority;
-- fault targeting can operate at different semantic scopes, including individual attempt/Waking, activation, or Summon where justified.
+- reuse planning occurs before Waking-scoped fault assignment;
+- an Activation resolved by exact substitution has no Waking and therefore no Waking-scoped fault decision;
+- a retry always creates another Waking and therefore another retry-coordinate fault decision;
+- a revenance creates a new Activation, undergoes ordinary reuse planning, and receives a new revenance-coordinate fault decision only if it physically executes;
+- destructive fault authority remains separate from normal workflow, invalidation, reclamation, and engine-private authority.
 
-### Schedule-independent reproducible randomness
+> **A Waking-scoped intervention must not determine whether its target Waking exists.**
 
-A seeded randomized campaign must not depend on the incidental order in which Servitors happen to acquire work.
+A campaign must not calculate that a hypothetical Waking would fail and use that result to invalidate an otherwise-valid cache hit. If a future campaign deliberately needs to bypass exact substitution to exercise physical execution, that must be an explicit execution-overlay policy with separate provenance.
 
-Intervention assignment should be derived from stable semantic identity and campaign seed, conceptually from inputs such as:
+### Effective Waking fault locus
+
+The deterministic fault locus is the complete effective execution envelope presented to the sandbox before the injected perturbation is applied.
+
+The rule is:
+
+> **If a declared or bound value changes what the Waking can observe, execute, access, produce, or is permitted to do, it participates in the fault locus.**
+
+This includes, where applicable:
+
+- executable/command and arguments;
+- working-directory semantics;
+- effective non-secret environment values that are part of the declared execution contract;
+- exact semantic input/content identities;
+- filesystem bindings, logical paths, binding modes, and visibility/access scopes;
+- mapped-item bindings;
+- output target definitions and structured output/result contracts;
+- capabilities;
+- network-access policy;
+- effect permissions;
+- resource limits/classes that affect the sandbox execution contract;
+- declared runtime/tool/model identity where it is part of execution semantics;
+- secret/credential identity or version references when semantically relevant, without persisting secret material itself;
+- any future declared field that changes the effective sandbox environment.
+
+Historical identity and descriptive metadata are not part of the locus merely because they identify the observation. `GraphInstanceId`, historical Activation/Waking IDs, executor/Servitor identity unless exposed to the sandbox, scheduler order, wall-clock time, run titles, tags, experiment/study/control/treatment labels, mnemonics, and unrelated graph structure must not perturb the deterministic assignment.
+
+The fault engine should derive from the canonical effective execution-envelope representation used by planning/provenance rather than maintaining an unrelated approximation of execution semantics.
+
+### Retry and revenance coordinates
+
+Retry and revenance participate explicitly in deterministic fault derivation because they are semantic coordinates of deliberate repeated execution.
+
+Conceptually, an otherwise identical execution envelope must distinguish:
 
 ```text
-campaign seed
-+ graph instance / treatment identity
-+ Summon identity
-+ activation identity or ordinal
-+ attempt ordinal
-+ fault family
+revenance=0 retry=0
+revenance=0 retry=1
+revenance=0 retry=2
+revenance=1 retry=0
+revenance=1 retry=1
+revenance=2 retry=0
 ```
 
-Changing `--jobs`, scheduler interleaving, or worker speed should therefore not silently select a different treatment cohort when the campaign definition is otherwise unchanged.
+A retry and revenance coordinate must not alias merely because both could be described informally as the second execution of a Summon.
+
+For a revenant Activation resolved by exact substitution, no Waking exists and therefore no Waking-level retry coordinate or fault decision exists.
+
+### Schedule- and topology-independent reproducible randomness
+
+A seeded randomized campaign must not depend on the incidental order in which Servitors happen to acquire work, a mutable global PRNG stream, or a graph-order/global counter.
+
+Global counters are insufficient because inserting or deleting unrelated graph structure can renumber later draws.
+
+The architectural requirement is:
+
+> **Fault randomness is addressable, not consumptive.**
+
+A conceptual deterministic address includes:
+
+```text
+root seed
++ random-derivation / PRNG algorithm version
++ fault-policy revision
++ fault-family domain
++ effective Waking execution-envelope digest
++ revenance coordinate
++ retry coordinate
+```
+
+The implementation may use a PRF, keyed hash, counter-based generator addressed independently per semantic locus, or another construction that satisfies these invariants. No particular cryptographic primitive is required by this document.
+
+Changing `--jobs`, scheduler interleaving, worker speed, GraphInstance identity, arbitrary metadata, or unrelated graph structure must not silently change a fault decision at an otherwise unchanged semantic Waking locus.
+
+Different fault families/decision kinds must be domain-separated so introducing a new fault family does not shift random decisions for existing families.
+
+Mapped work must ultimately use stable mapped semantic occurrence/binding identity rather than mapped ordinal alone; exact duplicate/reorder rules remain coupled to the separately reopened mapped-item identity design.
+
+### Fault provenance
+
+For every injected Waking fault, authoritative evidence must preserve or reference enough typed information to explain and reproduce the assignment:
+
+- fault campaign/configuration identity;
+- fault-policy revision;
+- fault family/domain;
+- root seed;
+- PRNG/random-derivation algorithm and version;
+- effective Waking execution-envelope digest plus canonicalization/version domain;
+- retry coordinate;
+- revenance coordinate;
+- realized intervention decision/parameters;
+- injected-versus-organic classification;
+- historical Waking identity to which the intervention was applied.
+
+The realized intervention is historical truth. Future GIWRI versions must not need to replay an obsolete random-derivation implementation merely to determine what occurred.
+
+The full normative requirements and architecture fixtures are in [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md).
 
 ## What remains intentionally open
 
@@ -294,7 +401,8 @@ These commitments do **not** freeze:
 - graph-elaboration syntax;
 - fan-out shorthand syntax;
 - simulator implementation;
-- fault-family taxonomy;
+- the concrete V1 fault-family taxonomy;
+- the exact keyed-random implementation/primitive provided it satisfies the normative invariants;
 - exact workflow-definition history storage format and entity-lineage authoring mechanism;
 - exact project-state replication/transport protocol and divergent-continuation resolution mechanism;
 - later richer interactive-agent adapters.
