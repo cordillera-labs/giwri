@@ -20,22 +20,19 @@ Experimental work has an awkward storage profile:
 - large individual files may differ in only a few regions;
 - researchers therefore tend to accumulate copies rather than confidently delete data.
 
-Conventional source control handles small evolving text trees extremely well, but it is a poor complete model for "retain a giant heavily duplicated experimental history indefinitely because we do not yet know which parts will matter."
-
-GIWRI already needs the ingredients of a storage model better matched to that problem:
+GIWRI's storage/state architecture is matched to that problem:
 
 - immutable content identities;
 - Merkle-style directory/project states;
 - structural sharing between descendants;
-- later content-defined chunking for large objects;
+- later optional content-defined chunking/packing;
 - logical identity independent of physical representation;
 - immutable execution/provenance records;
 - decentralized copy/branch/merge;
 - sparse/lazy physical materialization as an optimization;
-- Interment/tombstones instead of pretending historical existence can be erased;
-- derived statistics that can be discarded and rebuilt from retained evidence.
-
-The goal is therefore not simply to keep more files. It is to make keeping historical experimental state cheap enough, structured enough, and deduplicated enough that destructive cleanup is rarely necessary.
+- Interment/tombstones rather than historical erasure;
+- derived statistics that can be discarded/rebuilt;
+- explicit Capture/Publish boundaries between mutable working files and immutable history.
 
 > **Oblivion is not a lifecycle state.**
 
@@ -43,27 +40,29 @@ The goal is therefore not simply to keep more files. It is to make keeping histo
 
 A software VCS primarily answers which source tree existed at a revision.
 
-An experimental VCS needs to answer a broader question:
+An experimental VCS needs to answer:
 
 > **What exact state made this experiment possible, what happened when it ran, what did it produce, and how does all of that relate to later work?**
 
-A graph instance may therefore bind together references to:
+A GraphInstance may therefore bind together references to:
 
 ```text
 workflow-definition revision
 canonical elaborated graph
 source/project state
 input datasets/artifacts
-effective configuration and treatment
+resolved Activation inputs
+effective configuration/treatment
 runtime/executor/environment cohort
 execution observations
 successful outputs
 retained failure/negative evidence
 lineage relationships
 Interment/resurrection history
+Capture/Publish boundary observations
 ```
 
-Not every one of these objects has the same merge semantics. They should nevertheless participate in one inspectable historical graph.
+Not every object has the same merge semantics. They nevertheless participate in one inspectable historical graph.
 
 ## Type-aware convergence
 
@@ -79,7 +78,7 @@ execution observations
     -> stable-identity set union
 
 source/project trees
-    -> snapshot/tree history and ordinary three-way merge where meaningful
+    -> immutable snapshot ancestry and explicit merge computation
 
 large/binary artifacts
     -> immutable identity and deduplicated storage; usually no semantic merge
@@ -91,67 +90,101 @@ derived statistics/indexes
     -> disposable; rebuild from authoritative history
 ```
 
-This type-aware merge model is a feature, not a failure of abstraction. Experimental history contains different kinds of truth.
+This type-aware merge model is a feature, not a failure of abstraction.
+
+## Capture and Publish define the working-tree boundary
+
+The ordinary mutable project root is a working projection, not GIWRI's authoritative project state.
+
+GIWRI uses four distinct state-transition verbs:
+
+- **Commit** — establish authoritative immutable GIWRI state/history;
+- **Capture** — observe mutable filesystem state and commit it as immutable state;
+- **Materialize** — reconstruct immutable state into a private Waking execution view;
+- **Publish** — apply selected immutable state to an external mutable filesystem.
+
+Capture may occur at Ritual start, before a preservation-first Publish, or as a standalone manual checkpoint without running any workflow.
+
+Publish is likewise not limited to a final successful workflow result. A user or built-in Publish node may select a committed final result, intermediate branch, retained failure state, manually captured tree, or other historical immutable state.
+
+> **Committing a result does not make it the working tree. Publishing a result does.**
+
+This is especially important for long-running parallel experiments. A user may Capture `R0`, continue editing/Git operations in the live tree, allow GIWRI to produce many immutable descendants, and later choose whether/how to Publish one selected state.
+
+### Preservation-first Publish
+
+Publish is an explicit external effect.
+
+Safe/create-only mode does not overwrite existing conflicting paths.
+
+Merge mode captures the current mutable destination, computes a merge from preserved immutable operands, commits the merge result, and only then mutates the destination.
+
+Force mode bypasses reconciliation but not preservation. Any managed mutable state GIWRI would overwrite/delete must become recoverable immutable GIWRI state before GIWRI makes it unreachable from the live root.
+
+> **Force means “make this selected state win,” not “erase evidence that another state existed.”**
+
+Entirely disjoint destination-only files may remain and become part of the next Capture. Stronger clean/prune authority is separate.
+
+The normative rules live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
+
+## Resurrection is not Publish
+
+GIWRI already uses **Resurrection** in the Interment model for intentional reopening/continuation of logically interred history.
+
+That meaning remains reserved.
+
+Publish means immutable-to-external-mutable filesystem projection. Resurrection means a causal historical decision about interred state. Keeping these terms separate prevents an ordinary working-tree operation from acquiring lifecycle/retirement meaning.
 
 ## A project can be self-contained without Git
 
-GIWRI should not require Git for its own definition, execution, artifact, or provenance histories.
+GIWRI should not require Git for its own definition, execution, artifact, project-state, or provenance histories.
 
-If a GIWRI project is copied to a machine that has no `.git` directory, the GIWRI history should still be capable of answering what definitions and project states were executed, which branches exist, what evidence was produced, and how replicas converge.
+If a GIWRI project is copied to a machine that has no `.git` directory, its history should still answer what definitions/project states were executed, which branches exist, what evidence was produced, how states descend/merge, and how replicas converge.
 
-Git-controlled source may still be imported as an origin and Git commit identities should be retained where available. The distinction is:
+Git-controlled source may still be imported as an origin and Git commit identities should be retained where available.
 
 > **Git may be an origin or interoperability layer. It is not GIWRI's historical authority.**
 
-Whether users eventually choose to stop using Git for some GIWRI-native projects is an interface/ecosystem outcome rather than a requirement to clone Git's entire porcelain.
+Whether users eventually stop using Git for some GIWRI-native projects is an ecosystem outcome rather than a requirement to clone Git's entire porcelain.
 
-## Generic project-state history is required if Git independence is real
+## Generic project-state history is required
 
-There is an important design consequence.
+Arbitrary project/source states need first-class historical ancestry rather than being anonymous CAS blobs.
 
-GIWRI already has strong semantics for workflow-definition history and immutable execution evidence. If a project should truly remain usable without an external source VCS, then arbitrary project/source states also need first-class historical ancestry rather than being anonymous CAS blobs.
-
-At minimum the persisted model must be able to represent:
+At minimum the persisted model must represent:
 
 - exact immutable project-tree identity;
 - parent project state(s);
 - branches created by concurrent edits;
 - merge project states with multiple parents;
-- the source/project state pinned by each graph instance;
-- checkout/materialization of a selected historical state;
-- conflict reporting when generic tree/file merge cannot reconcile descendants automatically;
-- origin metadata for imported Git commits or other external snapshots without making that origin authoritative.
+- source/project state pinned by each GraphInstance;
+- Capture observations that introduce/advance external mutable state;
+- Materialize/Publish selection of historical states;
+- conflict reporting when generic merge cannot reconcile descendants;
+- origin metadata for Git commits/external snapshots without making that origin authoritative.
 
-The exact authoring/merge UX can remain open. The identity/history shape cannot be postponed indefinitely if "no Git required" becomes part of the product promise.
+The exact source-merge UX can remain open. The identity/history shape cannot.
 
 ## Large experimental data should exploit structural sharing aggressively
 
-The storage objective is not that every historical run retains a physically independent copy of every result.
-
-A useful expectation is:
-
 > **Logical history should grow with experiments; physical storage should grow mostly with novel information.**
 
-Merkle directory trees deduplicate unchanged files and subtrees naturally. Whole-object content addressing deduplicates identical files regardless of path or run. For very large files whose contents evolve incrementally, content-defined chunking can later allow physical reuse below file granularity.
+Merkle directory trees deduplicate unchanged files/subtrees naturally. Whole-object content addressing deduplicates identical files regardless of path/run. For large incrementally changing files, content-defined chunking may later permit physical reuse below file granularity.
 
-Compression, chunk representation, packing, tiering, and remote materialization are physical choices. They must not change historical semantic identity.
-
-This is especially important for experiments because retention decisions are made under uncertainty. A good system should let a researcher retain broad historical possibility without paying the full cost of naïve directory copies.
+Compression, packing, chunk representation, tiering, and remote materialization are physical choices. They must not change semantic identity.
 
 ## Historical retention and physical storage are intentionally asymmetric
 
-"Never delete experimental history" should not require "keep every byte on every disk forever."
+"Never erase experimental history" should not require every byte on every disk forever.
 
 GIWRI distinguishes:
 
-- **authoritative historical fact** — identities, ancestry, execution evidence, Interments, and tombstones needed to interpret/converge history;
-- **retained payload** — artifact bytes that policy says remain worth preserving somewhere;
-- **local materialization** — bytes currently present on this replica;
+- **authoritative historical fact** — identities, ancestry, execution evidence, Capture/Publish observations, Interments/tombstones;
+- **retained payload** — artifact bytes policy says remain worth preserving somewhere;
+- **local materialization** — reconstructable bytes currently present on a replica;
 - **derived state** — indexes/statistics/caches that can be regenerated.
 
 Physical eviction, archival tiers, sparse replicas, and recomputable artifacts may reduce local storage without making the past cease to exist.
-
-The irreducible tombstone rule remains:
 
 > **GIWRI may forget the body. It must not forget the grave.**
 
@@ -173,70 +206,70 @@ The decentralized model naturally supports experimental development:
                   comparative analysis
 ```
 
-The branches do not need a central coordinator to remain meaningful. Definition ancestry, project state, treatments, inputs, and execution evidence identify the cohorts after histories converge.
-
-That makes version control part of the empirical method rather than merely a way to store the workflow file.
+Branches need no central coordinator to remain meaningful. Definition ancestry, project state, treatments, inputs, and execution evidence identify cohorts after histories converge.
 
 ## Closed-loop self-improvement is a composition test, not the core product
 
-GIWRI's architecture may eventually make an unusually complete self-hosting research loop possible:
+GIWRI's architecture may eventually support:
 
 ```text
-current GIWRI source + Rituals
+Capture current GIWRI source + Rituals
         ↓
 GIWRI executes development experiments
         ↓
-candidate source/workflow descendants
+candidate immutable source/workflow descendants
         ↓
 independent tests/evaluators/Necro treatments
         ↓
 retained evidence + comparative analysis
         ↓
-explicit promotion of an accepted descendant
+explicit selection / optional Vigil
         ↓
-new source/workflow state
+Publish selected committed descendant
+        ↓
+new mutable working projection
         ↺
 ```
 
-The same system could therefore version its source and workflows, run experiments over both, retain failures, compare descendants, and use accepted descendants as the basis for later experiments.
+The same system can therefore version its source/workflows, run experiments over both, retain failures, compare descendants, and explicitly Publish an accepted descendant.
 
-That is a compelling **late self-hosting specimen** because it tests whether the architecture composes cleanly across execution, provenance, workflow lineage, project-state history, and experimental evaluation.
+That is a compelling late self-hosting specimen because it tests composition across execution, provenance, workflow lineage, project-state history, state transitions, effects, and experimental evaluation.
 
-It must not become a requirement that GIWRI core autonomously redesign, evaluate, or promote itself.
+It must not become a requirement that GIWRI core autonomously redesign/evaluate/promote itself.
 
 The boundaries remain:
 
-- the **execution kernel** executes pinned graphs and records facts;
-- **history/storage** preserves versions, evidence, ancestry, and mergeable state;
-- **analytics/research tooling** derives comparisons and recommendations;
-- **Necro Engineering workflows** may generate, ablate, reconstruct, score, and compare candidate descendants using ordinary GIWRI primitives;
-- **promotion policy** determines whether a candidate becomes a new selected project/workflow head and remains explicit authority, potentially including a Vigil/human gate.
+- **execution kernel** executes pinned graphs and records facts;
+- **history/storage** preserves versions/evidence/ancestry;
+- **analytics/research tooling** derives comparisons/recommendations;
+- **Necro Engineering workflows** may generate/ablate/reconstruct/score candidates using ordinary GIWRI primitives;
+- **selection policy** determines which immutable candidate is desired;
+- **Publish authority** explicitly determines whether selected state modifies an external working projection.
 
-A recommendation is not a mutation of history, and a statistically favored candidate does not acquire authority merely by scoring well.
+A recommendation is not a mutation of history, and a statistically favored candidate does not acquire filesystem authority merely by scoring well.
 
 > **Self-hosting should prove the substrate, not define the substrate.**
-
-The architecture should permit the loop without requiring every layer of the loop to ship before GIWRI is useful.
 
 ## Scope guard
 
 GIWRI should resist turning "experimental VCS" into an obligation to reproduce every mature source-control feature before the workflow engine exists.
 
-The immediate requirements are structural:
+Immediate structural requirements are:
 
 1. immutable portable identities and ancestry;
 2. content-addressed structural sharing;
 3. branch-safe authoring;
 4. type-appropriate convergence;
-5. exact execution pinning;
+5. exact immutable-value execution/dataflow pinning;
 6. idempotent evidence merge;
 7. permanent minimum tombstone/history metadata;
-8. eventual scalable storage for large duplicated experimental artifacts.
+8. Capture/Publish mutable-boundary semantics;
+9. eventual scalable storage for large duplicated artifacts.
 
-Line-oriented source merge algorithms, blame UX, hosted code review, patch email workflows, and the rest of the software-VCS ecosystem can remain delegated to Git where useful.
+Line-oriented source merge, blame UX, hosted review, patch email workflows, and the rest of the source-control ecosystem may remain delegated to Git where useful.
 
-Likewise, automatic workflow search, autonomous code modification, evaluator construction, candidate selection, continuous self-improvement, hosted synchronization, and automated promotion are **not prerequisites for the core engine or V1**. They are higher-level workflows and research programs that may eventually use the substrate.
+Likewise automatic workflow search, autonomous code modification, evaluator construction, candidate selection, continuous self-improvement, hosted synchronization, and automated Publish policy are not prerequisites for core GIWRI.
 
-The useful product claim is narrower and stronger:
+The useful product claim remains:
 
 > **A GIWRI experiment should not need an external VCS in order to remember itself.**
