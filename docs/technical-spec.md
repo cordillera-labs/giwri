@@ -167,7 +167,29 @@ GIWRI separates three concepts:
 
 A retry is another attempt at one activation. A **revenance** is a new semantic visit.
 
+The operational distinction is important:
+
+> **Retries execute again. Revenances revisit.**
+
+A retry is another physical Waking of the same unresolved Activation and therefore cannot be satisfied by exact substitution. A revenance creates a new Activation when bounded control returns to a Summon; that new Activation undergoes ordinary reuse planning and may resolve from a compatible committed result without any new Waking.
+
 Graph definitions are intended eventually to be reusable components whose internals remain visible to the global scheduler, cache, provenance, and gate machinery.
+
+## Fault injection execution boundary
+
+Fault campaigns are execution overlays rather than mutations of the ordinary functional Ritual definition. The first fault-engine version, planned after the minimal V1 release boundary, is intentionally narrow: **injected faults target physical Wakings**.
+
+Reuse planning therefore precedes Waking-scoped intervention assignment. If a new Activation resolves through exact substitution, no Waking exists and no Waking-level fault decision is evaluated. A retry necessarily creates another Waking and receives another retry-coordinate intervention decision. A revenance creates a new Activation and receives a new revenance-coordinate intervention decision only if that Activation actually requires physical execution.
+
+Deterministic fault assignment must be based on the complete effective execution envelope presented to the sandbox before the fault is applied: command and arguments, semantic inputs, filesystem bindings and visibility scopes, mapped bindings, output/result definitions, capabilities, network/effect permissions, relevant resources/runtime contracts, and any other declared value that changes what the Waking can observe, access, execute, or produce.
+
+Historical identity and descriptive metadata do not belong in that locus merely because they identify the observation. `GraphInstanceId`, historical Activation/Waking UUIDs, scheduler order, Servitor identity, timestamps, run titles, tags, study/control/treatment labels, mnemonics, and unrelated graph structure must not perturb an otherwise unchanged fault assignment.
+
+Retry and revenance coordinates **do** participate because they are semantic coordinates of deliberately repeated execution. Randomness must be addressable from stable semantic coordinates rather than consumed from a global PRNG stream or graph-order counter, so changing concurrency or unrelated graph structure cannot shift decisions elsewhere.
+
+The seed, derivation/PRNG algorithm version, policy revision, effective execution-envelope fingerprint, retry/revenance coordinates, and realized intervention must be preserved as typed provenance. Injected outcomes must remain distinguishable from organic failures.
+
+The complete normative requirements and conformance fixtures are in [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md).
 
 ## Authority and escalation
 
@@ -221,4 +243,4 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 - basic resource ceilings;
 - conservative dedicated reclamation.
 
-It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, content-defined chunking, remote CAS, lineage-aware statistics, or Woundkeeping decay scheduling.
+It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, content-defined chunking, remote CAS, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
