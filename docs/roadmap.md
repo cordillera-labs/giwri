@@ -18,7 +18,7 @@ V1 must include:
 - per-activation private execution views;
 - immutable local CAS/Merkle directory representation with logical identity separated from physical representation;
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
-- transactional successful output publication and safe interruption recovery;
+- transactional authoritative result commit and safe interruption recovery;
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
 - immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
 - exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
@@ -30,9 +30,10 @@ V1 must include:
 - deterministic plan/provenance/event records and `--why` explanations;
 - basic resource/concurrency ceilings;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
-- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, decentralized replication, and storage representations without redefining core identities.
+- storage/materialization interfaces that address logical content rather than assuming permanent binding to one local physical path/store;
+- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, decentralized replication, retention claims, physical placement, and storage representations without redefining core identities.
 
-V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, autonomous code modification, autonomous workflow search, candidate-selection policy, automated promotion of descendants, or Necropolis-specific workflow roles.
+V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, Archive/Hydrate, Embalm/Exhume, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, autonomous code modification, autonomous workflow search, candidate-selection policy, automated promotion of descendants, or Necropolis-specific workflow roles.
 
 The kernel should preserve durable raw observations even when V1 has no analysis layer that consumes them yet. Derived metrics should be recomputable from retained evidence rather than becoming execution-kernel state.
 
@@ -46,7 +47,8 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Ensure durable mergeable identities are globally portable and do not depend solely on machine-local database row numbers, insertion order, process IDs, or scheduler sequence numbers.
 - Reserve definition-history state capable of representing bound, unbound, and provenance-incomplete/apocryphal revisions without conflating lineage confidence with execution validity.
 - Define engine-private versus delegable authority classes.
-- Reject workflow bindings into CAS/admin/provenance/definition-history/reclamation namespaces.
+- Reject workflow bindings into CAS/admin/provenance/definition-history/retention/reclamation namespaces.
+- Keep Interment/Resurrection administration, retention claims, physical Archive/Hydrate/Evict/Reclaim administration, and raw object-store authority outside Waking capabilities.
 - Add structured errors and deterministic machine envelopes.
 - Establish versioned typed record envelopes so later analytics and replication can evolve independently of kernel execution code.
 
@@ -61,7 +63,7 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Create workflow revisions against exact expected parent identities so concurrent authors naturally produce branches rather than last-writer-wins updates.
 - Detect parsed/normalized working definitions that diverge from the registered tracked revision and report unregistered workflow changes rather than silently inventing lineage.
 - Allow explicit execution of unreconciled definitions by preserving an exact immutable revision with unbound lineage; allow provenance-incomplete imports to become explicit new roots or remain marked apocryphal until origin is established.
-- Keep copy/paste transport independent from provenance status: exact content identity may recover a known published/imported origin.
+- Keep copy/paste transport independent from provenance status: exact content identity may recover a known committed/imported origin.
 - Add output conflict and chant-circle diagnostics.
 - Implement `validate`, `inspect`, and `scheme --why`.
 
@@ -71,7 +73,7 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 - Implement the first execution-view backend and `read` / `edit` / `output` / `scratch` / `effect` bindings.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
-- Implement task attempts, scratch cleanup, transactional publication, and interruption recovery.
+- Implement task attempts, scratch cleanup, transactional result commit, and interruption recovery.
 - Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative commit boundaries.
 - Preserve stable graph-instance/activation/Waking observation identities suitable for later idempotent state merge.
 - Keep secret values and indiscriminate host/process-environment dumps out of retained provenance by default.
@@ -81,14 +83,15 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 ### Milestone 3: V1 content-addressed reuse, provenance, and basic reclamation
 
 - Add local CAS and Merkle-style directory/state trees.
-- Keep logical content identity independent of whole-file/chunk physical representation.
+- Keep logical content identity independent of whole-file/chunk physical representation and physical location.
 - Implement exact reuse for controlled contracts and committed task records.
 - Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
 - Ensure repeated import/merge of the same immutable observation can be idempotent by stable identity even before network synchronization exists.
 - Add storage telemetry for logical versus physical bytes.
-- Implement `giwri reclaim plan`, simple cache eviction, and unreachable-object collection through engine-only administrative APIs.
+- Implement `giwri reclaim plan`, simple local cache eviction, and unreachable-object collection through engine-only administrative APIs.
+- Ensure local reclamation logic is separate from Interment history and cannot erase authoritative historical identity.
 - Ensure `stash` inspection cannot mutate historical retention.
 - Add differential clean/incremental and reclamation-root safety fixtures.
 
@@ -105,18 +108,26 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 
 - Add whole-file/chunk storage descriptors if not already active.
 - Implement and benchmark content-defined large-object chunking before high-volume 3D/simulation adoption.
-- Add compression/storage-tier experiments and remote-CAS interface work as justified.
+- Add compression/storage-tier experiments and provider-neutral remote `PhysicalObjectStore` interface work as justified.
+- Reserve the Archive/Hydrate abstraction: archived payload keeps the same logical identity while physical placement changes.
+- Prototype policy-checked Archive/Hydrate behavior without making a remote provider part of execution semantics.
 - Add portable project-history bundle/export/import experiments before introducing hosted synchronization, preserving immutable identities across copies.
-- Exercise the system on substantial deterministic and 3D/asset-generation workloads.
+- Exercise the system on substantial deterministic, scientific-data, and 3D/asset-generation workloads.
 - Begin cohort-aware historical duration/resource/reuse telemetry.
-- Verify that evidence histories collected independently on multiple replicas can be unioned without double-counting copied observations and analyzed as one provenance-preserving corpus.
+- Verify that evidence histories collected independently on multiple authority replicas can be unioned without double-counting copied observations and analyzed as one provenance-preserving corpus.
 
-### Milestone 6: lifecycle hardening
+### Milestone 6: lifecycle and tiered-storage hardening
 
 - Add activation resource/residue ledgers and stronger quiescence checks.
 - Add process-group/cgroup/Job-Object cleanup where practical.
 - Add configurable crash-evidence capture with core dumps disabled by default.
-- Add quarantine/revocation/tombstone semantics where operational evidence justifies them.
+- Add explicit Interment/Resurrection/tombstone semantics where operational evidence justifies them.
+- Add distributed retention-claim/release records with convergence semantics distinct from Interment.
+- Add verified physical-placement observations and provider durability/integrity checks.
+- Implement **Archive/Hydrate** and GIWRI-facing **Embalm/Exhume** porcelain where remote storage support is mature enough.
+- Make Embalm preservation-first: qualifying remote copies must be established and verified before local Evict becomes legal.
+- Add explicit `Evict` versus `Reclaim` policy: Evict removes a local copy while preservation remains satisfied elsewhere; Reclaim removes physical data no active obligation requires that copy to satisfy.
+- Support authority-complete but payload-sparse replicas without treating physical absence as deletion intent.
 - Add richer reclamation/eviction policy using observed recomputation/storage economics.
 
 ### Milestone 7: graph/loop control, composition, and human gates
