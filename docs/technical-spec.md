@@ -4,11 +4,11 @@
 >
 > — Skivrik Gravegrin, Senior Dependency Necromancer
 
-This is the repository-local implementation companion to the canonical GIWRI Draft 0.9 technical specification. It records the boundaries that matter before code exists. The complete technical specification is maintained separately until it can be copied into this repository byte-for-byte.
+This repository document is the current architecture snapshot for GIWRI. It summarizes implementation-facing boundaries and points to the narrower normative semantic documents where details are frozen. Historical external Draft 0.9 material is no longer authoritative when it differs from the repository.
 
 ## Product definition
 
-GIWRI is a **Rust-first, local-first declarative graph engine for agentic loop engineering**.
+GIWRI is a **Rust-first, local-first declarative execution engine for empirical agentic graph engineering**.
 
 Its shortest definition is:
 
@@ -19,6 +19,12 @@ The generic substrate is intentionally mundane: shell commands connected by a de
 GIWRI is deliberately **semantically opaque to node purpose**. Terms such as candidate, evaluator, scorer, worker, reviewer, or winner belong to workflow authors and higher-level systems, not the GIWRI execution ontology.
 
 GIWRI governs declared inputs, outputs, filesystem bindings, resources, capabilities, effects, reuse, scheduling, gates, attention, and provenance.
+
+Its runtime boundary is:
+
+> **The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime may traverse declared control and instantiate finite mapped activations at declared expansion sites from committed finite collections. Runtime may not introduce undeclared executable definitions or connectivity relations.**
+
+Mapped runtime multiplicity is therefore part of the architecture. Dynamic dependency discovery and arbitrary runtime topology construction are separate mechanisms and remain outside the current design center.
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -346,11 +352,14 @@ Reuse policy distinguishes exact substitution, evidence reuse, and never-reuse e
 
 ## Dependency and control graphs
 
-GIWRI separates three concepts:
+GIWRI separates four related representations/relations:
 
-1. **Artifact dependency graph** — acyclic causal dependencies. Cycles are invalid chant circles.
-2. **Workflow control graph** — later may contain deliberate bounded recurrence.
-3. **Realized activation/provenance graph** — historical and always acyclic because each visit is a distinct activation.
+1. **Authored/pinned definition** — declares executable templates, expansion sites, and permitted connectivity.
+2. **Artifact dependency graph** — acyclic causal dependencies. Cycles are invalid chant circles.
+3. **Workflow control graph** — may contain deliberate bounded recurrence and declared mapped expansion sites.
+4. **Realized activation/provenance graph** — historical and always acyclic because each activation, expansion instance, and Waking has distinct historical identity.
+
+A declared expansion site may consume a committed finite collection and create finite mapped activations of an already-declared Summon. Expansion changes runtime cardinality and bindings; it does not mutate the pinned definition or invent connectivity.
 
 A retry is another attempt at one activation. A **revenance** is a new semantic visit.
 
@@ -420,7 +429,7 @@ A GIWRI crash before an authoritative terminal result is committed leaves the Wa
 
 Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 
-- static artifact graph and stable identity;
+- static artifact causality and stable identity;
 - generic shell actions;
 - immutable-value dataflow with reconstructable Activation input resolution;
 - `WakingResult` and `ActivationResolution` as separate execution/result roles;
@@ -439,6 +448,8 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 - basic resource ceilings;
 - conservative dedicated local reclamation with retention logic separate from Interment.
 
-It does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+A static-only executable bootstrap is acceptable during implementation. The durable schema, however, must reserve the identities and record boundaries required by declared mapped expansion before it is frozen. Exact mapped-item identity, duplicate/reorder semantics, gather completion, and related record shapes remain explicit schema-freeze blockers in [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
+
+Minimal V1 does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
 
 The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.
