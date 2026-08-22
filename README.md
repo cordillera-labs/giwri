@@ -69,7 +69,7 @@ Nothing in this repository should currently be treated as a stable API, file for
 
 - **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
 - **GIWRI is semantically opaque to node purpose.** It governs inputs, outputs, resources, capabilities, effects, reuse, gates, notifications, scheduling, and provenance; workflow authors decide what nodes mean.
-- **The authored graph is static; execution traverses it dynamically.** Configuration may elaborate graph structure before execution, but produced data does not rewrite the graph while it runs.
+- **Declared structure bounds runtime execution.** The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime may traverse declared control and instantiate finite mapped activations at declared expansion sites from committed finite collections; it may not introduce undeclared executable definitions or connectivity relations.
 - **The workflow is an experimental object.** Graph structure and policies should be measurable and, where practical, experimentally challengeable.
 - **Engine-private state is not a workflow capability.** Physical CAS internals, authoritative provenance, retention roots, and reclamation controls are never workflow-addressable.
 - **A workflow may declare disposability; it may not perform historical reclamation.**
@@ -138,9 +138,9 @@ Under the jokes, Skivrik has a stubbornly serious engineering ethic: wake only w
 - [`docs/empirical-agentic-graph-engineering.md`](docs/empirical-agentic-graph-engineering.md) — research framing for treating agentic graph architecture as a measurable, perturbable, and eventually simulatable experimental object.
 - [`docs/empirical-graph-literature-review-agenda.md`](docs/empirical-graph-literature-review-agenda.md) — prior-art agenda spanning manufacturing defect/quality propagation, process and chemical systems engineering, and direct CS empirical-workflow research.
 - [`docs/workflow-tooling-failure-matrix.md`](docs/workflow-tooling-failure-matrix.md) — comparative investigation of workflow-tool mechanisms by failure mode, ending in GIWRI adopt/adapt/reject decisions and reference invariants.
-- [`docs/control-execution-semantics.md`](docs/control-execution-semantics.md) — pre-format semantic decisions for topology, traversal, retries, revenance, reuse, outcomes, failure retention, fan-out, Vigils, resume, and fault campaigns.
+- [`docs/control-execution-semantics.md`](docs/control-execution-semantics.md) — pre-format semantic decisions for declared structure, runtime mapped multiplicity, retries, revenance, reuse, outcomes, failure retention, fan-out, Vigils, resume, and fault campaigns.
 - [`docs/workflow-definition-lineage.md`](docs/workflow-definition-lineage.md) — design direction for durable workflow source history, exact definition revisions, entity lineage, graph-instance pinning, and coherent longitudinal statistics across evolving Rituals.
-- [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local Draft 0.9 architecture snapshot; the full canonical specification remains maintained separately until it can be copied byte-for-byte.
+- [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local architecture snapshot aligned with the current normative semantic documents and schema-freeze boundaries.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.
 - [`docs/developer-tooling.md`](docs/developer-tooling.md) — the planned `giwri-dev` repository self-inspection and maintenance interface.
