@@ -1,19 +1,19 @@
 # GIWRI architecture-freeze synthesis
 
-**Status:** architecture-review artifact, not yet canonical execution semantics  
+**Status:** architecture-review artifact; key architecture decisions reconciled into current canonical semantics, with durable-schema blockers still open  
 **Branch reviewed:** `agent/empirical-agentic-graph-engineering`  
 **Related PR:** #7, `frame GIWRI as empirical agentic graph engineering`  
 **Purpose:** freeze the proposed architecture long enough to examine it as a whole, identify contradictions and overdesign, decide which commitments survive, and define the bounded reconciliation work required before durable schema freeze and implementation.
 
-This document records the result of that review. It deliberately does **not** silently rewrite the canonical architecture documents. Where this synthesis contradicts current wording, especially the absolute static-topology law, the contradiction is called out and a reconciliation plan is given at the end.
+This document records the result of that review. The issue records below preserve the review-time state of the architecture, including places where then-current documents contradicted the synthesis. They should therefore be read as **historical decision records**, not as a competing source of current canonical semantics. Where this synthesis identified a correction that has since been reconciled, the normative repository documents now win.
 
-The current architecture is broadly viable. The central design survives: GIWRI should be a semantically generic, local-first graph execution engine with a deliberately boring execution kernel and unusually rich immutable evidence. The main architecture correction is that the current absolute rule that runtime may only traverse a fully precomputed graph is too strong. Real agentic and analysis workflows require a narrower form of runtime multiplicity: a declared expansion site may consume a committed finite collection and instantiate mapped activations of an already declared operation. That is materially different from dynamic dependency discovery or arbitrary runtime construction of new topology.
+The architecture is broadly viable. The central design survives: GIWRI is a semantically generic, local-first graph execution engine with a deliberately boring execution kernel and unusually rich immutable evidence. The main architecture correction discovered by this review was that the old absolute rule that runtime may only traverse a fully precomputed graph was too strong. Real agentic and analysis workflows require a narrower form of runtime multiplicity: a declared expansion site may consume a committed finite collection and instantiate mapped activations of an already declared operation. That is materially different from dynamic dependency discovery or arbitrary runtime construction of new topology.
 
-The corrected architectural boundary is therefore:
+The corrected architectural boundary is:
 
 > The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime execution may traverse declared control and instantiate finite mapped activations at declared expansion sites from committed collection values. Runtime execution may not introduce an undeclared executable definition or connectivity relation.
 
-The exact sentence above does not need to be treated as final canonical wording, but its semantic boundary should survive reconciliation.
+That boundary is now reflected in the current `control-execution-semantics.md`, `technical-spec.md`, and README. The remaining uncertainty is principally the exact durable identity and record shape for mapped collections/gathers and the other schema blockers listed below, not whether declared mapped multiplicity belongs in GIWRI.
 
 ---
 
@@ -62,8 +62,8 @@ This mechanism is **outside the current design center**. Supporting mapped activ
 
 ## Issue 1 — Absolute static topology versus mapped runtime activation
 
-**Current position**  
-The current control semantics say that a Ritual defines the complete possible graph before runtime and that execution may only traverse it.
+**Current position at review time**  
+The then-current control semantics said that a Ritual defined the complete possible graph before runtime and that execution could only traverse it. This contradiction has since been reconciled in the canonical control semantics.
 
 **Evidence**  
 The Corpbook workflow analysis shows a generic pattern in which a runtime-produced finite collection drives downstream repeated work. This is not domain-specific to code review: decomposition produces a collection, mapped workers operate on items, gathers aggregate results, and later mapped stages may repeat the pattern. Comparable mechanisms exist across mature workflow systems under different names.
@@ -101,8 +101,8 @@ Exact schema and item identity semantics remain open and block durable schema fr
 
 ## Issue 2 — Number and meaning of graph representations
 
-**Current position**  
-Current documents mostly distinguish authored definitions, elaborated static graphs, and realized execution.
+**Current position at review time**  
+The documents mostly distinguished authored definitions, elaborated static graphs, and realized execution. The current architecture now explicitly reserves runtime expansion evidence as a distinct concern.
 
 **Evidence**  
 Mapped expansion introduces an execution-time structure that is neither an authored definition revision nor merely a path through a completely enumerated graph.
@@ -204,7 +204,7 @@ Future graph-generating workflows may motivate a separately designed mechanism.
 ## Issue 5 — Expansion and mapped-item identity
 
 **Current position**  
-Current identity documents define graph-instance identity and the Summon / Activation / Waking distinction but do not yet define runtime expansion identity.
+Current identity documents define graph-instance identity and the Summon / Activation / Waking distinction but do not yet freeze runtime expansion identity.
 
 **Evidence**  
 A mapped collection may reorder, contain duplicate values, be reproduced exactly by reuse, or be regenerated stochastically. Ordinal position alone is therefore not a safe longitudinal identity.
@@ -253,7 +253,7 @@ Exact rules for keys, duplicate keys, canonical ordering, and content-digest dom
 ## Issue 6 — Gather completeness and zero-cardinality expansion
 
 **Current position**  
-Fan-out/gather exists conceptually, but static cardinality assumptions are embedded in several current descriptions.
+Fan-out/gather exists conceptually, but the exact durable record shape remains open.
 
 **Evidence**  
 Once cardinality is data-dependent, gather correctness depends on a committed expected membership set rather than on observing whichever outputs happen to exist.
@@ -401,7 +401,7 @@ Concurrent independent resumes of the same unfinished graph remain a separate bl
 ## Issue 11 — Visibility, routing, and capability as causal provenance
 
 **Current position**  
-Current architecture preserves declared inputs, bindings, resources, capabilities, effects, and environment information, but visibility is not yet fully modeled at activation granularity.
+Current architecture preserves declared inputs, bindings, resources, capabilities, effects, and environment information, but the exact activation-level durable envelope remains a schema question.
 
 **Evidence**  
 Corpbook demonstrates that what a worker can see is not incidental configuration: scoped visibility can directly cause a miss, a fallback path, or a different result.
@@ -436,7 +436,7 @@ Boundary between declared envelope, safely observed envelope, and unrecorded amb
 ## Issue 12 — Process completion versus authoritative commit
 
 **Current position**  
-Current documents already distinguish process execution, contracts, publication, and committed history, but the exact durable transition protocol is not frozen.
+Current documents distinguish process execution, contracts, publication, and committed history, but the exact durable transition protocol is not frozen.
 
 **Evidence**  
 A process may exit zero while outputs are missing or invalid. CAS blobs may exist before logical publication. A crash between blob durability and metadata commit must not cause the engine to infer that an activation resolved.
@@ -472,7 +472,7 @@ Exact transaction strategy and recovery scan behavior must be fixed before durab
 ## Issue 13 — External effects and ambiguous retry safety
 
 **Current position**  
-Effects are declared, but the current persistence model does not yet represent the ambiguity between “attempted,” “confirmed,” and “unknown after crash/network loss.”
+Effects are declared, but the exact persistence representation of “attempted,” “confirmed,” and “unknown after crash/network loss” is not frozen.
 
 **Evidence**  
 For external systems, the engine cannot generally guarantee exactly-once behavior. Retrying an operation whose effect may already have occurred can duplicate irreversible work unless the operation provides an idempotency/deduplication strategy or other retry-safety basis.
@@ -499,7 +499,7 @@ Exact effect-state vocabulary and compensation model remain open.
 ## Issue 14 — Reuse, substitution, and prior evidence
 
 **Current position**  
-Current docs correctly separate exact substitution from executing with prior evidence, but terminology still risks conflating “reuse” of output with “reuse” of evidence as context.
+Current docs separate exact substitution from executing with prior evidence; exact durable vocabulary remains a freeze detail.
 
 **Evidence**  
 A workflow may need at least four different behaviors:
@@ -564,28 +564,18 @@ Exact migration semantics remain schema-level work.
 ## Issue 16 — Divergent continuation and concurrent resume
 
 **Current position**  
-Decentralized project state correctly rejects last-writer-wins history, but the hard case of independently resuming the same unfinished graph instance on multiple replicas remains unresolved.
+The architecture now uses explicit `ExecutionContinuation` ancestry to preserve divergent resume as sibling continuations rather than last-writer-wins history. Exact lower-level durable identity remains part of schema freeze.
 
 **Evidence**  
 Two replicas can share the same committed frontier and independently continue execution. Their observations must not be silently merged as if there had been one scheduler timeline.
 
-**Mechanisms under consideration**
-
-- single-writer lease/epoch;
-- explicit `ContinuationId` / execution branch identity;
-- forking graph-instance identity on resume;
-- another causal-branch model.
-
-**Trade-offs**  
-Single-writer coordination weakens local-first/decentralized operation. New graph IDs may lose the useful fact that both continuations descend from one unfinished instance. Explicit continuation identity adds schema complexity but preserves ancestry.
-
-**Decision:** **REOPEN**
+**Decision:** **REFINE / RESERVE IN SCHEMA**
 
 **Invariant**  
 Independent continuations from the same committed frontier must remain distinguishable in authoritative history.
 
 **Persistence / provenance consequence**  
-Need `ExecutionContinuation` or equivalent branch/epoch identity below or alongside `GraphInstanceId`.
+`ExecutionContinuation` identity/ancestry must be durable below or alongside `GraphInstanceId`.
 
 **`--why` requirement**  
 Explain which continuation produced an activation/Waking and where that continuation branched from prior committed history.
@@ -594,7 +584,7 @@ Explain which continuation produced an activation/Waking and where that continua
 Two replicas resume the same unfinished graph from the same frontier and later exchange evidence.
 
 **Uncertainty**  
-This is a direct durable-schema blocker.
+Concrete merge-safe identity construction remains a durable-schema requirement.
 
 ---
 
@@ -656,11 +646,11 @@ None architecture-critical.
 
 ---
 
-# Focused dynamic-fan-out study required before schema freeze
+# Focused dynamic-fan-out study and schema freeze
 
-The high-level architectural decision to support declared runtime mapped multiplicity is made. What remains is a focused comparative study specifically to freeze mapped identity, collection, gather, interruption, and reuse semantics.
+The high-level architectural decision to support declared runtime mapped multiplicity is made. The exact mapped identity / collection / gather schema remains an explicit durable-schema blocker.
 
-The study should inspect at least:
+The comparative study agenda identified here remains useful evidence for that freeze work and should inspect at least:
 
 - Airflow dynamic task mapping;
 - Argo loops / runtime parameter fan-out;
@@ -669,7 +659,7 @@ The study should inspect at least:
 - Snakemake checkpoint-driven dynamic dependency behavior as a contrast case;
 - Prefect mapping as an optional additional comparison.
 
-The study should answer, at minimum:
+The freeze work should answer, at minimum:
 
 1. How is each mapped item identified?
 2. What happens if source ordering changes?
@@ -686,7 +676,7 @@ The study should answer, at minimum:
 13. Does ordering affect gather output or identity?
 14. Which mechanisms are true mapped multiplicity versus dynamic dependency discovery?
 
-This study blocks the exact mapped identity / collection / gather schema. It does **not** reopen whether GIWRI needs mapped multiplicity at all.
+This blocks the exact mapped identity / collection / gather schema. It does **not** reopen whether GIWRI needs mapped multiplicity at all.
 
 ---
 
@@ -697,7 +687,7 @@ The following should be treated as settled unless implementation reveals a contr
 1. Boring execution kernel, rich immutable evidence.
 2. Preserve observations; recompute interpretations.
 3. GIWRI remains semantically generic about node purpose.
-4. Artifact dependencies/casuality remain acyclic; bounded control recurrence may revisit declared operations.
+4. Artifact dependencies/causality remain acyclic; bounded control recurrence may revisit declared operations.
 5. Summon, Activation, Waking, retry, and revenance are distinct identities/relationships.
 6. Fan-out cardinality is not concurrency.
 7. Process exit, contract validity, output publication, activation resolution, and external-effect confirmation are distinct facts.
@@ -710,39 +700,40 @@ The following should be treated as settled unless implementation reveals a contr
 14. One graph instance is not automatically one statistical sample, and one mapped activation is not automatically IID with its siblings.
 15. Runtime-produced finite collections may instantiate mapped activations at declared expansion sites.
 16. Mapped expansion does not permit arbitrary undeclared runtime topology.
+17. Independent resumed execution is represented through explicit continuation ancestry rather than last-writer-wins collapse.
 
 ---
 
-# B. Required refinements
+# B. Reconciliation results
 
-Before canonical documentation can be considered reconciled, the architecture text must be refined to:
+The architecture review identified the following required refinements. The semantic boundaries themselves have now been incorporated across the current repository documents; items whose **record shape** remains open continue as schema blockers in section C and `persistence-schema-freeze-requirements.md`.
 
-1. replace the absolute static-topology law with the declared-expansion boundary;
-2. distinguish authored definition, pre-execution elaboration, runtime expansion records, and realized activation/provenance history;
-3. define expansion sites, expansion instances, collection results, mapped items, and gather membership conceptually;
-4. require expansion membership commit before child eligibility;
-5. define zero-cardinality expansion as an explicit valid membership state;
-6. preserve an effective activation visibility/capability/binding envelope;
-7. include semantically relevant activation-level differences in exact-reuse eligibility;
-8. preserve activation-level comparison covariates where graph-level fingerprints are insufficient;
-9. introduce explicit activation-resolution/publication semantics;
-10. clarify reuse terminology so substitution and prior evidence are not conflated;
-11. add expansion-site lineage to definition history;
-12. add explicit definition migration/fork semantics;
-13. update Reference Rituals and roadmap ordering so mapped identity can be tested before schema freeze.
+1. replace the absolute static-topology law with the declared-expansion boundary — **reconciled**;
+2. distinguish authored definition, pre-execution elaboration, runtime expansion records, and realized activation/provenance history — **architecturally reconciled; exact record names still open**;
+3. define expansion sites, expansion instances, collection results, mapped items, and gather membership conceptually — **reconciled conceptually; exact schema open**;
+4. require expansion membership commit before child eligibility — **retained invariant**;
+5. define zero-cardinality expansion as an explicit valid membership state — **retained invariant**;
+6. preserve an effective activation visibility/capability/binding envelope — **retained invariant; exact schema open**;
+7. include semantically relevant activation-level differences in exact-reuse eligibility — **retained invariant**;
+8. preserve activation-level comparison covariates where graph-level fingerprints are insufficient — **retained invariant**;
+9. introduce explicit activation-resolution/publication semantics — **reconciled conceptually; transaction record shape open**;
+10. clarify reuse terminology so substitution and prior evidence are not conflated — **reconciled semantically**;
+11. add expansion-site lineage to definition history — **reserved requirement**;
+12. add explicit definition migration/fork semantics — **reserved requirement**;
+13. keep mapped identity/conformance work ahead of durable schema freeze — **reconciled in freeze requirements**.
 
 ---
 
-# C. Reopened blockers
+# C. Remaining durable-schema blockers
 
 The following must be resolved before the durable persistence schema is frozen:
 
 1. mapped item identity, duplicate handling, ordering, and collection-result semantics;
 2. gather/completion record and policies for failed/skipped/abandoned members;
-3. divergent continuation / concurrent resume identity;
+3. concrete merge-safe lower-level identity, including continuation identity;
 4. external-effect attempt, ambiguity, idempotency/dedupe, retry safety, and compensation records;
 5. exact commit/publication protocol and crash recovery boundaries;
-6. final vocabulary and records for substitution versus prior-evidence binding;
+6. final durable vocabulary/records for substitution versus prior-evidence binding;
 7. effective activation envelope and activation-level comparability/reuse identity.
 
 These are schema-shape blockers. They are not reasons to pull analytics, distributed orchestration, or domain ontology into the kernel.
@@ -787,7 +778,7 @@ The persistence freeze checklist should add or explicitly resolve the following 
 12. **ReuseDecision** separate from **PriorEvidenceBinding**.
 13. **EffectiveActivationEnvelope** for bindings, visibility, capabilities, resources, and relevant runtime/tool/environment identity.
 14. **DefinitionMigration / Fork** record.
-15. **ExecutionContinuation** or equivalent branch/epoch identity for divergent resume.
+15. **ExecutionContinuation** branch/ancestry identity for divergent resume.
 16. **Activation-level comparison/reuse fingerprint versioning** where graph-level identity is insufficient.
 
 These are in addition to the existing freeze blockers around merge-safe lower-level IDs, timing semantics, actor/origin versus executor identity, decentralized reclamation/tombstones, and canonical encoding/digest agility.
@@ -820,125 +811,29 @@ These fixtures should be treated as executable architecture tests, not merely ex
 
 ---
 
-# G. Documentation reconciliation plan
+# G. Documentation reconciliation status
 
-No canonical document should be edited piecemeal until the focused mapped-fan-out study has answered the schema-level questions above. After that study, reconcile the documentation in a bounded pass.
+The original review produced a bounded reconciliation plan. That plan is retained here as provenance, but its “future work” wording is no longer the current source of truth.
 
-## `docs/control-execution-semantics.md`
+Current status:
 
-- Replace the absolute “static topology, dynamic traversal” claim with the declared-expansion boundary.
-- Add mapped expansion, collection commitment, membership, gather completeness, zero-cardinality, and interaction with recurrence/retry/reuse.
-- Preserve the existing Summon / Activation / Waking / retry / revenance distinctions.
+- `docs/control-execution-semantics.md` contains the declared-structure / runtime-mapped-multiplicity boundary and remains the normative control-semantics source.
+- `docs/persistence-schema-freeze-requirements.md` explicitly reserves mapped expansion/gather and lower-level record questions as schema blockers.
+- `docs/technical-spec.md` has been reconciled to the EAGE framing, repository authority, and declared mapped multiplicity.
+- README architecture-law wording has been reconciled to the same boundary.
+- the failure-matrix and research artifacts remain evidence for the architectural trade-offs rather than independent runtime semantics.
+- this synthesis remains the decision record explaining **why** the static-topology rule was changed and which questions still block durable schema freeze.
 
-## `docs/empirical-agentic-graph-engineering.md`
-
-- Remove or qualify the claim that the complete possible execution graph is always fully enumerated before execution.
-- Describe the empirically relevant hierarchy including expansion sites/instances and mapped-item covariates.
-- Make clear that runtime mapped multiplicity can remain experimentally inspectable without assuming IID observations.
-
-## `docs/persistence-schema-freeze-requirements.md`
-
-- Add the full schema-freeze delta from section E.
-- Keep the existing blockers already identified by PR #7.
-- Explicitly prevent schema freeze until mapped identity/gather, continuation, effects, publication, and effective activation envelope are resolved.
-
-## `docs/workflow-tooling-failure-matrix.md`
-
-- Split the current broad runtime-graph-mutation question into:
-  1. declared mapped activation multiplicity;
-  2. dynamic dependency discovery;
-  3. arbitrary runtime topology construction.
-- Add the focused fan-out comparison rows and failure cases.
-
-## `docs/workflow-tooling-failure-matrix-research.md`
-
-- Preserve the historical research conclusion that V1 should resist general runtime graph mutation.
-- Add a clearly marked follow-up explaining that Corpbook evidence refines that conclusion: declared bounded runtime expansion is required, while general mutation remains deferred.
-- Do not rewrite the document as though the contradiction never occurred.
-
-## `docs/corpbook-code-review-workflow-analysis.md`
-
-- Mostly retain as research evidence.
-- Link to the reconciled canonical expansion semantics once they exist.
-- Keep domain examples explicitly subordinate to generic GIWRI mechanisms.
-
-## `docs/execution-identity-and-environment.md`
-
-- Add activation-level comparability/reuse dimensions where mapped bindings, visibility, capability, or environment differ within one graph instance.
-- Cross-link mapped occurrence identity and continuation identity once frozen.
-
-## `docs/workflow-definition-lineage.md`
-
-- Add expansion-site lineage.
-- Distinguish authored definition, pre-execution elaboration, runtime expansion evidence, and realized activation history.
-- Add explicit definition migration/fork semantics.
-
-## `docs/decentralized-project-state.md`
-
-- Resolve the unfinished-graph concurrent-resume problem with explicit continuation/branch/epoch semantics.
-- Ensure evidence union preserves divergent continuations rather than collapsing them.
-
-## `docs/technical-spec.md`
-
-- Update the architecture snapshot to include declared runtime mapped multiplicity without importing domain-specific concepts.
-- Reflect the final publication/effect/reuse identity boundaries.
-
-## `docs/roadmap.md`
-
-- Move mapped identity/collection/gather record design and its conformance fixtures ahead of durable persistence schema freeze.
-- A static-only executable bootstrap remains acceptable.
-- A static-only **frozen durable schema** is not acceptable.
-- Richer recurrence, composition, Vigils, and other control features may remain later milestones where they do not block record identity.
-
-## PR #7 description and README
-
-- Update stale absolute static-topology language before merge.
-- Do not merge PR #7 with the current architecture-law wording unchanged.
-
-## Necro Engineering
-
-No architecture correction is currently required in `cordillera-labs/necro-engineering`. Its existing separation is compatible with this synthesis: Necro Engineering owns experimental semantics and research practice; GIWRI supplies generic graph execution and evidence primitives. Later documentation can add cross-links once GIWRI's mapped-expansion terminology is canonical.
-
----
-
-# Bounded documentation patch after the study
-
-Once the focused dynamic-fan-out study is complete, the reconciliation should be implemented as two bounded conceptual commits on this branch rather than as a sprawling rewrite.
-
-### Commit 1 — `refine runtime expansion and execution identity`
-
-Touch:
-
-- `control-execution-semantics.md`
-- `empirical-agentic-graph-engineering.md`
-- `execution-identity-and-environment.md`
-- `workflow-definition-lineage.md`
-- `technical-spec.md`
-- `roadmap.md`
-
-Purpose: establish the corrected runtime-expansion law, identity hierarchy, empirical hierarchy, and roadmap ordering.
-
-### Commit 2 — `reconcile persistence and failure-mode findings`
-
-Touch:
-
-- `persistence-schema-freeze-requirements.md`
-- `workflow-tooling-failure-matrix.md`
-- `workflow-tooling-failure-matrix-research.md`
-- README and PR #7 description as necessary
-
-Purpose: make schema blockers and the refined failure-mode conclusion explicit while preserving the history of how the contradiction was discovered.
-
-The Corpbook analysis should remain primarily a research artifact rather than being rewritten into a canonical spec.
+Other specialist documents should continue to be reconciled when their local wording is found to conflict with the normative semantic documents; they should not be mass-rewritten merely to erase the history of the architecture review.
 
 ---
 
 # Freeze verdict
 
-GIWRI's architecture is viable enough to proceed toward implementation, but the current absolute static-topology law is not viable as written.
+GIWRI's architecture is viable enough to proceed toward implementation.
 
-The architecture should freeze around **declared structure with runtime-instantiated finite mapped activations**, not around either extreme of fully enumerated pre-runtime topology or arbitrary runtime graph mutation.
+The former absolute static-topology problem is **resolved at the architecture level**: GIWRI freezes around **declared structure with runtime-instantiated finite mapped activations**, not around either extreme of fully enumerated pre-runtime topology or arbitrary runtime graph mutation.
 
-Implementation of a static-only bootstrap can begin before every richer control feature exists, but the **durable persistence schema should not be frozen** until the focused fan-out study and the reopened identity/commit/effect/visibility/continuation blockers are resolved and the canonical documentation is reconciled.
+A static-only executable bootstrap can begin before every richer control feature exists. The **durable persistence schema should not yet be frozen**, because mapped occurrence/gather identity and the remaining commit/effect/envelope/identity record questions above still require concrete resolution.
 
-At that point GIWRI will have a coherent boundary: a generic execution kernel that can run mixed deterministic and non-deterministic workflows, preserve the causal structure of dynamic mapped work, resume from authoritative facts, explain its decisions, and expose enough immutable evidence for empirical agentic graph engineering without turning the kernel itself into an experimental-analysis framework.
+The resulting boundary is coherent: a generic execution kernel can run mixed deterministic and non-deterministic workflows, preserve the causal structure of declared dynamic mapped work, resume from authoritative facts, explain its decisions, and expose enough immutable evidence for empirical agentic graph engineering without turning the kernel itself into an experimental-analysis framework.
