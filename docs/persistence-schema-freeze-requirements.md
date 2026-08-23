@@ -18,6 +18,9 @@ The following are established constraints rather than storage-format questions:
 - canonical immutable semantic values use deterministic versioned content-derived identities; equal canonical content intentionally converges while different canonical values sharing one digest are an integrity failure;
 - causal, structural, lineage, fan-out, and retry relationships are represented explicitly rather than encoded into observation IDs;
 - content digests are BLAKE3 under per-identity-class domain separation; structured canonical values encode as RFC 8785 canonical JSON, raw byte payloads and exact authored definition text digest as raw bytes, and directory state uses versioned Merkle tree records;
+- terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate lifecycle lives in ordinary Waking lifecycle records;
+- gather reuse envelopes are projection-defined, with a minimal default projection of resolved member values plus declared mapped keys;
+- gather persists a semantic `GatherPopulation` canonical record and a UUIDv7-identified provenance manifest as one transactional unit, with the semantic record exactly reproducible from the manifest;
 - **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
 - `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
 - logical CAS, physical object storage, authoritative history storage, and process materialization are separate roles;
@@ -226,9 +229,9 @@ However, the first storage/persistence abstractions must leave room for Archive/
 
 An Embalm operation must prove required qualifying remote copies before local eviction becomes legal. Failure/ambiguity leaves the local source payload intact.
 
-## 15. Mapped expansion/gather record shape remains a schema blocker
+## 15. Mapped expansion/gather record shape — persistence decisions settled
 
-The fan-out control semantics are now settled; the remaining blocker is concrete durable representation rather than behavioral design.
+The fan-out control semantics were settled first; the remaining persistence-shape decisions are now also settled and recorded at the end of this section.
 
 The first schema must be able to represent at least:
 
@@ -253,7 +256,41 @@ The first schema must be able to represent at least:
 
 V1 gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is policy: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic may be expressed as reproducible convenience policy or ordinary downstream computation.
 
-Canonical encodings and digest domains follow the settled contract in requirement 6, and record/type names come from the canonical semantics documents (`ExpansionInstance`, `MappedOccurrence`, `ActivationResolution`, and companions) rather than being invented at persistence time. What remains to freeze here is the terminal-disposition vocabulary and transition encoding, the default semantic projection of gather population data into the reuse envelope, and the exact persisted representation of semantic population data versus full provenance references. Those are persistence-shape decisions, not reasons to reopen the fan-out behavior.
+Canonical encodings and digest domains follow the settled contract in requirement 6, and record/type names come from the canonical semantics documents (`ExpansionInstance`, `MappedOccurrence`, `ActivationResolution`, and companions) rather than being invented at persistence time.
+
+The three remaining persistence-shape decisions are settled as follows. None of them reopens the fan-out behavior.
+
+### Terminal-disposition vocabulary and transition encoding
+
+Terminal disposition is a **closed top-level enum with a typed detail layer**:
+
+- The frozen top-level vocabulary is exactly the classes named by the canonical control semantics: `resolved`, `execution_failed`, `contract_failed`, `abandoned`, `skipped`.
+- Every non-`resolved` disposition carries a structured detail record — a registered detail code plus references to retained structured failure/contract/abandonment evidence. New failure detail lands in the detail layer without changing the top-level vocabulary; adding a top-level class is a schema version change.
+- Detail codes are registered, not free text; the registry is versioned with the schema.
+
+Transition encoding is **terminal-fact only**:
+
+- A disposition record is the durable fact that a member reached a terminal class, with its timestamp per requirement 2.
+- `pending` is the absence of a disposition record, never a disposition value.
+- Intermediate lifecycle (queued, running, retrying) is represented by the ordinary typed Waking lifecycle records; there is no separate per-member state-machine transition log.
+
+### Default semantic projection into the reuse envelope
+
+Gather consumption follows a **projection-defined envelope** model:
+
+- Each built-in gather projection is its own canonical value (JCS-encoded under its own digest domain), reproducible from the raw population facts by an ordinary Summon.
+- The reuse envelope of a downstream consumer is defined by exactly the projection(s) it binds — no more, no less.
+- The **default projection is minimal**: resolved member value bindings plus the mapped key when declared. Ordinals, per-member dispositions, cardinality, failure counts, and observation identities are not in the default projection.
+- A workflow that consumes population facts beyond the default (counts, dispositions, ordering) must bind a projection that contains them — for example a population-stats projection — and thereby correctly invalidates when those facts change. Consuming population facts out-of-band without binding them is a dataflow violation, not a reuse bug.
+
+### Semantic population versus full provenance representation
+
+The persisted representation is **two records with an explicit cross-reference**:
+
+- A `GatherPopulation` semantic record: a canonical immutable value with content-derived identity under a gather-population digest domain, carrying the semantic population facts (membership, keys, ordinal metadata, value binding digests, terminal dispositions, resolved output digests). Built-in projections are canonical values derived from this record.
+- A provenance manifest: an ordinary UUIDv7-identified observation referencing the expansion instance, member occurrence identities, child Activations, Wakings, and retained evidence.
+- The two commit together as one transactional unit and reference each other explicitly. Observation identities appear only in the manifest and never contaminate the semantic record or any projection unless a workflow deliberately binds provenance as evidence.
+- A conformance fixture must demonstrate that the committed `GatherPopulation` record is exactly reproducible from the provenance manifest, so committed interpretation can never silently diverge from retained observation.
 
 ---
 
