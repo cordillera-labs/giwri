@@ -18,12 +18,13 @@ V1 must include:
 - per-activation private execution views;
 - immutable local CAS/Merkle directory representation with logical identity separated from physical representation;
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
-- transactional authoritative result commit and safe interruption recovery;
+- transactional authoritative result commit and safe interruption recovery, including explicit ambiguous-Waking replay policy;
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
 - immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
 - exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
 - globally portable stable identities for mergeable definition and execution history so copied evidence can reconverge without double-counting;
-- time-sortable globally unique graph-instance identities, with UUIDv7 as the intended persisted representation, while keeping explicit timestamps and causal lineage separate from identifier ordering;
+- opaque UUIDv7 identities for independently created durable historical observations, while keeping explicit timestamps, causal relationships, and semantic order separate from identifier ordering;
+- deterministic versioned content-derived identities for canonical immutable semantic values, distinct from observation identity;
 - basic history-aware CLI operations for registering tracked Rituals, detecting raw-text divergence, reconciling lineage, and explicitly executing unreconciled definitions without losing exact revision identity;
 - detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
@@ -50,8 +51,8 @@ This prevents a static-only persistence model from hardening into the implementa
 - Create workspace and crates.
 - Implement canonical ID/path types and serialization.
 - Reserve workflow-lineage, graph-definition revision, elaborated-graph revision, graph-instance, activation, attempt/Waking, gate/attention, and storage identity namespaces where needed without implementing all later features.
-- Use a time-sortable globally unique `GraphInstanceId` representation suitable for decentralized generation and chronological index locality; UUIDv7 is the intended V1 representation.
-- Treat graph-instance identifier ordering as chronological locality only, never as authoritative distributed causality; explicit parent/continuation relationships and timestamps remain separate facts.
+- Use opaque UUIDv7 identities for every independently created durable historical observation, including GraphInstances, continuations, Activations, Wakings, and other mergeable observation families. UUID ordering is chronological/index locality only, never causal or semantic order.
+- Keep canonical immutable semantic values on deterministic versioned content-derived identities rather than UUID observation identity.
 - Ensure durable mergeable identities are globally portable and do not depend solely on machine-local database row numbers, insertion order, process IDs, or scheduler sequence numbers.
 - Reserve definition-history state capable of representing bound, unbound, and provenance-incomplete/apocryphal revisions without conflating lineage confidence with execution validity.
 - Reserve declared expansion-site, runtime expansion-instance, collection-result, mapped-occurrence, and gather/completion identity/record families according to the schema-freeze work, without requiring the mapped runtime to exist yet.
@@ -63,7 +64,8 @@ This prevents a static-only persistence model from hardening into the implementa
 
 ### Milestone 1: static graph, canonical identity, and definition history
 
-- Implement artifact/task model, validation, artifact-derived edges, and order-only edges.
+- Implement artifact/task model and validation with one directed edge kind carrying an optional value binding; implement producer-side terminal-disposition output policy rather than separate artifact-derived and order-only edge classes.
+- Implement V1 multi-predecessor AND-join using ordinary declared input bindings; conflicting overlaps fail before Waking, and divergent immutable values require explicit workflow reconciliation rather than implicit fan-in merging.
 - Implement canonical graph/config hashing and deterministic planning.
 - Parse and validate declared expansion sites and their legal connectivity even though runtime expansion is deferred until the late-V1 mapped-expansion milestone.
 - Persist or reference the normalized authored definition and canonical elaborated graph selected for a graph instance.
@@ -74,7 +76,7 @@ This prevents a static-only persistence model from hardening into the implementa
 - Detect parsed/normalized working definitions that diverge from the registered tracked revision and report unregistered workflow changes rather than silently inventing lineage.
 - Allow explicit execution of unreconciled definitions by preserving an exact immutable revision with unbound lineage; allow provenance-incomplete imports to become explicit new roots or remain marked apocryphal until origin is established.
 - Keep copy/paste transport independent from provenance status: exact content identity may recover a known committed/imported origin.
-- Add output conflict and chant-circle diagnostics.
+- Add output/input-binding conflict and chant-circle diagnostics.
 - Implement `validate`, `inspect`, and `scheme --why`.
 
 ### Milestone 2: V1 transactional shell execution and private state
@@ -83,9 +85,10 @@ This prevents a static-only persistence model from hardening into the implementa
 - Implement the first execution-view backend and `read` / `edit` / `output` / `scratch` / `effect` bindings.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
-- Implement task attempts, scratch cleanup, transactional result commit, and interruption recovery.
-- Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative commit boundaries.
-- Preserve stable graph-instance/activation/Waking observation identities suitable for later idempotent state merge.
+- Implement Waking authorization, scratch cleanup, transactional result commit, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.
+- Implement `ambiguous_retry = safe | unsafe` for the Waking-without-`WakingResult` recovery case: default `safe` with no external-effect authority and `unsafe` when any external-effect authority is declared, with explicit workflow override. Known Waking outcomes remain governed by ordinary retry policy.
+- Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative commit boundaries without requiring a fine-grained transition log.
+- Preserve UUIDv7 graph-instance/continuation/Activation/Waking observation identities suitable for later idempotent state merge.
 - Keep secret values and indiscriminate host/process-environment dumps out of retained provenance by default.
 - Record basic cleanup outcome fields even before rich residue enforcement exists.
 - Add JSON/NDJSON output and `awaken`.
@@ -163,7 +166,7 @@ This is the final major V1 capability. It is intentionally implemented after the
 ### Milestone 8: general graph/loop control, composition, and human gates
 
 - Add declarative workflow-control graph above the artifact DAG where not already required by the V1 execution substrate.
-- Add conditional edges, bounded revenance, stop predicates, and hard budgets.
+- Extend V1 disposition-based producer output policy with richer deterministic predicates over declared typed result envelopes; add bounded revenance, stop predicates, and hard budgets.
 - Add richer reduce policies and reusable graph components while retaining global scheduler/provenance visibility; basic V1 map/gather remains the primitive foundation.
 - Add durable manual gates/Vigils, `pending`, `review`, and `resume`.
 - Add capability attenuation across nested scopes.
