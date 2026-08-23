@@ -348,14 +348,14 @@ The central rule is:
 
 > **Workflow execution does not mutate the project root by default. The live project root is external mutable state and therefore an explicit effect.**
 
-A normal workflow imports or freezes project content into GIWRI-owned immutable state, executes against private descendants and newly created artifacts, and crosses back into the live project root only through an explicit publication/apply operation.
+A normal workflow Captures project content into GIWRI-owned immutable state, executes against private descendants and newly created artifacts, and crosses back into the live project root only through an explicit Publish effect.
 
 Conceptually:
 
 ```text
 live project root
     |
-    | import / freeze
+    | Capture
     v
 GIWRI immutable state
     |
@@ -363,7 +363,7 @@ GIWRI immutable state
     +-- private descendant B
     +-- private descendant C
              |
-             | explicit publish / apply effect
+             | explicit Publish effect
              v
        live project root
 ```
@@ -390,7 +390,7 @@ project/
 │   ├── retention/
 │   └── admin/
 ├── giwri.toml        # tracked project configuration
-├── .giwriignore      # optional tracked import exclusions
+├── .giwriignore      # optional tracked Capture exclusions
 └── ...
 ```
 
@@ -418,38 +418,38 @@ A project must not become unable to interpret its retained history merely becaus
 
 The same principle applies to future remote CAS tiers: remote storage may optimize transfer, sharing, or capacity without silently centralizing project retention authority unless a later explicit storage model says otherwise.
 
-### Import boundaries and `.giwriignore`
+### Capture boundaries and `.giwriignore`
 
-GIWRI import semantics are not identical to Git tracking semantics.
+GIWRI Capture semantics are not identical to Git tracking semantics.
 
-`.gitignore` answers whether Git should normally track a path. `.giwriignore` answers whether a path should normally participate in GIWRI project snapshots. They may overlap, but neither is an alias for the other.
+`.gitignore` answers whether Git should normally track a path. `.giwriignore` answers whether a path should normally participate in GIWRI project Captures. They may overlap, but neither is an alias for the other.
 
-GIWRI must always exclude its own `.giwri/` engine state and must never import Git's `.git/` administrative state as ordinary project content.
+GIWRI must always exclude its own `.giwri/` engine state and must never Capture Git's `.git/` administrative state as ordinary project content.
 
-For Git-backed projects, Git metadata may inform sensible import defaults, but the semantic input set must remain explicit and inspectable. A useful default is tracked working-tree content plus current tracked modifications, with untracked or Git-ignored content included only when selected by GIWRI configuration or workflow input rules. Local datasets, generated assets, secrets, or other ignored files must not silently become semantic inputs merely because they exist below the repository root.
+For Git-backed projects, Git metadata may inform sensible Capture defaults, but the semantic input set must remain explicit and inspectable. A useful default is tracked working-tree content plus current tracked modifications, with untracked or Git-ignored content included only when selected by GIWRI configuration or workflow input rules. Local datasets, generated assets, secrets, or other ignored files must not silently become semantic inputs merely because they exist below the repository root.
 
 ### Git is provenance and integration, not GIWRI state identity
 
 GIWRI should understand Git when it is present, but Git repositories, branches, commits, indexes, worktrees, and object databases are not GIWRI's internal state model.
 
-When importing from a Git-backed project, GIWRI should record useful Git provenance such as:
+When Capturing from a Git-backed project, GIWRI should record useful Git provenance such as:
 
 - starting commit when available;
 - current ref or detached-HEAD state when meaningful;
 - tracked modifications and dirty-state summary;
 - relevant index/submodule/LFS information where useful and observable.
 
-These observations explain where an imported state came from. They do not replace GIWRI content identity.
+These observations explain where a Captured state came from. They do not replace GIWRI content identity.
 
-`ContentDigest` continues to identify the actual semantic content imported into GIWRI. Two different Git repositories or commits that materialize the same declared content may therefore produce the same GIWRI semantic content identity.
+`ContentDigest` continues to identify the actual semantic content Captured into GIWRI. Two different Git repositories or commits that materialize the same declared content may therefore produce the same GIWRI semantic content identity.
 
-A Git branch changing after a run begins cannot retroactively change the imported GIWRI state used by that run.
+A Git branch changing after a run begins cannot retroactively change the Captured GIWRI state used by that run.
 
 ### Git-aware private execution views
 
 Many coding agents reasonably expect commands such as `git status`, `git diff`, `git log`, and `git show` to work. GIWRI should not solve this by exposing mutable access to the live repository's `.git` directory.
 
-A future Git-aware execution-view backend may provide activation-private Git metadata while reusing immutable Git history where safe. For example, an implementation may reuse or reference immutable Git objects while giving each activation private mutable HEAD, index, refs, and working-tree state.
+A future Git-aware execution-view backend may provide Activation-private Git metadata while reusing immutable Git history where safe. For example, an implementation may reuse or reference immutable Git objects while giving each Activation private mutable HEAD, index, refs, and working-tree state.
 
 The semantic requirement is:
 
@@ -463,9 +463,9 @@ GIWRI does not claim this is a hostile-code security sandbox. The boundary is a 
 
 Mutating the live project root is useful and will be supported intentionally rather than left to ad hoc shell escapes. This is the **Publish** verb defined in [Capture, Commit, Materialize, and Publish](#capture-commit-materialize-and-publish); the rules below describe its project-root behavior.
 
-A publication/apply facility may be exposed as a built-in action or dedicated command, but it does **not** create a privileged semantic node role. It remains an ordinary GIWRI action whose contract includes an explicit project-root or Git-repository effect and whose implementation enforces publication safety.
+Publish may be exposed as a built-in action or dedicated command, but it does **not** create a privileged semantic node role. It remains an ordinary GIWRI action whose contract includes an explicit project-root or Git-repository effect and whose implementation enforces publication safety.
 
-Publication should support destinations such as:
+Publish should support destinations such as:
 
 - the current working tree;
 - a new Git branch;
@@ -474,9 +474,9 @@ Publication should support destinations such as:
 
 The default safety rule is optimistic concurrency against an expected preimage.
 
-If a run imported live state `A` and produced descendant `B`, but the live project has independently moved to `C`, GIWRI must not silently replace `C` with `B`.
+If a run Captured live state `A` and produced descendant `B`, but the live project has independently moved to `C`, GIWRI must not silently replace `C` with `B`.
 
-At minimum, the publication operation should:
+At minimum, a Publish operation should:
 
 1. record or identify the expected source/preimage used to construct the candidate;
 2. compare the live destination against that expectation;
@@ -484,7 +484,7 @@ At minimum, the publication operation should:
 4. otherwise refuse safely or enter an explicit reconciliation path;
 5. never silently reset, revert, discard, or overwrite unrelated live Git/worktree changes.
 
-A later Git-aware publisher may use three-way reconciliation with `A`, `B`, and `C`, or may materialize `B` into a new branch/worktree instead of touching the current checkout.
+A later Git-aware publisher may use three-way reconciliation with `A`, `B`, and `C`, or may Publish `B` into a new branch/worktree instead of touching the current checkout.
 
 Commands that intentionally mutate live Git state—such as commit, reset, checkout/switch, ref mutation, branch deletion, or push—are external effects when they target the real repository. Merely running a similarly named command inside an isolated private Git execution view is not.
 
@@ -494,7 +494,7 @@ Git worktrees fit the project/project-instance model naturally. Multiple worktre
 
 A future global immutable GIWRI object cache can then deduplicate common content across those project instances without coupling their administrative histories. Shared physical bytes do not imply shared reclamation authority.
 
-GIWRI may also use Git worktrees as one execution-view or publication backend where they are a good fit. This must remain an implementation choice rather than the semantic definition of branching, identity, or history inside GIWRI.
+GIWRI may also use Git worktrees as one execution-view or Publish backend where they are a good fit. This must remain an implementation choice rather than the semantic definition of branching, identity, or history inside GIWRI.
 
 ### Long-term VCS direction
 
