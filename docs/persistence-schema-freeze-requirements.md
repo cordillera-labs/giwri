@@ -18,7 +18,7 @@ The following are established constraints rather than storage-format questions:
 - canonical immutable semantic values use deterministic versioned content-derived identities; equal canonical content intentionally converges while different canonical values sharing one digest are an integrity failure;
 - causal, structural, lineage, fan-out, and retry relationships are represented explicitly rather than encoded into observation IDs;
 - content digests are BLAKE3 under per-identity-class domain separation; structured canonical values encode as RFC 8785 canonical JSON, raw byte payloads and exact authored definition text digest as raw bytes, and directory state uses versioned Merkle tree records;
-- terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate lifecycle lives in ordinary Waking lifecycle records;
+- terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
 - gather reuse envelopes are projection-defined, with a minimal default projection of resolved member values plus declared mapped keys;
 - gather persists a semantic `GatherPopulation` canonical record and a UUIDv7-identified provenance manifest as one transactional unit, with the semantic record exactly reproducible from the manifest;
 - **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
@@ -29,6 +29,12 @@ The following are established constraints rather than storage-format questions:
 - every Activation has a reconstructable immutable resolved input set before reuse planning/execution;
 - retries preserve that resolved input set; revenant Activations resolve inputs anew;
 - `WakingResult` and `ActivationResolution` are separate semantic roles;
+- a Waking becomes authoritative immediately before user code may be spawned; no separate durable launch-authorization event is required;
+- a committed Waking without a `WakingResult` is potentially executed and must never be treated as definitely never-started;
+- `WakingResult` is the terminal physical-attempt fact and absorbs process outcome, validation, classification, retained evidence, and harvested output references needed for ordinary recovery;
+- referenced immutable content becomes durable before authoritative records are allowed to reference it; unreachable objects left by interrupted insertion do not imply committed semantic results;
+- when one terminal Waking determines the final semantic fate of its Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction; retryable results may leave the Activation unresolved;
+- crash consistency is local ordering, while independently resumed sibling continuations are preserved and reconciled later rather than prevented with distributed locking;
 - exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
 - divergent branch state never merges implicitly;
 - **Commit** establishes authoritative immutable GIWRI history;
@@ -91,7 +97,7 @@ UUID ordering is useful for indexing/locality only. It is not authoritative caus
 
 Copied observations retain identity and reconverge idempotently. Independently created observations receive distinct UUIDv7s even when their semantic fields match. Parent/child and other structural relationships are represented by explicit references.
 
-The persistence model does not require durable IDs for ephemeral internal work that never becomes an authoritative historical fact. The exact point at which execution intent must already be authoritative is a commit/result lifecycle boundary question in requirement 10, not a separate identity scheme.
+The persistence model does not require durable IDs for ephemeral internal work that never becomes an authoritative historical fact. The exact point at which execution intent becomes authoritative is settled by requirement 10.
 
 Concrete record layouts still need to carry these IDs, but merge-safe identity **construction itself is no longer a schema blocker**.
 
@@ -193,11 +199,50 @@ The schema must reconstruct, for every Activation, exact immutable semantic inpu
 
 A retry points to the same immutable resolved input set as its Activation. A new/revenant Activation receives a newly resolved set.
 
-## 10. Commit and result lifecycle records
+## 10. Commit and result lifecycle — crash behavior settled
 
-CAS object presence is not authoritative history. The schema must distinguish Waking creation/start, process terminal observation, contract validation, terminal classification, harvest/persistence policy, candidate immutable-object durability, `WakingResult` commit, and `ActivationResolution` commit.
+The behavioral lifecycle is now frozen around a minimal ordinary-record model rather than a dedicated transition event stream.
 
-Retries append evidence rather than overwriting attempts.
+> **Write authority before action; write content before references.**
+
+The first durable schema must preserve these boundaries:
+
+- pre-launch reuse planning, immutable-input retrieval, sandbox preparation, and materialization may occur without creating a Waking historical fact;
+- committing the Waking itself is the launch-authorization boundary, immediately before GIWRI may spawn user code;
+- no user process is deliberately spawned before its Waking is durably authoritative;
+- a committed Waking without a `WakingResult` is potentially executed and therefore cannot be replayed as though it definitely never started;
+- `WakingResult` is the terminal physical-attempt fact and carries or references process outcome, terminal classification, contract-validation result, retained evidence, timing/duration, and harvested output references as applicable;
+- ordinary node failures commit a `WakingResult` when the engine remains capable of committing authoritative history; inability of GIWRI itself to record one is engine crash/correctness failure rather than a workflow outcome class;
+- all immutable content referenced by an authoritative result must satisfy the local durability contract before that result commits;
+- unreachable immutable objects left by interrupted insertion are non-authoritative and reclaimable;
+- when a terminal Waking directly determines the final semantic fate of the Activation, its `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction;
+- a retryable `WakingResult` may commit while the Activation remains unresolved;
+- a sandbox-only incomplete Waking may be abandoned/fenced and followed by another Waking according to recovery/retry policy, while an effectful incomplete Waking follows effect ambiguity/idempotency rules and cannot be blindly retried as known-not-executed;
+- lifecycle state is reconstructed from the existence/absence of `Waking`, `WakingResult`, `ActivationResolution`, and terminal-disposition facts rather than a separate queued/running/retrying transition log;
+- independent sibling continuations are not prevented with distributed locking; their divergent observations remain valid history for later reconciliation.
+
+The core inferred states are therefore:
+
+```text
+Activation exists, no Waking
+    -> no physical attempt is authorized yet
+
+Waking exists, no WakingResult
+    -> physical attempt may have executed; terminal outcome is incomplete/ambiguous
+
+WakingResult exists, Activation unresolved
+    -> one terminal attempt is known; another Waking may still be permitted
+
+ActivationResolution exists
+    -> Activation resolved for downstream semantic dataflow
+
+terminal disposition exists without ActivationResolution
+    -> Activation terminal without a semantic result value
+```
+
+The concrete database table/record decomposition may still choose to co-locate fields where convenient, but it must not introduce extra lifecycle semantics or require a fine-grained event log to recover these states.
+
+Crash-injection conformance is part of schema freeze: implementations must kill the engine around Waking commit, process spawn/execution, CAS insertion, `WakingResult` commit, Activation terminal commit, and downstream eligibility and prove no authoritative success is inferred from stray bytes or missing records, no user process is deliberately spawned without a durable Waking, referenced content precedes semantic authority, and downstream work never consumes a half-published result.
 
 ## 11. Capture records
 
@@ -220,6 +265,8 @@ Promotion/Advance identity is not a Publish record. A state may be Promoted with
 GIWRI cannot guarantee generic exactly-once behavior for mutable external reality.
 
 The record model needs effect resource/operation identity, effect-attempt identity, associated Activation/Waking or standalone operation identity, explicit ambiguous/unknown state, idempotency/deduplication strategy where available, retry-safety basis, and optional compensation/recovery linkage.
+
+A committed Waking without a `WakingResult` is enough to establish that an effectful attempt may have occurred. The effect model must not require a separate process-start event to represent that ambiguity.
 
 ## 14. Archive/Hydrate abstraction must be reservable without making remote storage V1
 
@@ -272,7 +319,7 @@ Transition encoding is **terminal-fact only**:
 
 - A disposition record is the durable fact that a member reached a terminal class, with its timestamp per requirement 2.
 - `pending` is the absence of a disposition record, never a disposition value.
-- Intermediate lifecycle (queued, running, retrying) is represented by the ordinary typed Waking lifecycle records; there is no separate per-member state-machine transition log.
+- Intermediate lifecycle (staging, authorized/incomplete attempt, retryable terminal attempt) is represented by the ordinary Waking/`WakingResult`/Activation facts defined in requirement 10; there is no separate per-member or per-Waking state-machine transition log.
 
 ### Default semantic projection into the reuse envelope
 
@@ -349,7 +396,8 @@ The first durable schema should be treated as frozen only when conformance fixtu
 20. ambiguous external effects remain explicit rather than being retried as if known-failed;
 21. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
 22. workflow Wakings cannot obtain selection/lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
-23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values, policy reproduction from raw population facts, and nested declared expansion using the same generic machinery.
+23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values, policy reproduction from raw population facts, and nested declared expansion using the same generic machinery;
+24. crash-injection across Waking authorization, process execution, content insertion, result commit, Activation terminal commit, and downstream eligibility reconstructs only states justified by committed facts, never infers success from stray CAS bytes, and never blindly retries a potentially effectful incomplete Waking.
 
 Remote/tiered-storage conformance can arrive later, but before that feature ships it must additionally prove the cases in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
 
