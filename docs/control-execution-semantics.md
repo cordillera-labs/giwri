@@ -274,6 +274,112 @@ Expansion membership itself must be durable before mapped children become eligib
 
 ---
 
+## Mapped expansion identity, reuse, nesting, and gather
+
+Mapped expansion should introduce as little new execution behavior as possible. Its special engine responsibility is to establish **which members exist**; ordinary Activation, Waking, retry, revenance, reuse, immutable dataflow, and explicit reconciliation semantics govern what happens to those members afterward.
+
+> **Expansion determines who exists. Activation semantics determine what each member does. Reuse determines who needs a Waking.**
+
+### Expansion visits and mapped occurrence identity
+
+An authored expansion site is distinct from a runtime `ExpansionInstance`. Every causal visit to a declared expansion site creates a new expansion instance, including a revenant visit through bounded recurrence, even when the new visit consumes the exact same immutable collection value as an earlier visit.
+
+Each authoritative member of an expansion receives a durable mapped **occurrence identity scoped to that expansion instance**. Occurrence identity is distinct from content equality, semantic key, and ordinal position.
+
+The model therefore distinguishes at least:
+
+- authored expansion-site identity;
+- runtime expansion-instance identity;
+- committed immutable collection value/result identity;
+- mapped occurrence identity for this member of this expansion visit;
+- mapped content/value identity;
+- optional mapped key;
+- ordering/ordinal metadata;
+- child Activation identity;
+- Waking identities where physical execution occurs.
+
+Duplicate mapped **values** are valid and remain distinct occurrences.
+
+A workflow may optionally declare a mapped key for semantic addressing/correspondence. When keying is declared, the key must be unique within the committed membership of that expansion instance. Duplicate mapped keys are an invalid address space and cause expansion/contract failure before any mapped child becomes eligible. A non-unique classification or label remains ordinary mapped-item data rather than a GIWRI mapped key.
+
+Ordinal position may be retained as ordering/display metadata and may be deliberately exposed as a mapped semantic input. It is not the sole durable member identity. Likewise, a mapped key, ordinal, occurrence ID, or other metadata affects exact-reuse compatibility only when the workflow actually exposes it as part of the mapped child's semantic execution envelope.
+
+### Mapped children use ordinary Activation and reuse semantics
+
+Every mapped occurrence creates a current mapped Activation of the already-declared Summon/template. A retry is another Waking of that same mapped Activation. A later recurrence through the expansion site creates a new expansion instance with new occurrences and new child Activations.
+
+Each current mapped Activation resolves its immutable inputs and then independently undergoes the ordinary Summon reuse/substitution policy. This means a revenant or repeated fan-out may reuse only a compatible subset of prior child results while physically waking the rest.
+
+For example, a later expansion may resolve five current mapped Activations where three are exactly substitutable and two require Wakings. GIWRI does not need a separate "partial fan-out cache" mechanism; partial fan-out reuse is ordinary per-Activation substitution applied to the current expansion membership.
+
+Reusing the immutable collection-producing result does not reuse the current expansion visit or its child Activation identities. The current `ExpansionInstance` and current Activations remain part of current-run provenance even when every child is exactly substituted.
+
+### Nested fan-out composes recursively
+
+V1 permits nested declared expansion when it falls out of the same machinery. A mapped Activation may causally reach another expansion site already declared in the pinned definition; that site creates an ordinary child `ExpansionInstance`, whose occurrences create ordinary mapped Activations.
+
+Nested mapping does not introduce a nested-specific scheduler, cache, retry model, gather model, or durable compound identity. Causal ancestry is authoritative; a human-readable nested path may be derived for display or `--why` without becoming the identity model.
+
+If a proposed nested-map feature requires special runtime machinery beyond ordinary declared expansion composition and Ritual grammar/validation, that additional mechanism is not implied by V1 nested mapping and requires separate design.
+
+### Gather is a population barrier over authoritative facts
+
+Expansion membership becomes authoritative before any mapped child is eligible. Gather therefore evaluates the exact committed population, not whichever outputs happen to exist.
+
+For V1, the primitive gather barrier closes when every authoritative member has reached a terminal disposition. A member may be terminal with an `ActivationResolution`, or terminal without one because execution/contract failure, abandonment, skip/control disposition, or another explicitly modeled terminal class prevented a semantic result.
+
+> **Terminality is an observation. Acceptability is policy.**
+
+A zero-cardinality expansion is a valid committed empty population. It is not globally equivalent to `SKIPPED`.
+
+The engine must preserve a raw factual gather representation sufficient to reconstruct the population without hidden scheduler state. Conceptually it includes, for every authoritative occurrence:
+
+- occurrence identity;
+- mapped key when declared;
+- order/ordinal metadata where applicable;
+- mapped semantic value/binding information;
+- child Activation identity;
+- terminal disposition;
+- `ActivationResolution` and exposed immutable output references when one exists;
+- structured execution/contract/abandonment information when no resolution exists;
+- references to retained terminal evidence where policy is allowed to inspect it.
+
+At population level it preserves the expansion instance, exact authoritative membership/cardinality, completeness/terminality, and counts or equivalent derivable facts by disposition.
+
+The complete provenance manifest and the ordinary semantic population exposed to downstream computation are distinct concerns. Incidental current-run observation identities need not perturb downstream exact-reuse compatibility unless the workflow explicitly chooses to expose those identities as semantic inputs. Full provenance remains inspectable and may be deliberately bound as evidence when a workflow needs it.
+
+### Gather policy is reproducible convenience, not privileged meaning
+
+GIWRI may provide useful built-in gather policy sugar such as requiring all members to resolve, requiring at least N members to resolve, exposing only resolved member values, or performing other deterministic generic acceptance/projection operations.
+
+However:
+
+> **Any built-in gather policy must be reproducible by an ordinary Summon from the raw engine-exposed population facts.**
+
+Built-in policy must not depend on hidden scheduler knowledge unavailable to a normal node. The genuinely privileged primitive is the engine's ability to know the authoritative population and turn member execution state, including terminal members without successful values, into immutable ordinary input.
+
+This permits different workflows to make different choices over the same facts:
+
+- a large implementation tournament may proceed with enough resolved candidates while failed members simply have no candidate value and remain counted in history;
+- a code-review fan-out may use partial successful reviews for repair while a later quality gate separately refuses to clear unless all required reviews resolved;
+- an all-or-nothing workload may reject continuation after any member fails to resolve.
+
+A terminal mapped member may lack a value without disappearing from the expansion. Partial failure changes the observed state of the population; it never retroactively changes membership.
+
+### Gather does not implicitly reconcile divergent state
+
+Gather exposes member results; it does not decide how divergent immutable states become one downstream state.
+
+If mapped members each produce divergent workspace/project trees, selecting one candidate, deterministic common-base merging, n-way reconciliation, concatenation, agent synthesis, score-based choice, or another combination is an explicit downstream computation. Existing immutable-state law continues to apply:
+
+> **Combining divergent state is computation. It is never implicit storage behavior.**
+
+Selecting one candidate tree inside a Ritual is workflow-local dataflow selection and is not automatically a project-state Promotion. Promotion remains a separate authority boundary.
+
+This separation keeps gather semantically generic: fan-out creates a population; gather makes the completed population factual and available; ordinary workflow computation preserves, combines, filters, scores, reconciles, or selects from it.
+
+---
+
 ## Vigils are dedicated control nodes
 
 The initial human-in-the-loop model is a dedicated **Manual Gate** node whose suspended state is a **Vigil**.
@@ -358,7 +464,8 @@ These commitments do **not** freeze:
 - exact API/syntax for prior-evidence bindings;
 - exact Capture/Publish CLI syntax;
 - exact project merge implementation;
-- exact fan-out shorthand syntax;
+- exact fan-out/gather shorthand syntax;
+- exact persisted record/type names and canonical encodings for mapped population facts;
 - simulator implementation;
 - concrete fault-family taxonomy or keyed-random primitive;
 - physical storage/database layout;
