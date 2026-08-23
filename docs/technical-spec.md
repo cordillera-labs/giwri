@@ -389,8 +389,7 @@ project/
 │   ├── provenance/
 │   ├── retention/
 │   └── admin/
-├── giwri.toml        # tracked project configuration
-├── .giwriignore      # optional tracked Capture exclusions
+├── giwri.toml        # tracked project configuration, including Capture boundaries
 └── ...
 ```
 
@@ -418,13 +417,15 @@ A project must not become unable to interpret its retained history merely becaus
 
 The same principle applies to future remote CAS tiers: remote storage may optimize transfer, sharing, or capacity without silently centralizing project retention authority unless a later explicit storage model says otherwise.
 
-### Capture boundaries and `.giwriignore`
+### Capture boundaries
 
 GIWRI Capture semantics are not identical to Git tracking semantics.
 
-`.gitignore` answers whether Git should normally track a path. `.giwriignore` answers whether a path should normally participate in GIWRI project Captures. They may overlap, but neither is an alias for the other.
+`.gitignore` answers whether Git should normally track a path. Which paths participate in GIWRI project Captures is answered by **`giwri.toml` alone**: inclusion and exclusion rules live in the tracked project configuration as one explicit, inspectable source of truth. There is deliberately no separate ignore file. A magically discovered `.giwriignore` would split Capture authority across two sources with a precedence rule, and its name would promise full `.gitignore` matching semantics — cascade, negation, ordering, re-inclusion — that GIWRI would then have to either implement wholesale or diverge from surprisingly. If pattern lists ever grow enough to justify a separate file, `giwri.toml` may later gain an explicit reference to one; that would be an additive change, not a discovery convention.
 
-GIWRI must always exclude its own `.giwri/` engine state and must never Capture Git's `.git/` administrative state as ordinary project content.
+Because Capture rules are part of `giwri.toml`, they participate in the effective non-secret configuration snapshot like any other project configuration.
+
+GIWRI must always exclude its own `.giwri/` engine state and must never Capture Git's `.git/` administrative state as ordinary project content, regardless of configuration.
 
 For Git-backed projects, Git metadata may inform sensible Capture defaults, but the semantic input set must remain explicit and inspectable. A useful default is tracked working-tree content plus current tracked modifications, with untracked or Git-ignored content included only when selected by GIWRI configuration or workflow input rules. Local datasets, generated assets, secrets, or other ignored files must not silently become semantic inputs merely because they exist below the repository root.
 
@@ -605,7 +606,7 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 - private execution views;
 - storage-system-agnostic logical CAS/Merkle identity;
 - at least one simple immutable physical object-store adapter behind the storage abstraction;
-- project-local authoritative `.giwri/` instance state under a tracked root-level `giwri.toml` project configuration, with explicit import boundaries;
+- project-local authoritative `.giwri/` instance state under a tracked root-level `giwri.toml` project configuration, which is the single authority for Capture boundaries;
 - ordinary workflow execution cannot mutate the live project root;
 - Git metadata, when present, is captured as provenance rather than used as GIWRI content identity;
 - portable local materialization with reflink/clone fast path and ordinary-copy fallback;
