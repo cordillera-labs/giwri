@@ -528,6 +528,8 @@ GIWRI separates four related representations/relations:
 
 A declared expansion site may consume a committed finite collection and create finite mapped activations of an already-declared Summon. Expansion changes runtime cardinality and bindings; it does not mutate the pinned definition or invent connectivity.
 
+Declared edges are one kind: a directed producer→consumer edge with an optional value binding (producer output slot → consumer target path and access). Edge activation is the producer Summon's declared output policy switching on the closed terminal-disposition vocabulary — V1 reserves but does not implement switching on typed result-envelope values. Fan-in is an AND-join whose default resolved-input construction is an implicit disjoint Merkle join: same path with different digests is a workflow-stopping conflict, and declared reconciliation modes are reserved for later. See [`control-execution-semantics.md`](control-execution-semantics.md) for the settled rules.
+
 A retry is another attempt at one activation. A **revenance** is a new semantic visit.
 
 The operational distinction is important:

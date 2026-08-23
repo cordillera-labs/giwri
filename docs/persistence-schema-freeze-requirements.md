@@ -146,7 +146,7 @@ The durable encoding contract is now also settled:
 - **Raw byte content digests as raw bytes with no canonicalization.** This covers file payloads and the exact authored definition text: byte-identical content has identical identity.
 - **Structured canonical semantic values encode with RFC 8785 canonical JSON (JCS) before digesting.** This covers normalized definition revisions, committed collection values, and other canonical records. Non-finite floats are rejected at validation before a value can become canonical.
 - **Immutable directory/state trees use a minimal versioned Merkle tree record**: entries sorted bytewise by name, each carrying the name, a small closed entry kind, and the child `ContentDigest`, canonically encoded and digested under the tree domain.
-- **TOML remains the human authoring surface only.** An authored definition's exact **document snapshot** identity digests the root document's raw bytes under the `definition-text` domain; normalization parses each semantic domain of the authored text (Ritual, fault overlay, run metadata) into its own canonical semantic value whose identity follows the JCS rule under that domain's digest context. A change confined to one domain changes the document snapshot but not another domain's normalized identity. The execution kernel consumes canonical values and digests and never depends on the authoring format. (See requirement 16 for the definition-revision record that ties these identities together.)
+- **TOML remains the human authoring surface only.** An authored definition's exact **document snapshot** identity digests the root document's raw bytes under the `definition-text` domain; normalization parses each semantic domain of the authored text (Ritual, fault overlay, run metadata) into its own canonical semantic value whose identity follows the JCS rule under that domain's digest context. A change confined to one domain changes the document snapshot but not another domain's normalized identity. The execution kernel consumes canonical values and digests and never depends on the authoring format. (See requirement 17 for the definition-revision record that ties these identities together.)
 
 A digest match for the same canonical value is ordinary convergence/deduplication. A digest collision between different canonical values is an integrity failure and must never silently collapse them.
 
@@ -339,7 +339,15 @@ The persisted representation is **two records with an explicit cross-reference**
 - The two commit together as one transactional unit and reference each other explicitly. Observation identities appear only in the manifest and never contaminate the semantic record or any projection unless a workflow deliberately binds provenance as evidence.
 - A conformance fixture must demonstrate that the committed `GatherPopulation` record is exactly reproducible from the provenance manifest, so committed interpretation can never silently diverge from retained observation.
 
-## 16. Definition-revision records — identity settled
+## 16. Edge, output-policy, and fan-in records — activation model settled
+
+Declared edges persist as one record kind: producer, consumer, and an optional value binding (producer output slot, consumer target path, access mode). No separate "order-only" edge class exists; edge class must not appear as a durable discriminator.
+
+Edge activation is a producer-side declared output policy. The durable policy record maps closed terminal-disposition classes to activated outgoing edge sets, with a default of activate-all-on-`resolved`. The record shape must **reserve** deterministic predicates over a declared typed result envelope (evaluated only against committed resolution values), without implementing a predicate language in V1.
+
+Fan-in resolution records must carry an explicit join-mode field. The V1 mode is the implicit disjoint Merkle join: per-path, single-source values bind directly, identical digests converge, and differing digests at one path produce a typed workflow-stopping conflict record surfaced before any Waking. Declared reconciliation modes (keep-both renaming, edge priority, merge computations) are reserved as future declared computation, analogous to gather projections.
+
+## 17. Definition-revision records — identity settled
 
 A workflow-definition revision is an independently created durable historical fact: an authoring event with its own opaque UUIDv7 observation identity, `DefinitionRevisionId`. The revision record is not content-addressed; two authors independently committing byte-identical content remain two distinct historical events, and copied revision records reconverge idempotently by UUID like every other observation family.
 
