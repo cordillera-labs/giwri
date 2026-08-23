@@ -230,6 +230,110 @@ A failed Waking may commit evidence without resolving the Activation successfull
 
 ---
 
+## Minimal Waking lifecycle and crash-consistency boundaries
+
+GIWRI should persist the smallest set of lifecycle facts needed to make recovery unambiguous. Internal execution phases are implementation details unless crossing them changes what recovery is allowed to assume.
+
+The central ordering law is:
+
+> **Write authority before action; write content before references.**
+
+Reuse planning, sandbox preparation, immutable-input retrieval, and materialization happen before a Waking is authorized to execute. Failure in those pre-launch engine/staging steps is not a half-created Waking. A physical Waking becomes authoritative only at the point GIWRI is prepared to permit user code to run.
+
+### Waking existence is the launch-authorization boundary
+
+GIWRI does not require a separate durable `LaunchAuthorized` event. Committing the Waking record itself is the authorization boundary.
+
+The committed Waking carries or references the facts needed to identify the physical attempt, including its Activation, ExecutionContinuation, resolved/effective execution envelope, retry/revenance coordinates where applicable, executor evidence, and realized Waking-level fault decision where one exists.
+
+The required ordering is:
+
+```text
+resolve Activation inputs
+        |
+reuse miss / physical execution required
+        |
+prepare and materialize private execution view
+        |
+commit Waking
+        |
+        v
+user process may be spawned
+```
+
+> **No user process may be spawned before its Waking is durably authoritative.**
+
+The unavoidable crash window between durable Waking commit and operating-system process creation is handled conservatively. Therefore:
+
+> **A committed Waking without a `WakingResult` is potentially executed.**
+
+Recovery must never infer from absence of a later process-start/exit observation that the process definitely did not run. A sandbox-only incomplete Waking may be abandoned/fenced and followed by another Waking of the still-unresolved Activation according to ordinary retry/recovery policy. An effectful incomplete Waking may have changed external mutable reality and therefore enters the ordinary effect-ambiguity/idempotency rules; it must not be blindly retried as known-not-executed.
+
+### `WakingResult` is the terminal attempt fact
+
+V1 does not require separate durable records for process-start, process-exit, contract-validation-start/end, harvest-start/end, or similar internal phases merely to reconstruct ordinary Waking lifecycle.
+
+A committed `WakingResult` is the authoritative terminal attempt fact and contains or references the terminal information GIWRI wants to preserve anyway, including as applicable:
+
+- process/spawn/timeout/signal/resource outcome;
+- execution-failure or declared-result classification;
+- contract-validation result;
+- retained terminal timing/duration evidence;
+- retained failure evidence;
+- harvested immutable output references.
+
+Normal node failures such as spawn failure, non-zero exit, timeout, kill, resource failure, or contract failure commit a `WakingResult` whenever GIWRI remains capable of committing authoritative history. GIWRI-engine failure that prevents such a commit is a crash-consistency/correctness problem for GIWRI's own test suite, not a new workflow outcome class.
+
+### Referenced content becomes durable before result authority
+
+Novel immutable objects may be inserted into physical CAS before they become authoritative workflow results. Before a `WakingResult`, `ActivationResolution`, Capture, Gather population, or other authoritative record references immutable content, all referenced content required by that record must satisfy the local durability contract.
+
+A crash during object insertion may therefore leave unreachable immutable objects. Their presence does not imply a committed semantic result and they may later be reclaimed by administrative lifecycle policy.
+
+> **CAS presence is never a substitute for authoritative result commit.**
+
+### Activation semantic terminality is a separate fact
+
+A `WakingResult` answers what happened to one physical attempt. The Activation remains unresolved after a retryable Waking result. When an attempt or policy makes the Activation semantically terminal, the corresponding semantic fact is committed:
+
+- successful/declared-valid resolution -> `ActivationResolution`;
+- terminal without a semantic value -> the ordinary terminal disposition such as execution failure, contract failure, abandonment, or skip.
+
+Where a terminal `WakingResult` directly determines the Activation's final semantic fate, the authority-store implementation should commit the `WakingResult` and the corresponding `ActivationResolution` or terminal disposition atomically in one local transaction. A retryable failure commits its `WakingResult` while leaving the Activation unresolved.
+
+Thus ordinary recovery can infer lifecycle from records GIWRI needs anyway:
+
+```text
+Activation exists, no Waking
+    -> no physical attempt is authorized yet
+
+Waking exists, no WakingResult
+    -> attempt may have executed; outcome is incomplete/ambiguous
+
+WakingResult exists, Activation unresolved
+    -> terminal attempt observed; another Waking may still be allowed
+
+ActivationResolution exists
+    -> Activation resolved for downstream semantic dataflow
+
+terminal disposition exists without ActivationResolution
+    -> Activation is terminal without a semantic result value
+```
+
+No separate append-only transition log is required to represent queued/running/retrying lifecycle.
+
+### Crash recovery is local; divergent continuation is reconciliation
+
+These crash-ordering guarantees are local to one authority store/continuation. GIWRI does not use distributed locks to prevent independent replicas from resuming the same previously committed frontier.
+
+Concurrent independent resumes create sibling `ExecutionContinuation`s and may legitimately produce divergent Waking/result histories. Those histories are preserved and later reconciled or selected explicitly; the persistence layer does not retroactively declare one sibling unauthorized merely because the histories meet later.
+
+> **GIWRI coordinates within a continuation and reconciles between continuations.**
+
+Crash-injection conformance should kill GIWRI around at least Waking commit, process spawn/execution, output/CAS insertion, terminal result commit, Activation terminal commit, and downstream eligibility, and demonstrate that no authoritative success is inferred from stray bytes or missing records, no process is deliberately spawned without a durable Waking, and no downstream Activation consumes a half-published result.
+
+---
+
 ## Capture, Materialize, and Publish sit at explicit filesystem boundaries
 
 The mutable project root is not ordinary graph state.
@@ -256,7 +360,7 @@ Committed Activation/Waking history, resolved input sets, collection/expansion m
 
 Restarting reconstructs unresolved work from the exact committed frontier under the pinned GraphInstance definition/configuration.
 
-A Servitor killed before committing a terminal result leaves the Waking unresolved/interrupted rather than masquerading as completed work.
+A committed Waking without a `WakingResult` is an incomplete physical attempt that may have executed; it must not masquerade as completed work or be treated as definitely never-started.
 
 Once a runtime collection and expansion membership are committed, ordinary resume uses those exact committed facts rather than rerunning a stochastic producer to discover a potentially different membership.
 
