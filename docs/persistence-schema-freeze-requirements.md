@@ -35,8 +35,13 @@ The following are established constraints rather than storage-format questions:
 - referenced immutable content becomes durable before authoritative records are allowed to reference it; unreachable objects left by interrupted insertion do not imply committed semantic results;
 - when one terminal Waking determines the final semantic fate of its Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction; retryable results may leave the Activation unresolved;
 - crash consistency is local ordering, while independently resumed sibling continuations are preserved and reconciled later rather than prevented with distributed locking;
+- `ambiguous_retry` governs only a committed Waking with no authoritative `WakingResult`; known Waking outcomes continue to use ordinary retry policy;
+- `ambiguous_retry` is a closed Summon-level `safe` / `unsafe` policy, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared; an explicit declaration overrides the default;
+- GIWRI records what external authority arbitrary shell code was granted but does not infer a closed external-operation taxonomy or per-operation idempotency from process internals;
 - exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
 - divergent branch state never merges implicitly;
+- declared edges are one producer-to-consumer kind with optional value bindings; producer-side output policy activates edges from terminal dispositions;
+- V1 multi-predecessor fan-in is an AND-join over ordinary declared bindings; fan-in may assemble distinct compatible target scopes but never recursively merge divergent immutable tree values;
 - **Commit** establishes authoritative immutable GIWRI history;
 - **Capture** imports mutable filesystem state and inherently commits it; standalone Capture exists conceptually outside Ritual execution;
 - **Promotion / Advance** explicitly selects an immutable project state as the next accepted anchor of a named maintained project-state lineage;
@@ -78,6 +83,7 @@ Normative sources include:
 - [`workflow-definition-lineage.md`](workflow-definition-lineage.md)
 - [`decentralized-project-state.md`](decentralized-project-state.md)
 - [`execution-identity-and-environment.md`](execution-identity-and-environment.md)
+- [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md)
 - [`interment-resurrection-convergence.md`](interment-resurrection-convergence.md)
 - [`experimental-version-control.md`](experimental-version-control.md)
 
@@ -217,7 +223,7 @@ The first durable schema must preserve these boundaries:
 - unreachable immutable objects left by interrupted insertion are non-authoritative and reclaimable;
 - when a terminal Waking directly determines the final semantic fate of the Activation, its `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction;
 - a retryable `WakingResult` may commit while the Activation remains unresolved;
-- a sandbox-only incomplete Waking may be abandoned/fenced and followed by another Waking according to recovery/retry policy, while an effectful incomplete Waking follows effect ambiguity/idempotency rules and cannot be blindly retried as known-not-executed;
+- an incomplete Waking follows the effective `ambiguous_retry` contract: private/no-effect execution defaults to replayable, while any declared external-effect authority defaults to non-replayable unless the workflow author explicitly declares `safe`;
 - lifecycle state is reconstructed from the existence/absence of `Waking`, `WakingResult`, `ActivationResolution`, and terminal-disposition facts rather than a separate queued/running/retrying transition log;
 - independent sibling continuations are not prevented with distributed locking; their divergent observations remain valid history for later reconciliation.
 
@@ -260,13 +266,24 @@ The schema must represent immutable source state/value, external destination/sco
 
 Promotion/Advance identity is not a Publish record. A state may be Promoted without Publish or Published without Promotion.
 
-## 13. External-effect ambiguity, idempotency, and retry safety
+## 13. External-effect ambiguity and `ambiguous_retry` — behavior settled
 
-GIWRI cannot guarantee generic exactly-once behavior for mutable external reality.
+GIWRI cannot guarantee generic exactly-once behavior for arbitrary shell code that has authority over external mutable reality.
 
-The record model needs effect resource/operation identity, effect-attempt identity, associated Activation/Waking or standalone operation identity, explicit ambiguous/unknown state, idempotency/deduplication strategy where available, retry-safety basis, and optional compensation/recovery linkage.
+The behavioral contract is deliberately small:
 
-A committed Waking without a `WakingResult` is enough to establish that an effectful attempt may have occurred. The effect model must not require a separate process-start event to represent that ambiguity.
+- a committed Waking with no authoritative `WakingResult` is the ambiguous state;
+- known terminal `WakingResult`s use ordinary retry policy and are outside `ambiguous_retry`;
+- `ambiguous_retry` is a closed Summon-level policy with exactly `safe` and `unsafe`;
+- no declared external-effect authority defaults the effective value to `safe`;
+- any declared authority capable of changing external mutable reality defaults the effective value to `unsafe`;
+- an explicit declaration overrides the default;
+- `safe` means GIWRI may abandon/fence the incomplete Waking and create another Waking under ordinary recovery/retry limits;
+- `unsafe` means GIWRI must not automatically replay the Summon merely by assuming that the prior process did not execute.
+
+The first durable schema therefore needs to preserve or reconstruct the effective external-effect authority and effective `ambiguous_retry` value that governed the Waking, plus enough provenance to explain a later automatic replay or refusal to replay. It does **not** require a generic external-operation identity, per-operation idempotency classification, deduplication-key model, or compensation protocol for arbitrary shell commands.
+
+GIWRI records what authority it granted; it does not pretend to know what arbitrary code did with that authority. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ## 14. Archive/Hydrate abstraction must be reservable without making remote storage V1
 
@@ -345,7 +362,9 @@ Declared edges persist as one record kind: producer, consumer, and an optional v
 
 Edge activation is a producer-side declared output policy. The durable policy record maps closed terminal-disposition classes to activated outgoing edge sets, with a default of activate-all-on-`resolved`. The record shape must **reserve** deterministic predicates over a declared typed result envelope (evaluated only against committed resolution values), without implementing a predicate language in V1.
 
-Fan-in resolution records must carry an explicit join-mode field. The V1 mode is the implicit disjoint Merkle join: per-path, single-source values bind directly, identical digests converge, and differing digests at one path produce a typed workflow-stopping conflict record surfaced before any Waking. Declared reconciliation modes (keep-both renaming, edge priority, merge computations) are reserved as future declared computation, analogous to gather projections.
+V1 multi-predecessor fan-in is an AND-join. Its resolved-input representation uses the ordinary Activation binding model rather than a fan-in-specific merge mode: each incoming binding preserves source resolution/output slot, target path/scope, access semantics, and exact immutable value. Distinct compatible target scopes may coexist; duplicate compatible bindings of the same value may converge; overlapping incompatible bindings or different values at the same target produce a typed pre-Waking input-resolution conflict.
+
+A tree value bound at one target is not recursively unioned with a different tree value bound at that target. Divergent values remain separate unless the workflow binds them separately or an explicit merge/reconciliation Summon computes a new immutable value. No fan-in `join_mode` field is required merely to reserve future reconciliation behavior.
 
 ## 17. Definition-revision records — identity settled
 
@@ -420,11 +439,12 @@ The first durable schema should be treated as frozen only when conformance fixtu
 17. Promotion and Publish remain separate authoritative events;
 18. merge Publish preserves/captures the destination and commits the merge result before external mutation;
 19. force Publish cannot make GIWRI-displaced state unrecoverable;
-20. ambiguous external effects remain explicit rather than being retried as if known-failed;
+20. an ambiguous Waking follows the effective `ambiguous_retry` contract, including safe-by-default private execution and unsafe-by-default external-effect authority, without inventing a generic per-operation idempotency model;
 21. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
 22. workflow Wakings cannot obtain selection/lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
 23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values, policy reproduction from raw population facts, and nested declared expansion using the same generic machinery;
-24. crash-injection across Waking authorization, process execution, content insertion, result commit, Activation terminal commit, and downstream eligibility reconstructs only states justified by committed facts, never infers success from stray CAS bytes, and never blindly retries a potentially effectful incomplete Waking.
+24. crash-injection across Waking authorization, process execution, content insertion, result commit, Activation terminal commit, and downstream eligibility reconstructs only states justified by committed facts, never infers success from stray CAS bytes, and never blindly retries a potentially effectful incomplete Waking;
+25. multi-predecessor fan-in assembles only declared compatible bindings, rejects conflicting overlaps before Waking, and never turns two divergent tree values into a recursively merged tree without explicit workflow computation.
 
 Remote/tiered-storage conformance can arrive later, but before that feature ships it must additionally prove the cases in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
 
