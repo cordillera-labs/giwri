@@ -11,7 +11,7 @@ permissions:
 jobs:
   quality:
     name: quality
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
       - name: Architecture rules
@@ -27,7 +27,7 @@ jobs:
 
   coverage:
     name: coverage-100
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
