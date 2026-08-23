@@ -76,7 +76,7 @@ A content-derived identity must carry or imply enough version/domain information
 - domain separation between identity classes;
 - integrity verification on import/merge.
 
-The exact digest algorithm and canonical encodings remain persistence-format decisions unless frozen elsewhere.
+The digest algorithm and canonical encodings are settled in [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md): BLAKE3 under per-identity-class domain separation, raw-byte digesting for byte content and exact authored definition text, RFC 8785 canonical JSON (JCS) for structured canonical values, and versioned Merkle tree records for directory state.
 
 Equal canonical content intentionally produces the same content-derived identity. That convergence is the point: copies and independently rediscovered identical immutable values should deduplicate and compare equal without acquiring new semantic identity merely because they were observed twice.
 

@@ -17,6 +17,7 @@ The following are established constraints rather than storage-format questions:
 - independently created durable historical observations/events use opaque UUIDv7 identities at every level; child identities are independently generated rather than derived from parent IDs;
 - canonical immutable semantic values use deterministic versioned content-derived identities; equal canonical content intentionally converges while different canonical values sharing one digest are an integrity failure;
 - causal, structural, lineage, fan-out, and retry relationships are represented explicitly rather than encoded into observation IDs;
+- content digests are BLAKE3 under per-identity-class domain separation; structured canonical values encode as RFC 8785 canonical JSON, raw byte payloads and exact authored definition text digest as raw bytes, and directory state uses versioned Merkle tree records;
 - **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
 - `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
 - logical CAS, physical object storage, authoritative history storage, and process materialization are separate roles;
@@ -125,13 +126,22 @@ The first persistence/storage design must distinguish logical content identity, 
 
 A future authority-complete replica may therefore be payload-sparse without changing historical meaning.
 
-## 6. Canonical encoding and digest identity require version/domain agility
+## 6. Canonical encoding and digest identity — encoding contract settled
 
-The identity class is settled: canonical immutable semantic values use deterministic content-derived identities, and equal canonical content intentionally converges to one semantic identity.
+The identity class was already settled: canonical immutable semantic values use deterministic content-derived identities, and equal canonical content intentionally converges to one semantic identity.
 
-What remains to freeze is the exact durable encoding contract: canonicalization/semantic-schema version, digest algorithm/version, domain separation between identity classes, immutable-object verification on import/merge, and physical representation migration without semantic-identity loss.
+The durable encoding contract is now also settled:
+
+- **BLAKE3 is the content digest algorithm**, applied under per-identity-class domain separation using key-derivation context strings (for example `giwri:v1:file-content`, `giwri:v1:tree`, `giwri:v1:normalized-definition`). The canonicalization/semantic-schema version is part of the domain context or the digested bytes, never carried only alongside the digest.
+- `ContentDigest` is persisted as an explicit versioned structure — domain, algorithm/version, digest bytes — with a canonical string rendering of the form `<domain>:<algo>:<hex>`. GIWRI does not adopt an external multiformat encoding.
+- **Raw byte content digests as raw bytes with no canonicalization.** This covers file payloads and the exact authored definition text: byte-identical content has identical identity.
+- **Structured canonical semantic values encode with RFC 8785 canonical JSON (JCS) before digesting.** This covers normalized definition revisions, committed collection values, and other canonical records. Non-finite floats are rejected at validation before a value can become canonical.
+- **Immutable directory/state trees use a minimal versioned Merkle tree record**: entries sorted bytewise by name, each carrying the name, a small closed entry kind, and the child `ContentDigest`, canonically encoded and digested under the tree domain.
+- **TOML remains the human authoring surface only.** An authored definition's exact revision identity digests its raw bytes; normalization parses the authored text into a canonical semantic value whose identity follows the JCS rule. The execution kernel consumes canonical values and digests and never depends on the authoring format.
 
 A digest match for the same canonical value is ordinary convergence/deduplication. A digest collision between different canonical values is an integrity failure and must never silently collapse them.
+
+JCS conformance and the canonical tree encoding must be pinned by fixtures — including published RFC 8785 test vectors — rather than by whichever serializer behavior the first implementation happens to exhibit. What remains open here is only physical representation migration mechanics, which must preserve semantic identity.
 
 ## 7. Generic project-tree ancestry
 
@@ -243,7 +253,7 @@ The first schema must be able to represent at least:
 
 V1 gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is policy: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic may be expressed as reproducible convenience policy or ordinary downstream computation.
 
-What remains to freeze here is exact record/type names, canonical encodings/digest domains, the terminal-disposition vocabulary and transition encoding, and the exact persisted representation of semantic population data versus full provenance references. Those are persistence-shape decisions, not reasons to reopen the fan-out behavior.
+Canonical encodings and digest domains follow the settled contract in requirement 6, and record/type names come from the canonical semantics documents (`ExpansionInstance`, `MappedOccurrence`, `ActivationResolution`, and companions) rather than being invented at persistence time. What remains to freeze here is the terminal-disposition vocabulary and transition encoding, the default semantic projection of gather population data into the reuse envelope, and the exact persisted representation of semantic population data versus full provenance references. Those are persistence-shape decisions, not reasons to reopen the fan-out behavior.
 
 ---
 
