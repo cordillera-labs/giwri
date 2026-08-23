@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), and [`decentralized-project-state.md`](decentralized-project-state.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -232,19 +232,24 @@ A workflow-stopping outcome is a policy that activates nothing and declares a te
 
 A consumer whose incoming edge is not activated receives the ordinary `skipped` disposition through its own policy, so non-activation propagates by the same mechanism rather than a separate rule.
 
-### Fan-in is an AND-join with implicit disjoint Merkle resolution
+### Fan-in is an AND-join over ordinary declared bindings
 
 A consumer with multiple incoming edges becomes eligible when **every** incoming edge has been decided and activated (AND-join). Any incoming edge decided as not-activated makes the consumer `skipped` under the default policy.
 
-When multiple activated incoming edges carry value bindings, the resolved input set is constructed by an **implicit disjoint Merkle join**:
+Multiple activated incoming value bindings are assembled into the consumer's resolved input set using the same target-path and binding-scope rules as any other Activation input. Fan-in does not introduce a second state-combination algebra.
 
-- a path present in only one incoming value binds directly;
-- the same path carrying the **same digest** in multiple incomings converges to that one value, per the ordinary content-convergence rule;
-- the same path carrying **different digests** is a workflow-stopping conflict error in the default mode, surfaced to the user before any Waking exists.
+- bindings to distinct, semantically coherent target scopes coexist in one execution view;
+- multiple bindings of the **same immutable value** to the same target may converge when their target/access semantics are compatible;
+- incompatible overlapping target scopes, or different immutable values bound to the same target, are a typed input-resolution conflict surfaced before any Waking exists;
+- an immutable tree bound at one target is one semantic value for fan-in purposes. GIWRI does **not** recursively union that tree with a different tree bound at the same target merely because their internal changed paths happen to be disjoint.
 
-This is the only default that composes immutable incoming values without mutating or reconciling them, and it is the no-implicit-merge law operationalized rather than an exception to it: disjoint assembly is input routing, not merge computation, and genuinely divergent content never combines implicitly — it halts.
+Thus the ordinary no-implicit-merge law remains literal:
 
-**Declared join modes are reserved, not V1.** Future modes — keep-both with declared suffix/prefix renaming, declared edge priority for conflicts, explicit three-way merge computations, and others — are declared reconciliation computation, analogous to gather's declared projections. The durable resolved-input record must carry an explicit join-mode field so the V1 default is a recorded value rather than an absence, but only the disjoint mode ships in V1.
+> **Fan-in waits for its predecessors and routes their declared values. It does not reconcile divergent values.**
+
+If a workflow needs to preserve both divergent trees it binds them to distinct declared targets. If it needs one reconciled tree, an explicit downstream merge/reconciliation Summon consumes the divergent values and produces a new immutable value. Renaming, priority choice, three-way merge, n-way synthesis, or other reconciliation therefore remains ordinary workflow computation rather than a privileged fan-in `join_mode`.
+
+The durable resolved-input record already preserves the exact sources, targets, access modes, and immutable values needed to explain the assembled input set and any conflict. No separate fan-in join-mode field is required for V1.
 
 ---
 
@@ -301,7 +306,7 @@ The unavoidable crash window between durable Waking commit and operating-system 
 
 > **A committed Waking without a `WakingResult` is potentially executed.**
 
-Recovery must never infer from absence of a later process-start/exit observation that the process definitely did not run. A sandbox-only incomplete Waking may be abandoned/fenced and followed by another Waking of the still-unresolved Activation according to ordinary retry/recovery policy. An effectful incomplete Waking may have changed external mutable reality and therefore enters the ordinary effect-ambiguity/idempotency rules; it must not be blindly retried as known-not-executed.
+Recovery must never infer from absence of a later process-start/exit observation that the process definitely did not run. A sandbox-only incomplete Waking may be abandoned/fenced and followed by another Waking of the still-unresolved Activation according to ordinary retry/recovery policy. An incomplete Waking whose Summon had external-effect authority may have changed external mutable reality and therefore follows the effective `ambiguous_retry` policy frozen in [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md); it must never be replayed by assuming the prior process did not execute.
 
 ### `WakingResult` is the terminal attempt fact
 
