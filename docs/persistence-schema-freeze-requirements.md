@@ -44,7 +44,14 @@ The following are established constraints rather than storage-format questions:
 - **Evict** removes a local copy while preservation remains satisfied elsewhere; **Reclaim** removes physical data no active preservation obligation requires this copy to satisfy;
 - Archive/Embalm is preservation-first and must fail without local eviction if post-operation retention policy cannot be proven satisfied;
 - a Waking has no ambient authority over Promotion, Interment, retention claims, raw CAS/object-store administration, Archive/Embalm, Evict, or Reclaim;
-- nothing in authoritative logical history is fully erased merely because physical payload is reclaimed.
+- nothing in authoritative logical history is fully erased merely because physical payload is reclaimed;
+- each causal visit to a declared expansion site creates a distinct runtime expansion instance with authoritative finite membership before mapped children become eligible;
+- mapped occurrence identity is distinct from content equality, optional mapped key, and ordinal position; duplicate values are valid while declared mapped keys must be unique within an expansion membership;
+- each mapped occurrence creates an ordinary current Activation whose retry/revenance/reuse behavior follows the ordinary Activation/Waking model, including partial fan-out exact substitution;
+- nested declared expansion composes recursively through ordinary expansion and Activation machinery rather than introducing a nested-specific runtime model;
+- V1 gather is a population barrier over authoritative membership and terminal member dispositions; terminality is factual while acceptance is policy;
+- built-in gather conveniences must be reproducible from engine-exposed population facts by an ordinary Summon rather than depending on hidden scheduler meaning;
+- gather never implicitly merges divergent immutable state; reconciliation, aggregation, or selection remains explicit computation.
 
 Normative sources include:
 
@@ -206,9 +213,34 @@ However, the first storage/persistence abstractions must leave room for Archive/
 
 An Embalm operation must prove required qualifying remote copies before local eviction becomes legal. Failure/ambiguity leaves the local source payload intact.
 
-## 15. Mapped collection/gather identity remains a separate schema blocker
+## 15. Mapped expansion/gather record shape remains a schema blocker
 
-The high-level mapped-expansion architecture is settled, but exact mapped occurrence identity, duplicate/reorder semantics, collection membership, gather completion, and nested-map representation still require their focused freeze.
+The fan-out control semantics are now settled; the remaining blocker is concrete durable representation rather than behavioral design.
+
+The first schema must be able to represent at least:
+
+- stable authored expansion-site identity;
+- merge-safe runtime expansion-instance identity for each causal visit;
+- the exact committed finite collection value/result that drove the visit;
+- authoritative membership committed before any mapped child becomes eligible;
+- mapped occurrence identity scoped to the expansion instance and distinct from content equality, key, and ordinal;
+- mapped content/value identity or binding;
+- optional mapped key, with uniqueness validated within the committed expansion membership when keying is declared;
+- order/ordinal metadata without making ordinal the sole durable identity;
+- the occurrence-to-current-Activation relation;
+- current mapped Activations independently resolved by ordinary exact-reuse/substitution policy, including partial fan-out reuse;
+- a new expansion instance, new occurrence identities, and new mapped Activations on recurrence/revenance even if the same immutable collection value is consumed again;
+- recursive causal ancestry for nested declared expansions without a nested-specific identity or scheduler model;
+- a raw factual terminal-population representation over the exact authoritative membership, including members with and without `ActivationResolution`s;
+- per-member terminal disposition, resolved immutable outputs where available, and references to structured failure/contract/abandonment evidence where applicable;
+- zero-cardinality as a valid complete population;
+- enough separation between full current-run provenance and ordinary semantic population data that incidental observation identity does not contaminate reuse unless explicitly exposed as semantic input;
+- a representation from which built-in gather acceptance/projection conveniences can be reproduced by an ordinary Summon without hidden scheduler facts;
+- explicit downstream reconciliation/aggregation/selection rather than implicit merging of divergent member state.
+
+V1 gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is policy: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic may be expressed as reproducible convenience policy or ordinary downstream computation.
+
+What remains to freeze here is concrete merge-safe ID construction, exact record/type names, canonical encodings/digest domains, the terminal-disposition vocabulary and transition encoding, and the exact persisted representation of semantic population data versus full provenance references. Those are persistence-shape decisions, not reasons to reopen the fan-out behavior.
 
 ---
 
@@ -222,6 +254,7 @@ The following remain intentionally open without preventing implementation of the
 - exact user-facing terms/rendering for extinct/fossil clades;
 - exact CLI selectors/options for Embalm/Exhume;
 - exact retention-policy language and storage-provider configuration;
+- exact mapped-expansion/gather surface syntax;
 - GUI workflow/project-history/phylogeny editing;
 - hosted synchronization/wire protocols;
 - remote Archive/Hydrate implementation;
@@ -266,7 +299,7 @@ The first durable schema should be treated as frozen only when conformance fixtu
 20. ambiguous external effects remain explicit rather than being retried as if known-failed;
 21. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
 22. workflow Wakings cannot obtain selection/lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
-23. mapped expansion/collection/gather identities satisfy their separately required conformance cases.
+23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values, policy reproduction from raw population facts, and nested declared expansion using the same generic machinery.
 
 Remote/tiered-storage conformance can arrive later, but before that feature ships it must additionally prove the cases in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
 
