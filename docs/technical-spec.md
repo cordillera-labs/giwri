@@ -517,6 +517,8 @@ GIWRI hashes what the workflow can name and records what it can observe. It does
 
 Reuse policy distinguishes exact substitution, evidence reuse, and never-reuse execution. Arbitrary shell actions should begin conservatively with `reuse = never` unless a stronger contract is deliberately declared.
 
+Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+
 ## Dependency and control graphs
 
 GIWRI separates four related representations/relations:
@@ -528,7 +530,7 @@ GIWRI separates four related representations/relations:
 
 A declared expansion site may consume a committed finite collection and create finite mapped activations of an already-declared Summon. Expansion changes runtime cardinality and bindings; it does not mutate the pinned definition or invent connectivity.
 
-Declared edges are one kind: a directed producer→consumer edge with an optional value binding (producer output slot → consumer target path and access). Edge activation is the producer Summon's declared output policy switching on the closed terminal-disposition vocabulary — V1 reserves but does not implement switching on typed result-envelope values. Fan-in is an AND-join whose default resolved-input construction is an implicit disjoint Merkle join: same path with different digests is a workflow-stopping conflict, and declared reconciliation modes are reserved for later. See [`control-execution-semantics.md`](control-execution-semantics.md) for the settled rules.
+Declared edges are one kind: a directed producer→consumer edge with an optional value binding (producer output slot → consumer target path and access). Edge activation is the producer Summon's declared output policy switching on the closed terminal-disposition vocabulary — V1 reserves but does not implement switching on typed result-envelope values. V1 fan-in is an AND-join over ordinary declared bindings: compatible distinct target scopes coexist, incompatible overlaps or different immutable values bound to the same target fail before any Waking, and divergent tree values are never recursively merged merely because internal paths are disjoint. Explicit reconciliation remains ordinary workflow computation. See [`control-execution-semantics.md`](control-execution-semantics.md) for the settled rules.
 
 A retry is another attempt at one activation. A **revenance** is a new semantic visit.
 
@@ -592,11 +594,11 @@ Process exit is not necessarily action completion. Child processes, sockets, mou
 
 Crash evidence must never masquerade as successful state. Core dumps are disabled by default because they are large and sensitive; later policies may opt into metadata, minidump, or core capture.
 
-A GIWRI crash before an authoritative terminal result is committed leaves the Waking unresolved/interrupted rather than half-successful. Physical immutable objects written during an interrupted harvest may remain unreachable and reclaimable; their mere presence does not establish commit.
+A GIWRI crash before an authoritative terminal result is committed leaves the Waking unresolved/interrupted rather than half-successful. Physical immutable objects written during an interrupted harvest may remain unreachable and reclaimable; their mere presence does not establish commit. If the Waking had authority over external mutable reality, recovery treats the missing result as ambiguous and applies the effective `ambiguous_retry` policy rather than inferring whether the command's effects occurred.
 
 ## V1 boundary
 
-Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
+Minimal V1 is the release after Milestone 4 in [`roadmap.md`](roadmap.md). It proves:
 
 - static artifact causality and stable identity;
 - generic shell actions;
@@ -618,10 +620,11 @@ Minimal V1 is the end of Milestone 3 in [`roadmap.md`](roadmap.md). It proves:
 - terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result commit;
 - deterministic provenance/events and `--why`;
 - basic resource ceilings;
-- conservative dedicated local reclamation with retention logic separate from Interment.
+- conservative dedicated local reclamation with retention logic separate from Interment;
+- committed finite collection values, declared mapped expansion, authoritative membership, per-occurrence mapped Activations, and gather/completion semantics using the ordinary Activation/Waking/reuse machinery.
 
-A static-only executable bootstrap is acceptable during implementation. The durable schema, however, must reserve the identities and record boundaries required by declared mapped expansion before it is frozen. Exact mapped-item identity, duplicate/reorder semantics, gather completion, and related record shapes remain explicit schema-freeze blockers in [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
+A static-only executable bootstrap is acceptable during implementation, but it is not the V1 release boundary. The durable schema must reserve mapped collection/occurrence/gather identity before being declared stable; those semantics are now frozen in [`control-execution-semantics.md`](control-execution-semantics.md) and [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md), while runtime mapped expansion is deliberately implemented late as Milestone 4.
 
-Minimal V1 does **not** require cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, a global cross-project object cache, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+Minimal V1 does **not** require general cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, a global cross-project object cache, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
 
 The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.
