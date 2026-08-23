@@ -25,6 +25,8 @@ pub enum ReservedNamespace {
     Cas,
     Admin,
     Provenance,
+    DefinitionHistory,
+    Retention,
     Reclamation,
 }
 
@@ -124,6 +126,11 @@ mod tests {
             (ReservedNamespace::Cas, "\"cas\""),
             (ReservedNamespace::Admin, "\"admin\""),
             (ReservedNamespace::Provenance, "\"provenance\""),
+            (
+                ReservedNamespace::DefinitionHistory,
+                "\"definition_history\"",
+            ),
+            (ReservedNamespace::Retention, "\"retention\""),
             (ReservedNamespace::Reclamation, "\"reclamation\""),
         ];
         for (namespace, encoded) in cases {
@@ -145,6 +152,8 @@ mod tests {
             ReservedNamespace::Cas,
             ReservedNamespace::Admin,
             ReservedNamespace::Provenance,
+            ReservedNamespace::DefinitionHistory,
+            ReservedNamespace::Retention,
             ReservedNamespace::Reclamation,
         ] {
             assert_eq!(

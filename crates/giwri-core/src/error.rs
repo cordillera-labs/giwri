@@ -7,6 +7,8 @@ use std::fmt;
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     InvalidIdentifier,
+    InvalidObservationId,
+    InvalidContentDigest,
     InvalidLogicalPath,
     EngineReservedAuthority,
 }
@@ -49,6 +51,14 @@ mod tests {
     fn error_codes_have_stable_machine_names() {
         let cases = [
             (ErrorCode::InvalidIdentifier, "\"invalid_identifier\""),
+            (
+                ErrorCode::InvalidObservationId,
+                "\"invalid_observation_id\"",
+            ),
+            (
+                ErrorCode::InvalidContentDigest,
+                "\"invalid_content_digest\"",
+            ),
             (ErrorCode::InvalidLogicalPath, "\"invalid_logical_path\""),
             (
                 ErrorCode::EngineReservedAuthority,

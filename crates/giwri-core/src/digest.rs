@@ -1,0 +1,435 @@
+//! Versioned content-derived identities for canonical immutable semantic
+//! values.
+//!
+//! Equal canonical content intentionally converges to one identity so copies
+//! and independently rediscovered identical values deduplicate and compare
+//! equal. Content identity is a different identity class from `UUIDv7`
+//! observation identity and neither substitutes for the other.
+//!
+//! Digests are BLAKE3 in key-derivation mode, with one derivation context per
+//! identity domain so equal bytes in different domains can never collide into
+//! one identity.
+
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
+use std::str::FromStr;
+
+/// Identity domains for content-derived identity, separated by digest
+/// derivation context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DigestDomain {
+    /// Raw file payload bytes, digested with no canonicalization.
+    FileContent,
+    /// Versioned Merkle directory/state tree records.
+    Tree,
+    /// Exact authored definition text, digested as raw bytes.
+    DefinitionText,
+    /// Normalized workflow definition revisions as canonical values.
+    NormalizedDefinition,
+    /// Canonical elaborated graphs selected for graph instances.
+    ElaboratedGraph,
+    /// Committed finite collection values as canonical values.
+    CollectionValue,
+    /// Semantic gather population records as canonical values.
+    GatherPopulation,
+}
+
+impl DigestDomain {
+    pub const ALL: [Self; 7] = [
+        Self::FileContent,
+        Self::Tree,
+        Self::DefinitionText,
+        Self::NormalizedDefinition,
+        Self::ElaboratedGraph,
+        Self::CollectionValue,
+        Self::GatherPopulation,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FileContent => "file-content",
+            Self::Tree => "tree",
+            Self::DefinitionText => "definition-text",
+            Self::NormalizedDefinition => "normalized-definition",
+            Self::ElaboratedGraph => "elaborated-graph",
+            Self::CollectionValue => "collection-value",
+            Self::GatherPopulation => "gather-population",
+        }
+    }
+
+    /// BLAKE3 key-derivation context providing this domain's separation.
+    ///
+    /// The `v1` component versions the canonicalization/schema contract for
+    /// the domain; changing a domain's canonical encoding requires a new
+    /// context rather than silently reusing this one.
+    #[must_use]
+    pub const fn derivation_context(self) -> &'static str {
+        match self {
+            Self::FileContent => "giwri:v1:file-content",
+            Self::Tree => "giwri:v1:tree",
+            Self::DefinitionText => "giwri:v1:definition-text",
+            Self::NormalizedDefinition => "giwri:v1:normalized-definition",
+            Self::ElaboratedGraph => "giwri:v1:elaborated-graph",
+            Self::CollectionValue => "giwri:v1:collection-value",
+            Self::GatherPopulation => "giwri:v1:gather-population",
+        }
+    }
+}
+
+impl fmt::Display for DigestDomain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for DigestDomain {
+    type Err = DigestError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|domain| domain.as_str() == value)
+            .ok_or(DigestError::UnknownDomain)
+    }
+}
+
+/// Digest algorithm identifier carried by every content-derived identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DigestAlgorithm {
+    Blake3,
+}
+
+impl DigestAlgorithm {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Blake3 => "b3",
+        }
+    }
+}
+
+impl fmt::Display for DigestAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for DigestAlgorithm {
+    type Err = DigestError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if value == Self::Blake3.as_str() {
+            Ok(Self::Blake3)
+        } else {
+            Err(DigestError::UnknownAlgorithm)
+        }
+    }
+}
+
+/// Error returned when a rendered content digest cannot be interpreted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DigestError {
+    MalformedStructure,
+    UnknownDomain,
+    UnknownAlgorithm,
+    MalformedDigestBytes,
+}
+
+impl fmt::Display for DigestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MalformedStructure => {
+                f.write_str("content digest must have the form <domain>:<algo>:<hex>")
+            }
+            Self::UnknownDomain => f.write_str("content digest names an unknown identity domain"),
+            Self::UnknownAlgorithm => {
+                f.write_str("content digest names an unknown digest algorithm")
+            }
+            Self::MalformedDigestBytes => {
+                f.write_str("content digest bytes must be 64 lowercase hex characters")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DigestError {}
+
+/// Versioned content-derived identity of one canonical immutable value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContentDigest {
+    domain: DigestDomain,
+    algorithm: DigestAlgorithm,
+    bytes: [u8; 32],
+}
+
+impl ContentDigest {
+    /// Computes the identity of canonical `content` within `domain`.
+    ///
+    /// Equal content in equal domains converges to one identity; equal
+    /// content in different domains never does.
+    #[must_use]
+    pub fn compute(domain: DigestDomain, content: &[u8]) -> Self {
+        let mut hasher = blake3::Hasher::new_derive_key(domain.derivation_context());
+        hasher.update(content);
+        Self {
+            domain,
+            algorithm: DigestAlgorithm::Blake3,
+            bytes: *hasher.finalize().as_bytes(),
+        }
+    }
+
+    #[must_use]
+    pub const fn domain(&self) -> DigestDomain {
+        self.domain
+    }
+
+    #[must_use]
+    pub const fn algorithm(&self) -> DigestAlgorithm {
+        self.algorithm
+    }
+
+    #[must_use]
+    pub const fn bytes(&self) -> &[u8; 32] {
+        &self.bytes
+    }
+
+    /// Verifies that canonical `content` is the exact value this identity
+    /// names. A mismatch on import/merge is an integrity failure, never
+    /// ordinary convergence.
+    #[must_use]
+    pub fn verifies(&self, content: &[u8]) -> bool {
+        Self::compute(self.domain, content) == *self
+    }
+}
+
+impl fmt::Display for ContentDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut hex = String::with_capacity(64);
+        for byte in self.bytes {
+            hex.push(HEX[usize::from(byte >> 4)] as char);
+            hex.push(HEX[usize::from(byte & 0x0f)] as char);
+        }
+        write!(f, "{}:{}:{hex}", self.domain, self.algorithm)
+    }
+}
+
+fn decode_hex_byte(high: u8, low: u8) -> Result<u8, DigestError> {
+    let nibble = |ch: u8| match ch {
+        b'0'..=b'9' => Ok(ch - b'0'),
+        b'a'..=b'f' => Ok(ch - b'a' + 10),
+        _ => Err(DigestError::MalformedDigestBytes),
+    };
+    Ok((nibble(high)? << 4) | nibble(low)?)
+}
+
+impl FromStr for ContentDigest {
+    type Err = DigestError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (domain, rest) = value
+            .split_once(':')
+            .ok_or(DigestError::MalformedStructure)?;
+        let (algorithm, hex) = rest
+            .split_once(':')
+            .ok_or(DigestError::MalformedStructure)?;
+
+        let domain: DigestDomain = domain.parse()?;
+        let algorithm: DigestAlgorithm = algorithm.parse()?;
+
+        let hex = hex.as_bytes();
+        if hex.len() != 64 {
+            return Err(DigestError::MalformedDigestBytes);
+        }
+        let mut bytes = [0_u8; 32];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = decode_hex_byte(hex[2 * index], hex[2 * index + 1])?;
+        }
+
+        Ok(Self {
+            domain,
+            algorithm,
+            bytes,
+        })
+    }
+}
+
+impl Serialize for ContentDigest {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ContentDigest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(D::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_canonical_content_converges_in_one_domain() {
+        let first = ContentDigest::compute(DigestDomain::FileContent, b"the bones remember");
+        let second = ContentDigest::compute(DigestDomain::FileContent, b"the bones remember");
+        assert_eq!(first, second);
+        assert_eq!(first.domain(), DigestDomain::FileContent);
+        assert_eq!(first.algorithm(), DigestAlgorithm::Blake3);
+
+        let different = ContentDigest::compute(DigestDomain::FileContent, b"the bones forget");
+        assert_ne!(first, different);
+    }
+
+    #[test]
+    fn equal_bytes_in_different_domains_never_collide() {
+        let content = b"identical bytes";
+        let mut digests: Vec<ContentDigest> = DigestDomain::ALL
+            .into_iter()
+            .map(|domain| ContentDigest::compute(domain, content))
+            .collect();
+
+        let raw_bytes: Vec<[u8; 32]> = digests.iter().map(|digest| *digest.bytes()).collect();
+        let mut deduped_raw = raw_bytes.clone();
+        deduped_raw.sort_unstable();
+        deduped_raw.dedup();
+        assert_eq!(deduped_raw.len(), raw_bytes.len());
+
+        digests.sort();
+        let before = digests.len();
+        digests.dedup();
+        assert_eq!(digests.len(), before);
+    }
+
+    #[test]
+    fn verification_distinguishes_convergence_from_integrity_failure() {
+        let digest = ContentDigest::compute(DigestDomain::CollectionValue, b"[1,2,3]");
+        assert!(digest.verifies(b"[1,2,3]"));
+        assert!(!digest.verifies(b"[1,2,4]"));
+    }
+
+    #[test]
+    fn rendering_and_parsing_round_trip() {
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"entries");
+        let rendered = digest.to_string();
+        assert!(rendered.starts_with("tree:b3:"));
+        assert_eq!(rendered.len(), "tree:b3:".len() + 64);
+        assert_eq!(rendered.parse::<ContentDigest>().unwrap(), digest);
+    }
+
+    #[test]
+    fn every_domain_renders_its_stable_name_and_context() {
+        let cases = [
+            (DigestDomain::FileContent, "file-content"),
+            (DigestDomain::Tree, "tree"),
+            (DigestDomain::DefinitionText, "definition-text"),
+            (DigestDomain::NormalizedDefinition, "normalized-definition"),
+            (DigestDomain::ElaboratedGraph, "elaborated-graph"),
+            (DigestDomain::CollectionValue, "collection-value"),
+            (DigestDomain::GatherPopulation, "gather-population"),
+        ];
+        for (domain, name) in cases {
+            assert_eq!(domain.as_str(), name);
+            assert_eq!(domain.to_string(), name);
+            assert_eq!(name.parse::<DigestDomain>().unwrap(), domain);
+            assert_eq!(domain.derivation_context(), format!("giwri:v1:{name}"));
+        }
+        assert_eq!(DigestAlgorithm::Blake3.to_string(), "b3");
+        assert_eq!(
+            "b3".parse::<DigestAlgorithm>().unwrap(),
+            DigestAlgorithm::Blake3
+        );
+    }
+
+    #[test]
+    fn parsing_rejects_each_malformation_precisely() {
+        assert_eq!(
+            "tree".parse::<ContentDigest>(),
+            Err(DigestError::MalformedStructure)
+        );
+        assert_eq!(
+            "tree:b3".parse::<ContentDigest>(),
+            Err(DigestError::MalformedStructure)
+        );
+        assert_eq!(
+            "crypt:b3:00".parse::<ContentDigest>(),
+            Err(DigestError::UnknownDomain)
+        );
+        assert_eq!(
+            "tree:sha1:00".parse::<ContentDigest>(),
+            Err(DigestError::UnknownAlgorithm)
+        );
+        assert_eq!(
+            "tree:b3:00".parse::<ContentDigest>(),
+            Err(DigestError::MalformedDigestBytes)
+        );
+        let uppercase = format!("tree:b3:{}", "AB".repeat(32));
+        assert_eq!(
+            uppercase.parse::<ContentDigest>(),
+            Err(DigestError::MalformedDigestBytes)
+        );
+        let bad_low_nibble = format!("tree:b3:aG{}", "00".repeat(31));
+        assert_eq!(
+            bad_low_nibble.parse::<ContentDigest>(),
+            Err(DigestError::MalformedDigestBytes)
+        );
+        assert_eq!(
+            "nope".parse::<DigestAlgorithm>(),
+            Err(DigestError::UnknownAlgorithm)
+        );
+        assert_eq!(
+            "nope".parse::<DigestDomain>(),
+            Err(DigestError::UnknownDomain)
+        );
+    }
+
+    #[test]
+    fn digest_errors_are_precise() {
+        assert_eq!(
+            DigestError::MalformedStructure.to_string(),
+            "content digest must have the form <domain>:<algo>:<hex>"
+        );
+        assert_eq!(
+            DigestError::UnknownDomain.to_string(),
+            "content digest names an unknown identity domain"
+        );
+        assert_eq!(
+            DigestError::UnknownAlgorithm.to_string(),
+            "content digest names an unknown digest algorithm"
+        );
+        assert_eq!(
+            DigestError::MalformedDigestBytes.to_string(),
+            "content digest bytes must be 64 lowercase hex characters"
+        );
+    }
+
+    #[test]
+    fn digests_serialize_as_rendered_strings() {
+        let digest = ContentDigest::compute(DigestDomain::DefinitionText, b"ritual text");
+        let encoded = serde_json::to_string(&digest).unwrap();
+        assert_eq!(encoded, format!("\"{digest}\""));
+        assert_eq!(
+            serde_json::from_str::<ContentDigest>(&encoded).unwrap(),
+            digest
+        );
+
+        let rejected = serde_json::from_str::<ContentDigest>("\"tree:b3:00\"").unwrap_err();
+        assert!(
+            rejected
+                .to_string()
+                .contains("content digest bytes must be 64 lowercase hex characters")
+        );
+        let not_a_string = serde_json::from_str::<ContentDigest>("42").unwrap_err();
+        assert!(not_a_string.to_string().contains("invalid type"));
+    }
+}
