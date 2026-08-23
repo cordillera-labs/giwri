@@ -19,7 +19,12 @@ jobs:
           bash ./scripts/architecture-check.test.sh
           bash ./scripts/architecture-check.sh
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Format
         run: cargo +stable fmt --all --check
       - name: Clippy
@@ -31,8 +36,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component llvm-tools-preview
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
       - name: Install cargo-llvm-cov
-        run: cargo +stable install cargo-llvm-cov --locked
+        run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --locked
       - name: Require 100% coverage
         run: ./scripts/coverage.sh
