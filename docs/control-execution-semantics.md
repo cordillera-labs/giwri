@@ -214,6 +214,40 @@ GIWRI remains semantically opaque to domain meanings such as candidate, evaluato
 
 ---
 
+## Edge activation policy and fan-in resolution — settled for V1
+
+### One edge kind
+
+Declared edges are **one kind**: a directed edge from a producer Summon to a consumer Summon, carrying an **optional value binding** (a producer output slot bound to a consumer target path and access mode). "Artifact-derived" and "order-only" describe whether a value binding is present, not distinct edge classes with distinct gating, hashing, or diagnostic machinery. All declared edges participate identically in cycle detection and in the canonical elaborated-graph identity, with the value binding and activation policy part of the hashed structure.
+
+### Producer output policy activates edges
+
+Edge activation is a **producer-side declared output policy**, not a property of the edge or a consumer-side gating rule. When an Activation reaches a terminal disposition, its Summon's declared policy maps the closed disposition vocabulary (`resolved` / `execution_failed` / `contract_failed` / `abandoned` / `skipped` detail classes as applicable) to the set of outgoing edges activated next: none (a declared halt or a dead-end leaf), one, or several (ordinary fan-out, including parallel dead-end branches such as an audit/logging spur).
+
+The **default policy** is: activate all outgoing edges on `resolved`, activate none otherwise.
+
+A workflow-stopping outcome is a policy that activates nothing and declares a terminal graph state; always-continue is a policy that activates its edges on every disposition class; conditional branching switches disposition classes to different edge sets. These are all the same mechanism.
+
+**Envelope predicates are reserved, not V1.** The durable policy record shape must reserve switching on declared keys/values of a typed result envelope, with predicates that are deterministic, declared in the pinned definition, and evaluated only against committed resolution values — never against retained Waking evidence. The predicate language itself is deliberately deferred with the rest of rich conditional control; V1 policies switch on disposition classes only.
+
+A consumer whose incoming edge is not activated receives the ordinary `skipped` disposition through its own policy, so non-activation propagates by the same mechanism rather than a separate rule.
+
+### Fan-in is an AND-join with implicit disjoint Merkle resolution
+
+A consumer with multiple incoming edges becomes eligible when **every** incoming edge has been decided and activated (AND-join). Any incoming edge decided as not-activated makes the consumer `skipped` under the default policy.
+
+When multiple activated incoming edges carry value bindings, the resolved input set is constructed by an **implicit disjoint Merkle join**:
+
+- a path present in only one incoming value binds directly;
+- the same path carrying the **same digest** in multiple incomings converges to that one value, per the ordinary content-convergence rule;
+- the same path carrying **different digests** is a workflow-stopping conflict error in the default mode, surfaced to the user before any Waking exists.
+
+This is the only default that composes immutable incoming values without mutating or reconciling them, and it is the no-implicit-merge law operationalized rather than an exception to it: disjoint assembly is input routing, not merge computation, and genuinely divergent content never combines implicitly — it halts.
+
+**Declared join modes are reserved, not V1.** Future modes — keep-both with declared suffix/prefix renaming, declared edge priority for conflicts, explicit three-way merge computations, and others — are declared reconciliation computation, analogous to gather's declared projections. The durable resolved-input record must carry an explicit join-mode field so the V1 default is a recorded value rather than an absence, but only the disjoint mode ships in V1.
+
+---
+
 ## Success result commit, failure evidence, and scratch are distinct
 
 A successful Activation and a failed Waking must not collapse into one undifferentiated artifact namespace.
