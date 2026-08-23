@@ -1,0 +1,400 @@
+# Workflow definition lineage and longitudinal identity
+
+GIWRI's empirical graph-engineering goals require a durable answer to a problem that ordinary workflow execution can often ignore:
+
+> **How do we make longitudinal claims about a workflow after the workflow itself has changed?**
+
+A content-addressed artifact store is not enough. Execution provenance can say what happened during one graph instance, but longitudinal research also needs to know exactly which workflow definition produced that history, how that definition relates to earlier and later definitions, and which graph entities should or should not be considered the same conceptual structures across revisions.
+
+This document records the design direction before the exact storage format or authoring syntax is chosen.
+
+See [`decentralized-project-state.md`](decentralized-project-state.md) for the replication model that makes this history portable across machines while preserving branch structure and mergeable execution evidence.
+
+## A separate authoritative state domain
+
+Workflow-definition history should be a distinct engine-authoritative state domain, separate from ordinary workflow artifacts and outside workflow capabilities.
+
+It is analogous to the role source control plays for software: workflow actions may consume definitions selected by the engine, but they must not be able to rewrite the authoritative history that says what definitions existed or which definition a historical run used.
+
+Conceptually GIWRI therefore has at least these distinct durable domains:
+
+1. **Workflow-definition history** — immutable versions and lineage of Ritual definitions and their graph entities.
+2. **Execution/provenance history** — graph instances, activations, Wakings, outcomes, traversal, treatments, timing, and resource observations.
+3. **Workflow artifact state** — content-addressed inputs, successful outputs, private descendants, and retained failure evidence according to workflow contracts.
+4. **Administrative/engine state** — retention roots, reclamation authority, indexes, and other engine-private control data.
+
+The definition-history domain may reuse the same low-level content-addressed storage machinery internally, but it is not part of the workflow-visible CAS namespace and must not inherit workflow reclamation semantics.
+
+Logical separation matters more than whether bytes happen to share a physical blob backend.
+
+## Exact version identity and longitudinal lineage are different
+
+Two kinds of identity are required.
+
+### Exact definition identity
+
+An immutable definition revision identifies one exact normalized workflow definition.
+
+A semantic digest can answer:
+
+> "Is this the same exact definition as before?"
+
+This is useful for execution pinning, reproducibility, exact comparison, and cache/provenance references.
+
+### Longitudinal lineage identity
+
+A stable lineage identity answers a different question:
+
+> "Is this later structure intended to be the continuation of the same conceptual Ritual, Summon, edge, gate, or other graph entity?"
+
+Hashes and names cannot answer that reliably.
+
+For example:
+
+- a Summon may be renamed without changing its conceptual role;
+- a Summon may keep its name while its purpose changes completely;
+- one Summon may be split into two;
+- two Summons may be merged;
+- a recovery edge may have its predicate changed while remaining the same maintained recovery relationship;
+- a subgraph may be extracted without the contained work becoming conceptually new.
+
+Longitudinal statistics need explicit evidence about those relationships rather than guessing from textual similarity after the fact.
+
+## Revision graph
+
+Workflow-definition history should itself be immutable and versioned.
+
+Conceptually a definition revision records information such as:
+
+```text
+Ritual lineage identity
+exact definition revision identity
+parent definition revision(s)
+canonical source/semantic snapshot
+canonical elaborated graph snapshot or digest
+parser/compiler/schema version
+referenced definition revisions
+entity-lineage correspondence
+source origin metadata
+human/agent authoring provenance where known
+commit annotation/message where supplied
+```
+
+The exact fields remain open.
+
+Versions should form a history graph rather than assuming a single linear sequence. Experimental workflow development may branch, compare alternatives, and later merge decisions just as software source control does.
+
+## GIWRI-mediated authoring is the intended edit path
+
+Once workflow-definition history is authoritative, an interface consequence follows:
+
+> **The preferred way to change a tracked Ritual is through GIWRI's workflow-authoring commands, not by treating the source text as the authoritative history.**
+
+The editable text representation should remain readable, inspectable, exportable, and compatible with ordinary source-control practices. But for a tracked Ritual it is best understood as a **working projection of authoritative workflow-definition state**.
+
+GIWRI-mediated edits can record author intent at the moment a structural change is made, when correspondence is still knowable. A CLI operation can preserve facts such as:
+
+- this Summon is newly introduced;
+- this Summon is a rename/continuation of an existing Summon;
+- this Summon replaces another Summon;
+- these two Summons were split from one earlier Summon;
+- this Summon merges responsibilities previously represented by several Summons;
+- this control edge is the continuation of an earlier recovery relationship;
+- this structure is intentionally unrelated to superficially similar historical structures.
+
+The exact CLI syntax remains open. The important requirement is that both humans and agents have a structured mutation interface capable of updating the workflow definition and its lineage metadata atomically.
+
+An eventual GUI editor should be a convenience layer over the same authoring operations and history model, not a second source of truth. The initial authoring interface can therefore be CLI-first and machine-friendly.
+
+### Detecting raw-text edits
+
+Raw text editing should remain possible. GIWRI should not make a valid declarative workflow unusable merely because it was written in an ordinary editor or generated by another tool.
+
+However, for a tracked Ritual GIWRI can compare the parsed/normalized working definition against the current registered definition revision. If the working text has changed without a corresponding history operation, GIWRI should surface the definition as having **unregistered workflow changes** rather than silently inventing lineage.
+
+The reconciliation flow can inspect the semantic graph diff and ask for missing intent where it matters. For example:
+
+```text
+The working definition adds Summon `download-zip`.
+How should it relate to existing history?
+
+- new conceptual Summon
+- rename/continuation of <existing Summon>
+- split from <existing Summon>
+- replacement for <existing Summon>
+- other / leave correspondence unknown
+```
+
+Similar reconciliation can be requested for removals, merges, renamed edges, extracted subgraphs, or other structural changes where the semantic diff alone cannot establish longitudinal identity.
+
+Automatic similarity detection may propose likely correspondences, but heuristic inference should not silently become historical fact.
+
+This gives raw text a useful role without making text diffs carry more semantic authority than they actually possess:
+
+```text
+raw edit or generated definition
+        ↓
+parse + semantic diff
+        ↓
+lineage reconciliation
+        ↓
+new immutable definition revision
+```
+
+### Unbound lineage
+
+A raw edit to a previously tracked Ritual does not create "no history." If GIWRI sees or executes the changed definition, it should preserve an immutable exact definition revision even when the semantic relationship to the prior tracked lineage has not yet been reconciled.
+
+The canonical term for this state is **unbound lineage**.
+
+An unbound revision or sequence may have exact definition identity and even an observable local revision sequence while lacking trusted claims about some longitudinal entity relationships or about where that sequence attaches to the established lineage.
+
+Conceptually:
+
+```text
+tracked R42
+    |
+    X  unresolved lineage boundary
+    |
+unbound D43 -> D44 -> D45
+```
+
+If integrated authoring later resumes, GIWRI should reconcile the boundary and any ambiguous entity-level transitions rather than reconstructing the entire period from memory. Because the intermediate exact definitions were preserved, the system can walk semantic diffs one revision at a time and ask only for the authorial meaning that cannot be inferred safely.
+
+> **Execution may proceed with unbound lineage. It should not proceed without preserving the definition.**
+
+This is an important distinction: missing lineage is missing interpretation of continuity, not missing knowledge of what graph ran.
+
+### Apocryphal imports
+
+A different case occurs when a complete Ritual appears in a project with no locally verifiable definition history at all: for example, a large workflow copied from another machine after its GIWRI history store was lost, pasted from another organization, or recovered from text without the authoritative lineage data that originally accompanied it.
+
+The user-facing warning term for such a definition may be **apocryphal**.
+
+"Apocryphal" should describe uncertain or unavailable provenance, not invalidity. An apocryphal Ritual may be perfectly valid and executable. GIWRI should still snapshot its exact normalized definition and elaborated graph and may intentionally establish it as the root of a new local lineage.
+
+Import transport alone must not determine provenance quality. Copy/paste is not inherently apocryphal. If a pasted definition normalizes to the exact identity of a known published example, exported revision, registry entry, or otherwise verifiable source, GIWRI may recover that origin by content identity even though the user did not invoke a specialized import command.
+
+Conversely, an elaborate workflow imported through a formal command is still provenance-incomplete if the claimed historical lineage cannot actually be established.
+
+Conceptually:
+
+```text
+known published revision + exact digest match
+    -> known imported origin
+
+complete definition + no verifiable lineage
+    -> apocryphal import notice
+       -> execute as exact preserved revision
+       -> optionally establish new lineage root
+       -> or later bind to recovered evidence
+```
+
+GIWRI should avoid implying that apocryphal means unsafe, untrusted code, or semantically suspect. Code/workflow trust and lineage provenance are separate questions.
+
+### Authoring and execution remain separate authorities
+
+The authoring interface may create new immutable workflow-definition revisions. The execution kernel consumes a selected pinned revision. These responsibilities should not collapse into one subsystem.
+
+A command that edits a Ritual is not an executing workflow node, and workflow actions must never gain authority to rewrite the definition-history store merely because GIWRI exposes authoring commands to humans or external agents.
+
+Agents may invoke the same explicit authoring API as humans when operating with appropriate host-level authority. That is different from a running workflow receiving ambient authority over its own historical definition state.
+
+## Authored definition and elaborated graph are not necessarily the same identity
+
+GIWRI's static-topology rule permits configuration to elaborate repeated or parameterized structure before execution.
+
+Therefore longitudinal provenance may need to distinguish:
+
+1. the **authored definition revision**; and
+2. the **fully elaborated graph revision** actually traversed by a graph instance.
+
+The same authored Ritual may elaborate differently under different fixed configuration. Conversely, semantically equivalent authored forms may elaborate to the same normalized graph.
+
+Every graph instance should pin enough information to reconstruct both what the user authored and the exact static graph that execution was permitted to traverse.
+
+## A graph instance is pinned to a definition revision
+
+A graph instance must not silently change meaning because the source Ritual was edited after the run began.
+
+> **Resume means continue the same graph instance against the definition revision that instance was created from.**
+
+If a user wants unfinished work to continue under a newer workflow definition, that should be an explicit operation with explicit provenance. It creates a new graph instance or migration/fork relationship rather than mutating the historical meaning of the old instance.
+
+This preserves statements such as:
+
+```text
+instance 1047 used Ritual revision R37
+instance 1048 used Ritual revision R38
+R38 descends from R37
+```
+
+rather than allowing `resume` to mean "whatever the workflow file happens to contain today."
+
+## Entity lineage is necessary for longitudinal graph statistics
+
+The empirical research program wants to ask questions such as:
+
+- how has the latency distribution of this Summon changed over six months?
+- did this recovery edge become less useful after an upstream redesign?
+- did retry recovery improve after the underlying tool/model changed?
+- was an evaluator moved, replaced, or merely renamed?
+- how did path density change across successive graph architectures?
+- did splitting one stage into two improve quality or only add latency?
+
+Those questions require more than a Ritual revision identifier. They require correspondence among graph entities across revisions.
+
+At minimum, GIWRI should reserve a model capable of representing relationships such as:
+
+- continuation / same conceptual entity;
+- rename;
+- replacement;
+- split from;
+- merged from;
+- introduced;
+- retired/interred;
+- uncertain correspondence.
+
+Whether stable entity identifiers live directly in authored Ritual source, in sidecar metadata, or in the authoritative definition-history store remains open. The important requirement is that correspondence must be durable and inspectable, not reconstructed later from names alone.
+
+Automatic rename/similarity detection may assist authors, but ambiguous lineage should not be silently asserted by heuristic inference.
+
+## Version-local statistics and longitudinal aggregation
+
+GIWRI should preserve raw observations at the most specific identity available.
+
+Conceptually an observation can be associated with dimensions such as:
+
+```text
+Ritual lineage
+exact Ritual revision
+elaborated graph revision
+Summon lineage
+exact Summon revision
+edge/control-structure lineage where relevant
+graph instance
+activation / Waking
+workload/cohort identity
+fault-campaign/treatment identity
+runtime/tool/model/environment identity where declared or observed
+```
+
+The exact schema remains open.
+
+This lets GIWRI distinguish two very different analyses:
+
+### Within-revision analysis
+
+"For exact graph revision R37, what were the timing, traversal, failure, and outcome distributions?"
+
+This is the cleanest empirical unit because graph structure is fixed.
+
+### Across-lineage analysis
+
+"Across revisions R20 through R52 of this Ritual lineage, how did the behavior of this conceptual stage or recovery relationship change?"
+
+This requires lineage correspondence and should not blindly pool observations from semantically incompatible revisions.
+
+Longitudinal aggregation is therefore a derived analytical operation, not permission to erase version boundaries.
+
+## Workflow changes are experimental events
+
+For empirical graph engineering, a definition change is not merely configuration churn. It may be the intervention being studied.
+
+A workflow-definition history should make it possible to express and later query changes such as:
+
+```text
+R37 -> R38
+removed retry 3 from Summon A
+
+R38 -> R39
+moved evaluator E before expensive renderer R
+
+R39 -> R40
+split agent stage X into independent generator + reviser stages
+```
+
+Semantic graph diffs can then become first-class research evidence.
+
+This supports controlled before/after studies, treatment branches, workflow ablations, and later simulator calibration.
+
+## Definition history is not Git, though Git is useful prior art
+
+An external Git repository can remain a useful authoring origin and GIWRI should record Git commit identity when definitions come from Git-controlled files.
+
+But Git alone cannot provide the full longitudinal model GIWRI needs:
+
+- workflows may be generated or composed from multiple sources;
+- configuration may elaborate the final static graph;
+- source-text diffs do not define semantic graph diffs;
+- Git does not know whether renamed/split/merged graph entities are conceptually the same structures;
+- historical execution must remain meaningful even if the original external repository disappears or rewrites history;
+- GIWRI needs graph-instance pinning and entity correspondence tied directly to execution provenance.
+
+The design should therefore borrow the decentralized VCS model—complete local authority, immutable snapshots, portable object identity, branching, concurrent authoring, and explicit merges—while specializing the object model for workflow semantics and execution evidence. See [`decentralized-project-state.md`](decentralized-project-state.md).
+
+## Retention and authority
+
+Definition history is part of the evidence base required to interpret execution history.
+
+Normal workflows must not be able to delete or rewrite it.
+
+Administrative storage maintenance may eventually compact, migrate, deduplicate, or archive physical representations, but it must preserve the logical history needed to interpret retained execution evidence.
+
+A useful invariant is:
+
+> **If GIWRI retains an execution observation, it must retain enough definition history to say exactly what graph that observation came from.**
+
+This may imply reference-aware retention between execution history and definition history.
+
+## Relationship to the workflow artifact CAS
+
+Workflow-definition history should not be stored as an ordinary output artifact merely because definitions are bytes.
+
+The workflow artifact CAS answers questions such as:
+
+> "What content did this activation consume or produce?"
+
+The definition-history store answers questions such as:
+
+> "What workflow structure governed this activation, and how does that structure relate to other versions?"
+
+Those are different authorities and different retention obligations.
+
+Physical deduplication between them is an implementation detail. Semantic authority must remain separate.
+
+## Open design questions
+
+This direction should be settled before persisted graph identity is difficult to change, but several details remain intentionally open:
+
+- exact names for Ritual lineage IDs and definition revision IDs;
+- exact CLI command vocabulary for workflow mutation, status, import, binding, reconciliation, clone/fetch/merge, and bundle exchange;
+- whether graph-entity lineage IDs appear in authoring syntax or sidecar/registry metadata;
+- how semantic rename/split/merge correspondence is proposed and confirmed;
+- whether control-edge lineage receives stable identity directly or is derived from endpoint/entity relationships plus edge role;
+- how subgraph extraction/inlining affects entity lineage;
+- what constitutes the canonical authored-definition snapshot;
+- how elaboration/configuration identity is represented;
+- how external Git commits, generated definitions, published examples, exported revisions, and imported subgraphs are recorded as origins;
+- how content identity can recover provenance for copied/pasted definitions without requiring special transport tooling;
+- how graph-definition branches and merges are represented;
+- how unbound sequences are bound into established lineage after raw editing;
+- how apocryphal imports are distinguished from intentionally new lineage roots;
+- exact replication/packing/transport protocol and trust/attestation model;
+- how divergent continuations of one unfinished graph instance are represented and resolved;
+- how long-lived histories are archived while retaining queryable semantics;
+- how simulator models and empirical cohorts pin the definition revisions from which they were learned.
+
+These are appropriate subjects for the workflow-tooling failure matrix and the broader literature reviews. Source-control systems, schema/data lineage systems, experiment trackers, process-mining systems, model registries, and workflow platforms may each contain relevant mechanisms.
+
+## Design posture
+
+The central requirement is:
+
+> **Execution history without definition history is not longitudinal evidence.**
+
+And the corresponding authoring rule is:
+
+> **Capture lineage intent when the workflow changes, not months later when analysis needs it.**
+
+GIWRI should know not only what happened, but exactly which graph made it possible to happen—and how that graph evolved into the one being run today.

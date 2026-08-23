@@ -1,0 +1,692 @@
+# State-transition and dataflow semantic commitments
+
+**Status:** normative architecture freeze for graph dataflow and mutable/immutable state transitions  
+**Scope:** activation input resolution, result propagation, reuse, retries/revenance, project-state snapshots, Capture, Commit, Materialize, Publish, merge/force publication, and mutable project-root safety  
+**Non-goals:** freezing Ritual surface syntax, exact CLI syntax, a particular three-way merge implementation, or a particular physical CAS/backend implementation
+
+This document completes the state-transition model that connects GIWRI's immutable storage architecture to graph execution and to the user's ordinary mutable project tree.
+
+The central architecture laws are:
+
+> **Data flows through a Ritual by immutable value reference, never by mutable pathname, producer name, scheduler order, or “latest result.”**
+
+> **Commit preserves immutable GIWRI state. Capture imports mutable filesystem state and commits it. Materialize projects immutable state into a private Waking view. Publish applies selected immutable state to an external mutable filesystem. None implies another.**
+
+> **The mutable project root is a working projection, not authoritative GIWRI state.**
+
+> **GIWRI-controlled mutation of a mutable filesystem root is preservation-first. State that would be overwritten or deleted becomes recoverable immutable GIWRI state before GIWRI makes it unreachable from the mutable root.**
+
+These laws are independent of whether physical bytes live in SQLite, loose objects, packed/chunked objects, a LAN store, a later remote store, or a local materialization cache.
+
+---
+
+## 1. Terminology
+
+The following terms have distinct meanings and should not be overloaded.
+
+### Commit
+
+**Commit** means establishing selected information as authoritative immutable GIWRI history.
+
+Examples include:
+
+- committing a terminal `WakingResult`;
+- committing an `ActivationResolution`;
+- committing a captured project tree;
+- committing a merge result before it is published;
+- committing provenance/effect observations.
+
+Commit does **not** mean successful workflow execution. A failed Waking may commit valuable retained evidence.
+
+### Capture
+
+**Capture** observes a mutable filesystem state, canonicalizes it as immutable logical content, stores any novel content, and commits a durable capture observation/reference.
+
+Capture therefore inherently includes commit.
+
+Capture does not require a Ritual, GraphInstance, Activation, or Waking. A standalone user operation must be possible so manually edited files can enter GIWRI history without running a workflow. Exact CLI syntax remains open; `giwri capture ...` is the conceptual operation.
+
+### Materialize
+
+**Materialize** reconstructs selected immutable logical state as ordinary files/directories for a private execution view. Materialization is execution staging, not a mutation of the user's project root and not an authoritative history event by itself.
+
+### Publish
+
+**Publish** applies selected immutable GIWRI state to an external mutable filesystem destination such as the ordinary project root.
+
+Publish is an explicit effect. It is never implied by committing workflow output.
+
+A workflow may create thousands of immutable branch states, retain and score them, and publish none or exactly one.
+
+### Resurrection remains an Interment term
+
+The existing Interment model already uses **resurrection** to mean intentional reopening/continuation of logically interred state in causal history. That meaning remains reserved.
+
+`Publish` is therefore the technical term for immutable-to-mutable filesystem projection. GIWRI must not use “resurrection” as a synonym for Publish in normative architecture or persisted record vocabulary.
+
+---
+
+## 2. Authoritative immutable state and mutable project roots are separate worlds
+
+A long-running Ritual commonly begins from a mutable project root while the user, Git, an IDE, or another process continues changing that root during execution.
+
+GIWRI therefore captures the relevant starting project state once:
+
+```text
+mutable project root
+        |
+      Capture
+        |
+        v
+TreeDigest R0
+        |
+        v
+GraphInstance inputs
+```
+
+After Capture, graph execution is causally isolated from later incidental mutations of the external root. All ordinary dataflow proceeds through immutable values derived from `R0` and other declared inputs.
+
+The external project may meanwhile evolve independently:
+
+```text
+Graph history:       R0 -> R1 -> R2 -> ... -> R17
+
+Mutable project:     R0 -> human edit -> git checkout -> more edits
+```
+
+Neither side silently becomes the other.
+
+This yields a critical invariant:
+
+> **There is no global “current project tree” inside GIWRI execution. There are immutable project states and explicit mutable projections.**
+
+---
+
+## 3. Dataflow is immutable value routing
+
+A graph dependency does not mean “read whatever currently exists at this pathname.” It means “bind this exact immutable semantic value selected through this causal edge.”
+
+The same process-visible path may therefore contain different immutable content in different activations:
+
+```text
+Activation A17:
+    /app -> TreeDigest 8ac4...
+
+Activation A18:
+    /app -> TreeDigest d921...
+
+Activation A19:
+    /app -> TreeDigest 8ac4...
+```
+
+`read` means immutable authority within one resolved execution view. It does not imply global constancy across the graph.
+
+This distinction is essential for parallel branch execution: many branch states may coexist in CAS while each downstream activation receives only the values selected by its realized causal predecessors.
+
+---
+
+## 4. Summon, Activation, Waking, and result roles
+
+The existing identity model remains:
+
+- **Summon** — declared executable operation/template;
+- **Activation** — one semantic execution obligation/visit;
+- **Waking** — one physical execution attempt for an Activation;
+- **retry** — another Waking for the same Activation;
+- **revenance** — a new Activation created by control recurrence.
+
+Dataflow adds three distinct semantic roles.
+
+### 4.1 Resolved input set
+
+Before reuse planning or physical execution, an Activation receives an immutable **resolved input set**: the exact values and bindings selected from its causal predecessors and other declared sources.
+
+Conceptually:
+
+```text
+ResolvedInputSet for Activation B
+
+workspace:
+    source_resolution = Activation A resolution
+    source_slot = workspace
+    value = TreeDigest R7
+    target = /app
+    access = read / + edit /src/
+
+config:
+    source_resolution = Activation C resolution
+    source_slot = config
+    value = FileDigest F2
+    target = /config.json
+    access = read
+```
+
+The exact persisted type name remains a schema decision, but this role is frozen: an Activation's semantic inputs must be durably reconstructable and must not be rediscovered from mutable ambient state.
+
+### 4.2 Waking result
+
+A `WakingResult` records what one physical attempt produced/observed and what terminal information was retained according to policy.
+
+It may represent success, declared-negative outcome, contract failure, execution failure, or other terminal classes.
+
+Multiple Wakings may exist for one Activation.
+
+### 4.3 Activation resolution
+
+An `ActivationResolution` records which semantic outputs resolve the current Activation for downstream control/dataflow.
+
+Ordinary downstream dependencies consume Activation-resolution values, not arbitrary retained Waking evidence.
+
+For example:
+
+```text
+Activation A
+    Waking W0 -> retryable failure
+    Waking W1 -> success
+
+ActivationResolution A
+    workspace -> TreeDigest R7
+    report    -> FileDigest Q4
+    selected/result basis -> W1
+```
+
+Retained evidence from W0 remains historical evidence but does not automatically leak into downstream inputs.
+
+---
+
+## 5. Activation input resolution precedes reuse planning
+
+The execution sequence is conceptually:
+
+```text
+realized causal predecessors resolve
+        |
+        v
+construct immutable ResolvedInputSet
+        |
+        v
+construct effective Activation envelope
+        |
+        v
+apply substitution/reuse policy
+        |
+        +-- exact substitution -> ActivationResolution, no Waking
+        |
+        +-- physical execution required
+                    |
+                    v
+                 Waking(s)
+                    |
+                    v
+             ActivationResolution
+```
+
+This ordering is required because exact reuse can only be evaluated against the actual semantic values and execution contract of the current Activation.
+
+A cache lookup must never decide which inputs an Activation receives.
+
+---
+
+## 6. Retry and revenance dataflow
+
+A retry is another physical attempt at the **same Activation**. Therefore:
+
+> **Every retry uses exactly the same resolved semantic input set as the Activation it retries.**
+
+If unrelated branches produce newer/different values while a retry is pending, those values do not flow into the retry.
+
+If an execution should consume different upstream values, it requires a new Activation.
+
+A revenance is such a new Activation. It resolves its inputs again from the causal state at the new semantic visit and then undergoes ordinary reuse planning.
+
+Conceptually:
+
+```text
+B activation 1
+    workspace = R7
+    Waking 0 fails
+    Waking 1 retries with R7
+
+... control recurs ...
+
+B activation 2
+    workspace = R12
+    ordinary reuse planning applies
+```
+
+This extends the existing law:
+
+> **Retries execute again. Revenances revisit.**
+
+---
+
+## 7. Exact substitution and content deduplication are different
+
+Two executions that produce byte-identical output may share one `ContentDigest` and physical storage while remaining distinct execution observations.
+
+Likewise, exact substitution is not “the CAS already has these bytes.” It is a semantic decision that a prior compatible committed result may resolve the current Activation without physical execution.
+
+A compatibility decision is based on the effective Activation semantics, including where relevant:
+
+- Summon/executable definition revision;
+- exact resolved semantic input values;
+- filesystem target paths and visibility/mutability scopes;
+- structured/mapped bindings;
+- prior-evidence bindings exposed to the execution;
+- runtime/tool/model semantics;
+- capabilities, network/effect permissions, and resource/runtime constraints that can change behavior;
+- output/result contract;
+- reuse policy.
+
+Historical observation identity such as `GraphInstanceId`, `ActivationId`, `WakingId`, scheduler order, CAS backend, or materialization strategy does not prevent exact compatibility unless deliberately exposed as execution semantics.
+
+When exact substitution occurs, the current Activation still receives its own current-run `ActivationResolution`:
+
+```text
+Historical Activation H
+    output workspace -> R8
+
+Current Activation A
+    exact substitution from H
+    no Waking
+
+ActivationResolution A
+    workspace -> R8
+    substitution provenance -> H
+```
+
+Downstream causality remains through current Activation A. Historical substitution provenance remains separately inspectable.
+
+---
+
+## 8. Prior evidence is explicit dataflow, not ambient cache context
+
+A retained failure, rejected candidate, transcript, evaluator result, or other historical artifact is not automatically visible to future Wakings merely because it remains in CAS.
+
+If prior evidence is intentionally exposed to a fresh execution, it becomes an explicit semantic binding in the resolved input/evidence set.
+
+Thus these remain separate decisions:
+
+1. may a prior result substitute for execution?
+2. what prior evidence, if any, is visible to a fresh execution?
+
+A new Waking that sees prior evidence must include that visibility in its effective execution envelope and exact-reuse/fault semantics where relevant.
+
+---
+
+## 9. Edited project state publishes as a canonical immutable tree value
+
+Execution views may be composed from broad reads and narrow edits/outputs, but retained project/workspace state should collapse back to canonical immutable Merkle state when committed.
+
+For example:
+
+```text
+input workspace = R0
+read /app/
+edit /app/src/
+```
+
+may produce:
+
+```text
+R1 = canonical whole /app tree after retained edits
+```
+
+The implementation need only create novel Merkle nodes along changed paths; unchanged files/subtrees retain their existing content identities.
+
+This makes downstream state routing simple:
+
+```text
+Activation C.workspace -> TreeDigest R1 -> /app
+```
+
+rather than requiring every consumer to reconstruct an accumulating patch stack.
+
+Smaller separately named outputs remain ordinary independent output values where the Ritual declares them that way.
+
+---
+
+## 10. Divergent immutable states never merge implicitly
+
+Parallel branches commonly produce:
+
+```text
+        R0
+       /  \
+     R1    R2
+```
+
+There is no naturally correct “latest” or “combined” state.
+
+A downstream Activation may consume them as separate values, or an explicit merge/reconciliation computation must produce a new immutable state:
+
+```text
+R1 \
+    Merge -> R3
+R2 /
+```
+
+GIWRI must never combine branch state based on completion order, last writer wins, mutable pathname coincidence, or object-store insertion order.
+
+> **Combining divergent state is computation. It is never implicit storage behavior.**
+
+---
+
+## 11. Capture semantics
+
+Capture is the ordinary ingress operation from a mutable filesystem into immutable GIWRI state.
+
+Conceptually:
+
+```text
+mutable filesystem tree
+        |
+canonical filesystem walk
+        |
+Merkle/content identity
+        |
+store novel immutable objects
+        |
+commit CaptureRecord/reference
+```
+
+A capture observation should be distinct from content identity. Two captures at different times may point to the same `TreeDigest` without duplicating bytes or falsely becoming one historical observation.
+
+Capture is used by at least:
+
+- GraphInstance/project-input initialization;
+- standalone manual checkpoints;
+- pre-merge Publish preservation;
+- pre-force Publish preservation;
+- later external-state reconciliation operations.
+
+Exact CLI syntax and capture-label metadata are not frozen.
+
+---
+
+## 12. Publish semantics
+
+Publish is the ordinary egress operation from immutable GIWRI state to an external mutable filesystem.
+
+A Publish operation has at least conceptually:
+
+```text
+source immutable value/tree
+external destination
+publication mode/policy
+destination pre-state evidence
+attempt/effect identity
+outcome
+```
+
+Any retained immutable state may be selected for after-the-fact Publish, including:
+
+- a successful final Activation result;
+- an intermediate branch state;
+- a mapped member's state;
+- retained failure/negative evidence;
+- a manually captured state;
+- a merge result;
+- an explicitly selected historical `ContentDigest`/tree.
+
+This capability is intentionally broader than “publish final workflow success.” It supports debugging, experimental inspection, recovery, and branch selection.
+
+Publish must exist both as a standalone user operation and as a dedicated built-in graph node/state-transition operation. The exact CLI and Ritual syntax remain open.
+
+Because Publish mutates shared external filesystem reality, it is an explicit effect and requires effect-attempt provenance.
+
+---
+
+## 13. Publication modes
+
+The architecture freezes three semantic modes while leaving exact flag spelling open. `--merge` and `--force` are the intended CLI concepts.
+
+### 13.1 Safe/create-only Publish
+
+Default/safe Publish may create destination paths that do not exist but must not overwrite or delete existing destination content.
+
+If required paths collide, the operation fails without mutating conflicting state.
+
+This is appropriate for new experiment reports, summaries, generated artifacts, and other outputs intended to coexist with existing project content.
+
+### 13.2 Merge Publish
+
+Merge Publish reconciles a selected immutable target with current mutable destination changes rather than discarding either side.
+
+The required ordering is preservation-first:
+
+```text
+source target = R17
+expected/common base = R0
+current mutable destination = W
+        |
+Capture W
+        |
+commit RW
+        |
+three-way merge(R0, R17, RW)
+        |
+        +-- conflict -> preserve all immutable states; do not mutate destination
+        |
+        +-- success -> R18
+                         |
+                       commit R18
+                         |
+                       Publish R18
+```
+
+The exact file-level merge implementation is not frozen. It may delegate to mature tooling where appropriate. What is frozen is that merge computation happens against preserved immutable operands, and the merged result becomes immutable GIWRI state **before** it is applied to the mutable root.
+
+### 13.3 Force Publish
+
+Force Publish explicitly bypasses reconciliation and applies the selected immutable state over conflicting managed destination state.
+
+However:
+
+> **Force bypasses reconciliation. It does not bypass preservation.**
+
+Before GIWRI overwrites or deletes existing managed destination state, the current destination state that would otherwise be lost must become recoverable immutable GIWRI state.
+
+Conceptually:
+
+```text
+source target = R17
+current mutable destination = W
+        |
+Capture/commit RW
+        |
+(no merge)
+        |
+apply R17 to managed destination state
+```
+
+A user may later Publish `RW` again if the forced choice was wrong.
+
+---
+
+## 14. Managed state and destination-only disjoint files
+
+Publishing a project-state transition should not imply that every destination-only file beneath the directory root is automatically deleted.
+
+For a target state `R17` derived from a known base `R0`, the managed transition set is conceptually the paths represented by the relevant base/target project-state scope. `--force` may replace or delete conflicting managed paths so that the managed projection matches `R17`.
+
+Entirely disjoint destination-only files that are outside that managed transition may remain in the mutable tree.
+
+Consequently, after successful Publish:
+
+- the managed projection corresponds to a committed immutable state;
+- unrelated extra mutable files may coexist;
+- if they remain, the next Capture/Ritual start incorporates them into a new immutable project-state snapshot.
+
+A future explicit clean/prune operation may deliberately remove destination-only material, but Publish must not acquire that stronger destructive authority implicitly.
+
+---
+
+## 15. Preservation-first mutable mutation
+
+If GIWRI claims to structurally prevent data loss, a naive “hash destination, then copy over it” sequence is insufficient because another process could change a file after it was hashed but before replacement.
+
+The implementation contract is therefore stronger:
+
+> **GIWRI must not irreversibly unlink or overwrite mutable state under its control until the exact displaced state is recoverable through committed immutable GIWRI content or equivalent preservation staging that will be committed before becoming disposable.**
+
+A platform-specific implementation may use private staging, atomic rename/exchange, filesystem snapshots, or another mechanism. Exact mechanics are not semantic.
+
+The semantic properties are:
+
+1. source immutable state is known;
+2. destination pre-state is captured/preserved;
+3. any novel displaced bytes become recoverable immutable content before GIWRI destroys the live reference to them;
+4. replacement is prepared/applied;
+5. resulting managed projection is verified where practical;
+6. Publish/effect outcome is committed as provenance.
+
+A crash may leave a mutable root requiring repair, but GIWRI-controlled publication must not make the displaced pre-state unrecoverable.
+
+---
+
+## 16. Publish does not change source identity
+
+Publishing an immutable tree does not mutate or consume it.
+
+The same tree may be published repeatedly to different destinations or at different times:
+
+```text
+TreeDigest R17
+    |
+    +-- PublishAttempt P1 -> destination A -> success
+    +-- PublishAttempt P2 -> destination B -> conflict
+    +-- PublishAttempt P3 -> destination C -> success
+```
+
+These are separate effect observations referencing one immutable source.
+
+A merge-mode Publish may additionally create a new immutable merge result `R18`. `R18` exists independently of whether the subsequent external filesystem mutation succeeds.
+
+---
+
+## 17. Built-in Publish node
+
+Publish should be a dedicated GIWRI infrastructure node/state-transition type rather than requiring a workflow author to shell out to `cp`, `rsync`, or arbitrary project-root mutation.
+
+This does not violate GIWRI's semantic opacity about workflow domain purpose. Publish expresses generic engine-level state transition/effect semantics, analogous to a Manual Gate expressing generic control semantics.
+
+A common workflow becomes:
+
+```text
+Capture project R0
+      |
+parallel implementations -> R1, R2, R3, ...
+      |
+score/select
+      |
+selected workspace R17
+      |
+Publish node [safe | merge | force]
+      |
+mutable project root
+```
+
+A workflow is equally valid with no Publish node at all.
+
+> **A GraphInstance does not inherently modify the user's working tree. Only an explicit external effect such as Publish does.**
+
+---
+
+## 18. Publish is a concrete effect-semantics forcing case
+
+Publish exposes the distinction between immutable result commit and external side-effect confirmation.
+
+For merge mode, for example:
+
+```text
+R18 merge state committed
+        |
+PublishAttempt begins
+        |
+external filesystem mutation
+        |
+confirmed / failed / ambiguous
+```
+
+If the external mutation fails after `R18` was committed, `R18` remains valid immutable state.
+
+If process/system failure leaves the external effect outcome uncertain, GIWRI must record that ambiguity rather than pretending exactly-once external mutation.
+
+This case should inform the generic effect-attempt/idempotency/retry state model rather than creating a one-off loophole for Publish.
+
+---
+
+## 19. Relationship to storage/materialization
+
+The full state path is now:
+
+```text
+external mutable project tree
+        |
+      Capture
+        |
+        v
+immutable logical Merkle/CAS state
+        |
+        +-- graph dataflow by immutable value reference
+        |
+        +-- Materialize -> private Waking execution view
+        |                     |
+        |                   execute
+        |                     |
+        |                 terminal harvest
+        |                     |
+        |                   Commit
+        |                     |
+        +<--------------------+
+        |
+      Publish
+        |
+        v
+external mutable project tree
+```
+
+Physical storage synchronization, local materialization caches, reflinks, copies, mount namespaces, packing/chunking, and remote object stores sit underneath these semantic transitions and must not change them.
+
+---
+
+## 20. Required conformance cases
+
+Before the first durable state-transition schema is frozen, executable fixtures should demonstrate at least:
+
+1. two parallel branches derived from one project tree produce distinct immutable descendants without clobbering;
+2. two downstream read-only activations may correctly materialize different tree digests at the same `/app` path;
+3. a retry receives exactly the same resolved inputs as the original Waking even if other branches commit newer states;
+4. a revenant Activation may resolve a different input tree and then independently exact-reuse or execute;
+5. exact substitution produces a current ActivationResolution with explicit historical substitution provenance;
+6. retained failed-attempt evidence does not become ordinary downstream dataflow without an explicit binding;
+7. divergent branch states are never implicitly merged by scheduler/storage order;
+8. standalone Capture commits a manually edited project tree without a GraphInstance;
+9. Capture of byte-identical state can reuse content identities while retaining distinct capture provenance;
+10. safe Publish refuses an overwrite collision without mutating the destination;
+11. merge Publish captures the current destination, commits a successful merge result, and only then mutates the destination;
+12. merge conflict preserves base, source, and captured destination state and leaves the mutable destination unchanged;
+13. force Publish preserves the displaced destination state before overwriting managed paths;
+14. force Publish can be reversed by publishing the preserved pre-force tree;
+15. destination-only disjoint files survive ordinary force publication when outside the managed transition set;
+16. a crash at every preservation/application boundary cannot make GIWRI-displaced bytes unrecoverable;
+17. Publish effect failure does not invalidate or mutate the immutable source/merge result;
+18. physical storage/materialization backend changes do not alter resolved input/dataflow identity.
+
+---
+
+## 21. What remains intentionally open
+
+This freeze does not determine:
+
+- exact CLI syntax for selecting a historical tree/Activation/Waking/output slot;
+- exact Ritual syntax for Capture or Publish nodes;
+- exact persisted record names for `ResolvedInputSet`, Capture, or Publish attempts;
+- exact three-way merge algorithm or whether a particular project delegates source merge to Git;
+- exact user-facing conflict-resolution UI;
+- exact platform mechanism used for preservation-first replacement;
+- content-defined chunking, delta packing, remote storage, or physical representation;
+- future clean/prune semantics for destination-only files.
+
+Those may evolve behind the frozen semantic boundaries above.

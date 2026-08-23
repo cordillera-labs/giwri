@@ -1,6 +1,6 @@
 # GIWRI Implementation Roadmap
 
-This is copied from Section 21 of the canonical Draft 0.9 technical specification.
+This repository document is the current implementation roadmap for GIWRI. Historical Draft 0.9 roadmap material is no longer authoritative when it differs from the current repository architecture and semantic documents.
 
 ## 21. Implementation roadmap and release boundaries
 
@@ -12,34 +12,68 @@ A minimal useful V1 proves the core thesis: **generic shell actions connected by
 
 V1 must include:
 
-- static acyclic artifact graph and stable identities;
+- declared acyclic artifact causality and stable identities, with finite runtime mapped activation multiplicity only at declared expansion sites;
 - generic local shell actions and a small set of deterministic convenience actions;
 - `read` / `edit` / `output` / `scratch` / `effect` semantics;
 - per-activation private execution views;
 - immutable local CAS/Merkle directory representation with logical identity separated from physical representation;
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
-- transactional successful output publication and safe interruption recovery;
+- transactional authoritative result commit and safe interruption recovery;
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
+- immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
+- exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
+- globally portable stable identities for mergeable definition and execution history so copied evidence can reconverge without double-counting;
+- time-sortable globally unique graph-instance identities, with UUIDv7 as the intended persisted representation, while keeping explicit timestamps and causal lineage separate from identifier ordering;
+- basic history-aware CLI operations for registering tracked Rituals, detecting raw-text divergence, reconciling lineage, and explicitly executing unreconciled definitions without losing exact revision identity;
+- detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
+- secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
 - basic resource/concurrency ceilings;
+- committed finite collection results, declared mapped expansion, authoritative expansion membership, per-item mapped Activations, and gather/completion semantics;
+- mapped occurrence identity that remains distinct from content equality and survives duplicate values, ordering changes, interruption, and reuse;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
-- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, and storage representations without redefining core identities.
+- storage/materialization interfaces that address logical content rather than assuming permanent binding to one local physical path/store;
+- schema/record fields that can later describe cleanup residue, richer resources, gates/escalation, attention, treatments, longitudinal definition lineage, decentralized replication, retention claims, physical placement, and storage representations without redefining core identities.
 
-V1 explicitly does **not** require cyclic workflow control, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, lineage-aware statistical analysis, Woundkeeping decay scheduling, or Necropolis-specific workflow roles.
+V1 explicitly does **not** require general cyclic workflow control, arbitrary runtime topology construction, dynamic dependency discovery, graph composition, human gates, escalation, Bell Tower external delivery, a daemon, core-dump capture, sophisticated residue enforcement, large-object content-defined chunking, remote CAS, Archive/Hydrate, Embalm/Exhume, network synchronization, lineage-aware statistical analysis, graph simulation, Woundkeeping decay scheduling, a GUI workflow editor, autonomous code modification, autonomous workflow search, candidate-selection policy, automated promotion of descendants, or Necropolis-specific workflow roles.
+
+The kernel should preserve durable raw observations even when V1 has no analysis layer that consumes them yet. Derived metrics should be recomputable from retained evidence rather than becoming execution-kernel state.
+
+Mapped expansion has a deliberate two-stage sequencing rule:
+
+> **Freeze mapped collection / occurrence / gather identity before the first durable schema is declared stable; implement mapped expansion runtime support late in V1, after static execution, transactional commit, CAS, exact reuse, provenance, and basic reclamation are working.**
+
+This prevents a static-only persistence model from hardening into the implementation while keeping the most demanding V1 control feature from blocking the simpler execution skeleton.
 
 ### Milestone 0: skeleton, identities, and reserved authority boundaries
 
 - Create workspace and crates.
 - Implement canonical ID/path types and serialization.
-- Reserve graph-definition, graph-instance, activation, gate/attention, and storage identity namespaces where needed without implementing all later features.
+- Reserve workflow-lineage, graph-definition revision, elaborated-graph revision, graph-instance, activation, attempt/Waking, gate/attention, and storage identity namespaces where needed without implementing all later features.
+- Use a time-sortable globally unique `GraphInstanceId` representation suitable for decentralized generation and chronological index locality; UUIDv7 is the intended V1 representation.
+- Treat graph-instance identifier ordering as chronological locality only, never as authoritative distributed causality; explicit parent/continuation relationships and timestamps remain separate facts.
+- Ensure durable mergeable identities are globally portable and do not depend solely on machine-local database row numbers, insertion order, process IDs, or scheduler sequence numbers.
+- Reserve definition-history state capable of representing bound, unbound, and provenance-incomplete/apocryphal revisions without conflating lineage confidence with execution validity.
+- Reserve declared expansion-site, runtime expansion-instance, collection-result, mapped-occurrence, and gather/completion identity/record families according to the schema-freeze work, without requiring the mapped runtime to exist yet.
 - Define engine-private versus delegable authority classes.
-- Reject workflow bindings into CAS/admin/provenance/reclamation namespaces.
+- Reject workflow bindings into CAS/admin/provenance/definition-history/retention/reclamation namespaces.
+- Keep Interment/Resurrection administration, retention claims, physical Archive/Hydrate/Evict/Reclaim administration, and raw object-store authority outside Waking capabilities.
 - Add structured errors and deterministic machine envelopes.
+- Establish versioned typed record envelopes so later analytics and replication can evolve independently of kernel execution code.
 
-### Milestone 1: static graph and canonical identity
+### Milestone 1: static graph, canonical identity, and definition history
 
 - Implement artifact/task model, validation, artifact-derived edges, and order-only edges.
 - Implement canonical graph/config hashing and deterministic planning.
+- Parse and validate declared expansion sites and their legal connectivity even though runtime expansion is deferred until the late-V1 mapped-expansion milestone.
+- Persist or reference the normalized authored definition and canonical elaborated graph selected for a graph instance.
+- Record effective non-secret configuration/policy snapshots or stable references sufficient to explain the instance later.
+- Add the minimal authoritative workflow-definition revision store, separate from workflow-visible artifact state.
+- Add CLI-first tracked-Ritual registration/status and structured revision creation sufficient to capture basic lineage intent.
+- Create workflow revisions against exact expected parent identities so concurrent authors naturally produce branches rather than last-writer-wins updates.
+- Detect parsed/normalized working definitions that diverge from the registered tracked revision and report unregistered workflow changes rather than silently inventing lineage.
+- Allow explicit execution of unreconciled definitions by preserving an exact immutable revision with unbound lineage; allow provenance-incomplete imports to become explicit new roots or remain marked apocryphal until origin is established.
+- Keep copy/paste transport independent from provenance status: exact content identity may recover a known committed/imported origin.
 - Add output conflict and chant-circle diagnostics.
 - Implement `validate`, `inspect`, and `scheme --why`.
 
@@ -49,56 +83,93 @@ V1 explicitly does **not** require cyclic workflow control, graph composition, h
 - Implement the first execution-view backend and `read` / `edit` / `output` / `scratch` / `effect` bindings.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
-- Implement task attempts, scratch cleanup, transactional publication, and interruption recovery.
+- Implement task attempts, scratch cleanup, transactional result commit, and interruption recovery.
+- Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative commit boundaries.
+- Preserve stable graph-instance/activation/Waking observation identities suitable for later idempotent state merge.
+- Keep secret values and indiscriminate host/process-environment dumps out of retained provenance by default.
 - Record basic cleanup outcome fields even before rich residue enforcement exists.
 - Add JSON/NDJSON output and `awaken`.
 
 ### Milestone 3: V1 content-addressed reuse, provenance, and basic reclamation
 
 - Add local CAS and Merkle-style directory/state trees.
-- Keep logical content identity independent of whole-file/chunk physical representation.
+- Keep logical content identity independent of whole-file/chunk physical representation and physical location.
 - Implement exact reuse for controlled contracts and committed task records.
-- Add deterministic event log and typed provenance.
+- Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
+- Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
+- Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
+- Ensure repeated import/merge of the same immutable observation can be idempotent by stable identity even before network synchronization exists.
 - Add storage telemetry for logical versus physical bytes.
-- Implement `giwri reclaim plan`, simple cache eviction, and unreachable-object collection through engine-only administrative APIs.
+- Implement `giwri reclaim plan`, simple local cache eviction, and unreachable-object collection through engine-only administrative APIs.
+- Ensure local reclamation logic is separate from Interment history and cannot erase authoritative historical identity.
 - Ensure `stash` inspection cannot mutate historical retention.
 - Add differential clean/incremental and reclamation-root safety fixtures.
 
-**A release after Milestone 3 is the minimal V1 target.** Everything below is valuable, but should not block proving the core architecture.
+### Milestone 4: V1 declared mapped expansion and gather
 
-### Milestone 4: fault engine
+This is the final major V1 capability. It is intentionally implemented after the static execution/CAS/reuse foundation so mapped execution exercises already-established commit, recovery, provenance, and reuse semantics instead of inventing parallel versions of them.
+
+- Implement runtime expansion only at expansion sites declared by the pinned definition, using already-declared executable templates and connectivity.
+- Consume committed finite collection values and commit an authoritative expansion membership before any mapped child becomes eligible.
+- Give every expansion visit an `ExpansionInstance` identity distinct from the authored expansion site and from the collection value that drove it.
+- Represent every mapped item as an occurrence identity distinct from content equality, retaining content digest, optional stable key, and ordering/display metadata as appropriate.
+- Preserve duplicate values and ordering changes without collapsing distinct mapped occurrences or making ordinal position the sole durable identity.
+- Create current-run mapped Activations from committed membership; retries remain additional Wakings of the same mapped Activation, while a later recurrence through the expansion site creates a new expansion instance.
+- Keep mapped cardinality independent from scheduler concurrency and resource ceilings.
+- Allow mapped children to execute or exact-substitute independently according to the ordinary reuse rules.
+- Implement gather/completion against the authoritative expected membership set rather than inferring completeness from whichever outputs happen to exist.
+- Represent zero-cardinality expansion as a valid committed empty membership rather than globally treating it as `SKIPPED`.
+- Preserve explicit per-member resolution so gather can distinguish pending, resolved, failed, skipped/abandoned where those states exist, and validly empty membership.
+- Resume from committed collection and expansion membership without rerunning a producer merely to reconstruct cardinality.
+- Make `--why` trace any mapped Activation through its expansion instance, committed collection occurrence, declared expansion site, bindings, and eventual gather relationship.
+- Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership commit, partial child completion, mixed per-item reuse, collection-producer reuse, bounded concurrency, and nested mapped structure where permitted by the definition model.
+- Reject attempts to use mapping as a back door for undeclared executable definitions, undeclared connectivity, or dynamic dependency discovery.
+
+**A release after Milestone 4 is the minimal V1 target.** The late placement is intentional: mapped expansion is required for a practically useful V1, but the simpler execution substrate should exist before the capstone feature is wired through it.
+
+### Milestone 5: fault engine
 
 - Implement fault registry/manifests and fixture-safe fault families.
 - Add inject/revert/campaign commands.
 - Test blast-radius controls, reversion, and reproducibility.
 - Keep invalidation, reclamation, and destructive fault authority separate.
 
-### Milestone 5: large-object/storage hardening and substantial workloads
+### Milestone 6: large-object/storage hardening and substantial workloads
 
 - Add whole-file/chunk storage descriptors if not already active.
 - Implement and benchmark content-defined large-object chunking before high-volume 3D/simulation adoption.
-- Add compression/storage-tier experiments and remote-CAS interface work as justified.
-- Exercise the system on substantial deterministic and 3D/asset-generation workloads.
+- Add compression/storage-tier experiments and provider-neutral remote `PhysicalObjectStore` interface work as justified.
+- Reserve the Archive/Hydrate abstraction: archived payload keeps the same logical identity while physical placement changes.
+- Prototype policy-checked Archive/Hydrate behavior without making a remote provider part of execution semantics.
+- Add portable project-history bundle/export/import experiments before introducing hosted synchronization, preserving immutable identities across copies.
+- Exercise the system on substantial deterministic, scientific-data, and 3D/asset-generation workloads.
 - Begin cohort-aware historical duration/resource/reuse telemetry.
+- Verify that evidence histories collected independently on multiple authority replicas can be unioned without double-counting copied observations and analyzed as one provenance-preserving corpus.
 
-### Milestone 6: lifecycle hardening
+### Milestone 7: lifecycle and tiered-storage hardening
 
 - Add activation resource/residue ledgers and stronger quiescence checks.
 - Add process-group/cgroup/Job-Object cleanup where practical.
 - Add configurable crash-evidence capture with core dumps disabled by default.
-- Add quarantine/revocation/tombstone semantics where operational evidence justifies them.
+- Add explicit Interment/Resurrection/tombstone semantics where operational evidence justifies them.
+- Add distributed retention-claim/release records with convergence semantics distinct from Interment.
+- Add verified physical-placement observations and provider durability/integrity checks.
+- Implement **Archive/Hydrate** and GIWRI-facing **Embalm/Exhume** porcelain where remote storage support is mature enough.
+- Make Embalm preservation-first: qualifying remote copies must be established and verified before local Evict becomes legal.
+- Add explicit `Evict` versus `Reclaim` policy: Evict removes a local copy while preservation remains satisfied elsewhere; Reclaim removes physical data no active obligation requires that copy to satisfy.
+- Support authority-complete but payload-sparse replicas without treating physical absence as deletion intent.
 - Add richer reclamation/eviction policy using observed recomputation/storage economics.
 
-### Milestone 7: graph/loop control, composition, and human gates
+### Milestone 8: general graph/loop control, composition, and human gates
 
-- Add declarative workflow-control graph above the artifact DAG.
+- Add declarative workflow-control graph above the artifact DAG where not already required by the V1 execution substrate.
 - Add conditional edges, bounded revenance, stop predicates, and hard budgets.
-- Add fan-out/gather/reduce and reusable graph components while retaining global scheduler/provenance visibility.
+- Add richer reduce policies and reusable graph components while retaining global scheduler/provenance visibility; basic V1 map/gather remains the primitive foundation.
 - Add durable manual gates/Vigils, `pending`, `review`, and `resume`.
 - Add capability attenuation across nested scopes.
 - Add the generic escalation-request primitive; escalation requests may route to gates but never grant themselves authority.
 
-### Milestone 8: Bell Tower attention and optional daemon infrastructure
+### Milestone 9: Bell Tower attention and optional daemon infrastructure
 
 - Add durable attention-event/outbox model distinct from event history and gate state.
 - Add deduplication/correlation/severity policy and terminal inspection first.
@@ -106,9 +177,12 @@ V1 explicitly does **not** require cyclic workflow control, graph composition, h
 - Add external adapters only when maintainable; no adapter is required for correctness.
 - Experiment with an optional daemon for outbox delivery/waiting/scheduled work without moving semantic ownership out of the core library.
 
-### Milestone 9: Necropolis workflows and self-hosting integration
+### Milestone 10: Necropolis workflows and self-hosting integration
 
 - Implement the generic capabilities needed by Necropolis workflows; do not add Necropolis-specific node roles to GIWRI.
 - Let the Necropolis repository define reconstruction, scoring/evaluation, Woundkeeping, selection, review, and treatment/control graph definitions from ordinary primitives.
 - Run GIWRI control and treatment histories through those external workflow definitions.
 - Preserve generic lineage/provenance sufficient for Necropolis to perform lineage-aware statistics and decay-aware Woundkeeping analysis.
+- Treat closed-loop self-development as an integration specimen: candidate source/workflow descendants may be generated and evaluated automatically, but evaluation does not itself grant authority to change the selected project/workflow head.
+- Keep promotion policy explicit and outside the execution kernel; it may be automated under a declared policy or require a Vigil/human decision, but the promoted descendant becomes a new explicit historical state rather than silently rewriting the system that evaluated it.
+- Use self-hosting to test composition across source/project history, workflow history, execution evidence, evaluation, and promotion boundaries rather than as a prerequisite for GIWRI's core usefulness.
