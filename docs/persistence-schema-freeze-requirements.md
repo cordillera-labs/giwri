@@ -14,6 +14,9 @@ The following are established constraints rather than storage-format questions:
 - execution pins exact normalized definition/configuration rather than following mutable source;
 - project evidence follows decentralized-VCS principles and copied observations reconverge by stable identity;
 - GraphInstance continuation ancestry is explicit: root continuation, child continuation on resume, sibling continuations on divergent resume;
+- independently created durable historical observations/events use opaque UUIDv7 identities at every level; child identities are independently generated rather than derived from parent IDs;
+- canonical immutable semantic values use deterministic versioned content-derived identities; equal canonical content intentionally converges while different canonical values sharing one digest are an integrity failure;
+- causal, structural, lineage, fan-out, and retry relationships are represented explicitly rather than encoded into observation IDs;
 - **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
 - `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
 - logical CAS, physical object storage, authoritative history storage, and process materialization are separate roles;
@@ -72,25 +75,21 @@ Normative sources include:
 
 # Requirements to settle before durable schema freeze
 
-## 1. Merge-safe identities below `GraphInstanceId`
+## 1. Merge-safe identities below `GraphInstanceId` — identity construction settled
 
-Activations, Wakings, continuations, Capture/Publish observations, Promotion/lifecycle events, effect attempts, and other typed facts must survive decentralized copy/merge without identity collision or double-counting.
+The identity construction rule is now frozen and uniform:
 
-Before schema freeze GIWRI needs concrete identity construction for at least:
+> **Every independently created durable historical fact receives its own opaque UUIDv7. Every canonical immutable semantic value receives a versioned content-derived identity. Relationships are explicit records; child identities are not derived from parent identities.**
 
-- Activation;
-- Waking;
-- `ExecutionContinuation`;
-- typed event/observation records;
-- Capture observation;
-- Promotion/Advance event;
-- Interment/Resurrection event;
-- Publish/effect attempt;
-- expansion/mapped occurrence records where applicable.
+This applies to Activations, Wakings, `ExecutionContinuation`s, Capture observations, Promotion/Advance and Interment/Resurrection events, Publish/effect attempts, runtime expansion instances, mapped occurrences, and other independently created typed durable observations.
 
-Machine-local row numbers, insertion order, scheduler sequence, or PIDs cannot be sole durable identity.
+UUID ordering is useful for indexing/locality only. It is not authoritative causal order, scheduler order, recurrence order, fan-out order, or lineage position. Machine-local row numbers, insertion order, scheduler sequence, PIDs, or parent-local counters cannot replace the durable UUID.
 
-Copied observations retain identity. Independent new observations receive distinct identity even when their semantic/content fingerprints match.
+Copied observations retain identity and reconverge idempotently. Independently created observations receive distinct UUIDv7s even when their semantic fields match. Parent/child and other structural relationships are represented by explicit references.
+
+The persistence model does not require durable IDs for ephemeral internal work that never becomes an authoritative historical fact. The exact point at which execution intent must already be authoritative is a commit/result lifecycle boundary question in requirement 10, not a separate identity scheme.
+
+Concrete record layouts still need to carry these IDs, but merge-safe identity **construction itself is no longer a schema blocker**.
 
 ## 2. Wall-clock chronology and monotonic duration are distinct
 
@@ -128,7 +127,11 @@ A future authority-complete replica may therefore be payload-sparse without chan
 
 ## 6. Canonical encoding and digest identity require version/domain agility
 
-Long-lived content-derived identities must retain or imply canonicalization/semantic-schema version, digest algorithm/version, domain separation where appropriate, immutable-object verification on import/merge, and physical representation migration without semantic-identity loss.
+The identity class is settled: canonical immutable semantic values use deterministic content-derived identities, and equal canonical content intentionally converges to one semantic identity.
+
+What remains to freeze is the exact durable encoding contract: canonicalization/semantic-schema version, digest algorithm/version, domain separation between identity classes, immutable-object verification on import/merge, and physical representation migration without semantic-identity loss.
+
+A digest match for the same canonical value is ordinary convergence/deduplication. A digest collision between different canonical values is an integrity failure and must never silently collapse them.
 
 ## 7. Generic project-tree ancestry
 
@@ -240,7 +243,7 @@ The first schema must be able to represent at least:
 
 V1 gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is policy: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic may be expressed as reproducible convenience policy or ordinary downstream computation.
 
-What remains to freeze here is concrete merge-safe ID construction, exact record/type names, canonical encodings/digest domains, the terminal-disposition vocabulary and transition encoding, and the exact persisted representation of semantic population data versus full provenance references. Those are persistence-shape decisions, not reasons to reopen the fan-out behavior.
+What remains to freeze here is exact record/type names, canonical encodings/digest domains, the terminal-disposition vocabulary and transition encoding, and the exact persisted representation of semantic population data versus full provenance references. Those are persistence-shape decisions, not reasons to reopen the fan-out behavior.
 
 ---
 
@@ -277,8 +280,8 @@ GIWRI is ready to implement the local skeleton now.
 
 The first durable schema should be treated as frozen only when conformance fixtures demonstrate at least that:
 
-1. independent replicas create new history without identity collision;
-2. copied history reconverges idempotently;
+1. independent replicas create new UUIDv7-identified history without identity collision;
+2. copied UUIDv7-identified observations reconverge idempotently while equal canonical immutable values converge by their versioned content identities;
 3. duration measurement survives wall-clock adjustment;
 4. actor, executor, and environment dimensions remain distinguishable;
 5. arbitrary committed states exist without being assigned generic live/interred state;

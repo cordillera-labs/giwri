@@ -6,16 +6,16 @@ Those are different identity problems and should not be collapsed into one hash.
 
 ## Run identity and run comparability are separate
 
-A graph instance should have a globally portable unique identity whose only job is to identify that exact execution history.
+A graph instance has a globally portable unique identity whose only job is to identify that exact execution history.
 
 > **Run identity answers "which exact run is this?" A run fingerprint answers "which runs are meaningfully comparable?"**
 
-GIWRI should use a **time-sortable globally unique identifier for `GraphInstanceId`**, with UUIDv7 as the intended representation unless implementation experience exposes a concrete reason to change it before the persistence format is frozen.
+GIWRI uses a **time-sortable globally unique UUIDv7 for `GraphInstanceId`**.
 
 Conceptually:
 
 ```text
-GraphInstanceId = time-sortable globally unique identity
+GraphInstanceId = UUIDv7
 ```
 
 Time-sortability is useful beyond human-readable chronology. Long-lived empirical histories will commonly be scanned, indexed, exchanged, and merged by time range. A timestamp-ordered identifier can improve locality in ordered indexes, make append-heavy histories friendlier to storage engines, make chronological range queries cheap, and allow replication/merge implementations to identify broad "newer than this region" candidates without first sorting arbitrary random identifiers.
@@ -24,7 +24,77 @@ These are optimizations rather than semantic shortcuts. UUID ordering is **not**
 
 The graph-instance identity is generated independently of workflow contents, host details, or analytical assumptions. The UUID is not a claim that the run is reproducible or equivalent to any other run. Two independent executions of identical work receive different graph-instance identities.
 
-Start time remains explicit immutable metadata even when the identifier contains sortable time information. The timestamp encoded into an identifier is useful for ordering and storage locality; it should not become the only retained execution-time record.
+Start time remains explicit immutable metadata even when the identifier contains sortable time information. The timestamp encoded into an identifier is useful for ordering and storage locality; it is not the only retained execution-time record and has no causal or semantic authority.
+
+## Uniform durable identity law
+
+GIWRI uses one deliberately boring identity rule across durable execution/history observations:
+
+> **Every independently created durable historical fact receives its own opaque UUIDv7. Every canonical immutable semantic value receives a versioned content-derived identity. Relationships are explicit records; child identities are not derived from parent identities.**
+
+The UUIDv7 rule applies uniformly to independently created durable observations and events, including where applicable:
+
+- `GraphInstanceId`;
+- `ExecutionContinuationId`;
+- `ActivationId`;
+- `WakingId`;
+- runtime `ExpansionInstanceId`;
+- mapped occurrence identity;
+- Capture observations;
+- Promotion/Advance events;
+- Interment/Resurrection events;
+- Publish/effect attempts;
+- other independently created typed durable observations.
+
+Children receive independently generated IDs rather than hashes, counters, or compound identifiers derived from parents. Causal and structural relationships are represented explicitly:
+
+```text
+ExpansionInstance E
+    contains occurrence O
+
+occurrence O
+    creates Activation A
+
+Activation A
+    attempted by Waking W
+```
+
+GIWRI must not encode semantic meaning into UUID layout beyond UUIDv7's ordinary time-sortable representation. In particular, UUID order is never authoritative scheduler order, causal order, fan-out order, recurrence order, or lineage position.
+
+Machine-local row numbers, insertion sequence, PIDs, scheduler counters, or parent-local visit numbers may be useful implementation metadata but are not durable identity.
+
+Copied observations preserve their UUIDs and therefore reconverge idempotently across replicas. Independently created observations receive independently generated UUIDs even when every semantic field happens to match.
+
+### Content-derived identity is a different identity class
+
+Canonical immutable semantic values use deterministic content-derived identities rather than observation UUIDs. Examples include immutable file/tree content, normalized definition revisions, collection values where represented canonically, and other immutable semantic values for which equal canonical content is intended to converge.
+
+A content-derived identity must carry or imply enough version/domain information to interpret and verify it correctly, including as appropriate:
+
+- canonical encoding or semantic-schema version;
+- digest algorithm/version;
+- domain separation between identity classes;
+- integrity verification on import/merge.
+
+The exact digest algorithm and canonical encodings remain persistence-format decisions unless frozen elsewhere.
+
+Equal canonical content intentionally produces the same content-derived identity. That convergence is the point: copies and independently rediscovered identical immutable values should deduplicate and compare equal without acquiring new semantic identity merely because they were observed twice.
+
+A digest collision between **different canonical values** is not ordinary convergence. It is an integrity failure and must not silently identify different semantic content as the same value.
+
+Observation identity and content identity therefore answer different questions:
+
+```text
+UUIDv7 observation ID
+    -> which historical fact/event is this?
+
+versioned content-derived ID
+    -> which canonical immutable value is this?
+```
+
+Neither substitutes for the other. A fresh Activation may have a new UUIDv7 while resolving to content with an already-existing `ContentDigest`; two independent Captures may have different UUIDv7 observation identities while referencing the same immutable tree.
+
+The persistence model need not assign durable identity to ephemeral internal work that never becomes an authoritative historical fact. The precise commit/crash boundary that determines when an attempted operation must already have authoritative durable identity is specified by the commit/result lifecycle semantics rather than by inventing a third identity class.
 
 ## Run fingerprint
 
@@ -76,10 +146,10 @@ Longitudinal analysis often needs to distinguish observations such as:
 
 GIWRI should support this without collecting unnecessary identifying hardware/network data.
 
-The default model should use a **random stable executor identity** generated by the GIWRI installation or execution environment, for example:
+The default model uses a **stable UUIDv7 executor identity** generated by the GIWRI installation or execution environment, for example:
 
 ```text
-ExecutorInstanceId = random globally unique identity
+ExecutorInstanceId = UUIDv7 generated once for the executor identity
 ```
 
 This identity is pseudonymous. It need not encode IP address, MAC address, motherboard serial number, disk serial, hostname, user account, or other real-world identifier.
@@ -123,7 +193,7 @@ If a user or organization has a real need to recognize the same physical machine
 
 The raw hardware identifier must not be persisted in project history merely to support this feature.
 
-This is distinct from the default random executor identity and should not be required for ordinary performance analysis.
+This is distinct from the default executor identity and should not be required for ordinary performance analysis.
 
 ## Cluster and ephemeral executors
 
