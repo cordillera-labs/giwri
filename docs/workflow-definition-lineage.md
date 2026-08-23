@@ -80,9 +80,39 @@ human/agent authoring provenance where known
 commit annotation/message where supplied
 ```
 
-The exact fields remain open.
-
 Versions should form a history graph rather than assuming a single linear sequence. Experimental workflow development may branch, compare alternatives, and later merge decisions just as software source control does.
+
+### Revision identity — settled
+
+The identity scheme for definition revisions is settled. It follows the uniform durable identity law and the observation/content split already realized in `giwri-core`.
+
+**A definition revision is an independently created durable historical fact.** Creating one is an authoring event, and it receives its own opaque UUIDv7 observation identity, `DefinitionRevisionId`, joining the reserved observation namespaces. Two authors independently committing byte-identical content remain two distinct historical events; the revision record is not content-addressed.
+
+**Parent pointers name revision observation identities.** Creating a revision against exact expected parent identities compares `DefinitionRevisionId` values. Concurrent authors working from the same parent naturally produce sibling revisions rather than last-writer-wins updates.
+
+**The revision record references content identities rather than embedding them in its own identity:**
+
+- the exact authored **document snapshot** digest — the whole root document's raw bytes under the `definition-text` domain;
+- the per-domain normalized digests — the Ritual under `normalized-definition`, and the fault overlay and run metadata each under their own reserved domains.
+
+**The document snapshot and the domain revisions are different identities.** The raw-bytes digest identifies the exact bytes the author had; it is provenance evidence and execution-pinning material. A domain revision's content identity is its normalized digest. A change confined to descriptive metadata or to formatting therefore produces a new document snapshot without producing a new Ritual content identity, exactly as DB-INV-01/DB-INV-02 in [`definition-bundling-and-continuation-semantics.md`](definition-bundling-and-continuation-semantics.md) require. Divergence reporting is correspondingly two-level: a working file may be textually diverged while semantically identical, and the two conditions are distinguishable by construction.
+
+### Normalization contract — settled
+
+Normalization is **minimal and syntactic**:
+
+- the authored document is parsed into typed per-domain structures; each domain's canonical value is encoded with RFC 8785 canonical JSON and digested under that domain's context;
+- normalization erases only comments, formatting, and table/key ordering;
+- it does **not** fill defaults, desugar, or otherwise resolve semantics: an omitted field is absent from the canonical record, and default resolution happens later, at elaboration, under the elaborated-graph identity;
+- authored identifiers are not normalized; identifier validation requires NFC input instead.
+
+Consequently two definitions differing only by an explicit-default versus an omitted field have distinct normalized identities; their semantic equality surfaces at the elaborated-graph digest, not before.
+
+### Cross-replica convergence is deliberately not identity-level
+
+Two replicas that independently create revisions from the same parent — or independently author identical content — mint distinct revision observations. That is correct history, not an error, and it converges the same way every observation family does: copied revision records merge idempotently by UUID.
+
+Reconciling *independently created* overlapping histories is an **intentional, explicitly invoked operation whose semantics are deferred**. A normalized-digest index may propose candidate correspondence (including exact-content origin recovery for copy/paste transport), but proposals never silently become authoritative lineage.
 
 ## GIWRI-mediated authoring is the intended edit path
 
@@ -367,17 +397,15 @@ Physical deduplication between them is an implementation detail. Semantic author
 
 This direction should be settled before persisted graph identity is difficult to change, but several details remain intentionally open:
 
-- exact names for Ritual lineage IDs and definition revision IDs;
 - exact CLI command vocabulary for workflow mutation, status, import, binding, reconciliation, clone/fetch/merge, and bundle exchange;
 - whether graph-entity lineage IDs appear in authoring syntax or sidecar/registry metadata;
 - how semantic rename/split/merge correspondence is proposed and confirmed;
 - whether control-edge lineage receives stable identity directly or is derived from endpoint/entity relationships plus edge role;
 - how subgraph extraction/inlining affects entity lineage;
-- what constitutes the canonical authored-definition snapshot;
 - how elaboration/configuration identity is represented;
 - how external Git commits, generated definitions, published examples, exported revisions, and imported subgraphs are recorded as origins;
 - how content identity can recover provenance for copied/pasted definitions without requiring special transport tooling;
-- how graph-definition branches and merges are represented;
+- how definition-lineage merge revisions and cross-replica reconciliation are represented (branching by sibling revisions against explicit parents is settled; reconciliation is an intentional explicit operation, deferred);
 - how unbound sequences are bound into established lineage after raw editing;
 - how apocryphal imports are distinguished from intentionally new lineage roots;
 - exact replication/packing/transport protocol and trust/attestation model;

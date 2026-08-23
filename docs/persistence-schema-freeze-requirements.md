@@ -146,7 +146,7 @@ The durable encoding contract is now also settled:
 - **Raw byte content digests as raw bytes with no canonicalization.** This covers file payloads and the exact authored definition text: byte-identical content has identical identity.
 - **Structured canonical semantic values encode with RFC 8785 canonical JSON (JCS) before digesting.** This covers normalized definition revisions, committed collection values, and other canonical records. Non-finite floats are rejected at validation before a value can become canonical.
 - **Immutable directory/state trees use a minimal versioned Merkle tree record**: entries sorted bytewise by name, each carrying the name, a small closed entry kind, and the child `ContentDigest`, canonically encoded and digested under the tree domain.
-- **TOML remains the human authoring surface only.** An authored definition's exact revision identity digests its raw bytes; normalization parses the authored text into a canonical semantic value whose identity follows the JCS rule. The execution kernel consumes canonical values and digests and never depends on the authoring format.
+- **TOML remains the human authoring surface only.** An authored definition's exact **document snapshot** identity digests the root document's raw bytes under the `definition-text` domain; normalization parses each semantic domain of the authored text (Ritual, fault overlay, run metadata) into its own canonical semantic value whose identity follows the JCS rule under that domain's digest context. A change confined to one domain changes the document snapshot but not another domain's normalized identity. The execution kernel consumes canonical values and digests and never depends on the authoring format. (See requirement 16 for the definition-revision record that ties these identities together.)
 
 A digest match for the same canonical value is ordinary convergence/deduplication. A digest collision between different canonical values is an integrity failure and must never silently collapse them.
 
@@ -338,6 +338,25 @@ The persisted representation is **two records with an explicit cross-reference**
 - A provenance manifest: an ordinary UUIDv7-identified observation referencing the expansion instance, member occurrence identities, child Activations, Wakings, and retained evidence.
 - The two commit together as one transactional unit and reference each other explicitly. Observation identities appear only in the manifest and never contaminate the semantic record or any projection unless a workflow deliberately binds provenance as evidence.
 - A conformance fixture must demonstrate that the committed `GatherPopulation` record is exactly reproducible from the provenance manifest, so committed interpretation can never silently diverge from retained observation.
+
+## 16. Definition-revision records — identity settled
+
+A workflow-definition revision is an independently created durable historical fact: an authoring event with its own opaque UUIDv7 observation identity, `DefinitionRevisionId`. The revision record is not content-addressed; two authors independently committing byte-identical content remain two distinct historical events, and copied revision records reconverge idempotently by UUID like every other observation family.
+
+The durable revision record must reference, at minimum:
+
+- its Ritual lineage identity;
+- exact expected parent `DefinitionRevisionId` values (zero or more; concurrent creation against one parent yields sibling revisions rather than last-writer-wins);
+- the exact authored document snapshot digest (`definition-text` domain, raw bytes of the whole root document);
+- the per-domain normalized digests: Ritual (`normalized-definition`) plus reserved domains for the normalized fault overlay and normalized run metadata;
+- parser/normalization schema version where not already carried by the digest domain context;
+- origin/authoring provenance where known.
+
+The document snapshot and the per-domain normalized identities are distinct identity roles: the snapshot preserves the exact bytes authored, while each domain's normalized digest is that domain's content identity, so metadata-only or formatting-only edits change the snapshot without changing the Ritual's content identity.
+
+Normalization for these domains is minimal and syntactic: it erases only comments, formatting, and table/key ordering, does not fill defaults or desugar, and requires NFC identifiers at validation rather than normalizing them. Semantic equality across omitted-versus-explicit defaults surfaces at the elaborated-graph identity, not at the normalized-definition identity.
+
+Cross-replica convergence of independently created revisions is deliberately not identity-level. Reconciling independently created overlapping definition histories is an intentional, explicitly invoked operation whose semantics are deferred; content-digest indexes may propose correspondence but never silently bind lineage.
 
 ---
 
