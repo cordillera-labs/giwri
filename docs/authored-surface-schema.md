@@ -210,6 +210,8 @@ Policy maps the closed disposition vocabulary to sets of **successor Summon name
 
 Nothing is authored for fan-in. A consumer with multiple derived incoming edges is an AND-join under the settled rules: each activated incoming value binds at its declared target; incompatible overlaps or different values at one target are a typed input-resolution conflict surfaced before any Waking. There is no join-mode field; reconciliation of divergent values is an ordinary downstream Summon.
 
+Mapped Expansion/Gather population handling is separate from this edge fan-in rule. Population success/failure tolerance is expressed by ordinary Summon computation over Gather-projected values, not by another `join_mode`.
+
 ## Evidence inputs
 
 An `input` entry may bind **retained evidence** instead of an `ActivationResolution` output:
@@ -254,15 +256,22 @@ item       = { target = "/scenario.json", access = "read" }
 
 [ritual.gather.scenario-results]
 expansion   = "scenario-runs"
-member-slot = "result"                      # template slot gathered per member
+member-slot = "result"                      # member output selected by this projection
 slots.population = { kind = "collection" }
 ```
 
 - The mapped-item binding is declared **on the expansion site** (`item`), wiring each committed occurrence's value into the template's view; the template itself declares no input for it.
 - A template's activation flows through its declared expansion site, not through a derived edge. No derived edge may route into it, whichever authored source would derive that edge — a producer's `policy` successor list, or the template's own `after` or `input` entries — and each of those is a validation error.
-- Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three, and a gather's slots are consumed with ordinary `from = "scenario-results.population"` input entries. No special gather-edge syntax exists.
-- A gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical collection value and therefore needs no filesystem `path` adapter. The gather primitive defines how that named semantic value is derived from the authoritative population facts.
-- Gather completion, membership authority, and projection semantics are entirely the settled mapped-expansion rules; the surface adds only names.
+- A Gather names the **Expansion population it projects**, not merely the reusable template Summon. The same Summon template may therefore be used by several expansion sites without combining their populations; each Gather's `expansion` reference identifies exactly which authoritative membership it observes.
+- **Gather is a projection declaration.** It closes when the named Expansion's authoritative population is terminal and turns the author-selected member facts/outputs into ordinary immutable Gather slot values. Gather options describe **which observations become data**, not whether the population is acceptable or which control branch should run.
+- In the `0.0.1` surface, `member-slot` is the minimal projection selector: it names one declared template output to include per member, and `slots.population` names the resulting canonical collection value. The semantic model also permits richer projections—such as terminal disposition/counts, mapped key/ordinal information, several selected member outputs, or deliberately selected retained failure evidence—but the exact additional authored syntax is deferred rather than being smuggled into the Milestone-1 parser.
+- Facts not projected by Gather remain provenance/history rather than ambient semantic context. Full population provenance remains inspectable independently.
+- Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three. Gather slots are consumed through ordinary consumer `input`, e.g. `from = "scenario-results.population"`; Gather does not bind itself directly to a particular consumer.
+- A Gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical semantic value and therefore needs no filesystem `path` adapter.
+- Gather has no Summon-style acceptance or output-branching policy. A downstream ordinary Summon consumes the projected population and may perform arbitrary acceptance, selection, scoring, reconciliation, failure classification, or branching logic through the normal Summon result/output-policy machinery.
+- GIWRI may ship predefined reusable Summons or authoring sugar for common population decisions—require all resolved, require any resolved, use successful results while separately routing failures, require a resolved fraction/count—but these are composition conveniences over ordinary Gather outputs, not privileged Gather modes. Arbitrary rules such as “select top-k if at least 80% resolved” remain standard authored Summon logic.
+
+> **Expansion defines who exists. Gather declares which facts about that population become data. Summons decide what those facts mean.**
 
 ## Pattern: threaded workspace slots
 
@@ -439,11 +448,12 @@ tags      = ["ci", "demo"]
 - the typed result-envelope contract (reserved for future policy predicates);
 - the fault-family vocabulary and Milestone-5 fault execution semantics beyond the closed `fault_overlay` 0.0.1 authored shape;
 - tracked-Ritual registry/default pointer in `giwri.toml`;
+- richer Gather projection authoring syntax beyond the `0.0.1` single `member-slot` projection, including multiple projected member slots, selected disposition/count facts, and selected retained evidence;
 - JSONL acceptance as a producer convenience for collection slots;
 - the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
 - consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot.
 
-Everything open is additive: nothing above forecloses these, and none of them may be resolved implicitly by implementation.
+Everything open is additive at the semantic level; because the authored `0.0.1` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
 
 ## Explicitly rejected
 
