@@ -369,6 +369,11 @@ tags      = ["ci", "demo"]
 - the fault-overlay rule schema beyond the illustrative shape above;
 - tracked-Ritual registry/default pointer in `giwri.toml`;
 - JSONL acceptance as a producer convenience for collection slots;
-- the composed-slot primitive (base-plus-overlay Merkle grafting with recomposing substitution) for narrow-envelope workspace threading.
+- the composed-slot primitive (base-plus-overlay Merkle grafting with recomposing substitution) for narrow-envelope workspace threading;
+- consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot.
 
 Everything open is additive: nothing above forecloses these, and none of them may be resolved implicitly by implementation.
+
+## Explicitly rejected
+
+**Streaming pipe/channel dataflow between Summons is a non-goal, not a deferred feature.** Named streaming pipes would require OS-specific integration, make provenance instrumentation of in-flight data intractable, and destroy crash recovery — a partially consumed stream cannot resume from committed facts, so any crash discards the run. The intended agentic workloads exchange committed values, not streams, and a genuine streaming stage always has an escape hatch: run the entire pipe inside a single Summon command, where it is one action with one committed result. This rejection is recorded so the idea is not re-litigated as a hypothetical.
