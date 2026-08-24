@@ -276,17 +276,7 @@ The selected entry set is part of the **effective instance configuration**, reco
 
 Reserved, not V1: alternative entries whose branches reconverge on a shared downstream consumer. V1 fan-in is an AND-join, so a consumer fed by an unselected branch is `skipped` through ordinary propagation; alternative-entry convergence belongs to the later OR-join/conditional-control work.
 
-Reserved, not V1: configurable join/failure tolerance at a fan-in. The motivating taxonomy for that later work has at least three distinct shapes, none of which V1's fixed AND-join attempts to serve:
-
-- **strict AND-join** — any activation failure among the fan-out's members invalidates the whole fan-out and its join. This is the shape for parallel computation where every member is necessary, e.g. compiling a set of translation units where one failed compile invalidates the link.
-- **recorded-loss joins** — member failures are acceptable and simply recorded rather than invalidating the join, e.g. a tournament that dispatches many candidate implementations and selects the best result, tolerating a small fraction of failed Wakings as ordinary loss rather than a join failure.
-- **hybrid gates** — successes are already useful and actionable as they arrive, but the gate withholds advancement until full coverage is achieved, re-running only what is still missing, e.g. code review split over disjoint subtrees, where each completed subtree's findings are actionable immediately while the gate still requires every subtree in the change set to be reviewed before advancement.
-
-V1 ships only the fixed AND-join default described above. These three shapes motivate the later configurable join-mode work; they are not V1 surface.
-
-The intended implementation direction for that later work is **decoupling gather from control flow** rather than growing a privileged join-mode algebra. Gather stays a pure collector: it assembles the n runtime mapped results — including per-member disposition and failure facts where the declared projection binds them — into one coherent schema. The *decision* about what that population means is then an ordinary Summon that consumes the gathered schema as ordinary input, performs its computation the normal way, and routes through the same producer-side disposition/policy machinery every node uses for output branching. No second branching mechanism is introduced at the join. The strict AND, recorded-loss, and hybrid-gate shapes above would then ship as pre-made routing Summons — composition sugar over general gather semantics and the generic control flow, not new engine semantics.
-
-This composition also keeps the decision space open-ended without growing the engine: richer selection and branching logic — requiring x% of members to have succeeded, choosing the top-k results, or any other population-level criterion — is built by the workflows that want it out of the supplied primitives, rather than GIWRI attempting to design a vocabulary for every possible branching decision shape.
+Mapped-expansion population handling is **not** another fan-in join mode. Ordinary fan-in above remains the fixed V1 AND-join over incoming graph edges. Expansion success/failure tolerance, candidate selection, and other population-level decisions are expressed after Gather as ordinary computation; they do not add a `join_mode` to fan-in or Gather.
 
 ---
 
@@ -502,17 +492,17 @@ Nested mapping does not introduce a nested-specific scheduler, cache, retry mode
 
 If a proposed nested-map feature requires special runtime machinery beyond ordinary declared expansion composition and Ritual grammar/validation, that additional mechanism is not implied by V1 nested mapping and requires separate design.
 
-### Gather is a population barrier over authoritative facts
+### Gather is a projection declaration over an authoritative terminal population
 
-Expansion membership becomes authoritative before any mapped child is eligible. Gather therefore evaluates the exact committed population, not whichever outputs happen to exist.
+Expansion membership becomes authoritative before any mapped child is eligible. Gather therefore observes the exact committed population, not whichever outputs happen to exist.
 
-For V1, the primitive gather barrier closes when every authoritative member has reached a terminal disposition. A member may be terminal with an `ActivationResolution`, or terminal without one because execution/contract failure, abandonment, skip/control disposition, or another explicitly modeled terminal class prevented a semantic result.
+For V1, the primitive Gather barrier closes when every authoritative member has reached a terminal disposition. A member may be terminal with an `ActivationResolution`, or terminal without one because execution/contract failure, abandonment, skip/control disposition, or another explicitly modeled terminal class prevented a semantic result.
 
-> **Terminality is an observation. Acceptability is policy.**
+> **Terminality is an observation. Acceptability is ordinary workflow computation.**
 
 A zero-cardinality expansion is a valid committed empty population. It is not globally equivalent to `SKIPPED`.
 
-The engine must preserve a raw factual gather representation sufficient to reconstruct the population without hidden scheduler state. Conceptually it includes, for every authoritative occurrence:
+The engine must preserve a raw factual population representation sufficient to reconstruct the expansion without hidden scheduler state. Conceptually it includes, for every authoritative occurrence:
 
 - occurrence identity;
 - mapped key when declared;
@@ -522,41 +512,60 @@ The engine must preserve a raw factual gather representation sufficient to recon
 - terminal disposition;
 - `ActivationResolution` and exposed immutable output references when one exists;
 - structured execution/contract/abandonment information when no resolution exists;
-- references to retained terminal evidence where policy is allowed to inspect it.
+- references to retained terminal evidence where retention policy preserved it.
 
 At population level it preserves the expansion instance, exact authoritative membership/cardinality, completeness/terminality, and counts or equivalent derivable facts by disposition.
 
-The complete provenance manifest and the ordinary semantic population exposed to downstream computation are distinct concerns. Incidental current-run observation identities need not perturb downstream exact-reuse compatibility unless the workflow explicitly chooses to expose those identities as semantic inputs. Full provenance remains inspectable and may be deliberately bound as evidence when a workflow needs it.
+A **Gather declaration is a projection over those authoritative population facts**. It declares which member facts and which declared member outputs become ordinary immutable Gather slot values, and how those observations are canonically organized. Gather options therefore answer questions such as:
 
-### Gather policy is reproducible convenience, not privileged meaning
+- which member output slots matter to this downstream computation;
+- whether terminal disposition or aggregate disposition counts are exposed;
+- whether mapped key/ordinal information is part of the semantic population;
+- whether selected retained failure evidence is deliberately projected;
+- how absence of a requested output from a terminal failed member is represented.
 
-GIWRI may provide useful built-in gather policy sugar such as requiring all members to resolve, requiring at least N members to resolve, exposing only resolved member values, or performing other deterministic generic acceptance/projection operations.
+> **Gather options describe observation, not judgment.**
 
-However:
+A narrow projection might expose only successful result values plus `resolved/total` counts. A failure evaluator might instead project each member's disposition together with selected retained workspace/evidence slots. An experimental workflow may deliberately expose still richer identities or attempt facts when those observations are part of the experiment. Facts not projected remain provenance/history rather than hidden semantic context.
 
-> **Any built-in gather policy must be reproducible by an ordinary Summon from the raw engine-exposed population facts.**
+The complete provenance manifest and the ordinary semantic population exposed by Gather are therefore distinct concerns. Incidental current-run observation identities need not perturb downstream exact-reuse compatibility unless the workflow explicitly projects them as semantic inputs. Full provenance remains inspectable and may be deliberately bound or projected when a workflow needs it.
 
-Built-in policy must not depend on hidden scheduler knowledge unavailable to a normal node. The genuinely privileged primitive is the engine's ability to know the authoritative population and turn member execution state, including terminal members without successful values, into immutable ordinary input.
+Gather itself does **not** decide whether the population is acceptable, choose winners, reconcile divergent outputs, classify failures, request retries, or branch control flow. Those are ordinary computations over Gather outputs.
 
-This permits different workflows to make different choices over the same facts:
+### Population interpretation and branching are ordinary Summon computation
 
-- a large implementation tournament may proceed with enough resolved candidates while failed members simply have no candidate value and remain counted in history;
-- a code-review fan-out may use partial successful reviews for repair while a later quality gate separately refuses to clear unless all required reviews resolved;
-- an all-or-nothing workload may reject continuation after any member fails to resolve.
+A downstream Summon consumes Gather slots through ordinary `input` bindings and may implement arbitrary deterministic or agentic population logic: acceptance thresholds, top-k selection, scoring, reconciliation, failure classification, retry-set construction, or any other workflow-specific decision.
 
-A terminal mapped member may lack a value without disappearing from the expansion. Partial failure changes the observed state of the population; it never retroactively changes membership.
+For example, an authored Summon may express: select the top five candidates if at least 80% of the Expansion members resolved successfully; otherwise produce a different declared outcome and route another evaluation pass. Nothing about that rule belongs in Gather.
+
+GIWRI may ship **predefined reusable Summons or authoring sugar that expands to ordinary Summons** for common population decisions. Representative conveniences include:
+
+- require all members to have resolved, appropriate for all-required work such as parallel compilation;
+- require at least one member to have resolved, appropriate for lossy best-of workflows;
+- expose/use successful results while separately routing a failure path when any members failed, appropriate for code-review-style workflows where completed reviews remain useful evidence;
+- require a declared resolved fraction or count before advancing.
+
+These conveniences are examples and composition sugar, not privileged Gather modes. They consume the same projected Gather values an author-written Summon can consume and branch through the same ordinary Summon result/output-policy machinery.
+
+> **Any supplied population helper must be reproducible by an ordinary Summon from Gather-exposed semantic values.**
+
+This keeps the decision space open-ended without growing the engine. New acceptance, selection, reconciliation, or branching rules are authored computation rather than requests for new engine-level join semantics.
+
+If successful per-member results need to drive work **before** the full Expansion population is terminal, that early work proceeds on ordinary per-member causal paths. Gather remains the full-population terminal barrier; it does not become a streaming or partial-population control mechanism.
 
 ### Gather does not implicitly reconcile divergent state
 
-Gather exposes member results; it does not decide how divergent immutable states become one downstream state.
+Gather projects member facts and values; it does not decide how divergent immutable states become one downstream state.
 
-If mapped members each produce divergent workspace/project trees, selecting one candidate, deterministic common-base merging, n-way reconciliation, concatenation, agent synthesis, score-based choice, or another combination is an explicit downstream computation. Existing immutable-state law continues to apply:
+If mapped members each produce divergent workspace/project trees, selecting one candidate, deterministic common-base merging, n-way reconciliation, concatenation, agent synthesis, score-based choice, or another combination is an explicit downstream Summon computation. Existing immutable-state law continues to apply:
 
 > **Combining divergent state is computation. It is never implicit storage behavior.**
 
 Selecting one candidate tree inside a Ritual is workflow-local dataflow selection and is not automatically a project-state Promotion. Promotion remains a separate authority boundary.
 
-This separation keeps gather semantically generic: fan-out creates a population; gather makes the completed population factual and available; ordinary workflow computation preserves, combines, filters, scores, reconciles, or selects from it.
+This separation keeps Gather semantically generic:
+
+> **Expansion defines who exists. Gather declares which facts about that population become data. Summons decide what those facts mean.**
 
 ---
 
