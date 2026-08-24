@@ -22,7 +22,7 @@ Any TOML representation producing the same parsed structure is equally valid: no
 ## `giwri.toml`
 
 ```toml
-project_schema = "0.0.1"
+giwri_schema = "0.0.1"
 
 [project]
 name = "example-service"        # human label; not a GIWRI identity
@@ -47,11 +47,10 @@ Open, deferred to the tracked-Ritual registration design: whether `giwri.toml` c
 Three top-level domain tables, each independently normalized and digested under its own domain:
 
 ```toml
-ritual_schema = "0.0.1"
+giwri_schema = "0.0.1"
 
 [ritual]        # functional definition — normalized-definition domain
 [fault_overlay] # execution overlay — its own domain; absent when unfaulted
-                # carries its own required fault_overlay_schema = "0.0.1"
 [metadata]      # descriptive only — its own domain; never execution-affecting
 ```
 
@@ -59,17 +58,27 @@ No key may straddle domains; the table boundary is the domain boundary. The one 
 
 ## Schema versions
 
-Every authored surface declares the version of the surface it was written against, as a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
+An author declares **one** version, and only one: `giwri_schema`, a required top-level key of every authored file — Ritual root documents and `giwri.toml` alike.
 
-There are two versioned surfaces, and they version independently because they have separate lineage. Each declares its version under a key that names the surface it versions, so no reader has to infer which version a value belongs to:
+```toml
+giwri_schema = "0.0.1"
+```
 
-- **`ritual_schema`** — root-level key of a Ritual root document, versioning the Ritual document surface;
-- **`project_schema`** — root-level key of `giwri.toml`. The same authored surface in another file, carried on the same version, under a key that names the file it sits in;
-- **`fault_overlay_schema`** — key inside `[fault_overlay]`, versioning the overlay surface.
+The value is a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes, so every version has exactly one spelling. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
 
-All three are required. None of them is the canonical *record* schema, which is an engine-side encoding version carried inside digested bytes and never authored.
+Underneath, the domains still version separately: the `[ritual]` surface, the `[fault_overlay]` surface, and the `giwri.toml` surface each have their own schema version and their own lineage. An author never spells that combination. The engine holds an internal table mapping each accepted `giwri_schema` to the per-domain versions it selects, and that table is the only statement of the mapping:
 
-A version this build does not accept is a hard located error at the offending key. There are no versioned parsers and no migration: reconstructing an old workflow exactly means running the binary that matches its declared versions, which is what exact reconstruction means in the first place. The version trackers exist to keep longitudinal continuity for statistics across a study, not to make one binary read every surface revision. Until `1.0.0` the surfaces remain in flux and a bump may well be breaking, so pinning the binary alongside the definition is the expected practice rather than a workaround.
+| `giwri_schema` | ritual | fault_overlay | project |
+| --- | --- | --- | --- |
+| `0.0.1` | `0.0.1` | `0.0.1` | `0.0.1` |
+
+One authored constant therefore cannot name a combination of domain versions the build does not implement — the failure mode a per-domain key invites, where each key is individually valid and the combination is not — and an author has one thing to write and one thing to bump. This is the shape Rust editions and Compose file versions converged on for the same reason. The bookkeeping the table adds is engine-side and pinned by tests.
+
+**The per-domain versions are what the normalized records carry**, never the authored constant. This is what keeps domain isolation intact across a bump: when a future `giwri_schema` moves only the overlay surface, its table row leaves `ritual` where it was, and every existing Ritual record stays byte-identical — the same definition still has the same `normalized-definition` identity. Had the records carried `giwri_schema` itself, that bump would silently renumber every domain of every document. None of these is the canonical *record* schema either, which is an engine-side encoding version carried inside digested bytes and never authored.
+
+A `giwri_schema` this build does not accept is a hard located error at the key. There are no versioned parsers and no migration: reconstructing an old workflow exactly means running the binary that matches its declared version, which is what exact reconstruction means in the first place. The version exists to keep longitudinal continuity for statistics across a study, not to make one binary read every surface revision. Until `1.0.0` the surfaces remain in flux and a bump may well be breaking, so pinning the binary alongside the definition is the expected practice rather than a workaround.
+
+Reserved for the multi-file definition layout of `definition-bundling-and-continuation-semantics.md` (a Ritual document beside its own `faults.giwri`): every file of one authored definition declares the same `giwri_schema`, and a disagreement between them is a typed error rather than a precedence question.
 
 ## Entries
 
@@ -291,7 +300,7 @@ input = [
 ## Worked example
 
 ```toml
-ritual_schema = "0.0.1"
+giwri_schema = "0.0.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -407,9 +416,8 @@ binding = [
 slots.report = { path = "/report.html", kind = "file" }
 
 [fault_overlay]
-fault_overlay_schema = "0.0.1"
-root_seed            = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
-derivation           = "giwri-fault-prng-v1"
+root_seed  = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
+derivation = "giwri-fault-prng-v1"
 
 [[fault_overlay.rule]]
 target      = "unit-tests"

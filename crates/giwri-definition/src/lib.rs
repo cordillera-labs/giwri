@@ -31,7 +31,9 @@ mod scope;
 mod static_plan;
 
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
-pub use document::{RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError};
+pub use document::{
+    DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
+};
 pub use document_identity::DocumentIdentity;
 pub use document_normalization::{
     CANONICAL_RECORD_SCHEMA, NormalizationError, NormalizationErrorKind,

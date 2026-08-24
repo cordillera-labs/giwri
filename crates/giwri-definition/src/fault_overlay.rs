@@ -11,7 +11,6 @@
 //! rule. Two rules over one target would need a precedence order to mean
 //! anything, and an implied precedence order is a rule GIWRI never states.
 
-use crate::document::{SchemaVersion, read_schema_version};
 use crate::error::DefinitionErrorKind;
 use crate::name::Name;
 use crate::reader::{Result, ValueReader};
@@ -65,11 +64,6 @@ impl FaultRule {
 /// The execution-overlay domain of a Ritual root document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaultOverlay {
-    /// The authored `fault_overlay_schema`: the version of the overlay
-    /// surface this overlay is written against. The overlay has its own
-    /// lineage, so it versions independently of the Ritual document surface
-    /// around it.
-    pub schema_version: SchemaVersion,
     /// Seed material for the overlay's deterministic derivation.
     pub root_seed: String,
     /// The named derivation the seed feeds.
@@ -85,12 +79,12 @@ impl FaultOverlay {
     /// an orphaned rule rather than an inert one. Reading it here keeps the
     /// check at the one place that sees both a rule and the declared Summons.
     ///
-    /// The overlay carries its own `fault_overlay_schema`: overlay lineage is
-    /// separate from Ritual lineage, so the two surfaces version separately
-    /// and under keys that name the surface each versions.
+    /// The overlay declares no version of its own. The document's single
+    /// `giwri_schema` selects the overlay domain's schema version through the
+    /// table in [`crate::document`], so overlay lineage stays separate from
+    /// Ritual lineage without a second authored constant to keep consistent.
     pub(crate) fn parse(value: &ValueReader<'_>, ritual: &Ritual) -> Result<Self> {
         let mut reader = value.table()?;
-        let schema_version = read_schema_version(&reader.required("fault_overlay_schema")?)?;
         let root_seed = reader.required("root_seed")?.string()?.to_owned();
         let derivation = reader.required("derivation")?.string()?.to_owned();
 
@@ -103,7 +97,6 @@ impl FaultOverlay {
         }
         reader.finish()?;
         Ok(Self {
-            schema_version,
             root_seed,
             derivation,
             rules,
@@ -114,14 +107,14 @@ impl FaultOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{RitualDocument, SCHEMA_VERSION, SchemaVersionError};
+    use crate::document::RitualDocument;
     use crate::error::{DefinitionError, DefinitionErrorKind};
     use crate::name::NameError;
 
     fn overlay(body: &str) -> std::result::Result<FaultOverlay, DefinitionError> {
         let text = format!(
             concat!(
-                "ritual_schema = \"0.0.1\"\n",
+                "giwri_schema = \"0.0.1\"\n",
                 "[ritual]\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -137,16 +130,13 @@ mod tests {
         RitualDocument::parse(&text).map(|document| document.fault_overlay.unwrap())
     }
 
-    const VERSIONED: &str = "fault_overlay_schema = \"0.0.1\"\n";
-
     const SEEDED: &str = concat!(
-        "fault_overlay_schema = \"0.0.1\"\n",
         "root_seed = \"b7f2\"\n",
         "derivation = \"giwri-fault-prng-v1\"\n"
     );
 
     #[test]
-    fn an_overlay_carries_its_version_seed_derivation_and_rules() {
+    fn an_overlay_carries_its_seed_derivation_and_rules() {
         let parsed = overlay(&format!(
             concat!(
                 "{}",
@@ -163,40 +153,11 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(parsed.schema_version.to_string(), SCHEMA_VERSION);
         assert_eq!(parsed.root_seed, "b7f2");
         assert_eq!(parsed.derivation, "giwri-fault-prng-v1");
         assert_eq!(parsed.rules.len(), 2);
         assert_eq!(parsed.rules[1].family, "slow-io");
         assert!((parsed.rules[1].probability - 1.0).abs() < f64::EPSILON);
-    }
-
-    /// The overlay surface versions independently of the Ritual surface, so
-    /// the overlay declares its own version rather than inheriting one.
-    #[test]
-    fn the_overlay_declares_its_own_schema_version() {
-        let missing = overlay("root_seed = \"b7f2\"\nderivation = \"d\"\n")
-            .err()
-            .unwrap();
-        assert_eq!(missing.location(), "fault_overlay.fault_overlay_schema");
-        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
-
-        let unsupported = overlay("fault_overlay_schema = \"0.0.2\"\nroot_seed = \"b7f2\"\n")
-            .err()
-            .unwrap();
-        assert_eq!(unsupported.location(), "fault_overlay.fault_overlay_schema");
-        assert_eq!(
-            unsupported.kind(),
-            &DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned())
-        );
-
-        let malformed = overlay("fault_overlay_schema = \"0.1\"\nroot_seed = \"b7f2\"\n")
-            .err()
-            .unwrap();
-        assert_eq!(
-            malformed.kind(),
-            &DefinitionErrorKind::MalformedSchemaVersion(SchemaVersionError::ComponentCount)
-        );
     }
 
     /// A Summon carries at most one fault rule: a second rule over one target
@@ -226,17 +187,11 @@ mod tests {
     #[test]
     fn overlay_seeds_are_required_and_the_table_is_closed() {
         assert_eq!(
-            overlay(&format!("{VERSIONED}derivation = \"d\"\n"))
-                .err()
-                .unwrap()
-                .kind(),
+            overlay("derivation = \"d\"\n").err().unwrap().kind(),
             &DefinitionErrorKind::MissingKey
         );
         assert_eq!(
-            overlay(&format!("{VERSIONED}root_seed = \"s\"\n"))
-                .err()
-                .unwrap()
-                .kind(),
+            overlay("root_seed = \"s\"\n").err().unwrap().kind(),
             &DefinitionErrorKind::MissingKey
         );
         assert_eq!(
@@ -247,7 +202,7 @@ mod tests {
             &DefinitionErrorKind::UnknownKey("strategy".to_owned())
         );
         assert_eq!(
-            overlay(&format!("{VERSIONED}root_seed = 1\nderivation = \"d\"\n"))
+            overlay("root_seed = 1\nderivation = \"d\"\n")
                 .err()
                 .unwrap()
                 .kind(),
@@ -338,7 +293,7 @@ mod tests {
         };
 
         assert_eq!(
-            overlay(&format!("{VERSIONED}root_seed = \"s\"\nderivation = 1\n"))
+            overlay("root_seed = \"s\"\nderivation = 1\n")
                 .err()
                 .unwrap()
                 .kind(),

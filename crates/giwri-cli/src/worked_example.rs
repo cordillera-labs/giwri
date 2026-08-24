@@ -4,7 +4,7 @@
 
 #![cfg(test)]
 
-pub(crate) const WORKED_EXAMPLE: &str = r#"ritual_schema = "0.0.1"
+pub(crate) const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.0.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -120,9 +120,8 @@ binding = [
 slots.report = { path = "/report.html", kind = "file" }
 
 [fault_overlay]
-fault_overlay_schema = "0.0.1"
-root_seed            = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
-derivation           = "giwri-fault-prng-v1"
+root_seed  = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
+derivation = "giwri-fault-prng-v1"
 
 [[fault_overlay.rule]]
 target      = "unit-tests"

@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_failed_validate_reports_the_located_error_on_stderr() {
-        let file = fixture("ritual_schema = ");
+        let file = fixture("giwri_schema = ");
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
         assert!(stdout.is_empty());
         assert!(stderr.contains("invalid TOML"));
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_failed_validate_reports_a_machine_error_envelope_on_stdout_under_json() {
-        let file = fixture("ritual_schema = ");
+        let file = fixture("giwri_schema = ");
         let (stdout, stderr) =
             run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
         assert!(stderr.is_empty());
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_broken_document_fails_inspect_and_every_why_question() {
-        let file = fixture("ritual_schema = ");
+        let file = fixture("giwri_schema = ");
         let path = file.path().to_str().unwrap();
 
         let (stdout, stderr) = run_args(&["giwri", "inspect", path]);
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("project_schema = \"0.0.1\"\n");
+        let broken_project = fixture("giwri_schema = \"0.0.1\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let project = fixture("project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n");
+        let project = fixture("giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",

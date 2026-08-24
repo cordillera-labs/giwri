@@ -1,11 +1,14 @@
 //! The Ritual root document: three independently normalized domains, and the
-//! semver of the authored surface they are written against.
+//! one authored constant that says which surface they are written against.
 //!
 //! The domains are separate types because the table boundary *is* the domain
 //! boundary. No key straddles them, descriptive metadata cannot reach the
-//! functional definition, and the fault overlay carries its own lineage — and
-//! therefore its own `fault_overlay_schema`, declared inside its own table
-//! beside the root document's `ritual_schema`.
+//! functional definition, and the fault overlay carries its own lineage.
+//!
+//! An author declares one version, `giwri_schema`, and this module's table
+//! maps it to the per-domain schema versions the engine actually applies. One
+//! authored constant cannot name an invalid combination of domain versions,
+//! and the domains still version separately underneath it.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::fault_overlay::FaultOverlay;
@@ -13,12 +16,12 @@ use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::ritual::Ritual;
 use std::fmt;
 
-/// The only authored schema version this build accepts, on either surface.
+/// The only authored `giwri_schema` this build accepts.
 ///
-/// Authored surfaces are versioned independently and semantically: a release
-/// increments the major, a breaking change to the surface the minor while the
-/// major is 0, and a backward-compatible addition the patch. `1.0.0` is
-/// reserved for the complete public release.
+/// The authored surface is versioned semantically: a release increments the
+/// major, a breaking change to the surface the minor while the major is 0,
+/// and a backward-compatible addition the patch. `1.0.0` is reserved for the
+/// complete public release.
 pub const SCHEMA_VERSION: &str = "0.0.1";
 
 /// Error returned when an authored surface version is not a V1 semver
@@ -108,33 +111,81 @@ impl fmt::Display for SchemaVersion {
     }
 }
 
-/// Reads and validates one authored surface version.
+/// The per-domain schema versions one authored `giwri_schema` selects.
 ///
-/// Every authored surface versions independently and declares its version
-/// under a key naming that surface — `ritual_schema`, `project_schema`,
-/// `fault_overlay_schema` — so the caller supplies the entry and every
-/// rejection is located at the key the author actually wrote. Only the
-/// accepted version is common, because this build implements one revision of
-/// each surface.
-pub(crate) fn read_schema_version(entry: &ValueReader<'_>) -> Result<SchemaVersion> {
+/// The domains still version separately — a `giwri_schema` bump may move one
+/// domain and leave the others exactly where they were — but an author never
+/// spells the combination, so no document can name a combination this build
+/// does not implement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DomainSchemas {
+    /// The `[ritual]` domain, and with it the Ritual root document surface.
+    pub ritual: SchemaVersion,
+    /// The `[fault_overlay]` domain, which has its own lineage.
+    pub fault_overlay: SchemaVersion,
+    /// The `giwri.toml` project configuration surface.
+    pub project: SchemaVersion,
+}
+
+/// Every authored `giwri_schema` this build accepts, and the per-domain
+/// schema versions each one selects.
+///
+/// This table is the only statement of the mapping. Rows are append-only
+/// history: a published row's domain versions are frozen, because they are
+/// what already-computed normalized identities were taken under. Adding a row
+/// is how a new authored constant enters, and a row that moves only one
+/// domain leaves every other domain's identities byte-identical by
+/// construction.
+const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[(
+    "0.0.1",
+    DomainSchemas {
+        ritual: SchemaVersion {
+            major: 0,
+            minor: 0,
+            patch: 1,
+        },
+        fault_overlay: SchemaVersion {
+            major: 0,
+            minor: 0,
+            patch: 1,
+        },
+        project: SchemaVersion {
+            major: 0,
+            minor: 0,
+            patch: 1,
+        },
+    },
+)];
+
+/// Reads and validates the authored `giwri_schema`, returning it with the
+/// per-domain versions it selects.
+///
+/// The caller supplies the entry rather than the key, so a rejection is
+/// located at the key the author actually wrote in the file at hand.
+pub(crate) fn read_schema_version(
+    entry: &ValueReader<'_>,
+) -> Result<(SchemaVersion, DomainSchemas)> {
     let text = entry.string()?;
     let version = SchemaVersion::new(text)
         .map_err(|error| entry.error(DefinitionErrorKind::MalformedSchemaVersion(error)))?;
-    if text != SCHEMA_VERSION {
+    let Some((_, schemas)) = SCHEMA_TABLE.iter().find(|(accepted, _)| *accepted == text) else {
         return Err(entry.error(DefinitionErrorKind::UnsupportedSchemaVersion(
             text.to_owned(),
         )));
-    }
-    Ok(version)
+    };
+    Ok((version, *schemas))
 }
 
 /// A parsed Ritual root document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RitualDocument {
-    /// The authored `ritual_schema`: the version of the Ritual document
-    /// surface this document is written against. The fault overlay versions
-    /// separately, under its own key.
+    /// The authored `giwri_schema`, exactly as declared.
     pub schema_version: SchemaVersion,
+    /// The per-domain versions [`Self::schema_version`] selects. Held beside
+    /// the authored constant rather than looked up again, so that every
+    /// consumer of a parsed document reads the same resolution the parse
+    /// accepted.
+    pub schemas: DomainSchemas,
     pub ritual: Ritual,
     /// Absent when the Ritual is unfaulted.
     pub fault_overlay: Option<FaultOverlay>,
@@ -159,7 +210,7 @@ impl RitualDocument {
     pub fn parse(text: &str) -> std::result::Result<Self, DefinitionError> {
         let document = parse_document("ritual document", text)?;
         let mut reader = TableReader::new("", &document);
-        let schema_version = read_schema_version(&reader.required("ritual_schema")?)?;
+        let (schema_version, schemas) = read_schema_version(&reader.required("giwri_schema")?)?;
 
         let ritual = Ritual::parse(&reader.required("ritual")?)?;
         let fault_overlay = match reader.optional("fault_overlay") {
@@ -174,6 +225,7 @@ impl RitualDocument {
 
         Ok(Self {
             schema_version,
+            schemas,
             ritual,
             fault_overlay,
             metadata,
@@ -191,7 +243,7 @@ pub(crate) mod tests {
     use crate::scope::PathScope;
 
     /// The worked example of `docs/authored-surface-schema.md`, verbatim.
-    pub(crate) const WORKED_EXAMPLE: &str = r#"ritual_schema = "0.0.1"
+    pub(crate) const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.0.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -307,9 +359,8 @@ binding = [
 slots.report = { path = "/report.html", kind = "file" }
 
 [fault_overlay]
-fault_overlay_schema = "0.0.1"
-root_seed            = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
-derivation           = "giwri-fault-prng-v1"
+root_seed  = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
+derivation = "giwri-fault-prng-v1"
 
 [[fault_overlay.rule]]
 target      = "unit-tests"
@@ -329,7 +380,7 @@ tags      = ["ci", "demo"]
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "ritual_schema = \"0.0.1\"\n",
+                "giwri_schema = \"0.0.1\"\n",
                 "[ritual]\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -345,7 +396,7 @@ tags      = ["ci", "demo"]
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "ritual_schema = \"0.0.1\"\n",
+                "giwri_schema = \"0.0.1\"\n",
                 "{}\n",
                 "[ritual]\n",
                 "name = \"minimal\"\n",
@@ -476,9 +527,9 @@ tags      = ["ci", "demo"]
             .as_ref()
             .expect("overlay is declared");
         assert_eq!(
-            overlay.schema_version.to_string(),
-            SCHEMA_VERSION,
-            "the overlay surface versions independently of the document"
+            document.schemas.fault_overlay.to_string(),
+            "0.0.1",
+            "the overlay surface versions separately, under the mapped row"
         );
         assert_eq!(overlay.root_seed, "b7f2a6e1c9d84f3aa210e5c7b8914d02");
         assert_eq!(overlay.derivation, "giwri-fault-prng-v1");
@@ -538,7 +589,7 @@ tags      = ["ci", "demo"]
 
     #[test]
     fn document_syntax_errors_are_reported_as_toml_errors() {
-        let error = RitualDocument::parse("ritual_schema = ").err().unwrap();
+        let error = RitualDocument::parse("giwri_schema = ").err().unwrap();
         assert_eq!(error.location(), "ritual document");
         assert!(error.to_string().contains("invalid TOML"));
     }
@@ -553,13 +604,54 @@ tags      = ["ci", "demo"]
         assert!(error.to_string().contains("invalid TOML: duplicate key"),);
     }
 
+    /// The mapping table is pinned in full. A row's domain versions are what
+    /// already-computed normalized identities were taken under, so a row may
+    /// never change silently: this test is the record of what each accepted
+    /// authored constant selects, and editing it is the deliberate act.
+    #[test]
+    fn the_schema_table_pins_what_each_authored_version_selects() {
+        assert_eq!(
+            SCHEMA_TABLE,
+            &[(
+                "0.0.1",
+                DomainSchemas {
+                    ritual: SchemaVersion {
+                        major: 0,
+                        minor: 0,
+                        patch: 1
+                    },
+                    fault_overlay: SchemaVersion {
+                        major: 0,
+                        minor: 0,
+                        patch: 1
+                    },
+                    project: SchemaVersion {
+                        major: 0,
+                        minor: 0,
+                        patch: 1
+                    },
+                }
+            )]
+        );
+        assert_eq!(
+            SCHEMA_TABLE.last().unwrap().0,
+            SCHEMA_VERSION,
+            "the accepted constant is the table's newest row"
+        );
+
+        let row = SCHEMA_TABLE[0].1;
+        let copied = row;
+        assert_eq!(copied, row);
+        assert!(format!("{row:?}").contains("fault_overlay"));
+    }
+
     #[test]
     fn the_schema_version_is_required_typed_and_pinned() {
         let missing = RitualDocument::parse("[ritual]\n").err().unwrap();
-        assert_eq!(missing.location(), "ritual_schema");
+        assert_eq!(missing.location(), "giwri_schema");
         assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
 
-        let mistyped = RitualDocument::parse("ritual_schema = 1\n").err().unwrap();
+        let mistyped = RitualDocument::parse("giwri_schema = 1\n").err().unwrap();
         assert_eq!(
             mistyped.kind(),
             &DefinitionErrorKind::UnexpectedType {
@@ -568,23 +660,23 @@ tags      = ["ci", "demo"]
             }
         );
 
-        let unsupported = RitualDocument::parse("ritual_schema = \"0.0.2\"\n")
+        let unsupported = RitualDocument::parse("giwri_schema = \"0.0.2\"\n")
             .err()
             .unwrap();
         assert_eq!(
             unsupported.kind(),
             &DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned())
         );
-        assert_eq!(unsupported.location(), "ritual_schema");
+        assert_eq!(unsupported.location(), "giwri_schema");
 
-        let malformed = RitualDocument::parse("ritual_schema = \"one\"\n")
+        let malformed = RitualDocument::parse("giwri_schema = \"one\"\n")
             .err()
             .unwrap();
         assert_eq!(
             malformed.kind(),
             &DefinitionErrorKind::MalformedSchemaVersion(SchemaVersionError::ComponentCount)
         );
-        assert_eq!(malformed.location(), "ritual_schema");
+        assert_eq!(malformed.location(), "giwri_schema");
     }
 
     /// The accepted spelling is exactly three decimal components: one version
@@ -663,7 +755,7 @@ tags      = ["ci", "demo"]
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("ritual_schema = \"0.0.1\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.0.1\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

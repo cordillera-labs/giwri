@@ -14,13 +14,23 @@
 //! canonicalization version travels with the content rather than beside it.
 //! Changing any decision below is a new layout version.
 //!
-//! `"schema"` and the authored surface versions are two different kinds of
+//! `"schema"` and the per-domain surface versions are two different kinds of
 //! version and are not interchangeable: `"schema"` is
 //! [`CANONICAL_RECORD_SCHEMA`], the version of this record encoding, decided
 //! by this build; `"ritual_schema"` and `"fault_overlay_schema"` are the
-//! authored surface versions the document declared, decided by its author,
-//! one per independently versioned surface. A record therefore states both
-//! what it encodes and what it was encoded from.
+//! versions of the surfaces the domains were authored against. A record
+//! therefore states both what it encodes and what it was encoded from.
+//!
+//! Those per-domain members carry the **mapped** versions from
+//! [`DomainSchemas`], never the authored `giwri_schema` constant, and the
+//! distinction is load-bearing rather than cosmetic. Domains are
+//! independently normalized: a change confined to one domain must not disturb
+//! another domain's identity. A future `giwri_schema` that moves only the
+//! overlay surface would, if the records carried the authored constant,
+//! silently renumber every Ritual record and invalidate every stored
+//! `normalized-definition` digest. Carrying the mapped per-domain version
+//! instead means an unmoved domain's bytes stay byte-identical across an
+//! authored-constant bump, by construction.
 //!
 //! Record keys mirror the authored key vocabulary (`ritual_schema`,
 //! `fault_overlay_schema`, `command`, `reuse`, `runtime`, `input`, `binding`,
@@ -71,7 +81,7 @@
 //! floats are refused for the reasons RFC 8785 gives.
 
 use crate::canonical_json::{CanonicalJson, CanonicalJsonError};
-use crate::document::RitualDocument;
+use crate::document::{DomainSchemas, RitualDocument};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
 use crate::ritual::{
@@ -144,8 +154,8 @@ impl std::error::Error for NormalizationError {}
 /// `normalized-definition`.
 ///
 /// The whole document is read rather than its `[ritual]` table alone, because
-/// the authored surface version the Ritual was written against is a
-/// root-level key and belongs to the content the Ritual identity covers.
+/// the record carries the Ritual domain's schema version, which the document
+/// selects through its authored `giwri_schema`.
 #[must_use]
 pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
     let ritual = &document.ritual;
@@ -153,7 +163,7 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
         schema_marker(),
         member(
             "ritual_schema",
-            CanonicalJson::string(document.schema_version.to_string()),
+            CanonicalJson::string(document.schemas.ritual.to_string()),
         ),
         member("name", CanonicalJson::string(ritual.name.as_str())),
         member(
@@ -176,18 +186,23 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
 /// `normalized-fault-overlay`. An unfaulted Ritual has no record and no
 /// digest in that domain at all.
 ///
+/// `schemas` supplies the overlay domain's schema version, which the document
+/// selects through its authored `giwri_schema`; only
+/// [`DomainSchemas::fault_overlay`] can reach this record.
+///
 /// # Errors
 ///
 /// Returns [`NormalizationError`] when a rule's probability is not finite and
 /// therefore has no JSON representation.
 pub fn normalized_fault_overlay_record(
+    schemas: &DomainSchemas,
     overlay: &FaultOverlay,
 ) -> Result<CanonicalJson, NormalizationError> {
     let mut members = vec![
         schema_marker(),
         member(
             "fault_overlay_schema",
-            CanonicalJson::string(overlay.schema_version.to_string()),
+            CanonicalJson::string(schemas.fault_overlay.to_string()),
         ),
         member("root_seed", CanonicalJson::string(&overlay.root_seed)),
         member("derivation", CanonicalJson::string(&overlay.derivation)),
@@ -477,7 +492,6 @@ fn metadata_value(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{SCHEMA_VERSION, SchemaVersion};
     use crate::fault_overlay::{FaultOverlay, FaultRule};
 
     fn document(text: &str) -> RitualDocument {
@@ -495,7 +509,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "ritual_schema = \"0.0.1\"\n",
+                "giwri_schema = \"0.0.1\"\n",
                 "[ritual]\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -512,7 +526,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "ritual_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.0.1\"\n",
         "[ritual]\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -539,7 +553,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "ritual_schema = \"0.0.1\"\n",
+            "giwri_schema = \"0.0.1\"\n",
             "[ritual]\n",
             "name = \"r\"\n",
             "entries = [\"first\"]\n",
@@ -596,7 +610,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "ritual_schema = \"0.0.1\"\n",
+            "giwri_schema = \"0.0.1\"\n",
             "[ritual]\n",
             "name = \"r\"\n",
             "entries = [\"zeta\", \"alpha\", \"zeta\"]\n",
@@ -683,8 +697,8 @@ mod tests {
 
     #[test]
     fn a_fault_overlay_records_its_version_seed_derivation_and_sorted_rules() {
+        let schemas = document(MINIMAL).schemas;
         let overlay = FaultOverlay {
-            schema_version: SchemaVersion::new(SCHEMA_VERSION).unwrap(),
             root_seed: "b7f2".to_owned(),
             derivation: "giwri-fault-prng-v1".to_owned(),
             rules: vec![
@@ -701,7 +715,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            rendered(&normalized_fault_overlay_record(&overlay).unwrap()),
+            rendered(&normalized_fault_overlay_record(&schemas, &overlay).unwrap()),
             concat!(
                 r#"{"derivation":"giwri-fault-prng-v1","#,
                 r#""fault_overlay_schema":"0.0.1","root_seed":"b7f2","#,
@@ -717,8 +731,8 @@ mod tests {
             ..overlay.clone()
         };
         assert_eq!(
-            rendered(&normalized_fault_overlay_record(&reordered).unwrap()),
-            rendered(&normalized_fault_overlay_record(&overlay).unwrap()),
+            rendered(&normalized_fault_overlay_record(&schemas, &reordered).unwrap()),
+            rendered(&normalized_fault_overlay_record(&schemas, &overlay).unwrap()),
             "authored rule order is not overlay content"
         );
 
@@ -727,7 +741,7 @@ mod tests {
             ..overlay.clone()
         };
         assert_eq!(
-            rendered(&normalized_fault_overlay_record(&inert).unwrap()),
+            rendered(&normalized_fault_overlay_record(&schemas, &inert).unwrap()),
             concat!(
                 r#"{"derivation":"giwri-fault-prng-v1","#,
                 r#""fault_overlay_schema":"0.0.1","root_seed":"b7f2","schema":1}"#
@@ -742,7 +756,7 @@ mod tests {
             }],
             ..overlay
         };
-        let error = normalized_fault_overlay_record(&unrepresentable).unwrap_err();
+        let error = normalized_fault_overlay_record(&schemas, &unrepresentable).unwrap_err();
         assert_eq!(error.location(), "fault_overlay.rule[0].probability");
         assert_eq!(
             error.to_string(),

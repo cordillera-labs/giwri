@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_reports_zero_edges() {
         let text = concat!(
-            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let payload = validate_payload(&loaded(text));

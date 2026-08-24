@@ -57,7 +57,7 @@ impl DocumentIdentity {
         let normalized_fault_overlay = match &document.fault_overlay {
             Some(overlay) => Some(digest_of(
                 DigestDomain::NormalizedFaultOverlay,
-                &normalized_fault_overlay_record(overlay)?,
+                &normalized_fault_overlay_record(&document.schemas, overlay)?,
             )),
             None => None,
         };
@@ -124,7 +124,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "ritual_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.0.1\"\n",
         "\n",
         "[ritual]\n",
         "name = \"styled\"\n",
@@ -146,7 +146,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "ritual_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.0.1\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -265,7 +265,6 @@ mod tests {
 
         let overlay = concat!(
             "\n[fault_overlay]\n",
-            "fault_overlay_schema = \"0.0.1\"\n",
             "root_seed = \"b7f2\"\n",
             "derivation = \"giwri-fault-prng-v1\"\n",
             "[[fault_overlay.rule]]\n",
@@ -304,7 +303,7 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:151e1bf2cf12ef0f825419b62b0af750767533662263ec7d906cc63288486fb9"
+            "definition-text:b3:e43097d0f90a4de3e9d052505084b16fbae5885f67531960dbce33c9caaf43a8"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
@@ -329,7 +328,6 @@ mod tests {
 
         let mut faulted = RitualDocument::parse(KEYED_STYLE).unwrap();
         faulted.fault_overlay = Some(FaultOverlay {
-            schema_version: faulted.schema_version,
             root_seed: "b7f2".to_owned(),
             derivation: "giwri-fault-prng-v1".to_owned(),
             rules: vec![FaultRule {

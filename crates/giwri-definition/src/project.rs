@@ -5,7 +5,7 @@
 //! path-scope algebra — exact file or recursive directory, refined by the
 //! narrower scope — not a glob or gitignore pattern language.
 
-use crate::document::{SchemaVersion, read_schema_version};
+use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::DefinitionError;
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
@@ -59,11 +59,13 @@ fn read_patterns(reader: &mut TableReader<'_>, key: &'static str) -> Result<Vec<
 /// A parsed `giwri.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectConfig {
-    /// The authored `project_schema`: the version of the project
-    /// configuration surface, which is the Ritual document surface's own
-    /// version under a key naming this file — the two are one authored
-    /// surface split across two files.
+    /// The authored `giwri_schema`, exactly as declared. `giwri.toml` and the
+    /// Ritual root documents are one authored surface across several files,
+    /// so they declare one constant under one key.
     pub schema_version: SchemaVersion,
+    /// The per-domain versions [`Self::schema_version`] selects; this file's
+    /// own surface is [`DomainSchemas::project`].
+    pub schemas: DomainSchemas,
     pub project: Project,
     /// Absent `[capture]` declares no boundary rather than a default one.
     pub capture: Capture,
@@ -80,7 +82,7 @@ impl ProjectConfig {
     pub fn parse(text: &str) -> std::result::Result<Self, DefinitionError> {
         let document = parse_document("giwri.toml", text)?;
         let mut reader = TableReader::new("", &document);
-        let schema_version = read_schema_version(&reader.required("project_schema")?)?;
+        let (schema_version, schemas) = read_schema_version(&reader.required("giwri_schema")?)?;
         let project = Project::parse(&reader.required("project")?)?;
         let capture = match reader.optional("capture") {
             Some(entry) => Capture::parse(&entry)?,
@@ -89,6 +91,7 @@ impl ProjectConfig {
         reader.finish()?;
         Ok(Self {
             schema_version,
+            schemas,
             project,
             capture,
         })
@@ -104,7 +107,7 @@ mod tests {
     use giwri_core::LogicalPathError;
 
     /// The `giwri.toml` example of `docs/authored-surface-schema.md`.
-    const EXAMPLE: &str = r#"project_schema = "0.0.1"
+    const EXAMPLE: &str = r#"giwri_schema = "0.0.1"
 
 [project]
 name = "example-service"        # human label; not a GIWRI identity
@@ -155,11 +158,11 @@ exclude = [
     #[test]
     fn an_absent_capture_table_declares_no_boundary() {
         let config =
-            ProjectConfig::parse("project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n").unwrap();
+            ProjectConfig::parse("giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n").unwrap();
         assert_eq!(config.capture, Capture::default());
 
         let empty = ProjectConfig::parse(
-            "project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\ninclude = []\n",
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\ninclude = []\n",
         )
         .unwrap();
         assert!(empty.capture.include.is_empty());
@@ -170,7 +173,7 @@ exclude = [
     fn the_engine_reserved_directories_are_not_configurable() {
         for entry in [".giwri/", ".git/", ".giwri", ".git/config"] {
             let text = format!(
-                "project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\nexclude = [\"{entry}\"]\n"
+                "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\nexclude = [\"{entry}\"]\n"
             );
             let kind = ProjectConfig::parse(&text).err().unwrap().kind().clone();
             let reserved = if entry.starts_with(".giwri") {
@@ -194,7 +197,7 @@ exclude = [
     fn capture_entries_must_be_portable_relative_scopes() {
         fn capture(entry: &str) -> DefinitionErrorKind {
             let text = format!(
-                "project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\ninclude = [{entry}]\n"
+                "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\ninclude = [{entry}]\n"
             );
             ProjectConfig::parse(&text).err().unwrap().kind().clone()
         }
@@ -220,17 +223,17 @@ exclude = [
 
     #[test]
     fn the_configuration_surface_is_closed_and_located() {
-        let syntax = ProjectConfig::parse("project_schema = ").err().unwrap();
+        let syntax = ProjectConfig::parse("giwri_schema = ").err().unwrap();
         assert_eq!(syntax.location(), "giwri.toml");
         assert!(syntax.to_string().contains("invalid TOML"));
 
         let unversioned = ProjectConfig::parse("[project]\nname = \"p\"\n")
             .err()
             .unwrap();
-        assert_eq!(unversioned.location(), "project_schema");
+        assert_eq!(unversioned.location(), "giwri_schema");
         assert_eq!(unversioned.kind(), &DefinitionErrorKind::MissingKey);
 
-        let version = ProjectConfig::parse("project_schema = \"0.7.0\"\n")
+        let version = ProjectConfig::parse("giwri_schema = \"0.7.0\"\n")
             .err()
             .unwrap();
         assert_eq!(
@@ -238,20 +241,20 @@ exclude = [
             &DefinitionErrorKind::UnsupportedSchemaVersion("0.7.0".to_owned())
         );
 
-        let project = ProjectConfig::parse("project_schema = \"0.0.1\"\n")
+        let project = ProjectConfig::parse("giwri_schema = \"0.0.1\"\n")
             .err()
             .unwrap();
         assert_eq!(project.location(), "project");
         assert_eq!(project.kind(), &DefinitionErrorKind::MissingKey);
 
-        let named = ProjectConfig::parse("project_schema = \"0.0.1\"\n[project]\n")
+        let named = ProjectConfig::parse("giwri_schema = \"0.0.1\"\n[project]\n")
             .err()
             .unwrap();
         assert_eq!(named.location(), "project.name");
         assert_eq!(named.kind(), &DefinitionErrorKind::MissingKey);
 
         let extra_project =
-            ProjectConfig::parse("project_schema = \"0.0.1\"\n[project]\nname = \"p\"\nid = 1\n")
+            ProjectConfig::parse("giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\nid = 1\n")
                 .err()
                 .unwrap();
         assert_eq!(extra_project.location(), "project.id");
@@ -261,7 +264,7 @@ exclude = [
         );
 
         let extra_capture = ProjectConfig::parse(concat!(
-            "project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
             "[capture]\nignore = [\"x\"]\n"
         ))
         .err()
@@ -272,7 +275,7 @@ exclude = [
         );
 
         let rituals = ProjectConfig::parse(
-            "project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[ritual]\nname = \"r\"\n",
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[ritual]\nname = \"r\"\n",
         )
         .err()
         .unwrap();
@@ -282,7 +285,7 @@ exclude = [
             "giwri.toml never contains Ritual definitions"
         );
 
-        let mistyped = ProjectConfig::parse("project_schema = \"0.0.1\"\nproject = 1\n")
+        let mistyped = ProjectConfig::parse("giwri_schema = \"0.0.1\"\nproject = 1\n")
             .err()
             .unwrap();
         assert_eq!(
@@ -294,7 +297,7 @@ exclude = [
         );
 
         let capture_type = ProjectConfig::parse(
-            "project_schema = \"0.0.1\"\ncapture = 1\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.0.1\"\ncapture = 1\n[project]\nname = \"p\"\n",
         )
         .err()
         .unwrap();
@@ -307,7 +310,7 @@ exclude = [
         );
 
         let include_type = ProjectConfig::parse(
-            "project_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\ninclude = 1\n",
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\ninclude = 1\n",
         )
         .err()
         .unwrap();
@@ -322,7 +325,7 @@ exclude = [
 
     #[test]
     fn the_project_label_must_be_a_string() {
-        let error = ProjectConfig::parse("project_schema = \"0.0.1\"\n[project]\nname = 1\n")
+        let error = ProjectConfig::parse("giwri_schema = \"0.0.1\"\n[project]\nname = 1\n")
             .err()
             .unwrap();
         assert_eq!(error.location(), "project.name");
