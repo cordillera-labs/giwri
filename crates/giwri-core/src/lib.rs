@@ -6,6 +6,7 @@ mod error;
 mod identity;
 mod observation;
 mod path;
+mod tree;
 
 pub use authority::{
     AuthorityClass, AuthorityTarget, EnginePrivateRoot, ReservedNamespace, WorkflowBinding,
@@ -20,3 +21,4 @@ pub use observation::{
     ResurrectionEventId, WakingId, WorkflowLineageId,
 };
 pub use path::{LogicalPath, LogicalPathError};
+pub use tree::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};

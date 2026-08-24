@@ -10,6 +10,7 @@ pub enum ErrorCode {
     InvalidObservationId,
     InvalidContentDigest,
     InvalidLogicalPath,
+    InvalidTreeRecord,
     EngineReservedAuthority,
 }
 
@@ -60,6 +61,7 @@ mod tests {
                 "\"invalid_content_digest\"",
             ),
             (ErrorCode::InvalidLogicalPath, "\"invalid_logical_path\""),
+            (ErrorCode::InvalidTreeRecord, "\"invalid_tree_record\""),
             (
                 ErrorCode::EngineReservedAuthority,
                 "\"engine_reserved_authority\"",
