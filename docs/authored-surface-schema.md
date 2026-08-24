@@ -95,30 +95,65 @@ slots.artifacts = { path = "/dist/", kind = "tree" }
 - **`reuse`** — reuse policy; `"never"` when omitted, per the settled conservative default.
 - **`runtime`** — the runtime/capability contract. The V1 vocabulary is deliberately minimal (`capabilities` string list, `timeout`); the full capability/resource vocabulary is open and additive.
 - **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `output` / `scratch` / `effect`); `path` uses the trailing-slash scope convention. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
-- **`slots`** — the named output slots of the result contract (below).
+- **`slots`** — the named semantic outputs of the Summon's result contract (below).
 - **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice.
 
 ## Slots
 
-**The commit unit is the snapshot, not the slot.** A terminal Waking commits one immutable result state — the post-state of the Summon's writable scopes, composed with its already-immutable resolved inputs where a whole-view value is wanted — as a Merkle tree in the CAS. That snapshot is the single mechanism: it is what flows between nodes, what persistence policy retains as failure evidence, and what Publish can apply to the mutable project root. Bindings are authority/scope declarations that shape the view and therefore the snapshot; they are not dataflow constructs.
+A **slot is a definition-local named semantic output in a producer's result contract**. It is the stable authored address used to wire graph dataflow inside one normalized definition. For each terminal Waking, GIWRI may observe a candidate immutable value for each declared slot according to that slot's output adapter and contract. When an Activation resolves, its `ActivationResolution` maps the declared slot names to the committed immutable semantic values exposed to downstream dataflow.
 
-**The snapshot is view-anchored, never project-anchored.** A result state contains exactly what the Summon declared — resolved inputs plus writable post-state — and never undeclared project context riding along. This is a reuse-correctness requirement: a node that read only `/src/` is exactly-substitutable when `/src/` is unchanged, and if its committed result silently carried the rest of the project, substitution would graft stale undeclared content into a run whose project has moved. "Whole current project plus this node's outputs" is a real and common value, but it is produced by **explicit composition**: a downstream Summon binding `project.capture` at `/` alongside the producer's output slot (the fan-in assembly rules compose the descendant project state as Merkle references), or Merge Publish, whose settled semantics already capture the destination and commit the composed state before applying. Not every activation view is a project state — a view assembled from several producers' subtrees has no project-root correspondence — and project-state ancestry belongs to Capture states and their explicitly composed descendants, not to every view.
+> **Slots name semantic values. They are not snapshots, storage objects, or filesystem paths.**
 
-A slot is **sugar over that snapshot**: a stable name for a `(snapshot, path)` reference.
+For an arbitrary shell Summon, V1 obtains slot values through a simple filesystem-backed output adapter:
 
 ```toml
 slots.<name> = { path = "<view path>", kind = "file" | "tree" | "collection" }
 ```
 
-- Because the snapshot is a Merkle tree, the subtree at the slot path already has its own digest as an inner node — resolving a slot reads off an existing digest; nothing is extracted or copied. `build.artifacts` and "build's snapshot narrowed to `/dist/`" are the same value.
-- What the slot adds beyond the name is the **contract check**: at commit the declared path must exist in the snapshot and match the declared kind, else the Waking is `contract_failed`. A collection slot additionally requires a single JSON array, canonicalized at collection commit.
-- The `ActivationResolution` maps slot names to these digests; downstream resolved input sets record `(source_resolution, source_slot)` per the frozen dataflow model.
-- Content in writable scopes **not covered by any slot** is still committed into the snapshot — persisted, publishable, present in retained evidence, reachable through a whole-view slot or an evidence input — but has no stable dataflow name and cannot be bound downstream. This is the no-pathname-coupling law: dataflow references are declared names, never agreements about producer-internal paths. A producer may reorganize its view paths as a producer-side edit while every consumer's `from` reference is untouched.
-- Producer and consumer view paths never need to agree; the slot is what crosses between private views.
-- A whole-view or whole-scope snapshot is expressed by slot granularity (`path = "/"` or an edit scope), not by a separate mechanism.
-- Slot names are stable across definition revisions while content changes per run — the longitudinal address of "the same output."
+Here `path` and `kind` describe **how the shell result is observed and validated**. They do not make `(snapshot, path)` the identity of the slot or require every producer to manufacture slot values through a filesystem path forever.
 
-**Collection slots**: the value at a collection slot path must be a **single JSON array** (RFC 8259). The engine parses it, validates finiteness, and commits the canonical JCS-encoded collection value — the frozen encoding for committed collections. JSONL/NDJSON is not accepted in V1 (it is a convention, not a standard, and cannot pass through JCS as one value); accepting it later as a producer convenience would be a purely additive parser change.
+The distinction keeps four roles separate even when they share the same underlying CAS nodes:
+
+1. **execution view** — the private process-visible filesystem presented to one Waking;
+2. **Waking evidence** — immutable terminal facts/content retained from that physical attempt according to persistence policy;
+3. **candidate slot values** — named semantic values observed from that attempt according to the Summon's output contract;
+4. **`ActivationResolution` outputs** — the slot values made authoritative for downstream semantic dataflow when the Activation resolves.
+
+A convenient implementation may harvest eligible writable state into one or more Merkle trees and reuse their inner nodes as file/tree slot values. That byte sharing is an implementation/storage optimization, not a requirement that every Waking have one monolithic semantic "result snapshot."
+
+### Filesystem-backed file and tree slots
+
+For `kind = "file"` or `kind = "tree"`, the declared path must exist in the terminal execution view and match the declared kind. The candidate slot value is the canonical immutable file/tree value identified by its `ContentDigest`. Because directory state is Merkle-addressed, an implementation can normally resolve a tree slot to an existing subtree digest without copying its bytes.
+
+A whole-view or whole-scope output is still easy to author when it is genuinely the semantic value the workflow wants to expose:
+
+```toml
+slots.workspace = { path = "/", kind = "tree" }
+```
+
+That declaration exposes the resulting declared execution view as one semantic output. It does **not** imply that every Summon automatically exposes, persists, or routes a whole-view value.
+
+### Collection slots
+
+For `kind = "collection"`, the filesystem path is an adapter input, not the final semantic identity. The value at the path must be a **single JSON array** (RFC 8259). GIWRI parses it, validates the collection contract, and commits the canonical JCS-encoded collection value under the collection semantic domain. The collection slot therefore resolves to the collection value's content identity, which need not equal the raw file-byte digest of the JSON producer artifact.
+
+JSONL/NDJSON is not accepted in V1 (it is a convention, not a standard, and cannot pass through JCS as one value); accepting it later as a producer convenience would be a purely additive adapter change.
+
+### Contract failure and retained evidence
+
+Slot observation is per slot. If a required slot path is absent, has the wrong kind, or fails its semantic adapter/validation (for example malformed collection JSON), that output contract can make the Waking `contract_failed`. Other declared slots may nevertheless have valid candidate values from the same attempt.
+
+Terminal persistence policy remains independent from slot declaration. Persistence-eligible `edit`/`output` state may be retained as Waking evidence according to the frozen harvesting rules; `scratch` bytes are never retained. Writable content that is retained but is not exposed through a slot remains evidence/history, not an unnamed downstream dataflow value.
+
+Conversely, only declared slot values that participate in an `ActivationResolution` are ordinary downstream outputs. There is no pathname-based escape hatch for consumers to bind arbitrary producer-internal retained content.
+
+### Definition-local names, not longitudinal identity
+
+`build.artifacts` is a stable authored reference within one normalized definition and can remain unchanged across ordinary revisions when the author chooses. The slot name itself does **not** prove longitudinal conceptual identity across definition revisions. Rename/split/merge/semantic-replacement correspondence belongs to workflow-definition lineage, just as it does for Summons and other maintained graph structures.
+
+This gives the surface the useful property we want without overloading names:
+
+> **Producer-internal paths may move without changing consumer wiring; longitudinal identity still requires explicit lineage evidence.**
 
 ## Edges are derived, not declared
 
@@ -150,7 +185,7 @@ Nothing is authored for fan-in. A consumer with multiple derived incoming edges 
 
 ## Evidence inputs
 
-An `input` entry may bind **retained evidence** instead of a resolution slot:
+An `input` entry may bind **retained evidence** instead of an `ActivationResolution` output:
 
 ```toml
 [ritual.summon.diagnose]
@@ -160,9 +195,12 @@ input = [
 ]
 ```
 
-- `from` resolves against the producer's `ActivationResolution` and therefore requires a resolved producer.
-- `evidence-from` resolves against the **retained evidence of the triggering Waking** — the terminal attempt whose disposition activated the edge into this consumer — and is the ordinary input mechanism for successors on failure dispositions. It names the same slot vocabulary: the slot declaration tells the engine what to harvest into retained evidence (subject to persistence policy) even when the contract as a whole failed.
-- The two source classes are identical to the consumer and to the reuse envelope (a digest bound at a target) but remain explicitly distinct in the durable resolved-input record, per the settled law that retained evidence becomes visible only through an explicit evidence/input binding.
+- `from` resolves the named slot against the producer's committed `ActivationResolution` and therefore requires a resolved producer.
+- `evidence-from` resolves the same definition-local slot name against the **retained candidate slot evidence of the triggering Waking** — the terminal attempt whose disposition activated the edge into this consumer. It is the ordinary V1 mechanism for a failure successor to request an output candidate observed from that specific attempt rather than searching historical evidence by recency.
+- Evidence availability is factual and persistence-dependent. If the triggering Waking did not produce a valid candidate for that slot, or policy did not retain the required value, the evidence binding cannot resolve. A contract failure caused by a missing `report` slot therefore cannot magically supply `report` as evidence, while another successfully observed `workspace` slot from the same failed Waking may be available.
+- Once resolved, ordinary and evidence inputs are identical to the consumer and to the reuse envelope — an exact immutable semantic value bound at a target — but the durable resolved-input record preserves which source class supplied it.
+
+This preserves the frozen rule that retained evidence becomes visible to fresh execution only through explicit binding and never as ambient CAS context.
 
 ## Initial project state
 
@@ -193,11 +231,12 @@ slots.population = { kind = "collection" }
 
 - The mapped-item binding is declared **on the expansion site** (`item`), wiring each committed occurrence's value into the template's view; the template itself declares no input for it.
 - Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three, and a gather's slots are consumed with ordinary `from = "scenario-results.population"` input entries. No special gather-edge syntax exists.
+- A gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical collection value and therefore needs no filesystem `path` adapter. The gather primitive defines how that named semantic value is derived from the authoritative population facts.
 - Gather completion, membership authority, and projection semantics are entirely the settled mapped-expansion rules; the surface adds only names.
 
 ## Pattern: threaded workspace slots
 
-A workspace that accumulates changes across nodes is threaded by convention, not by a channel primitive: each **writer** binds the incoming tree, modifies its writable scopes inside it, and re-exposes the slot under the same name; non-writers simply never declare that name.
+A workspace that accumulates changes across nodes is threaded by convention, not by a channel primitive: each **writer** binds the incoming tree, modifies its writable scopes inside it, and re-exposes a named semantic tree slot; non-writers simply never declare that name.
 
 ```toml
 [ritual.summon.implement]                 # writer: re-exposes source
@@ -227,8 +266,8 @@ input = [
 ```
 
 - Thread references are always **qualified by the last writer** (`implement.source`), never a bare Ritual-global name. A bare channel would mean "most recent writer," which is ambiguous under parallel branches and is exactly the banned latest-result resolution. Two parallel writers of one thread force an explicit choice: bind both at distinct targets, or reconcile in an explicit downstream Summon.
-- A writer that binds the whole tree carries the whole tree in its reuse envelope. V1 accepts this as an **authorship choice**: bind the whole tree and re-expose the thread (simple wiring, broader invalidation), or stay narrow and let consumers compose base-plus-deltas themselves (minimal envelopes, consumers enumerate the deltas and new writers mean touching consumers). Both are correct; the trade is envelope breadth against wiring effort.
-- A **composed slot** — a slot declared as an engine-side Merkle graft of an input base plus the Summon's writable overlays, with substitution recomposing cached overlays onto the current base — would give narrow envelopes and one-hop threading together. It is deterministic engine assembly under the same algebra fan-in already uses, and is reserved below rather than part of V1.
+- A writer that binds and re-exposes the whole tree carries that whole semantic tree value in its reuse envelope. V1 accepts this as an **authorship choice**: bind the whole tree and re-expose the thread (simple wiring, broader invalidation), or stay narrow and let consumers compose base-plus-deltas themselves (minimal envelopes, consumers enumerate the deltas and new writers mean touching consumers). Both are correct; the trade is envelope breadth against wiring effort.
+- A **composed slot** — a future derived-output adapter that deterministically composes an input base plus the Summon's writable overlays, with substitution recomposing cached overlays onto the current base — would give narrow envelopes and one-hop threading together. It remains reserved below rather than part of V1.
 
 ## Worked example
 
@@ -272,8 +311,10 @@ input = [
 ]
 binding = [
   { kind = "output", path = "/results/report.json" },
+  { kind = "output", path = "/test-workspace/" },
 ]
 slots.test-report = { path = "/results/report.json", kind = "file" }
+slots.workspace   = { path = "/test-workspace/", kind = "tree" }
 policy.resolved         = ["report", "audit-log"]
 policy.contract_failed  = ["diagnose", "audit-log"]
 policy.execution_failed = ["audit-log"]
@@ -293,7 +334,7 @@ slots.lint-report = { path = "/results/lint.json", kind = "file" }
 [ritual.summon.diagnose]
 command = ["scripts/diagnose.sh"]
 input = [
-  { evidence-from = "unit-tests.test-report", target = "/evidence/report.json", access = "read" },
+  { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
 ]
 binding = [
   { kind = "output", path = "/diagnosis.json" },
@@ -369,7 +410,7 @@ tags      = ["ci", "demo"]
 - the fault-overlay rule schema beyond the illustrative shape above;
 - tracked-Ritual registry/default pointer in `giwri.toml`;
 - JSONL acceptance as a producer convenience for collection slots;
-- the composed-slot primitive (base-plus-overlay Merkle grafting with recomposing substitution) for narrow-envelope workspace threading;
+- the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
 - consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot.
 
 Everything open is additive: nothing above forecloses these, and none of them may be resolved implicitly by implementation.
