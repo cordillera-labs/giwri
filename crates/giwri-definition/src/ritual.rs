@@ -17,6 +17,7 @@ use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::scope::ViewPath;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 /// Whether a Summon may reuse a previous equivalent result.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,6 +111,18 @@ impl Keyword for BindingKind {
     }
 }
 
+impl fmt::Display for BindingKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Read => "read",
+            Self::Edit => "edit",
+            Self::Output => "output",
+            Self::Scratch => "scratch",
+            Self::Effect => "effect",
+        })
+    }
+}
+
 /// One declared filesystem binding of a Summon's execution view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
@@ -146,6 +159,16 @@ impl Keyword for SlotKind {
             "collection" => Some(Self::Collection),
             _ => None,
         }
+    }
+}
+
+impl fmt::Display for SlotKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::File => "file",
+            Self::Tree => "tree",
+            Self::Collection => "collection",
+        })
     }
 }
 
@@ -260,15 +283,31 @@ pub enum Disposition {
 }
 
 impl Disposition {
-    fn from_key(key: &str) -> Option<Self> {
-        match key {
-            "resolved" => Some(Self::Resolved),
-            "execution_failed" => Some(Self::ExecutionFailed),
-            "contract_failed" => Some(Self::ContractFailed),
-            "abandoned" => Some(Self::Abandoned),
-            "skipped" => Some(Self::Skipped),
-            _ => None,
+    /// Every terminal disposition an output policy may route, in a fixed
+    /// order so that effective-policy iteration never depends on which
+    /// classes an author happened to declare.
+    pub const ALL: [Self; 5] = [
+        Self::Resolved,
+        Self::ExecutionFailed,
+        Self::ContractFailed,
+        Self::Abandoned,
+        Self::Skipped,
+    ];
+
+    /// The authored `policy` key that routes this disposition.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Resolved => "resolved",
+            Self::ExecutionFailed => "execution_failed",
+            Self::ContractFailed => "contract_failed",
+            Self::Abandoned => "abandoned",
+            Self::Skipped => "skipped",
         }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.key() == key)
     }
 }
 
@@ -1248,6 +1287,49 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn closed_vocabularies_render_their_authored_spelling() {
+        for (kind, spelling) in [
+            (BindingKind::Read, "read"),
+            (BindingKind::Edit, "edit"),
+            (BindingKind::Output, "output"),
+            (BindingKind::Scratch, "scratch"),
+            (BindingKind::Effect, "effect"),
+        ] {
+            assert_eq!(kind.to_string(), spelling);
+        }
+        for (kind, spelling) in [
+            (SlotKind::File, "file"),
+            (SlotKind::Tree, "tree"),
+            (SlotKind::Collection, "collection"),
+        ] {
+            assert_eq!(kind.to_string(), spelling);
+        }
+    }
+
+    #[test]
+    fn the_disposition_vocabulary_is_closed_and_fully_enumerated() {
+        let parsed = summon(concat!(
+            "policy.resolved         = []\n",
+            "policy.execution_failed = []\n",
+            "policy.contract_failed  = []\n",
+            "policy.abandoned        = []\n",
+            "policy.skipped          = []\n"
+        ))
+        .unwrap()
+        .policy
+        .unwrap();
+        for disposition in Disposition::ALL {
+            let key = disposition.key();
+            assert_eq!(
+                (key, parsed.successors.contains_key(&disposition)),
+                (key, true),
+                "every disposition must be authorable"
+            );
+        }
+        assert_eq!(parsed.successors.len(), Disposition::ALL.len());
     }
 
     #[test]

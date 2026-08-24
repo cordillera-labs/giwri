@@ -14,6 +14,10 @@ use unicode_normalization::is_nfc;
 /// Producer name reserved for the pinned Captured project state.
 pub const RESERVED_PRODUCER_NAME: &str = "project";
 
+/// The only slot the reserved producer exposes: the instance's pinned
+/// Captured project state.
+pub const RESERVED_PROJECT_SLOT: &str = "capture";
+
 /// Error returned when an authored name cannot address a construct or slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NameError {

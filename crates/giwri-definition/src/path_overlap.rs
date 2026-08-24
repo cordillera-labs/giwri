@@ -1,0 +1,131 @@
+//! How two declared path scopes of one execution view relate, and which
+//! refinements the settled scope algebra permits.
+//!
+//! Views compose by specificity rather than by a global mode priority: a
+//! more-specific scope may refine a less-specific one when their origin and
+//! lifecycle semantics stay coherent, contradictory equal scopes are invalid,
+//! and a writable-from-fresh ancestor cannot host an `edit` descendant that
+//! depends on inherited content the ancestor removed.
+
+use crate::ritual::BindingKind;
+use crate::scope::ViewPath;
+
+/// How one declared scope sits relative to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Containment {
+    /// Both declarations address the same node of the view.
+    Equal,
+    /// The first scope recursively contains the second.
+    Contains,
+    /// The second scope recursively contains the first.
+    ContainedBy,
+}
+
+/// The path body without its scope-marking trailing slash, so that a file and
+/// a directory declaration of the same path are recognized as one node.
+fn body(path: &ViewPath) -> &str {
+    let text = path.as_str();
+    text.strip_suffix('/').unwrap_or(text)
+}
+
+/// Whether `outer` is a recursive directory scope strictly containing `inner`.
+fn contains(outer: &ViewPath, inner: &ViewPath) -> bool {
+    outer.scope().is_recursive() && inner.as_str().starts_with(&format!("{}/", body(outer)))
+}
+
+/// Reports how two declared scopes overlap, or `None` when they are disjoint.
+#[must_use]
+pub fn containment(first: &ViewPath, second: &ViewPath) -> Option<Containment> {
+    if body(first) == body(second) {
+        return Some(Containment::Equal);
+    }
+    if contains(first, second) {
+        return Some(Containment::Contains);
+    }
+    if contains(second, first) {
+        return Some(Containment::ContainedBy);
+    }
+    None
+}
+
+/// Whether `narrow` may refine the broader scope it sits inside.
+///
+/// Only the two settled incoherent ancestries are rejected: `edit` begins from
+/// inherited content, and a `output` or `scratch` ancestor replaces exactly
+/// that inherited content with a fresh namespace.
+#[must_use]
+pub const fn refines(broad: BindingKind, narrow: BindingKind) -> bool {
+    !matches!(
+        (broad, narrow),
+        (
+            BindingKind::Output | BindingKind::Scratch,
+            BindingKind::Edit
+        )
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(value: &str) -> ViewPath {
+        ViewPath::new(value).unwrap()
+    }
+
+    #[test]
+    fn a_recursive_directory_contains_every_descendant_scope() {
+        assert_eq!(
+            containment(&path("/app/"), &path("/app/src/main.rs")),
+            Some(Containment::Contains)
+        );
+        assert_eq!(
+            containment(&path("/app/src/"), &path("/app/")),
+            Some(Containment::ContainedBy)
+        );
+        assert_eq!(
+            containment(&path("/"), &path("/app/")),
+            Some(Containment::Contains),
+            "the view root contains every declared scope"
+        );
+    }
+
+    #[test]
+    fn a_file_scope_contains_nothing_and_disjoint_scopes_do_not_overlap() {
+        assert_eq!(containment(&path("/app"), &path("/app/src")), None);
+        assert_eq!(containment(&path("/app/"), &path("/apple/")), None);
+        assert_eq!(containment(&path("/a/b"), &path("/a/c")), None);
+    }
+
+    #[test]
+    fn the_same_node_is_equal_whichever_scope_marker_is_authored() {
+        assert_eq!(
+            containment(&path("/app/"), &path("/app/")),
+            Some(Containment::Equal)
+        );
+        assert_eq!(
+            containment(&path("/app"), &path("/app/")),
+            Some(Containment::Equal),
+            "one node cannot be both a file and a directory"
+        );
+    }
+
+    #[test]
+    fn only_an_edit_inside_a_fresh_namespace_is_an_incoherent_refinement() {
+        assert!(!refines(BindingKind::Output, BindingKind::Edit));
+        assert!(!refines(BindingKind::Scratch, BindingKind::Edit));
+
+        for (broad, narrow) in [
+            (BindingKind::Read, BindingKind::Edit),
+            (BindingKind::Read, BindingKind::Output),
+            (BindingKind::Read, BindingKind::Scratch),
+            (BindingKind::Edit, BindingKind::Read),
+            (BindingKind::Edit, BindingKind::Output),
+            (BindingKind::Edit, BindingKind::Scratch),
+            (BindingKind::Output, BindingKind::Scratch),
+            (BindingKind::Scratch, BindingKind::Output),
+            (BindingKind::Read, BindingKind::Read),
+        ] {
+            assert!(refines(broad, narrow), "{narrow} inside {broad} is settled");
+        }
+    }
+}

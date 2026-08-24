@@ -7,16 +7,19 @@
 //! non-canonical names, and non-portable paths — locating each rejection at
 //! the authored key that failed.
 //!
-//! The surface is not the semantics. This crate performs parse and *local*
-//! validation only: it never derives edges, resolves references, checks
-//! reachability, detects cycles, or compares binding scopes across
-//! constructs. Those are properties of an elaborated graph, and the types
-//! here are shaped to be consumed by that later stage.
+//! The surface is not the semantics. Parsing is strictly local: one authored
+//! key at a time, one construct at a time. Cross-construct meaning is a second
+//! stage — [`ValidatedRitual::validate`] resolves every reference, derives the
+//! edge set, enforces the declared-root and reachability rules, rejects chant
+//! circles, and composes each Summon's declared path scopes.
 
 mod document;
 mod error;
 mod fault_overlay;
+mod graph;
+mod graph_error;
 mod name;
+mod path_overlap;
 mod project;
 mod reader;
 mod ritual;
@@ -25,7 +28,15 @@ mod scope;
 pub use document::{RitualDocument, SCHEMA_VERSION};
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
-pub use name::{Name, NameError, RESERVED_PRODUCER_NAME, SlotRef, SlotRefError};
+pub use graph::{
+    DerivedEdge, EdgeBinding, EdgeKind, EffectivePolicy, RelationKind, StructuralRelation,
+    ValidatedRitual, ValueSource,
+};
+pub use graph_error::{GraphError, GraphErrorKind};
+pub use name::{
+    Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
+};
+pub use path_overlap::{Containment, containment, refines};
 pub use project::{Capture, Project, ProjectConfig};
 pub use ritual::{
     AccessMode, Binding, BindingKind, Disposition, Expansion, Gather, GatherSlot, InputEntry,

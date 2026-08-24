@@ -1,0 +1,1690 @@
+//! Cross-construct validation of the graph an authored Ritual describes.
+//!
+//! Parsing settles what each construct says locally; this module settles what
+//! the constructs say about each other. Every reference must resolve, the edge
+//! set is *derived* rather than authored, activation roots are declared rather
+//! than inferred from in-degree, dependency cycles are invalid chant circles,
+//! and one Summon's declared path scopes must compose into a coherent view.
+//!
+//! The result is a [`ValidatedRitual`]: the same definition plus the derived
+//! facts later normalization and elaboration need, with every ordering
+//! lexicographic by name so no hash iteration order can reach an output.
+
+use crate::graph_error::{GraphError, GraphErrorKind};
+use crate::name::{Name, RESERVED_PROJECT_SLOT, SlotRef};
+use crate::path_overlap::{Containment, containment, refines};
+use crate::ritual::{AccessMode, BindingKind, Disposition, InputSource, Ritual, SlotKind, Summon};
+use crate::scope::ViewPath;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Which durable source class supplies one edge binding's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ValueSource {
+    /// The producer's committed `ActivationResolution` output.
+    Resolution,
+    /// The retained candidate slot evidence of the triggering Waking.
+    Evidence,
+}
+
+/// One producer slot bound into a consumer's view by a derived edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EdgeBinding {
+    pub slot: Name,
+    pub source: ValueSource,
+    pub target: ViewPath,
+    pub access: AccessMode,
+}
+
+/// Whether a derived edge carries value bindings or only ordering.
+///
+/// This describes the presence of a value binding, not a second edge class:
+/// both kinds participate identically in activation and cycle detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeKind {
+    Value,
+    Order,
+}
+
+/// One derived producer→consumer relation, carrying every slot binding
+/// authored between that pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DerivedEdge {
+    pub producer: Name,
+    pub consumer: Name,
+    pub kind: EdgeKind,
+    pub bindings: Vec<EdgeBinding>,
+}
+
+/// Why one construct structurally precedes another.
+///
+/// Expansion wiring is not a derived edge — no Summon activates another here —
+/// but it is a real dependency for cycle detection and reachability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelationKind {
+    /// The Summon whose collection slot the expansion site consumes.
+    Collection,
+    /// The expansion site to the Summon it maps.
+    Template,
+    /// The template to the gather over its membership.
+    Gathered,
+}
+
+/// One structural relation of the expansion wiring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructuralRelation {
+    pub producer: Name,
+    pub consumer: Name,
+    pub kind: RelationKind,
+}
+
+/// The activation routing a Summon actually has, whether or not it authored a
+/// `policy` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectivePolicy {
+    successors: BTreeMap<Disposition, Vec<Name>>,
+    explicit: bool,
+}
+
+impl EffectivePolicy {
+    /// The Summons this disposition activates, lexicographic and deduplicated.
+    #[must_use]
+    pub fn successors(&self, disposition: Disposition) -> &[Name] {
+        &self.successors[&disposition]
+    }
+
+    /// Whether the author declared the policy or the settled default applies.
+    #[must_use]
+    pub const fn is_explicit(&self) -> bool {
+        self.explicit
+    }
+}
+
+/// A Ritual whose cross-construct graph has been validated, together with the
+/// facts derived from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedRitual {
+    ritual: Ritual,
+    summons: Vec<Name>,
+    entries: BTreeSet<Name>,
+    templates: BTreeSet<Name>,
+    edges: Vec<DerivedEdge>,
+    relations: Vec<StructuralRelation>,
+    policies: BTreeMap<Name, EffectivePolicy>,
+}
+
+impl ValidatedRitual {
+    /// Validates every cross-construct rule and derives the graph.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError`] locating the authored key that carries the first
+    /// unresolvable reference, illegal activation root, chant circle,
+    /// unreachable Summon, or incoherent declared scope.
+    pub fn validate(ritual: &Ritual) -> Result<Self, GraphError> {
+        resolve_input_references(ritual)?;
+        resolve_expansions(ritual)?;
+        let templates: BTreeSet<Name> = ritual
+            .expansions
+            .values()
+            .map(|expansion| expansion.template.clone())
+            .collect();
+        resolve_gathers(ritual)?;
+        resolve_routing(ritual, &templates)?;
+
+        let edges = derive_edges(ritual);
+        let relations = structural_relations(ritual);
+        let entries: BTreeSet<Name> = ritual.entries.iter().cloned().collect();
+        check_activation_roots(ritual, &entries, &templates, &edges)?;
+
+        // Reachability precedes cycle detection: a region no entry can reach
+        // is diagnosed as unreachable whether or not it also cycles, and the
+        // chant-circle diagnostic is reserved for a cycle that an activated
+        // graph would actually walk into.
+        let adjacency = adjacency(&edges, &relations);
+        check_reachability(ritual, &entries, &templates, &adjacency)?;
+        check_chant_circles(ritual, &adjacency)?;
+        check_declared_scopes(ritual)?;
+
+        Ok(Self {
+            summons: ritual.summons.keys().cloned().collect(),
+            policies: effective_policies(ritual, &edges),
+            ritual: ritual.clone(),
+            entries,
+            templates,
+            edges,
+            relations,
+        })
+    }
+
+    /// The definition this graph was derived from.
+    #[must_use]
+    pub const fn ritual(&self) -> &Ritual {
+        &self.ritual
+    }
+
+    /// Every declared Summon, lexicographic by name.
+    #[must_use]
+    pub fn summons(&self) -> &[Name] {
+        &self.summons
+    }
+
+    /// The declared activation roots.
+    #[must_use]
+    pub const fn entries(&self) -> &BTreeSet<Name> {
+        &self.entries
+    }
+
+    /// The Summons activated by expansion membership rather than by an edge.
+    #[must_use]
+    pub const fn templates(&self) -> &BTreeSet<Name> {
+        &self.templates
+    }
+
+    /// The derived edge set, ordered by producer then consumer.
+    #[must_use]
+    pub fn edges(&self) -> &[DerivedEdge] {
+        &self.edges
+    }
+
+    /// The expansion wiring relations, ordered by producer then consumer.
+    #[must_use]
+    pub fn relations(&self) -> &[StructuralRelation] {
+        &self.relations
+    }
+
+    /// The effective output policy of every declared Summon.
+    #[must_use]
+    pub const fn policies(&self) -> &BTreeMap<Name, EffectivePolicy> {
+        &self.policies
+    }
+
+    /// The effective output policy of one Summon.
+    #[must_use]
+    pub fn policy(&self, summon: &Name) -> Option<&EffectivePolicy> {
+        self.policies.get(summon)
+    }
+}
+
+/// Resolves every `from` and `evidence-from` reference of every Summon.
+fn resolve_input_references(ritual: &Ritual) -> Result<(), GraphError> {
+    for (consumer, summon) in &ritual.summons {
+        for (index, input) in summon.inputs.iter().enumerate() {
+            let key = if input.source.is_evidence() {
+                "evidence-from"
+            } else {
+                "from"
+            };
+            resolve_input(ritual, &input.source).map_err(|kind| {
+                GraphError::new(
+                    format!("ritual.summon.{consumer}.input[{index}].{key}"),
+                    kind,
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Resolves one input source against the declared producers.
+fn resolve_input(ritual: &Ritual, source: &InputSource) -> Result<(), GraphErrorKind> {
+    let reference = source.slot_ref();
+    let producer = &reference.producer;
+
+    if producer.is_reserved_producer() {
+        if source.is_evidence() {
+            return Err(GraphErrorKind::EvidenceProducerIsNotASummon(
+                producer.clone(),
+            ));
+        }
+        if reference.slot.as_str() != RESERVED_PROJECT_SLOT {
+            return Err(GraphErrorKind::UndeclaredProjectSlot(
+                reference.slot.clone(),
+            ));
+        }
+        return Ok(());
+    }
+
+    if let Some(summon) = ritual.summons.get(producer) {
+        return declares_slot(summon.slots.contains_key(&reference.slot), reference);
+    }
+    if !ritual.declares_producer(producer) {
+        return Err(GraphErrorKind::UndeclaredProducer(producer.clone()));
+    }
+    if source.is_evidence() {
+        return Err(GraphErrorKind::EvidenceProducerIsNotASummon(
+            producer.clone(),
+        ));
+    }
+    if let Some(gather) = ritual.gathers.get(producer) {
+        return declares_slot(gather.slots.contains_key(&reference.slot), reference);
+    }
+    Err(GraphErrorKind::ExpansionIsNotAValueProducer(
+        reference.clone(),
+    ))
+}
+
+fn declares_slot(declared: bool, reference: &SlotRef) -> Result<(), GraphErrorKind> {
+    if declared {
+        Ok(())
+    } else {
+        Err(GraphErrorKind::UndeclaredSlot(reference.clone()))
+    }
+}
+
+/// Resolves every expansion site's template and collection reference.
+fn resolve_expansions(ritual: &Ritual) -> Result<(), GraphError> {
+    for (name, expansion) in &ritual.expansions {
+        if !ritual.summons.contains_key(&expansion.template) {
+            return Err(GraphError::new(
+                format!("ritual.expansion.{name}.template"),
+                GraphErrorKind::TemplateIsNotASummon(expansion.template.clone()),
+            ));
+        }
+
+        let location = format!("ritual.expansion.{name}.collection");
+        let reference = &expansion.collection;
+        let Some(summon) = ritual.summons.get(&reference.producer) else {
+            return Err(GraphError::new(
+                location,
+                GraphErrorKind::CollectionProducerIsNotASummon(reference.producer.clone()),
+            ));
+        };
+        let Some(slot) = summon.slots.get(&reference.slot) else {
+            return Err(GraphError::new(
+                location,
+                GraphErrorKind::UndeclaredSlot(reference.clone()),
+            ));
+        };
+        if slot.kind != SlotKind::Collection {
+            return Err(GraphError::new(
+                location,
+                GraphErrorKind::CollectionSlotIsNotACollection {
+                    reference: reference.clone(),
+                    kind: slot.kind,
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Resolves every gather against its expansion site and that site's template.
+fn resolve_gathers(ritual: &Ritual) -> Result<(), GraphError> {
+    for (name, gather) in &ritual.gathers {
+        let Some(expansion) = ritual.expansions.get(&gather.expansion) else {
+            return Err(GraphError::new(
+                format!("ritual.gather.{name}.expansion"),
+                GraphErrorKind::UndeclaredExpansion(gather.expansion.clone()),
+            ));
+        };
+        let template = &ritual.summons[&expansion.template];
+        if !template.slots.contains_key(&gather.member_slot) {
+            return Err(GraphError::new(
+                format!("ritual.gather.{name}.member-slot"),
+                GraphErrorKind::UndeclaredMemberSlot {
+                    template: expansion.template.clone(),
+                    slot: gather.member_slot.clone(),
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Resolves the names that route activation: entries, `after`, and policy.
+fn resolve_routing(ritual: &Ritual, templates: &BTreeSet<Name>) -> Result<(), GraphError> {
+    for entry in &ritual.entries {
+        if !ritual.summons.contains_key(entry) {
+            return Err(GraphError::new(
+                "ritual.entries",
+                GraphErrorKind::UndeclaredEntry(entry.clone()),
+            ));
+        }
+    }
+
+    for (name, summon) in &ritual.summons {
+        for producer in &summon.after {
+            if !ritual.summons.contains_key(producer) {
+                return Err(GraphError::new(
+                    format!("ritual.summon.{name}.after"),
+                    GraphErrorKind::UndeclaredPredecessor(producer.clone()),
+                ));
+            }
+        }
+
+        let Some(policy) = &summon.policy else {
+            continue;
+        };
+        for (disposition, successors) in &policy.successors {
+            let location = format!("ritual.summon.{name}.policy.{}", disposition.key());
+            for successor in successors {
+                if !ritual.summons.contains_key(successor) {
+                    return Err(GraphError::new(
+                        location,
+                        GraphErrorKind::UndeclaredSuccessor(successor.clone()),
+                    ));
+                }
+                if templates.contains(successor) {
+                    return Err(GraphError::new(
+                        location,
+                        GraphErrorKind::SuccessorIsAnExpansionTemplate(successor.clone()),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Derives the edge set from consumer inputs, consumer `after` lists, and
+/// producer policy successors that carry no value binding.
+fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
+    let mut valued: BTreeMap<(Name, Name), Vec<EdgeBinding>> = BTreeMap::new();
+    for (consumer, summon) in &ritual.summons {
+        for input in &summon.inputs {
+            let reference = input.source.slot_ref();
+            if reference.producer.is_reserved_producer() {
+                continue;
+            }
+            valued
+                .entry((reference.producer.clone(), consumer.clone()))
+                .or_default()
+                .push(EdgeBinding {
+                    slot: reference.slot.clone(),
+                    source: if input.source.is_evidence() {
+                        ValueSource::Evidence
+                    } else {
+                        ValueSource::Resolution
+                    },
+                    target: input.target.clone(),
+                    access: input.access,
+                });
+        }
+    }
+
+    let mut ordered: BTreeSet<(Name, Name)> = BTreeSet::new();
+    for (consumer, summon) in &ritual.summons {
+        for producer in &summon.after {
+            ordered.insert((producer.clone(), consumer.clone()));
+        }
+    }
+    for (producer, summon) in &ritual.summons {
+        let Some(policy) = &summon.policy else {
+            continue;
+        };
+        for consumer in policy.successors.values().flatten() {
+            ordered.insert((producer.clone(), consumer.clone()));
+        }
+    }
+
+    let mut edges: Vec<DerivedEdge> = valued
+        .into_iter()
+        .map(|((producer, consumer), bindings)| {
+            ordered.remove(&(producer.clone(), consumer.clone()));
+            DerivedEdge {
+                producer,
+                consumer,
+                kind: EdgeKind::Value,
+                bindings,
+            }
+        })
+        .collect();
+    edges.extend(ordered.into_iter().map(|(producer, consumer)| DerivedEdge {
+        producer,
+        consumer,
+        kind: EdgeKind::Order,
+        bindings: Vec::new(),
+    }));
+    edges.sort_by(|left, right| {
+        (&left.producer, &left.consumer).cmp(&(&right.producer, &right.consumer))
+    });
+    edges
+}
+
+/// Derives the expansion wiring: collection producer → site → template →
+/// gather.
+fn structural_relations(ritual: &Ritual) -> Vec<StructuralRelation> {
+    let mut relations = Vec::new();
+    for (name, expansion) in &ritual.expansions {
+        relations.push(StructuralRelation {
+            producer: expansion.collection.producer.clone(),
+            consumer: name.clone(),
+            kind: RelationKind::Collection,
+        });
+        relations.push(StructuralRelation {
+            producer: name.clone(),
+            consumer: expansion.template.clone(),
+            kind: RelationKind::Template,
+        });
+    }
+    for (name, gather) in &ritual.gathers {
+        relations.push(StructuralRelation {
+            producer: ritual.expansions[&gather.expansion].template.clone(),
+            consumer: name.clone(),
+            kind: RelationKind::Gathered,
+        });
+    }
+    relations.sort_by(|left, right| {
+        (&left.producer, &left.consumer).cmp(&(&right.producer, &right.consumer))
+    });
+    relations
+}
+
+/// Enforces the declared-root rules: an entry waits on nothing, and nothing
+/// else may become a silent second root.
+fn check_activation_roots(
+    ritual: &Ritual,
+    entries: &BTreeSet<Name>,
+    templates: &BTreeSet<Name>,
+    edges: &[DerivedEdge],
+) -> Result<(), GraphError> {
+    let mut incoming: BTreeMap<&Name, &Name> = BTreeMap::new();
+    for edge in edges {
+        incoming.entry(&edge.consumer).or_insert(&edge.producer);
+    }
+
+    for entry in entries {
+        if let Some(producer) = incoming.get(entry) {
+            return Err(GraphError::new(
+                "ritual.entries",
+                GraphErrorKind::EntryHasIncomingEdge {
+                    entry: entry.clone(),
+                    producer: (*producer).clone(),
+                },
+            ));
+        }
+    }
+
+    for name in ritual.summons.keys() {
+        if incoming.contains_key(name) || entries.contains(name) || templates.contains(name) {
+            continue;
+        }
+        return Err(GraphError::new(
+            format!("ritual.summon.{name}"),
+            GraphErrorKind::SilentRoot(name.clone()),
+        ));
+    }
+    Ok(())
+}
+
+/// The successor sets every dependency traversal walks: derived edges plus
+/// expansion wiring.
+fn adjacency(
+    edges: &[DerivedEdge],
+    relations: &[StructuralRelation],
+) -> BTreeMap<Name, BTreeSet<Name>> {
+    let mut adjacency: BTreeMap<Name, BTreeSet<Name>> = BTreeMap::new();
+    for edge in edges {
+        adjacency
+            .entry(edge.producer.clone())
+            .or_default()
+            .insert(edge.consumer.clone());
+    }
+    for relation in relations {
+        adjacency
+            .entry(relation.producer.clone())
+            .or_default()
+            .insert(relation.consumer.clone());
+    }
+    adjacency
+}
+
+/// Every declared producer name, lexicographic.
+fn producer_names(ritual: &Ritual) -> Vec<Name> {
+    let mut names: Vec<Name> = ritual.summons.keys().cloned().collect();
+    names.extend(ritual.expansions.keys().cloned());
+    names.extend(ritual.gathers.keys().cloned());
+    names.sort();
+    names
+}
+
+/// Where the depth-first search has reached one node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Visit {
+    Active,
+    Done,
+}
+
+/// Rejects dependency cycles, reporting one deterministically chosen witness.
+fn check_chant_circles(
+    ritual: &Ritual,
+    adjacency: &BTreeMap<Name, BTreeSet<Name>>,
+) -> Result<(), GraphError> {
+    let mut visited: BTreeMap<Name, Visit> = BTreeMap::new();
+    let mut path: Vec<Name> = Vec::new();
+    for node in producer_names(ritual) {
+        if let Some(circle) = walk(&node, adjacency, &mut visited, &mut path) {
+            return Err(GraphError::new(
+                "ritual",
+                GraphErrorKind::ChantCircle(circle),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Depth-first walk returning the first cycle witness found beneath `node`.
+fn walk(
+    node: &Name,
+    adjacency: &BTreeMap<Name, BTreeSet<Name>>,
+    visited: &mut BTreeMap<Name, Visit>,
+    path: &mut Vec<Name>,
+) -> Option<Vec<Name>> {
+    match visited.get(node) {
+        Some(Visit::Done) => return None,
+        Some(Visit::Active) => {
+            let start = path
+                .iter()
+                .position(|seen| seen == node)
+                .unwrap_or_default();
+            let mut circle = path[start..].to_vec();
+            circle.push(node.clone());
+            return Some(circle);
+        }
+        None => {}
+    }
+
+    visited.insert(node.clone(), Visit::Active);
+    path.push(node.clone());
+    for next in adjacency.get(node).into_iter().flatten() {
+        if let Some(circle) = walk(next, adjacency, visited, path) {
+            return Some(circle);
+        }
+    }
+    path.pop();
+    visited.insert(node.clone(), Visit::Done);
+    None
+}
+
+/// Rejects Summons no declared entry can reach.
+fn check_reachability(
+    ritual: &Ritual,
+    entries: &BTreeSet<Name>,
+    templates: &BTreeSet<Name>,
+    adjacency: &BTreeMap<Name, BTreeSet<Name>>,
+) -> Result<(), GraphError> {
+    let mut reached: BTreeSet<Name> = BTreeSet::new();
+    let mut pending: Vec<Name> = entries.iter().cloned().collect();
+    while let Some(node) = pending.pop() {
+        if !reached.insert(node.clone()) {
+            continue;
+        }
+        for next in adjacency.get(&node).into_iter().flatten() {
+            pending.push(next.clone());
+        }
+    }
+
+    for name in ritual.summons.keys() {
+        if reached.contains(name) || templates.contains(name) {
+            continue;
+        }
+        return Err(GraphError::new(
+            format!("ritual.summon.{name}"),
+            GraphErrorKind::UnreachableSummon(name.clone()),
+        ));
+    }
+    Ok(())
+}
+
+/// One path scope a Summon's execution view is composed from.
+struct DeclaredScope {
+    path: ViewPath,
+    kind: BindingKind,
+    location: String,
+    /// The bound value when this scope is an input target rather than a
+    /// binding, so that two entries binding one value may converge.
+    value: Option<InputSource>,
+}
+
+/// Every scope one Summon composes: its input targets, whose `read` binding is
+/// implied, and its declared bindings.
+///
+/// `effect` bindings name external mutable reality rather than a scope of the
+/// composed view, and the settled refinement table does not govern them.
+fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
+    let mut scopes = Vec::new();
+    for (index, input) in summon.inputs.iter().enumerate() {
+        scopes.push(DeclaredScope {
+            path: input.target.clone(),
+            kind: BindingKind::Read,
+            location: format!("ritual.summon.{name}.input[{index}].target"),
+            value: Some(input.source.clone()),
+        });
+    }
+    for (index, binding) in summon.bindings.iter().enumerate() {
+        if binding.kind == BindingKind::Effect {
+            continue;
+        }
+        scopes.push(DeclaredScope {
+            path: binding.path.clone(),
+            kind: binding.kind,
+            location: format!("ritual.summon.{name}.binding[{index}].path"),
+            value: None,
+        });
+    }
+    scopes
+}
+
+/// Enforces the scope algebra on every composed view, including the mapped
+/// item each expansion site wires into its template.
+fn check_declared_scopes(ritual: &Ritual) -> Result<(), GraphError> {
+    for (name, summon) in &ritual.summons {
+        check_scope_composition(&summon_scopes(name, summon))?;
+    }
+    for (name, expansion) in &ritual.expansions {
+        let template = &expansion.template;
+        let mut scopes = summon_scopes(template, &ritual.summons[template]);
+        scopes.push(DeclaredScope {
+            path: expansion.item.target.clone(),
+            kind: BindingKind::Read,
+            location: format!("ritual.expansion.{name}.item.target"),
+            value: None,
+        });
+        check_scope_composition(&scopes)?;
+    }
+    Ok(())
+}
+
+fn check_scope_composition(scopes: &[DeclaredScope]) -> Result<(), GraphError> {
+    for (index, later) in scopes.iter().enumerate() {
+        for earlier in &scopes[..index] {
+            check_scope_pair(earlier, later)?;
+        }
+    }
+    Ok(())
+}
+
+/// Enforces the settled rules for two overlapping declared scopes.
+fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<(), GraphError> {
+    let Some(overlap) = containment(&earlier.path, &later.path) else {
+        return Ok(());
+    };
+
+    if let (Some(first), Some(second)) = (&earlier.value, &later.value) {
+        if overlap == Containment::Equal && first == second {
+            return Ok(());
+        }
+        return Err(GraphError::new(
+            later.location.clone(),
+            GraphErrorKind::OverlappingInputTargets {
+                first: earlier.path.clone(),
+                second: later.path.clone(),
+            },
+        ));
+    }
+
+    let (broad, narrow) = match overlap {
+        Containment::Equal => {
+            return Err(GraphError::new(
+                later.location.clone(),
+                GraphErrorKind::ContradictoryScopes {
+                    path: later.path.clone(),
+                    declared_at: earlier.location.clone(),
+                },
+            ));
+        }
+        Containment::Contains => (earlier, later),
+        Containment::ContainedBy => (later, earlier),
+    };
+    if refines(broad.kind, narrow.kind) {
+        return Ok(());
+    }
+    Err(GraphError::new(
+        later.location.clone(),
+        GraphErrorKind::IncoherentRefinement {
+            broad: broad.kind,
+            broad_path: broad.path.clone(),
+            narrow: narrow.kind,
+            narrow_path: narrow.path.clone(),
+        },
+    ))
+}
+
+/// Resolves every Summon's effective policy against the derived successors.
+fn effective_policies(ritual: &Ritual, edges: &[DerivedEdge]) -> BTreeMap<Name, EffectivePolicy> {
+    let mut derived: BTreeMap<&Name, BTreeSet<Name>> = BTreeMap::new();
+    for edge in edges {
+        derived
+            .entry(&edge.producer)
+            .or_default()
+            .insert(edge.consumer.clone());
+    }
+
+    ritual
+        .summons
+        .iter()
+        .map(|(name, summon)| {
+            let successors = derived.get(name).cloned().unwrap_or_default();
+            (name.clone(), effective_policy(summon, &successors))
+        })
+        .collect()
+}
+
+/// The settled default — every derived successor on `resolved`, none
+/// otherwise — or the declared classes, with absent classes activating
+/// nothing.
+fn effective_policy(summon: &Summon, derived: &BTreeSet<Name>) -> EffectivePolicy {
+    let mut successors = BTreeMap::new();
+    for disposition in Disposition::ALL {
+        let routed: BTreeSet<Name> = match &summon.policy {
+            Some(policy) => policy
+                .successors
+                .get(&disposition)
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
+            None if disposition == Disposition::Resolved => derived.clone(),
+            None => BTreeSet::new(),
+        };
+        successors.insert(disposition, routed.into_iter().collect());
+    }
+    EffectivePolicy {
+        successors,
+        explicit: summon.policy.is_some(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::RitualDocument;
+
+    /// A producer whose slot a consumer wires from. Both Summons declare a
+    /// slot so that fixtures may wire from either side.
+    const PAIR: &str = concat!(
+        "entries = [\"a\"]\n",
+        "[ritual.summon.a]\n",
+        "command = [\"true\"]\n",
+        "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
+        "[ritual.summon.b]\n",
+        "command = [\"true\"]\n",
+        "slots.out = { path = \"/b-out\", kind = \"file\" }\n",
+        "input = [{ from = \"a.out\", target = \"/in\", access = \"read\" }]\n"
+    );
+
+    /// The Summons a mapped expansion needs: a collection producer and a
+    /// template exposing one gathered slot.
+    const EXPANSION_BASE: &str = concat!(
+        "entries = [\"list\"]\n",
+        "[ritual.summon.list]\n",
+        "command = [\"true\"]\n",
+        "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
+        "[ritual.summon.run]\n",
+        "command = [\"true\"]\n",
+        "binding = [{ kind = \"output\", path = \"/result.json\" }]\n",
+        "slots.result = { path = \"/result.json\", kind = \"file\" }\n"
+    );
+
+    /// A complete mapped expansion: collection producer, template, gather, and
+    /// a consumer of the gathered population.
+    const EXPANSION: &str = concat!(
+        "entries = [\"list\"]\n",
+        "[ritual.summon.list]\n",
+        "command = [\"true\"]\n",
+        "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
+        "[ritual.summon.run]\n",
+        "command = [\"true\"]\n",
+        "binding = [{ kind = \"output\", path = \"/result.json\" }]\n",
+        "slots.result = { path = \"/result.json\", kind = \"file\" }\n",
+        "[ritual.summon.report]\n",
+        "command = [\"true\"]\n",
+        "input = [{ from = \"results.population\", target = \"/pop/\", access = \"read\" }]\n",
+        "[ritual.expansion.runs]\n",
+        "template = \"run\"\n",
+        "collection = \"list.items\"\n",
+        "key = \"id\"\n",
+        "item = { target = \"/item.json\", access = \"read\" }\n",
+        "[ritual.gather.results]\n",
+        "expansion = \"runs\"\n",
+        "member-slot = \"result\"\n",
+        "slots.population = { kind = \"collection\" }\n"
+    );
+
+    /// The `[ritual]` domain of the worked example of
+    /// `docs/authored-surface-schema.md`, verbatim.
+    const WORKED_EXAMPLE: &str = r#"schema_version = 1
+
+[ritual]
+name = "ci-pipeline"
+entries = ["fetch-sources"]
+
+[ritual.summon.fetch-sources]
+command = ["scripts/fetch-sources.sh"]
+runtime = { capabilities = ["network"], timeout = "5m" }
+binding = [
+  { kind = "read",   path = "/config/sources.lock" },
+  { kind = "effect", path = "/external/sources-registry" },
+  { kind = "output", path = "/workspace/" },
+]
+input = [
+  { from = "project.capture", target = "/config/", access = "read" },
+]
+slots.sources = { path = "/workspace/", kind = "tree" }
+
+[ritual.summon.build]
+command = ["make", "build"]
+reuse   = "exact"
+input = [
+  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
+]
+binding = [
+  { kind = "edit",    path = "/workspace/generated/" },
+  { kind = "output",  path = "/dist/" },
+  { kind = "scratch", path = "/scratch/" },
+]
+slots.artifacts = { path = "/dist/", kind = "tree" }
+
+[ritual.summon.unit-tests]
+command = ["make", "test"]
+input = [
+  { from = "build.artifacts", target = "/dist/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/results/report.json" },
+  { kind = "output", path = "/test-workspace/" },
+]
+slots.test-report = { path = "/results/report.json", kind = "file" }
+slots.workspace   = { path = "/test-workspace/", kind = "tree" }
+policy.resolved         = ["report", "audit-log"]
+policy.contract_failed  = ["diagnose", "audit-log"]
+policy.execution_failed = ["audit-log"]
+policy.abandoned        = ["audit-log"]
+policy.skipped          = ["audit-log"]
+
+[ritual.summon.lint]
+command = ["make", "lint"]
+input = [
+  { from = "build.artifacts", target = "/dist/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/results/lint.json" },
+]
+slots.lint-report = { path = "/results/lint.json", kind = "file" }
+
+[ritual.summon.diagnose]
+command = ["scripts/diagnose.sh"]
+input = [
+  { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/diagnosis.json" },
+]
+slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
+
+[ritual.summon.audit-log]
+command = ["scripts/append-audit.sh"]
+binding = [
+  { kind = "effect", path = "/var/log/giwri/audit.ndjson" },
+]
+
+[ritual.summon.list-scenarios]
+command = ["scripts/list-scenarios.sh"]
+input = [
+  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/manifest.json" },
+]
+slots.scenarios = { path = "/manifest.json", kind = "collection" }
+
+[ritual.summon.run-scenario]
+command = ["scripts/run-scenario.sh", "/scenario.json"]
+binding = [
+  { kind = "output", path = "/result.json" },
+]
+slots.result = { path = "/result.json", kind = "file" }
+
+[ritual.expansion.scenario-runs]
+template   = "run-scenario"
+collection = "list-scenarios.scenarios"
+key        = "scenario_id"
+item       = { target = "/scenario.json", access = "read" }
+
+[ritual.gather.scenario-results]
+expansion   = "scenario-runs"
+member-slot = "result"
+slots.population = { kind = "collection" }
+
+[ritual.summon.report]
+command = ["scripts/report.sh"]
+input = [
+  { from = "unit-tests.test-report",      target = "/inputs/tests.json", access = "read" },
+  { from = "lint.lint-report",            target = "/inputs/lint.json",  access = "read" },
+  { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/report.html" },
+]
+slots.report = { path = "/report.html", kind = "file" }
+"#;
+
+    fn name(value: &str) -> Name {
+        Name::new(value).unwrap()
+    }
+
+    fn document(text: &str) -> Ritual {
+        RitualDocument::parse(text)
+            .expect("fixture must parse before it can be graph-validated")
+            .ritual
+    }
+
+    fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
+        let text = format!("schema_version = 1\n[ritual]\nname = \"r\"\n{body}");
+        ValidatedRitual::validate(&document(&text))
+    }
+
+    fn error(body: &str) -> GraphError {
+        validate(body).expect_err("fixture must be rejected")
+    }
+
+    fn kind(body: &str) -> GraphErrorKind {
+        error(body).kind().clone()
+    }
+
+    /// Appends a construct to the valid two-Summon fixture, so scope and
+    /// routing fixtures always sit in a graph that is otherwise valid.
+    fn beside_pair(body: &str) -> String {
+        format!("{PAIR}{body}")
+    }
+
+    /// Asserts one rejection per fixture, keeping the fixture in the failure
+    /// message so a wrong diagnosis names the input that produced it.
+    fn assert_rejections(cases: &[(String, GraphErrorKind)]) {
+        for (body, expected) in cases {
+            assert_eq!((body, &kind(body)), (body, expected));
+        }
+    }
+
+    #[test]
+    fn a_wired_pair_derives_one_value_edge_and_the_default_policy() {
+        let graph = validate(PAIR).unwrap();
+
+        assert_eq!(graph.summons(), [name("a"), name("b")]);
+        assert_eq!(graph.entries(), &BTreeSet::from([name("a")]));
+        assert!(graph.templates().is_empty());
+        assert_eq!(graph.ritual().name, name("r"));
+        assert!(graph.relations().is_empty());
+
+        assert_eq!(
+            graph.edges(),
+            [DerivedEdge {
+                producer: name("a"),
+                consumer: name("b"),
+                kind: EdgeKind::Value,
+                bindings: vec![EdgeBinding {
+                    slot: name("out"),
+                    source: ValueSource::Resolution,
+                    target: ViewPath::new("/in").unwrap(),
+                    access: AccessMode::Read,
+                }],
+            }]
+        );
+
+        let policy = graph.policy(&name("a")).unwrap();
+        assert!(!policy.is_explicit());
+        assert_eq!(policy.successors(Disposition::Resolved), [name("b")]);
+        assert!(
+            policy.successors(Disposition::ContractFailed).is_empty(),
+            "the settled default activates nothing but resolved"
+        );
+        assert_eq!(graph.policies().len(), 2);
+        assert!(
+            graph
+                .policy(&name("b"))
+                .unwrap()
+                .successors(Disposition::Resolved)
+                .is_empty(),
+            "a leaf activates nothing"
+        );
+        assert_eq!(graph.policy(&name("absent")), None);
+    }
+
+    #[test]
+    fn the_worked_example_of_the_surface_document_validates() {
+        let graph = ValidatedRitual::validate(&document(WORKED_EXAMPLE)).unwrap();
+
+        assert_eq!(
+            graph.summons(),
+            [
+                name("audit-log"),
+                name("build"),
+                name("diagnose"),
+                name("fetch-sources"),
+                name("lint"),
+                name("list-scenarios"),
+                name("report"),
+                name("run-scenario"),
+                name("unit-tests"),
+            ]
+        );
+        assert_eq!(graph.entries(), &BTreeSet::from([name("fetch-sources")]));
+        assert_eq!(graph.templates(), &BTreeSet::from([name("run-scenario")]));
+
+        assert_eq!(
+            graph.relations(),
+            [
+                StructuralRelation {
+                    producer: name("list-scenarios"),
+                    consumer: name("scenario-runs"),
+                    kind: RelationKind::Collection,
+                },
+                StructuralRelation {
+                    producer: name("run-scenario"),
+                    consumer: name("scenario-results"),
+                    kind: RelationKind::Gathered,
+                },
+                StructuralRelation {
+                    producer: name("scenario-runs"),
+                    consumer: name("run-scenario"),
+                    kind: RelationKind::Template,
+                },
+            ]
+        );
+
+        let routed: Vec<(&str, &str, EdgeKind)> = graph
+            .edges()
+            .iter()
+            .map(|edge| (edge.producer.as_str(), edge.consumer.as_str(), edge.kind))
+            .collect();
+        assert_eq!(
+            routed,
+            [
+                ("build", "lint", EdgeKind::Value),
+                ("build", "unit-tests", EdgeKind::Value),
+                ("fetch-sources", "build", EdgeKind::Value),
+                ("fetch-sources", "list-scenarios", EdgeKind::Value),
+                ("lint", "report", EdgeKind::Value),
+                ("scenario-results", "report", EdgeKind::Value),
+                ("unit-tests", "audit-log", EdgeKind::Order),
+                ("unit-tests", "diagnose", EdgeKind::Value),
+                ("unit-tests", "report", EdgeKind::Value),
+            ],
+            "a policy successor that binds no value derives the order-only edge"
+        );
+
+        let unit_tests = graph.policy(&name("unit-tests")).unwrap();
+        assert!(unit_tests.is_explicit());
+        assert_eq!(
+            unit_tests.successors(Disposition::Resolved),
+            [name("audit-log"), name("report")]
+        );
+        assert_eq!(
+            unit_tests.successors(Disposition::ContractFailed),
+            [name("audit-log"), name("diagnose")]
+        );
+        assert_eq!(
+            unit_tests.successors(Disposition::Skipped),
+            [name("audit-log")]
+        );
+    }
+
+    #[test]
+    fn a_failure_successor_binds_the_triggering_wakings_evidence() {
+        let graph = ValidatedRitual::validate(&document(WORKED_EXAMPLE)).unwrap();
+        let evidence = graph
+            .edges()
+            .iter()
+            .find(|edge| edge.consumer == name("diagnose"))
+            .unwrap();
+
+        assert_eq!(
+            evidence.bindings,
+            vec![EdgeBinding {
+                slot: name("workspace"),
+                source: ValueSource::Evidence,
+                target: ViewPath::new("/evidence/workspace/").unwrap(),
+                access: AccessMode::Read,
+            }],
+            "an evidence input derives an ordinary value-carrying edge"
+        );
+    }
+
+    #[test]
+    fn every_input_reference_must_resolve_to_a_declared_slot() {
+        let dangling = error(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "input = [{ from = \"b.out\", target = \"/in\", access = \"read\" }]\n"
+        ));
+        assert_eq!(dangling.location(), "ritual.summon.a.input[0].from");
+        assert_eq!(
+            dangling.kind(),
+            &GraphErrorKind::UndeclaredProducer(name("b"))
+        );
+
+        assert_eq!(
+            kind(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"a.missing\", target = \"/x\", access = \"read\" }]\n"
+            ))),
+            GraphErrorKind::UndeclaredSlot(SlotRef::parse("a.missing").unwrap())
+        );
+    }
+
+    #[test]
+    fn the_reserved_project_producer_exposes_only_its_captured_state() {
+        let graph = validate(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "input = [{ from = \"project.capture\", target = \"/src/\", access = \"read\" }]\n"
+        ))
+        .unwrap();
+        assert!(
+            graph.edges().is_empty(),
+            "pinned project state is instance-initial rather than a node"
+        );
+
+        assert_eq!(
+            kind(concat!(
+                "entries = [\"a\"]\n",
+                "[ritual.summon.a]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"project.workspace\", target = \"/s/\", access = \"read\" }]\n"
+            )),
+            GraphErrorKind::UndeclaredProjectSlot(name("workspace"))
+        );
+        assert_eq!(
+            kind(concat!(
+                "entries = [\"a\"]\n",
+                "[ritual.summon.a]\n",
+                "command = [\"true\"]\n",
+                "input = [{ evidence-from = \"project.capture\", target = \"/s/\", access = \"read\" }]\n"
+            )),
+            GraphErrorKind::EvidenceProducerIsNotASummon(name("project")),
+            "pinned project state is not the evidence of any Waking"
+        );
+    }
+
+    #[test]
+    fn only_summons_retain_the_evidence_an_evidence_input_binds() {
+        let evidence = |reference: &str| {
+            format!(
+                "{EXPANSION}[ritual.summon.diagnose]\ncommand = [\"true\"]\nafter = [\"list\"]\n\
+                 input = [{{ evidence-from = \"{reference}\", target = \"/e/\", access = \"read\" }}]\n"
+            )
+        };
+
+        assert_rejections(&[
+            (
+                evidence("results.population"),
+                GraphErrorKind::EvidenceProducerIsNotASummon(name("results")),
+            ),
+            (
+                evidence("runs.result"),
+                GraphErrorKind::EvidenceProducerIsNotASummon(name("runs")),
+            ),
+        ]);
+        assert!(
+            validate(&evidence("run.result")).is_ok(),
+            "a Summon slot is the ordinary evidence source"
+        );
+    }
+
+    #[test]
+    fn an_expansion_site_is_wiring_rather_than_a_value_producer() {
+        let consuming = |reference: &str| {
+            format!(
+                "{EXPANSION}[ritual.summon.peek]\ncommand = [\"true\"]\nafter = [\"list\"]\n\
+                 input = [{{ from = \"{reference}\", target = \"/r\", access = \"read\" }}]\n"
+            )
+        };
+
+        assert_rejections(&[
+            (
+                consuming("runs.result"),
+                GraphErrorKind::ExpansionIsNotAValueProducer(
+                    SlotRef::parse("runs.result").unwrap(),
+                ),
+            ),
+            (
+                consuming("results.missing"),
+                GraphErrorKind::UndeclaredSlot(SlotRef::parse("results.missing").unwrap()),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn an_expansion_maps_a_declared_summon_over_a_declared_collection() {
+        let site = |body: &str| {
+            format!(
+                "{EXPANSION_BASE}[ritual.expansion.runs]\n{body}\
+                 key = \"id\"\nitem = {{ target = \"/item.json\", access = \"read\" }}\n"
+            )
+        };
+
+        let unknown = error(&site(
+            "template = \"absent\"\ncollection = \"list.items\"\n",
+        ));
+        assert_eq!(unknown.location(), "ritual.expansion.runs.template");
+        assert_eq!(
+            unknown.kind(),
+            &GraphErrorKind::TemplateIsNotASummon(name("absent"))
+        );
+
+        let wrong_kind = error(&site("template = \"run\"\ncollection = \"run.result\"\n"));
+        assert_eq!(wrong_kind.location(), "ritual.expansion.runs.collection");
+        assert_eq!(
+            wrong_kind.kind(),
+            &GraphErrorKind::CollectionSlotIsNotACollection {
+                reference: SlotRef::parse("run.result").unwrap(),
+                kind: SlotKind::File,
+            }
+        );
+
+        assert_rejections(&[
+            (
+                site("template = \"run\"\ncollection = \"absent.items\"\n"),
+                GraphErrorKind::CollectionProducerIsNotASummon(name("absent")),
+            ),
+            (
+                site("template = \"run\"\ncollection = \"list.absent\"\n"),
+                GraphErrorKind::UndeclaredSlot(SlotRef::parse("list.absent").unwrap()),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_gather_names_its_expansion_and_a_slot_of_that_expansions_template() {
+        let unknown = error(&format!(
+            "{EXPANSION_BASE}[ritual.gather.results]\nexpansion = \"absent\"\n\
+             member-slot = \"result\"\nslots.population = {{ kind = \"collection\" }}\n"
+        ));
+        assert_eq!(unknown.location(), "ritual.gather.results.expansion");
+        assert_eq!(
+            unknown.kind(),
+            &GraphErrorKind::UndeclaredExpansion(name("absent"))
+        );
+
+        let missing =
+            error(&EXPANSION.replace("member-slot = \"result\"", "member-slot = \"absent\""));
+        assert_eq!(missing.location(), "ritual.gather.results.member-slot");
+        assert_eq!(
+            missing.kind(),
+            &GraphErrorKind::UndeclaredMemberSlot {
+                template: name("run"),
+                slot: name("absent"),
+            }
+        );
+    }
+
+    #[test]
+    fn activation_routing_may_only_name_declared_summons() {
+        let entry = error(&PAIR.replace("entries = [\"a\"]", "entries = [\"absent\"]"));
+        assert_eq!(entry.location(), "ritual.entries");
+        assert_eq!(
+            entry.kind(),
+            &GraphErrorKind::UndeclaredEntry(name("absent"))
+        );
+
+        let successor = error(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"a\"]\n",
+            "policy.resolved = [\"absent\"]\n"
+        )));
+        assert_eq!(successor.location(), "ritual.summon.c.policy.resolved");
+        assert_eq!(
+            successor.kind(),
+            &GraphErrorKind::UndeclaredSuccessor(name("absent"))
+        );
+
+        let predecessor = error(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"absent\"]\n"
+        )));
+        assert_eq!(predecessor.location(), "ritual.summon.c.after");
+        assert_eq!(
+            predecessor.kind(),
+            &GraphErrorKind::UndeclaredPredecessor(name("absent"))
+        );
+    }
+
+    #[test]
+    fn a_template_is_activated_by_expansion_membership_only() {
+        let rejected = error(&format!(
+            "{EXPANSION}[ritual.summon.trigger]\ncommand = [\"true\"]\n\
+             after = [\"list\"]\npolicy.contract_failed = [\"run\"]\n"
+        ));
+        assert_eq!(
+            rejected.location(),
+            "ritual.summon.trigger.policy.contract_failed"
+        );
+        assert_eq!(
+            rejected.kind(),
+            &GraphErrorKind::SuccessorIsAnExpansionTemplate(name("run"))
+        );
+    }
+
+    #[test]
+    fn one_relation_carries_every_slot_authored_between_a_pair() {
+        let graph = validate(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "slots.first = { path = \"/first\", kind = \"file\" }\n",
+            "slots.second = { path = \"/second\", kind = \"file\" }\n",
+            "[ritual.summon.b]\n",
+            "command = [\"true\"]\n",
+            "after = [\"a\"]\n",
+            "input = [\n",
+            "  { from = \"a.first\", target = \"/in/first\", access = \"read\" },\n",
+            "  { from = \"a.second\", target = \"/in/second\", access = \"read\" },\n",
+            "]\n"
+        ))
+        .unwrap();
+
+        assert_eq!(graph.edges().len(), 1, "one producer/consumer relation");
+        let edge = &graph.edges()[0];
+        assert_eq!(edge.kind, EdgeKind::Value);
+        assert_eq!(
+            edge.bindings
+                .iter()
+                .map(|binding| binding.slot.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second"],
+            "an ordering declaration beside value bindings adds no second edge"
+        );
+    }
+
+    #[test]
+    fn an_entry_may_not_wait_on_a_predecessor() {
+        let rejected = error(&PAIR.replace("entries = [\"a\"]", "entries = [\"a\", \"b\"]"));
+        assert_eq!(rejected.location(), "ritual.entries");
+        assert_eq!(
+            rejected.kind(),
+            &GraphErrorKind::EntryHasIncomingEdge {
+                entry: name("b"),
+                producer: name("a"),
+            }
+        );
+    }
+
+    #[test]
+    fn a_root_that_declares_no_entry_role_is_never_silently_accepted() {
+        let silent = error(&beside_pair("[ritual.summon.c]\ncommand = [\"true\"]\n"));
+        assert_eq!(silent.location(), "ritual.summon.c");
+        assert_eq!(silent.kind(), &GraphErrorKind::SilentRoot(name("c")));
+
+        let graph = validate(EXPANSION).unwrap();
+        assert_eq!(graph.templates(), &BTreeSet::from([name("run")]));
+        assert!(
+            graph
+                .edges()
+                .iter()
+                .all(|edge| edge.consumer != name("run")),
+            "a template is a root with no incoming edge and no entry declaration"
+        );
+    }
+
+    #[test]
+    fn every_summon_must_be_reachable_from_a_declared_entry() {
+        let unreachable = error(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "[ritual.summon.b]\n",
+            "command = [\"true\"]\n",
+            "after = [\"c\"]\n",
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"b\"]\n"
+        ));
+        assert_eq!(unreachable.location(), "ritual.summon.b");
+        assert_eq!(
+            unreachable.kind(),
+            &GraphErrorKind::UnreachableSummon(name("b"))
+        );
+    }
+
+    #[test]
+    fn a_dependency_cycle_is_a_chant_circle_with_a_witness_path() {
+        let circle = error(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "policy.resolved = [\"b\"]\n",
+            "[ritual.summon.b]\n",
+            "command = [\"true\"]\n",
+            "after = [\"c\"]\n",
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"b\"]\n"
+        ));
+        assert_eq!(circle.location(), "ritual");
+        assert_eq!(
+            circle.kind(),
+            &GraphErrorKind::ChantCircle(vec![name("b"), name("c"), name("b")])
+        );
+        assert_eq!(
+            circle.to_string(),
+            "ritual: chant circle: dependencies cycle through b -> c -> b"
+        );
+
+        assert_eq!(
+            kind(concat!(
+                "entries = [\"a\"]\n",
+                "[ritual.summon.a]\n",
+                "command = [\"true\"]\n",
+                "policy.resolved = [\"b\"]\n",
+                "[ritual.summon.b]\n",
+                "command = [\"true\"]\n",
+                "policy.resolved = [\"b\"]\n"
+            )),
+            GraphErrorKind::ChantCircle(vec![name("b"), name("b")]),
+            "a Summon may not activate itself"
+        );
+    }
+
+    #[test]
+    fn expansion_wiring_participates_in_cycle_detection() {
+        let body = EXPANSION
+            .replace("entries = [\"list\"]\n", "entries = [\"start\"]\n")
+            .replace(
+                "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
+                concat!(
+                    "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
+                    "input = [{ from = \"results.population\", target = \"/prior/\",",
+                    " access = \"read\" }]\n"
+                ),
+            )
+            + "[ritual.summon.start]\ncommand = [\"true\"]\npolicy.resolved = [\"list\"]\n";
+        assert_eq!(
+            kind(&body),
+            GraphErrorKind::ChantCircle(vec![
+                name("list"),
+                name("runs"),
+                name("run"),
+                name("results"),
+                name("list"),
+            ]),
+            "the witness walks the expansion wiring, not only the derived edges"
+        );
+    }
+
+    #[test]
+    fn two_inputs_may_not_claim_overlapping_targets() {
+        let overlap = error(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "input = [\n",
+            "  { from = \"a.out\", target = \"/in/\", access = \"read\" },\n",
+            "  { from = \"b.out\", target = \"/in/nested\", access = \"read\" },\n",
+            "]\n"
+        )));
+        assert_eq!(overlap.location(), "ritual.summon.c.input[1].target");
+        assert_eq!(
+            overlap.kind(),
+            &GraphErrorKind::OverlappingInputTargets {
+                first: ViewPath::new("/in/").unwrap(),
+                second: ViewPath::new("/in/nested").unwrap(),
+            }
+        );
+    }
+
+    #[test]
+    fn one_value_may_converge_at_one_target_but_two_values_may_not() {
+        let twice = |second: &str| {
+            beside_pair(&format!(
+                "[ritual.summon.c]\ncommand = [\"true\"]\ninput = [\n\
+                   {{ from = \"a.out\", target = \"/in\", access = \"read\" }},\n\
+                   {{ {second}, target = \"/in\", access = \"read\" }},\n\
+                 ]\n"
+            ))
+        };
+
+        assert!(
+            validate(&twice("from = \"a.out\"")).is_ok(),
+            "the same immutable value at one target converges"
+        );
+        assert_eq!(
+            kind(&twice("evidence-from = \"a.out\"")),
+            GraphErrorKind::OverlappingInputTargets {
+                first: ViewPath::new("/in").unwrap(),
+                second: ViewPath::new("/in").unwrap(),
+            },
+            "the two source classes may resolve to different values"
+        );
+    }
+
+    #[test]
+    fn equal_scopes_are_contradictions_rather_than_priorities() {
+        let contradiction = error(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"a\"]\n",
+            "binding = [\n",
+            "  { kind = \"edit\", path = \"/app/src/\" },\n",
+            "  { kind = \"output\", path = \"/app/src/\" },\n",
+            "]\n"
+        )));
+        assert_eq!(contradiction.location(), "ritual.summon.c.binding[1].path");
+        assert_eq!(
+            contradiction.kind(),
+            &GraphErrorKind::ContradictoryScopes {
+                path: ViewPath::new("/app/src/").unwrap(),
+                declared_at: "ritual.summon.c.binding[0].path".to_owned(),
+            }
+        );
+
+        assert_eq!(
+            kind(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"a.out\", target = \"/in/\", access = \"read\" }]\n",
+                "binding = [{ kind = \"read\", path = \"/in/\" }]\n"
+            ))),
+            GraphErrorKind::ContradictoryScopes {
+                path: ViewPath::new("/in/").unwrap(),
+                declared_at: "ritual.summon.c.input[0].target".to_owned(),
+            },
+            "an input target implies its read binding and is not declared twice"
+        );
+    }
+
+    #[test]
+    fn a_fresh_namespace_may_not_host_an_edit_that_needs_inherited_content() {
+        for (ancestor, broad) in [
+            ("output", BindingKind::Output),
+            ("scratch", BindingKind::Scratch),
+        ] {
+            let rejected = error(&beside_pair(&format!(
+                "[ritual.summon.c]\ncommand = [\"true\"]\nafter = [\"a\"]\nbinding = [\n\
+                   {{ kind = \"{ancestor}\", path = \"/app/src/\" }},\n\
+                   {{ kind = \"edit\", path = \"/app/src/cli/\" }},\n\
+                 ]\n"
+            )));
+            assert_eq!(rejected.location(), "ritual.summon.c.binding[1].path");
+            assert_eq!(
+                rejected.kind(),
+                &GraphErrorKind::IncoherentRefinement {
+                    broad,
+                    broad_path: ViewPath::new("/app/src/").unwrap(),
+                    narrow: BindingKind::Edit,
+                    narrow_path: ViewPath::new("/app/src/cli/").unwrap(),
+                },
+                "a fresh ancestor must reject an edit descendant"
+            );
+        }
+
+        assert!(
+            validate(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"a.out\", target = \"/app/\", access = \"read\" }]\n",
+                "binding = [\n",
+                "  { kind = \"edit\", path = \"/app/src/\" },\n",
+                "  { kind = \"output\", path = \"/app/src/cli/\" },\n",
+                "  { kind = \"effect\", path = \"/app/src/registry\" },\n",
+                "]\n"
+            )))
+            .is_ok(),
+            "the settled refinement chain composes, and effects address external reality"
+        );
+    }
+
+    #[test]
+    fn the_broader_scope_is_the_ancestor_whichever_side_declares_it_first() {
+        let rejected = error(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"a\"]\n",
+            "binding = [\n",
+            "  { kind = \"edit\", path = \"/app/src/cli/\" },\n",
+            "  { kind = \"output\", path = \"/app/src/\" },\n",
+            "]\n"
+        )));
+        assert_eq!(
+            rejected.kind(),
+            &GraphErrorKind::IncoherentRefinement {
+                broad: BindingKind::Output,
+                broad_path: ViewPath::new("/app/src/").unwrap(),
+                narrow: BindingKind::Edit,
+                narrow_path: ViewPath::new("/app/src/cli/").unwrap(),
+            }
+        );
+    }
+
+    #[test]
+    fn the_mapped_item_binding_composes_into_the_template_view() {
+        let rejected = error(&EXPANSION.replace(
+            "item = { target = \"/item.json\", access = \"read\" }",
+            "item = { target = \"/result.json\", access = \"read\" }",
+        ));
+        assert_eq!(rejected.location(), "ritual.expansion.runs.item.target");
+        assert_eq!(
+            rejected.kind(),
+            &GraphErrorKind::ContradictoryScopes {
+                path: ViewPath::new("/result.json").unwrap(),
+                declared_at: "ritual.summon.run.binding[0].path".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn an_explicit_policy_is_deduplicated_and_absent_classes_activate_nothing() {
+        let graph = validate(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"a\"]\n",
+            "policy.contract_failed = [\"b\", \"b\"]\n"
+        )))
+        .unwrap();
+
+        let policy = graph.policy(&name("c")).unwrap();
+        assert!(policy.is_explicit());
+        assert_eq!(
+            policy.successors(Disposition::ContractFailed),
+            [name("b")],
+            "a successor named twice in one class is one successor"
+        );
+        assert!(
+            policy.successors(Disposition::Resolved).is_empty(),
+            "a declared policy never falls back to the default class"
+        );
+    }
+}
