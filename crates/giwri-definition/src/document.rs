@@ -74,7 +74,7 @@ impl RitualDocument {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::name::{Name, SlotRef};
     use crate::ritual::{
@@ -83,7 +83,7 @@ mod tests {
     use crate::scope::PathScope;
 
     /// The worked example of `docs/authored-surface-schema.md`, verbatim.
-    const WORKED_EXAMPLE: &str = r#"schema_version = 1
+    pub(crate) const WORKED_EXAMPLE: &str = r#"schema_version = 1
 
 [ritual]
 name = "ci-pipeline"
@@ -266,7 +266,7 @@ tags      = ["ci", "demo"]
 
         let fetch = &ritual.summons[&name("fetch-sources")];
         assert_eq!(fetch.command, vec!["scripts/fetch-sources.sh".to_owned()]);
-        assert_eq!(fetch.reuse, ReusePolicy::Never, "omitted reuse is never");
+        assert_eq!(fetch.reuse, None, "an omitted reuse is not a declared one");
         let runtime = fetch.runtime.as_ref().expect("runtime is declared");
         assert_eq!(runtime.capabilities, vec!["network".to_owned()]);
         assert_eq!(runtime.timeout.as_deref(), Some("5m"));
@@ -298,7 +298,10 @@ tags      = ["ci", "demo"]
         );
         assert!(fetch.after.is_empty());
 
-        assert_eq!(ritual.summons[&name("build")].reuse, ReusePolicy::Exact);
+        assert_eq!(
+            ritual.summons[&name("build")].reuse,
+            Some(ReusePolicy::Exact)
+        );
 
         let unit_tests = &ritual.summons[&name("unit-tests")];
         let policy = unit_tests.policy.as_ref().expect("policy is declared");

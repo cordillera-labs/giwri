@@ -344,7 +344,10 @@ impl OutputPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summon {
     pub command: Vec<String>,
-    pub reuse: ReusePolicy,
+    /// `None` selects the settled [`ReusePolicy::Never`] default rather than
+    /// declaring it: normalization must be able to tell an omitted field from
+    /// an explicitly authored one.
+    pub reuse: Option<ReusePolicy>,
     pub runtime: Option<Runtime>,
     pub inputs: Vec<InputEntry>,
     pub bindings: Vec<Binding>,
@@ -365,8 +368,8 @@ impl Summon {
             .collect::<Result<Vec<_>>>()?;
 
         let reuse = match reader.optional("reuse") {
-            Some(entry) => entry.keyword()?,
-            None => ReusePolicy::default(),
+            Some(entry) => Some(entry.keyword()?),
+            None => None,
         };
         let runtime = match reader.optional("runtime") {
             Some(entry) => Some(Runtime::parse(&entry)?),
@@ -613,7 +616,7 @@ mod tests {
     fn a_summon_declaring_only_a_command_takes_every_settled_default() {
         let parsed = summon("").unwrap();
         assert_eq!(parsed.command, vec!["true".to_owned()]);
-        assert_eq!(parsed.reuse, ReusePolicy::Never);
+        assert_eq!(parsed.reuse, None);
         assert_eq!(parsed.runtime, None);
         assert!(parsed.inputs.is_empty());
         assert!(parsed.bindings.is_empty());
@@ -1332,12 +1335,18 @@ mod tests {
         assert_eq!(parsed.successors.len(), Disposition::ALL.len());
     }
 
+    /// An explicit default is not the same authored fact as an omitted field.
+    /// The two resolve to the same behaviour, but that resolution happens at
+    /// elaboration, not at parsing, so the distinction survives to
+    /// normalization.
     #[test]
-    fn an_explicit_never_reuse_is_the_same_as_omitting_it() {
+    fn an_explicit_never_reuse_is_preserved_rather_than_collapsed() {
         assert_eq!(
             summon("reuse = \"never\"\n").unwrap().reuse,
-            summon("").unwrap().reuse
+            Some(ReusePolicy::Never)
         );
+        assert_eq!(summon("").unwrap().reuse, None);
+        assert_eq!(ReusePolicy::default(), ReusePolicy::Never);
     }
 
     #[test]
