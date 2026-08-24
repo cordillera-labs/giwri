@@ -1,4 +1,69 @@
-//! CLI boundary for GIWRI.
+//! CLI boundary for GIWRI: the `giwri` binary's command library.
 //!
-//! The actual `giwri` binary is introduced with executable command semantics;
-//! this crate exists now to preserve the library-first/CLI-thin boundary.
+//! Library-first, CLI-thin: `giwri-cli`'s `main` is a one-line delegation to
+//! [`run`]. Every command's actual behavior — reading a file, parsing and
+//! validating it, deriving what `inspect` and `why` report — lives in a
+//! small, independently testable library function that returns `Result`
+//! rather than printing or exiting. [`execute`] is the seam: it decides exit
+//! codes and where output goes, and is itself tested by capturing writers
+//! instead of touching the real process.
+//!
+//! # Command surface
+//!
+//! **This surface's spelling is deliberately unfrozen.** Subcommand names,
+//! flag names, human-readable report wording, and `--json` field names may
+//! all change in a later milestone without notice. What is stable within one
+//! build is the *shape* documented on each `--json` payload type and the
+//! machine error codes [`error_code::code`] assigns — a caller scripting
+//! against `--json` should match on those codes, not on prose.
+//!
+//! - `giwri validate <file>` — parse and graph-validate a Ritual root
+//!   document. Success prints a one-line summary; `--json` prints a
+//!   [`giwri_protocol::MachineEnvelope`] around
+//!   [`validate_command::ValidatePayload`].
+//! - `giwri inspect <file>` — the full static plan, derived edges, and
+//!   expansion/gather wiring. `--json` prints
+//!   [`giwri_protocol::MachineEnvelope`] around
+//!   [`inspect_command::InspectPayload`].
+//! - `giwri why <file> edge <producer> <consumer>` /
+//!   `giwri why <file> summon <name>` /
+//!   `giwri why <file> skipped-if <name>` — a static explanation of one fact.
+//!   `--json` prints [`giwri_protocol::MachineEnvelope`] around
+//!   [`why_command::WhyEdge`], [`why_command::WhySummon`], or
+//!   [`why_command::WhySkippedIf`] respectively.
+//!
+//! Every subcommand accepts the Ritual document positionally or as `--file`,
+//! and a global `--project <giwri.toml>` that is parsed and validated (V1
+//! static analysis of a Ritual does not otherwise depend on it) and a global
+//! `--json`.
+//!
+//! On failure, every command exits nonzero and prints the located error
+//! message to stderr; `--json` instead prints a
+//! [`giwri_protocol::MachineErrorEnvelope`] to stdout, carrying the stable
+//! code from [`error_code::code`].
+
+mod cli;
+mod cli_error;
+mod document_loading;
+mod error_code;
+mod execute;
+mod identity_payload;
+mod inspect_command;
+mod validate_command;
+mod why_command;
+mod worked_example;
+
+pub use cli::{Cli, Command, WhyQuestion};
+pub use cli_error::{CliError, CliErrorKind, GiwriError};
+pub use document_loading::{FileArgs, Loaded, load, load_project};
+pub use execute::{execute, run};
+pub use identity_payload::{IdentityPayload, identity_payload};
+pub use inspect_command::{
+    BindingPayload, EdgePayload, ExpansionPayload, GatherPayload, InspectPayload, RelationPayload,
+    SlotPayload, SummonPayload, inspect_payload, render_table,
+};
+pub use validate_command::{ValidatePayload, summary_line, validate_payload};
+pub use why_command::{
+    PredecessorRouting, WhyBinding, WhyEdge, WhySkippedIf, WhySummon, explain_edge,
+    explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
+};

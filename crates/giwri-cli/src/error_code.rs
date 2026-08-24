@@ -1,0 +1,390 @@
+//! The stable machine error code every [`GiwriError`] maps to.
+//!
+//! `--json` output must carry a code a caller can branch on without parsing
+//! prose, and that code must not shift silently when a diagnostic's wording
+//! changes. Every mapping lives in this one module, in one exhaustive match
+//! per source `Kind` enum, so that a new variant anywhere in the definition,
+//! graph, normalization, or CLI error vocabularies fails to compile here
+//! until it is given a stable `snake_case` code.
+
+use crate::cli_error::{CliErrorKind, GiwriError};
+use giwri_definition::{
+    CanonicalJsonError, DefinitionErrorKind, GraphErrorKind, NormalizationErrorKind,
+};
+
+/// The stable machine code for one [`GiwriError`], whichever layer produced
+/// it.
+#[must_use]
+pub fn code(error: &GiwriError) -> &'static str {
+    match error {
+        GiwriError::Definition(error) => definition_code(error.kind()),
+        GiwriError::Graph(error) => graph_code(error.kind()),
+        GiwriError::Normalization(error) => normalization_code(error.kind()),
+        GiwriError::Cli(error) => cli_code(error.kind()),
+    }
+}
+
+fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
+    match kind {
+        DefinitionErrorKind::Syntax(_) => "syntax",
+        DefinitionErrorKind::MissingKey => "missing_key",
+        DefinitionErrorKind::UnknownKey(_) => "unknown_key",
+        DefinitionErrorKind::UnexpectedType { .. } => "unexpected_type",
+        DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
+        DefinitionErrorKind::EmptyList => "empty_list",
+        DefinitionErrorKind::InvalidName(_) => "invalid_name",
+        DefinitionErrorKind::ReservedProducerName => "reserved_producer_name",
+        DefinitionErrorKind::DuplicateProducerName => "duplicate_producer_name",
+        DefinitionErrorKind::InvalidSlotReference(_) => "invalid_slot_reference",
+        DefinitionErrorKind::InvalidViewPath(_) => "invalid_view_path",
+        DefinitionErrorKind::InvalidCapturePattern(_) => "invalid_capture_pattern",
+        DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
+        DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
+        DefinitionErrorKind::MissingInputSource => "missing_input_source",
+        DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
+        DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
+        DefinitionErrorKind::ProbabilityOutOfRange(_) => "probability_out_of_range",
+    }
+}
+
+fn graph_code(kind: &GraphErrorKind) -> &'static str {
+    match kind {
+        GraphErrorKind::UndeclaredProducer(_) => "undeclared_producer",
+        GraphErrorKind::UndeclaredSlot(_) => "undeclared_slot",
+        GraphErrorKind::UndeclaredProjectSlot(_) => "undeclared_project_slot",
+        GraphErrorKind::ExpansionIsNotAValueProducer(_) => "expansion_is_not_a_value_producer",
+        GraphErrorKind::EvidenceProducerIsNotASummon(_) => "evidence_producer_is_not_a_summon",
+        GraphErrorKind::CollectionProducerIsNotASummon(_) => "collection_producer_is_not_a_summon",
+        GraphErrorKind::CollectionSlotIsNotACollection { .. } => {
+            "collection_slot_is_not_a_collection"
+        }
+        GraphErrorKind::TemplateIsNotASummon(_) => "template_is_not_a_summon",
+        GraphErrorKind::UndeclaredExpansion(_) => "undeclared_expansion",
+        GraphErrorKind::UndeclaredMemberSlot { .. } => "undeclared_member_slot",
+        GraphErrorKind::UndeclaredSuccessor(_) => "undeclared_successor",
+        GraphErrorKind::SuccessorIsAnExpansionTemplate(_) => "successor_is_an_expansion_template",
+        GraphErrorKind::UndeclaredPredecessor(_) => "undeclared_predecessor",
+        GraphErrorKind::UndeclaredEntry(_) => "undeclared_entry",
+        GraphErrorKind::EntryHasIncomingEdge { .. } => "entry_has_incoming_edge",
+        GraphErrorKind::SilentRoot(_) => "silent_root",
+        GraphErrorKind::UnreachableSummon(_) => "unreachable_summon",
+        GraphErrorKind::ChantCircle(_) => "chant_circle",
+        GraphErrorKind::OverlappingInputTargets { .. } => "overlapping_input_targets",
+        GraphErrorKind::ContradictoryScopes { .. } => "contradictory_scopes",
+        GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
+    }
+}
+
+fn normalization_code(kind: &NormalizationErrorKind) -> &'static str {
+    match kind {
+        NormalizationErrorKind::UnsupportedDatetime => "unsupported_datetime",
+        NormalizationErrorKind::Unrepresentable(inner) => canonical_json_code(inner),
+    }
+}
+
+fn canonical_json_code(kind: &CanonicalJsonError) -> &'static str {
+    match kind {
+        CanonicalJsonError::NonFiniteNumber(_) => "non_finite_number",
+        CanonicalJsonError::InexactInteger(_) => "inexact_integer",
+        CanonicalJsonError::DuplicateMember(_) => "duplicate_member",
+    }
+}
+
+fn cli_code(kind: &CliErrorKind) -> &'static str {
+    match kind {
+        CliErrorKind::ConflictingFileArguments => "conflicting_file_arguments",
+        CliErrorKind::MissingFileArgument => "missing_file_argument",
+        CliErrorKind::UnreadableFile(_) => "unreadable_file",
+        CliErrorKind::UnknownProducer(_) => "unknown_producer",
+        CliErrorKind::UnknownConsumer(_) => "unknown_consumer",
+        CliErrorKind::NoSuchEdge { .. } => "no_such_edge",
+        CliErrorKind::UnknownSummon(_) => "unknown_summon",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli_error::CliError;
+    use giwri_definition::{DefinitionError, GraphError, Name};
+
+    fn name(value: &str) -> Name {
+        Name::new(value).unwrap()
+    }
+
+    #[test]
+    fn every_definition_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (DefinitionErrorKind::Syntax(String::new()), "syntax"),
+            (DefinitionErrorKind::MissingKey, "missing_key"),
+            (
+                DefinitionErrorKind::UnknownKey(String::new()),
+                "unknown_key",
+            ),
+            (
+                DefinitionErrorKind::UnexpectedType {
+                    expected: "a table",
+                    found: "integer",
+                },
+                "unexpected_type",
+            ),
+            (
+                DefinitionErrorKind::UnsupportedSchemaVersion(2),
+                "unsupported_schema_version",
+            ),
+            (DefinitionErrorKind::EmptyList, "empty_list"),
+            (
+                DefinitionErrorKind::InvalidName(giwri_definition::NameError::Empty),
+                "invalid_name",
+            ),
+            (
+                DefinitionErrorKind::ReservedProducerName,
+                "reserved_producer_name",
+            ),
+            (
+                DefinitionErrorKind::DuplicateProducerName,
+                "duplicate_producer_name",
+            ),
+            (
+                DefinitionErrorKind::InvalidSlotReference(
+                    giwri_definition::SlotRefError::MissingSeparator,
+                ),
+                "invalid_slot_reference",
+            ),
+            (
+                DefinitionErrorKind::InvalidViewPath(giwri_definition::ViewPathError::Relative),
+                "invalid_view_path",
+            ),
+            (
+                DefinitionErrorKind::InvalidCapturePattern(
+                    giwri_definition::CapturePatternError::Empty,
+                ),
+                "invalid_capture_pattern",
+            ),
+            (
+                DefinitionErrorKind::UnknownValue {
+                    value: String::new(),
+                    expected: "",
+                },
+                "unknown_value",
+            ),
+            (
+                DefinitionErrorKind::ConflictingInputSource,
+                "conflicting_input_source",
+            ),
+            (
+                DefinitionErrorKind::MissingInputSource,
+                "missing_input_source",
+            ),
+            (DefinitionErrorKind::MissingSlotPath, "missing_slot_path"),
+            (
+                DefinitionErrorKind::UnexpectedSlotPath,
+                "unexpected_slot_path",
+            ),
+            (
+                DefinitionErrorKind::ProbabilityOutOfRange(1.5),
+                "probability_out_of_range",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_reference_resolution_graph_error_kind_has_a_stable_code() {
+        let reference = giwri_definition::SlotRef::parse("a.b").unwrap();
+        let cases: &[(GraphErrorKind, &str)] = &[
+            (
+                GraphErrorKind::UndeclaredProducer(name("a")),
+                "undeclared_producer",
+            ),
+            (
+                GraphErrorKind::UndeclaredSlot(reference.clone()),
+                "undeclared_slot",
+            ),
+            (
+                GraphErrorKind::UndeclaredProjectSlot(name("a")),
+                "undeclared_project_slot",
+            ),
+            (
+                GraphErrorKind::ExpansionIsNotAValueProducer(reference.clone()),
+                "expansion_is_not_a_value_producer",
+            ),
+            (
+                GraphErrorKind::EvidenceProducerIsNotASummon(name("a")),
+                "evidence_producer_is_not_a_summon",
+            ),
+            (
+                GraphErrorKind::CollectionProducerIsNotASummon(name("a")),
+                "collection_producer_is_not_a_summon",
+            ),
+            (
+                GraphErrorKind::CollectionSlotIsNotACollection {
+                    reference: reference.clone(),
+                    kind: giwri_definition::SlotKind::File,
+                },
+                "collection_slot_is_not_a_collection",
+            ),
+            (
+                GraphErrorKind::TemplateIsNotASummon(name("a")),
+                "template_is_not_a_summon",
+            ),
+            (
+                GraphErrorKind::UndeclaredExpansion(name("a")),
+                "undeclared_expansion",
+            ),
+            (
+                GraphErrorKind::UndeclaredMemberSlot {
+                    template: name("a"),
+                    slot: name("b"),
+                },
+                "undeclared_member_slot",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_graph_shape_error_kind_has_a_stable_code() {
+        let cases: &[(GraphErrorKind, &str)] = &[
+            (
+                GraphErrorKind::UndeclaredSuccessor(name("a")),
+                "undeclared_successor",
+            ),
+            (
+                GraphErrorKind::SuccessorIsAnExpansionTemplate(name("a")),
+                "successor_is_an_expansion_template",
+            ),
+            (
+                GraphErrorKind::UndeclaredPredecessor(name("a")),
+                "undeclared_predecessor",
+            ),
+            (
+                GraphErrorKind::UndeclaredEntry(name("a")),
+                "undeclared_entry",
+            ),
+            (
+                GraphErrorKind::EntryHasIncomingEdge {
+                    entry: name("a"),
+                    producer: name("b"),
+                },
+                "entry_has_incoming_edge",
+            ),
+            (GraphErrorKind::SilentRoot(name("a")), "silent_root"),
+            (
+                GraphErrorKind::UnreachableSummon(name("a")),
+                "unreachable_summon",
+            ),
+            (GraphErrorKind::ChantCircle(vec![]), "chant_circle"),
+            (
+                GraphErrorKind::OverlappingInputTargets {
+                    first: giwri_definition::ViewPath::new("/a").unwrap(),
+                    second: giwri_definition::ViewPath::new("/b").unwrap(),
+                },
+                "overlapping_input_targets",
+            ),
+            (
+                GraphErrorKind::ContradictoryScopes {
+                    path: giwri_definition::ViewPath::new("/a").unwrap(),
+                    declared_at: String::new(),
+                },
+                "contradictory_scopes",
+            ),
+            (
+                GraphErrorKind::IncoherentRefinement {
+                    broad: giwri_definition::BindingKind::Output,
+                    broad_path: giwri_definition::ViewPath::new("/a").unwrap(),
+                    narrow: giwri_definition::BindingKind::Edit,
+                    narrow_path: giwri_definition::ViewPath::new("/a/b").unwrap(),
+                },
+                "incoherent_refinement",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_normalization_error_kind_has_a_stable_code() {
+        let cases: &[(NormalizationErrorKind, &str)] = &[
+            (
+                NormalizationErrorKind::UnsupportedDatetime,
+                "unsupported_datetime",
+            ),
+            (
+                NormalizationErrorKind::Unrepresentable(CanonicalJsonError::NonFiniteNumber(
+                    f64::INFINITY,
+                )),
+                "non_finite_number",
+            ),
+            (
+                NormalizationErrorKind::Unrepresentable(CanonicalJsonError::InexactInteger(1)),
+                "inexact_integer",
+            ),
+            (
+                NormalizationErrorKind::Unrepresentable(CanonicalJsonError::DuplicateMember(
+                    String::new(),
+                )),
+                "duplicate_member",
+            ),
+        ];
+        let text = concat!(
+            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
+        );
+        let document = giwri_definition::RitualDocument::parse(text).unwrap();
+        let normalization_error =
+            giwri_definition::DocumentIdentity::compute(text, &document).unwrap_err();
+        assert_eq!(
+            code(&GiwriError::Normalization(normalization_error)),
+            "unsupported_datetime"
+        );
+
+        for (kind, expected) in cases {
+            assert_eq!((kind, normalization_code(kind)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_cli_error_kind_has_a_stable_code() {
+        let cases: &[(CliErrorKind, &str)] = &[
+            (
+                CliErrorKind::ConflictingFileArguments,
+                "conflicting_file_arguments",
+            ),
+            (CliErrorKind::MissingFileArgument, "missing_file_argument"),
+            (
+                CliErrorKind::UnreadableFile(String::new()),
+                "unreadable_file",
+            ),
+            (
+                CliErrorKind::UnknownProducer(String::new()),
+                "unknown_producer",
+            ),
+            (
+                CliErrorKind::UnknownConsumer(String::new()),
+                "unknown_consumer",
+            ),
+            (
+                CliErrorKind::NoSuchEdge {
+                    producer: String::new(),
+                    consumer: String::new(),
+                },
+                "no_such_edge",
+            ),
+            (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Cli(CliError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+}

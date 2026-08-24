@@ -1,0 +1,135 @@
+//! The worked example of `docs/authored-surface-schema.md`, verbatim, shared
+//! by this crate's tests so every command is exercised against one real
+//! Ritual document rather than a family of ad hoc fragments.
+
+#![cfg(test)]
+
+pub(crate) const WORKED_EXAMPLE: &str = r#"schema_version = 1
+
+[ritual]
+name = "ci-pipeline"
+entries = ["fetch-sources"]
+
+[ritual.summon.fetch-sources]
+command = ["scripts/fetch-sources.sh"]
+runtime = { capabilities = ["network"], timeout = "5m" }
+binding = [
+  { kind = "read",   path = "/config/sources.lock" },
+  { kind = "effect", path = "/external/sources-registry" },
+  { kind = "output", path = "/workspace/" },
+]
+input = [
+  { from = "project.capture", target = "/config/", access = "read" },
+]
+slots.sources = { path = "/workspace/", kind = "tree" }
+
+[ritual.summon.build]
+command = ["make", "build"]
+reuse   = "exact"
+input = [
+  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
+]
+binding = [
+  { kind = "edit",    path = "/workspace/generated/" },
+  { kind = "output",  path = "/dist/" },
+  { kind = "scratch", path = "/scratch/" },
+]
+slots.artifacts = { path = "/dist/", kind = "tree" }
+
+[ritual.summon.unit-tests]
+command = ["make", "test"]
+input = [
+  { from = "build.artifacts", target = "/dist/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/results/report.json" },
+  { kind = "output", path = "/test-workspace/" },
+]
+slots.test-report = { path = "/results/report.json", kind = "file" }
+slots.workspace   = { path = "/test-workspace/", kind = "tree" }
+policy.resolved         = ["report", "audit-log"]
+policy.contract_failed  = ["diagnose", "audit-log"]
+policy.execution_failed = ["audit-log"]
+policy.abandoned        = ["audit-log"]
+policy.skipped          = ["audit-log"]
+
+[ritual.summon.lint]
+command = ["make", "lint"]
+input = [
+  { from = "build.artifacts", target = "/dist/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/results/lint.json" },
+]
+slots.lint-report = { path = "/results/lint.json", kind = "file" }
+
+[ritual.summon.diagnose]
+command = ["scripts/diagnose.sh"]
+input = [
+  { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/diagnosis.json" },
+]
+slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
+
+[ritual.summon.audit-log]
+command = ["scripts/append-audit.sh"]
+binding = [
+  { kind = "effect", path = "/var/log/giwri/audit.ndjson" },
+]
+
+[ritual.summon.list-scenarios]
+command = ["scripts/list-scenarios.sh"]
+input = [
+  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/manifest.json" },
+]
+slots.scenarios = { path = "/manifest.json", kind = "collection" }
+
+[ritual.summon.run-scenario]
+command = ["scripts/run-scenario.sh", "/scenario.json"]
+binding = [
+  { kind = "output", path = "/result.json" },
+]
+slots.result = { path = "/result.json", kind = "file" }
+
+[ritual.expansion.scenario-runs]
+template   = "run-scenario"
+collection = "list-scenarios.scenarios"
+key        = "scenario_id"
+item       = { target = "/scenario.json", access = "read" }
+
+[ritual.gather.scenario-results]
+expansion   = "scenario-runs"
+member-slot = "result"
+slots.population = { kind = "collection" }
+
+[ritual.summon.report]
+command = ["scripts/report.sh"]
+input = [
+  { from = "unit-tests.test-report",      target = "/inputs/tests.json", access = "read" },
+  { from = "lint.lint-report",            target = "/inputs/lint.json",  access = "read" },
+  { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/report.html" },
+]
+slots.report = { path = "/report.html", kind = "file" }
+
+[fault_overlay]
+root_seed  = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
+derivation = "giwri-fault-prng-v1"
+
+[[fault_overlay.rule]]
+target      = "unit-tests"
+family      = "process-kill"
+probability = 0.05
+
+[metadata]
+study     = "ci-pipeline-reliability"
+condition = "baseline"
+tags      = ["ci", "demo"]
+"#;

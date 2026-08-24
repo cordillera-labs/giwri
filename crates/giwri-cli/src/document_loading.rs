@@ -1,0 +1,234 @@
+//! Reads, parses, and validates one Ritual root document from disk.
+//!
+//! Every `giwri` subcommand needs the same pipeline first: read the file,
+//! parse it, graph-validate it, and derive its content identities and a
+//! deterministic static plan. This module is that pipeline, so each command
+//! only adds what it reports on top of an already-[`Loaded`] document.
+
+use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use giwri_definition::{
+    DocumentIdentity, ProjectConfig, RitualDocument, StaticPlan, ValidatedRitual,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// A Ritual root document read from disk, parsed, graph-validated, and
+/// resolved into the derived facts every command reports on.
+#[derive(Debug)]
+pub struct Loaded {
+    pub document: RitualDocument,
+    pub graph: ValidatedRitual,
+    pub identity: DocumentIdentity,
+    pub plan: StaticPlan,
+}
+
+/// Reads `path`, parses it, and validates its graph.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the first failure: the file could not be
+/// read, the document does not parse, its graph does not validate, or one of
+/// its domains has no canonical identity.
+pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
+    let text = fs::read_to_string(path).map_err(|source| {
+        CliError::new(
+            path.display().to_string(),
+            CliErrorKind::UnreadableFile(source.to_string()),
+        )
+    })?;
+    let document = RitualDocument::parse(&text)?;
+    let graph = ValidatedRitual::validate(&document.ritual)?;
+    let identity = DocumentIdentity::compute(&text, &document)?;
+    let plan = StaticPlan::compute(&graph);
+    Ok(Loaded {
+        document,
+        graph,
+        identity,
+        plan,
+    })
+}
+
+/// Reads and parses `path` as a `giwri.toml` project configuration.
+///
+/// V1 static analysis of a Ritual document does not depend on the project
+/// configuration, so this is validation only: a `--project` flag adds this
+/// check without changing any other command's report.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the failure: the file could not be read,
+/// or the document does not parse.
+pub fn load_project(path: &Path) -> Result<ProjectConfig, GiwriError> {
+    let text = fs::read_to_string(path).map_err(|source| {
+        CliError::new(
+            path.display().to_string(),
+            CliErrorKind::UnreadableFile(source.to_string()),
+        )
+    })?;
+    Ok(ProjectConfig::parse(&text)?)
+}
+
+/// The Ritual document path named either positionally or with `--file`,
+/// exactly one of the two.
+#[derive(Debug, Clone, clap::Args)]
+pub struct FileArgs {
+    /// The Ritual root document to read.
+    path: Option<PathBuf>,
+
+    /// The Ritual root document to read, given as a flag instead of
+    /// positionally.
+    #[arg(long = "file")]
+    file: Option<PathBuf>,
+}
+
+impl FileArgs {
+    /// Resolves the one Ritual document path this invocation named.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GiwriError`] when neither or both of the positional and
+    /// `--file` forms were given.
+    pub fn resolve(&self) -> Result<PathBuf, GiwriError> {
+        match (&self.path, &self.file) {
+            (Some(_), Some(_)) => {
+                Err(CliError::new("file", CliErrorKind::ConflictingFileArguments).into())
+            }
+            (Some(path), None) | (None, Some(path)) => Ok(path.clone()),
+            (None, None) => Err(CliError::new("file", CliErrorKind::MissingFileArgument).into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli_error::GiwriError;
+    use std::io::Write as _;
+
+    fn write_fixture(text: &str) -> tempfile::NamedTempFile {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file
+    }
+
+    const MINIMAL: &str = concat!(
+        "schema_version = 1\n",
+        "[ritual]\n",
+        "name = \"r\"\n",
+        "entries = [\"only\"]\n",
+        "[ritual.summon.only]\n",
+        "command = [\"true\"]\n",
+    );
+
+    #[test]
+    fn a_valid_document_loads_every_derived_fact() {
+        let file = write_fixture(MINIMAL);
+        let loaded = load(file.path()).unwrap();
+        assert_eq!(loaded.graph.summons().len(), 1);
+        assert_eq!(loaded.plan.order().len(), 1);
+        assert!(loaded.identity.normalized_fault_overlay().is_none());
+    }
+
+    /// Names which layer produced `error`, for a plain string comparison.
+    /// `matches!` would work too, but its untaken arm is an untaken branch no
+    /// single always-matching fixture can cover; a discriminant string
+    /// carries the same fact without an uncoverable branch, and every arm
+    /// below is exercised across this module's fixtures.
+    fn layer(error: &GiwriError) -> &'static str {
+        match error {
+            GiwriError::Definition(_) => "definition",
+            GiwriError::Graph(_) => "graph",
+            GiwriError::Normalization(_) => "normalization",
+            GiwriError::Cli(_) => "cli",
+        }
+    }
+
+    #[test]
+    fn a_missing_file_is_a_located_cli_error() {
+        let error = load(Path::new("/nonexistent/giwri-cli-fixture.toml")).unwrap_err();
+        assert_eq!(layer(&error), "cli");
+        assert_eq!(error.location(), "/nonexistent/giwri-cli-fixture.toml");
+    }
+
+    #[test]
+    fn a_syntax_error_surfaces_as_a_definition_error() {
+        let file = write_fixture("schema_version = ");
+        let error = load(file.path()).unwrap_err();
+        assert_eq!(layer(&error), "definition");
+    }
+
+    #[test]
+    fn an_unrepresentable_domain_surfaces_as_a_normalization_error() {
+        let file = write_fixture(concat!(
+            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
+        ));
+        let error = load(file.path()).unwrap_err();
+        assert_eq!(layer(&error), "normalization");
+        assert_eq!(error.location(), "metadata.started_at");
+    }
+
+    #[test]
+    fn a_graph_error_surfaces_as_a_graph_error() {
+        let file = write_fixture(concat!(
+            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+            "[ritual.summon.a]\ncommand = [\"true\"]\n",
+            "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
+            "[ritual.summon.b]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"a.out\", target = \"/in\", access = \"read\" }]\n"
+        ));
+        let error = load(file.path()).unwrap_err();
+        assert_eq!(layer(&error), "graph");
+    }
+
+    #[test]
+    fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
+        let file = write_fixture("schema_version = 1\n[project]\nname = \"p\"\n");
+        let config = load_project(file.path()).unwrap();
+        assert_eq!(config.project.name, "p");
+
+        let broken = write_fixture("schema_version = 1\n");
+        let error = load_project(broken.path()).unwrap_err();
+        assert_eq!(layer(&error), "definition");
+
+        let missing = load_project(Path::new("/nonexistent/giwri-cli-project.toml")).unwrap_err();
+        assert_eq!(layer(&missing), "cli");
+    }
+
+    #[test]
+    fn file_args_resolve_exactly_one_source() {
+        let neither = FileArgs {
+            path: None,
+            file: None,
+        };
+        assert_eq!(
+            neither.resolve().unwrap_err(),
+            GiwriError::Cli(CliError::new("file", CliErrorKind::MissingFileArgument))
+        );
+
+        let both = FileArgs {
+            path: Some(PathBuf::from("a")),
+            file: Some(PathBuf::from("b")),
+        };
+        assert_eq!(
+            both.resolve().unwrap_err(),
+            GiwriError::Cli(CliError::new(
+                "file",
+                CliErrorKind::ConflictingFileArguments
+            ))
+        );
+
+        let positional = FileArgs {
+            path: Some(PathBuf::from("a")),
+            file: None,
+        };
+        assert_eq!(positional.resolve().unwrap(), PathBuf::from("a"));
+
+        let flagged = FileArgs {
+            path: None,
+            file: Some(PathBuf::from("b")),
+        };
+        assert_eq!(flagged.resolve().unwrap(), PathBuf::from("b"));
+    }
+}

@@ -1,0 +1,266 @@
+//! Located rejections the `giwri` binary itself detects, beyond what
+//! `giwri-definition` already rejects while parsing and validating.
+//!
+//! Every variant here follows the same house style as
+//! [`giwri_definition::DefinitionError`] and [`giwri_definition::GraphError`]:
+//! a located message naming the authored or invoked construct that failed,
+//! never a byte offset.
+
+use giwri_definition::{DefinitionError, GraphError, NormalizationError};
+use std::fmt;
+
+/// What the CLI itself rejected: an argument shape it cannot resolve to one
+/// file, or a `why` question naming something the graph does not declare.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CliErrorKind {
+    /// Both the file positional and `--file` were given.
+    ConflictingFileArguments,
+    /// Neither the file positional nor `--file` was given.
+    MissingFileArgument,
+    /// The named file could not be read from disk.
+    UnreadableFile(String),
+    /// `why edge`: the named producer is not a declared Summon, expansion
+    /// site, or gather.
+    UnknownProducer(String),
+    /// `why edge`: the named consumer is not a declared Summon.
+    UnknownConsumer(String),
+    /// `why edge`: both names are declared, but no derived edge connects
+    /// them.
+    NoSuchEdge { producer: String, consumer: String },
+    /// `why summon` / `why skipped-if`: the named Summon is not declared.
+    UnknownSummon(String),
+}
+
+impl fmt::Display for CliErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ConflictingFileArguments => {
+                f.write_str("the Ritual document was named both positionally and with --file")
+            }
+            Self::MissingFileArgument => {
+                f.write_str("no Ritual document was named; pass it positionally or with --file")
+            }
+            Self::UnreadableFile(message) => write!(f, "could not read the file: {message}"),
+            Self::UnknownProducer(name) => write!(
+                f,
+                "no Summon, expansion site, or gather named '{name}' is declared"
+            ),
+            Self::UnknownConsumer(name) => {
+                write!(f, "no Summon named '{name}' is declared")
+            }
+            Self::NoSuchEdge { producer, consumer } => write!(
+                f,
+                "'{producer}' and '{consumer}' are both declared, but no derived edge connects them"
+            ),
+            Self::UnknownSummon(name) => write!(f, "no Summon named '{name}' is declared"),
+        }
+    }
+}
+
+/// A rejection of an invocation, located at the CLI argument or `why`
+/// question construct that failed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CliError {
+    location: String,
+    kind: CliErrorKind,
+}
+
+impl CliError {
+    #[must_use]
+    pub fn new(location: impl Into<String>, kind: CliErrorKind) -> Self {
+        Self {
+            location: location.into(),
+            kind,
+        }
+    }
+
+    #[must_use]
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> &CliErrorKind {
+        &self.kind
+    }
+}
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.location, self.kind)
+    }
+}
+
+impl std::error::Error for CliError {}
+
+/// Every located rejection this binary can report, whichever layer detected
+/// it: reading the file, parsing the document, validating its graph, or
+/// resolving a `why` question against the validated graph.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GiwriError {
+    Definition(DefinitionError),
+    Graph(GraphError),
+    Normalization(NormalizationError),
+    Cli(CliError),
+}
+
+impl GiwriError {
+    /// The authored key path, CLI argument, or construct name that failed.
+    #[must_use]
+    pub fn location(&self) -> &str {
+        match self {
+            Self::Definition(error) => error.location(),
+            Self::Graph(error) => error.location(),
+            Self::Normalization(error) => error.location(),
+            Self::Cli(error) => error.location(),
+        }
+    }
+}
+
+impl fmt::Display for GiwriError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Definition(error) => write!(f, "{error}"),
+            Self::Graph(error) => write!(f, "{error}"),
+            Self::Normalization(error) => write!(f, "{error}"),
+            Self::Cli(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for GiwriError {}
+
+impl From<DefinitionError> for GiwriError {
+    fn from(error: DefinitionError) -> Self {
+        Self::Definition(error)
+    }
+}
+
+impl From<GraphError> for GiwriError {
+    fn from(error: GraphError) -> Self {
+        Self::Graph(error)
+    }
+}
+
+impl From<NormalizationError> for GiwriError {
+    fn from(error: NormalizationError) -> Self {
+        Self::Normalization(error)
+    }
+}
+
+impl From<CliError> for GiwriError {
+    fn from(error: CliError) -> Self {
+        Self::Cli(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `NormalizationError` has no public constructor, so tests reach one
+    /// the same way production code does: a metadata value with no canonical
+    /// JSON form.
+    fn normalization_error() -> NormalizationError {
+        let text = concat!(
+            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
+        );
+        let document = giwri_definition::RitualDocument::parse(text).unwrap();
+        giwri_definition::DocumentIdentity::compute(text, &document).unwrap_err()
+    }
+
+    #[test]
+    fn cli_errors_render_their_location_and_kind() {
+        let error = CliError::new(
+            "why.edge.producer",
+            CliErrorKind::UnknownProducer("x".to_owned()),
+        );
+        assert_eq!(error.location(), "why.edge.producer");
+        assert_eq!(error.kind(), &CliErrorKind::UnknownProducer("x".to_owned()));
+        assert_eq!(
+            error.to_string(),
+            "why.edge.producer: no Summon, expansion site, or gather named 'x' is declared"
+        );
+    }
+
+    #[test]
+    fn every_cli_error_kind_has_a_stable_message() {
+        let cases = [
+            (
+                CliErrorKind::ConflictingFileArguments,
+                "the Ritual document was named both positionally and with --file",
+            ),
+            (
+                CliErrorKind::MissingFileArgument,
+                "no Ritual document was named; pass it positionally or with --file",
+            ),
+            (
+                CliErrorKind::UnreadableFile("not found".to_owned()),
+                "could not read the file: not found",
+            ),
+            (
+                CliErrorKind::UnknownProducer("build".to_owned()),
+                "no Summon, expansion site, or gather named 'build' is declared",
+            ),
+            (
+                CliErrorKind::UnknownConsumer("build".to_owned()),
+                "no Summon named 'build' is declared",
+            ),
+            (
+                CliErrorKind::NoSuchEdge {
+                    producer: "a".to_owned(),
+                    consumer: "b".to_owned(),
+                },
+                "'a' and 'b' are both declared, but no derived edge connects them",
+            ),
+            (
+                CliErrorKind::UnknownSummon("report".to_owned()),
+                "no Summon named 'report' is declared",
+            ),
+        ];
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn giwri_errors_delegate_location_and_display_to_every_layer() {
+        let definition = GiwriError::from(DefinitionError::new(
+            "ritual.name",
+            giwri_definition::DefinitionErrorKind::MissingKey,
+        ));
+        assert_eq!(definition.location(), "ritual.name");
+        assert_eq!(
+            definition.to_string(),
+            "ritual.name: required key is missing"
+        );
+
+        let graph = GiwriError::from(GraphError::new(
+            "ritual",
+            giwri_definition::GraphErrorKind::ChantCircle(vec![]),
+        ));
+        assert_eq!(graph.location(), "ritual");
+        assert!(graph.to_string().contains("chant circle"));
+
+        let normalization = GiwriError::from(normalization_error());
+        assert_eq!(normalization.location(), "metadata.started_at");
+        assert!(
+            normalization
+                .to_string()
+                .contains("no canonical JSON representation")
+        );
+
+        let cli = GiwriError::from(CliError::new("file", CliErrorKind::MissingFileArgument));
+        assert_eq!(cli.location(), "file");
+        assert_eq!(
+            cli.to_string(),
+            "file: no Ritual document was named; pass it positionally or with --file"
+        );
+
+        let cloned = cli.clone();
+        assert_eq!(cloned, cli);
+        assert!(format!("{cli:?}").contains("Cli"));
+    }
+}

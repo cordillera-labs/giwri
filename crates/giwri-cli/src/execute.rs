@@ -1,0 +1,369 @@
+//! Ties argument parsing to the command library functions and decides exit
+//! codes and where output goes.
+//!
+//! Success: exit 0, a human-readable report on stdout, or with `--json` a
+//! [`MachineEnvelope`] payload on stdout. Failure: exit nonzero, the located
+//! error message on stderr, or with `--json` a [`MachineErrorEnvelope`] on
+//! stdout carrying a stable machine code.
+
+use crate::cli::{Cli, Command, WhyQuestion};
+use crate::cli_error::GiwriError;
+use crate::document_loading::{load, load_project};
+use crate::error_code;
+use crate::inspect_command::{inspect_payload, render_table as render_inspect_table};
+use crate::validate_command::{summary_line, validate_payload};
+use crate::why_command::{
+    explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
+};
+use clap::Parser;
+use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope};
+use serde::Serialize;
+use std::io::Write;
+use std::process::ExitCode;
+
+const EXIT_SUCCESS: u8 = 0;
+const EXIT_FAILURE: u8 = 1;
+const EXIT_USAGE: u8 = 2;
+
+/// Parses the real process arguments and runs the resulting command against
+/// the real process stdout and stderr.
+///
+/// This is the only call `main` makes: every other line of behavior lives in
+/// [`execute`], which is unit-testable without touching real process I/O.
+/// GIWRI paths and names are UTF-8 (the authored surface requires Unicode
+/// NFC throughout), so reading arguments as `String` rather than `OsString`
+/// costs nothing a GIWRI invocation would ever need.
+#[must_use]
+pub fn run() -> ExitCode {
+    let owned: Vec<String> = std::env::args().collect();
+    let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+    execute(&args, &mut std::io::stdout(), &mut std::io::stderr())
+}
+
+/// Parses `args` and runs the resulting command, writing to `out` and `err`
+/// instead of the real process streams.
+///
+/// `args` is a plain string slice and `out`/`err` are trait objects, rather
+/// than generic parameters, so that every caller — the real process
+/// arguments and streams in [`run`], and the in-memory argument lists and
+/// buffers this crate's own tests use — shares exactly one monomorphization
+/// of every function below. A generic parameter here would give every
+/// distinctly-shaped call site (every different argument-list length, in
+/// particular) its own separate instantiation, most of which only a fraction
+/// of this crate's tests could ever reach.
+pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let cli = match Cli::try_parse_from(args.iter().copied()) {
+        Ok(cli) => cli,
+        Err(parse_error) => return report_parse_error(&parse_error, out, err),
+    };
+
+    if let Some(project_path) = &cli.project {
+        if let Err(error) = load_project(project_path) {
+            return report_error(&error, cli.json, out, err);
+        }
+    }
+
+    match run_command(&cli) {
+        Ok(report) => {
+            let _ = writeln!(out, "{report}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, cli.json, out, err),
+    }
+}
+
+fn report_parse_error(
+    parse_error: &clap::Error,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if parse_error.use_stderr() {
+        let _ = write!(err, "{}", parse_error.render());
+        ExitCode::from(EXIT_USAGE)
+    } else {
+        let _ = write!(out, "{}", parse_error.render());
+        ExitCode::from(EXIT_SUCCESS)
+    }
+}
+
+fn report_error(
+    error: &GiwriError,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if json {
+        let envelope = MachineErrorEnvelope::new(MachineError::new(
+            error_code::code(error),
+            error.to_string(),
+        ));
+        let rendered = serde_json::to_string_pretty(&envelope)
+            .expect("a machine error envelope always serializes");
+        let _ = writeln!(out, "{rendered}");
+    } else {
+        let _ = writeln!(err, "{error}");
+    }
+    ExitCode::from(EXIT_FAILURE)
+}
+
+/// Renders a successful payload: the pretty `MachineEnvelope` JSON under
+/// `--json`, or `human(&payload)` otherwise.
+fn render_success<T: Serialize>(
+    json: bool,
+    payload: T,
+    human: impl FnOnce(&T) -> String,
+) -> String {
+    if json {
+        serde_json::to_string_pretty(&MachineEnvelope::new(payload))
+            .expect("a machine envelope always serializes")
+    } else {
+        human(&payload)
+    }
+}
+
+fn run_command(cli: &Cli) -> Result<String, GiwriError> {
+    match &cli.command {
+        Command::Validate { file } => {
+            let loaded = load(&file.resolve()?)?;
+            let payload = validate_payload(&loaded);
+            Ok(render_success(cli.json, payload, |payload| {
+                summary_line(payload)
+            }))
+        }
+        Command::Inspect { file } => {
+            let loaded = load(&file.resolve()?)?;
+            let payload = inspect_payload(&loaded);
+            Ok(render_success(cli.json, payload, |payload| {
+                render_inspect_table(payload)
+            }))
+        }
+        Command::Why { file, question } => {
+            let loaded = load(&file.resolve()?)?;
+            match question {
+                WhyQuestion::Edge { producer, consumer } => {
+                    let answer = explain_edge(&loaded.graph, producer, consumer)?;
+                    Ok(render_success(cli.json, answer, |answer| {
+                        render_edge(answer)
+                    }))
+                }
+                WhyQuestion::Summon { name } => {
+                    let answer = explain_summon(&loaded.graph, &loaded.plan, name)?;
+                    Ok(render_success(cli.json, answer, |answer| {
+                        render_summon(answer)
+                    }))
+                }
+                WhyQuestion::SkippedIf { name } => {
+                    let answer = explain_skipped_if(&loaded.graph, name)?;
+                    Ok(render_success(cli.json, answer, |answer| {
+                        render_skipped_if(answer)
+                    }))
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worked_example::WORKED_EXAMPLE;
+
+    fn fixture(text: &str) -> tempfile::NamedTempFile {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file
+    }
+
+    fn run_args(args: &[&str]) -> (String, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _ = execute(args, &mut out, &mut err);
+        (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    #[test]
+    fn validate_reports_a_human_summary_on_success() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
+        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn validate_reports_a_machine_envelope_under_json() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, stderr) =
+            run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["payload"]["summon_count"], 9);
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn a_failed_validate_reports_the_located_error_on_stderr() {
+        let file = fixture("schema_version = ");
+        let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("invalid TOML"));
+    }
+
+    #[test]
+    fn a_failed_validate_reports_a_machine_error_envelope_on_stdout_under_json() {
+        let file = fixture("schema_version = ");
+        let (stdout, stderr) =
+            run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
+        assert!(stderr.is_empty());
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["error"]["code"], "syntax");
+    }
+
+    #[test]
+    fn inspect_reports_a_table_and_a_machine_envelope() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, _) = run_args(&["giwri", "inspect", file.path().to_str().unwrap()]);
+        assert!(stdout.contains("plan:"));
+
+        let (json_stdout, _) =
+            run_args(&["giwri", "--json", "inspect", file.path().to_str().unwrap()]);
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert!(value["payload"]["plan"].is_array());
+    }
+
+    #[test]
+    fn why_edge_summon_and_skipped_if_all_report_successfully() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+
+        let (edge_stdout, _) = run_args(&["giwri", "why", path, "edge", "build", "unit-tests"]);
+        assert!(edge_stdout.contains("build -> unit-tests"));
+
+        let (summon_stdout, _) = run_args(&["giwri", "why", path, "summon", "report"]);
+        assert!(summon_stdout.contains("rank"));
+
+        let (skipped_stdout, _) = run_args(&["giwri", "why", path, "skipped-if", "report"]);
+        assert!(skipped_stdout.contains("skipped"));
+    }
+
+    #[test]
+    fn why_edge_reports_a_located_error_for_an_unknown_name() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, stderr) = run_args(&[
+            "giwri",
+            "why",
+            file.path().to_str().unwrap(),
+            "edge",
+            "absent",
+            "build",
+        ]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("no Summon, expansion site, or gather named 'absent'"));
+    }
+
+    #[test]
+    fn a_broken_document_fails_inspect_and_every_why_question() {
+        let file = fixture("schema_version = ");
+        let path = file.path().to_str().unwrap();
+
+        let (stdout, stderr) = run_args(&["giwri", "inspect", path]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("invalid TOML"));
+
+        let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "a"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("invalid TOML"));
+    }
+
+    #[test]
+    fn why_summon_and_skipped_if_report_located_errors_for_unknown_names() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+
+        let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "absent"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("no Summon named 'absent' is declared"));
+
+        let (stdout, stderr) = run_args(&["giwri", "why", path, "skipped-if", "absent"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("no Summon named 'absent' is declared"));
+    }
+
+    #[test]
+    fn a_project_flag_is_validated_before_the_command_runs() {
+        let ritual = fixture(WORKED_EXAMPLE);
+        let broken_project = fixture("schema_version = 1\n");
+        let (stdout, stderr) = run_args(&[
+            "giwri",
+            "--project",
+            broken_project.path().to_str().unwrap(),
+            "validate",
+            ritual.path().to_str().unwrap(),
+        ]);
+        assert!(stdout.is_empty());
+        assert!(!stderr.is_empty());
+    }
+
+    #[test]
+    fn a_valid_project_flag_lets_the_command_run() {
+        let ritual = fixture(WORKED_EXAMPLE);
+        let project = fixture("schema_version = 1\n[project]\nname = \"p\"\n");
+        let (stdout, stderr) = run_args(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "validate",
+            ritual.path().to_str().unwrap(),
+        ]);
+        assert!(!stdout.is_empty());
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn conflicting_file_arguments_are_a_located_cli_error() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+        let (stdout, stderr) = run_args(&["giwri", "validate", path, "--file", path]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("both"));
+    }
+
+    #[test]
+    fn conflicting_file_arguments_are_rejected_for_inspect_and_why_too() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+
+        let (stdout, stderr) = run_args(&["giwri", "inspect", path, "--file", path]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("both"));
+
+        let (stdout, stderr) = run_args(&["giwri", "why", path, "--file", path, "summon", "a"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("both"));
+    }
+
+    #[test]
+    fn help_is_printed_to_stdout_and_exits_success() {
+        let (stdout, stderr) = run_args(&["giwri", "--help"]);
+        assert!(!stdout.is_empty());
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_subcommand_is_a_usage_error_on_stderr() {
+        let (stdout, stderr) = run_args(&["giwri", "frobnicate"]);
+        assert!(stdout.is_empty());
+        assert!(!stderr.is_empty());
+    }
+
+    #[test]
+    fn run_delegates_to_execute_against_the_real_process_arguments_and_streams() {
+        // `run` reads the real process arguments and cannot be observed
+        // through captured writers, but it must not panic and must return
+        // control however this test binary's own arguments happen to parse.
+        let _ = run();
+    }
+}
