@@ -236,7 +236,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "schema_version = 1\n",
+        "ritual_schema = \"0.0.1\"\n",
         "\n",
         "[ritual]\n",
         "name = \"styled\"\n",
@@ -257,7 +257,7 @@ mod tests {
     /// tables, reordered keys, a differently ordered set, array-of-tables
     /// instead of an inline table, and different whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "schema_version = 1\n",
+        "ritual_schema = \"0.0.1\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -298,9 +298,9 @@ mod tests {
     fn an_explicit_default_and_an_omitted_field_elaborate_identically() {
         use crate::document_identity::DocumentIdentity;
 
-        let omitted = "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
+        let omitted = "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
                         [ritual.summon.only]\ncommand = [\"true\"]\n";
-        let explicit = "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
+        let explicit = "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
                          [ritual.summon.only]\ncommand = [\"true\"]\nreuse = \"never\"\n";
 
         let omitted_digest = elaborated_graph_digest(&graph(omitted));
@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_records_resolved_defaults_rather_than_absence() {
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let record = rendered(&graph(text));
@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn a_wired_pair_elaborates_its_edge_with_no_kind_discriminator() {
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn an_order_only_edge_elaborates_with_an_empty_binding_list() {
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn edge_bindings_are_a_canonical_set_independent_of_authored_order() {
         let forward = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",
@@ -418,7 +418,7 @@ mod tests {
             "]\n"
         );
         let reversed = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",

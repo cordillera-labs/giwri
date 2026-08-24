@@ -30,6 +30,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingKey => "missing_key",
         DefinitionErrorKind::UnknownKey(_) => "unknown_key",
         DefinitionErrorKind::UnexpectedType { .. } => "unexpected_type",
+        DefinitionErrorKind::MalformedSchemaVersion(_) => "malformed_schema_version",
         DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
         DefinitionErrorKind::EmptyList => "empty_list",
         DefinitionErrorKind::InvalidName(_) => "invalid_name",
@@ -45,6 +46,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::ProbabilityOutOfRange(_) => "probability_out_of_range",
         DefinitionErrorKind::UndeclaredFaultTarget(_) => "undeclared_fault_target",
+        DefinitionErrorKind::DuplicateFaultTarget(_) => "duplicate_fault_target",
     }
 }
 
@@ -135,7 +137,13 @@ mod tests {
                 "unexpected_type",
             ),
             (
-                DefinitionErrorKind::UnsupportedSchemaVersion(2),
+                DefinitionErrorKind::MalformedSchemaVersion(
+                    giwri_definition::SchemaVersionError::ComponentCount,
+                ),
+                "malformed_schema_version",
+            ),
+            (
+                DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
                 "unsupported_schema_version",
             ),
             (DefinitionErrorKind::EmptyList, "empty_list"),
@@ -194,6 +202,10 @@ mod tests {
             (
                 DefinitionErrorKind::UndeclaredFaultTarget(name("a")),
                 "undeclared_fault_target",
+            ),
+            (
+                DefinitionErrorKind::DuplicateFaultTarget(name("a")),
+                "duplicate_fault_target",
             ),
         ];
         for (kind, expected) in cases {
@@ -370,7 +382,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

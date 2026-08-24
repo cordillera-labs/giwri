@@ -619,7 +619,7 @@ mod tests {
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("schema_version = 1\n[ritual]\n{body}\n");
+        let text = format!("ritual_schema = \"0.0.1\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
@@ -1199,7 +1199,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("schema_version = 1\nritual = 1\n")
+            RitualDocument::parse("ritual_schema = \"0.0.1\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),

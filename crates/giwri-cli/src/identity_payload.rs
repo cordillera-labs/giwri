@@ -42,7 +42,7 @@ mod tests {
     use giwri_definition::RitualDocument;
 
     const MINIMAL: &str = concat!(
-        "schema_version = 1\n",
+        "ritual_schema = \"0.0.1\"\n",
         "[ritual]\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",

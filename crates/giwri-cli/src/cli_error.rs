@@ -166,7 +166,7 @@ mod tests {
     /// JSON form.
     fn normalization_error() -> NormalizationError {
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

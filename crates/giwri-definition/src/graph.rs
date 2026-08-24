@@ -956,7 +956,7 @@ mod tests {
 
     /// The `[ritual]` domain of the worked example of
     /// `docs/authored-surface-schema.md`, verbatim.
-    const WORKED_EXAMPLE: &str = r#"schema_version = 1
+    const WORKED_EXAMPLE: &str = r#"ritual_schema = "0.0.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -1083,7 +1083,7 @@ slots.report = { path = "/report.html", kind = "file" }
     }
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
-        let text = format!("schema_version = 1\n[ritual]\nname = \"r\"\n{body}");
+        let text = format!("ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\n{body}");
         ValidatedRitual::validate(&document(&text))
     }
 

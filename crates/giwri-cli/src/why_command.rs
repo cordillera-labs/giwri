@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn an_after_only_edge_with_an_explicit_empty_policy_cites_only_the_after_declaration() {
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\npolicy.resolved = []\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );
@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn an_after_only_edge_with_no_declared_policy_also_cites_the_settled_default() {
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "ritual_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );

@@ -22,7 +22,7 @@ Any TOML representation producing the same parsed structure is equally valid: no
 ## `giwri.toml`
 
 ```toml
-schema_version = 1
+project_schema = "0.0.1"
 
 [project]
 name = "example-service"        # human label; not a GIWRI identity
@@ -47,14 +47,29 @@ Open, deferred to the tracked-Ritual registration design: whether `giwri.toml` c
 Three top-level domain tables, each independently normalized and digested under its own domain:
 
 ```toml
-schema_version = 1
+ritual_schema = "0.0.1"
 
 [ritual]        # functional definition — normalized-definition domain
 [fault_overlay] # execution overlay — its own domain; absent when unfaulted
+                # carries its own required fault_overlay_schema = "0.0.1"
 [metadata]      # descriptive only — its own domain; never execution-affecting
 ```
 
-No key may straddle domains; the table boundary is the domain boundary. The one cross-domain fact the overlay carries is a reference: each `[[fault_overlay.rule]]` `target` names a declared Summon whose Wakings the rule targets, and a target that resolves to nothing is a validation error rather than an inert rule. The rule `family` vocabulary stays open and is not validated.
+No key may straddle domains; the table boundary is the domain boundary. The one cross-domain fact the overlay carries is a reference: each `[[fault_overlay.rule]]` `target` names a declared Summon whose Wakings the rule targets, and a target that resolves to nothing is a validation error rather than an inert rule. The rule `family` vocabulary stays open and is not validated. Each declared Summon carries **at most one** fault rule — a second rule over the same target is a validation error, because ordering competing rules would be an implicit precedence rule — and rule order is therefore not meaningful: normalization sorts the rule list.
+
+## Schema versions
+
+Every authored surface declares the version of the surface it was written against, as a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
+
+There are two versioned surfaces, and they version independently because they have separate lineage. Each declares its version under a key that names the surface it versions, so no reader has to infer which version a value belongs to:
+
+- **`ritual_schema`** — root-level key of a Ritual root document, versioning the Ritual document surface;
+- **`project_schema`** — root-level key of `giwri.toml`. The same authored surface in another file, carried on the same version, under a key that names the file it sits in;
+- **`fault_overlay_schema`** — key inside `[fault_overlay]`, versioning the overlay surface.
+
+All three are required. None of them is the canonical *record* schema, which is an engine-side encoding version carried inside digested bytes and never authored.
+
+A version this build does not accept is a hard located error at the offending key. There are no versioned parsers and no migration: reconstructing an old workflow exactly means running the binary that matches its declared versions, which is what exact reconstruction means in the first place. The version trackers exist to keep longitudinal continuity for statistics across a study, not to make one binary read every surface revision. Until `1.0.0` the surfaces remain in flux and a bump may well be breaking, so pinning the binary alongside the definition is the expected practice rather than a workaround.
 
 ## Entries
 
@@ -276,7 +291,7 @@ input = [
 ## Worked example
 
 ```toml
-schema_version = 1
+ritual_schema = "0.0.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -392,8 +407,9 @@ binding = [
 slots.report = { path = "/report.html", kind = "file" }
 
 [fault_overlay]
-root_seed  = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
-derivation = "giwri-fault-prng-v1"
+fault_overlay_schema = "0.0.1"
+root_seed            = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
+derivation           = "giwri-fault-prng-v1"
 
 [[fault_overlay.rule]]
 target      = "unit-tests"

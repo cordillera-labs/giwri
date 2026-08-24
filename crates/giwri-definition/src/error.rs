@@ -5,6 +5,7 @@
 //! document" is not an actionable diagnosis. The location is carried beside
 //! the kind rather than duplicated into each message.
 
+use crate::document::{SCHEMA_VERSION, SchemaVersionError};
 use crate::name::{Name, NameError, SlotRefError};
 use crate::scope::{CapturePatternError, ViewPathError};
 use std::fmt;
@@ -21,7 +22,8 @@ pub enum DefinitionErrorKind {
         expected: &'static str,
         found: &'static str,
     },
-    UnsupportedSchemaVersion(i64),
+    MalformedSchemaVersion(SchemaVersionError),
+    UnsupportedSchemaVersion(String),
     EmptyList,
     InvalidName(NameError),
     ReservedProducerName,
@@ -40,6 +42,8 @@ pub enum DefinitionErrorKind {
     ProbabilityOutOfRange(f64),
     /// A fault rule targets the Wakings of a Summon the Ritual never declares.
     UndeclaredFaultTarget(Name),
+    /// A second fault rule targets a Summon that already carries one.
+    DuplicateFaultTarget(Name),
 }
 
 impl fmt::Display for DefinitionErrorKind {
@@ -54,9 +58,11 @@ impl fmt::Display for DefinitionErrorKind {
             Self::UnexpectedType { expected, found } => {
                 write!(f, "expected {expected}, found {found}")
             }
-            Self::UnsupportedSchemaVersion(version) => {
-                write!(f, "unsupported schema_version {version}; this build accepts 1")
-            }
+            Self::MalformedSchemaVersion(error) => write!(f, "{error}"),
+            Self::UnsupportedSchemaVersion(version) => write!(
+                f,
+                "unsupported schema version '{version}'; this build accepts '{SCHEMA_VERSION}'"
+            ),
             Self::EmptyList => f.write_str("list must declare at least one entry"),
             Self::InvalidName(error) => write!(f, "{error}"),
             Self::ReservedProducerName => f.write_str(
@@ -89,6 +95,10 @@ impl fmt::Display for DefinitionErrorKind {
             Self::UndeclaredFaultTarget(target) => write!(
                 f,
                 "fault rule target '{target}' is not a declared Summon, and a fault campaign targets the Wakings of a declared Summon"
+            ),
+            Self::DuplicateFaultTarget(target) => write!(
+                f,
+                "Summon '{target}' already carries a fault rule, and it carries at most one: a precedence order between competing rules would be a rule GIWRI never states"
             ),
         }
     }
@@ -150,8 +160,9 @@ mod tests {
         );
     }
 
+    /// The kinds that reject a document's shape and vocabulary.
     #[test]
-    fn every_error_kind_has_a_stable_message() {
+    fn every_shape_error_kind_has_a_stable_message() {
         let cases = [
             (
                 DefinitionErrorKind::Syntax("expected a value".to_owned()),
@@ -170,8 +181,12 @@ mod tests {
                 "expected a table, found integer",
             ),
             (
-                DefinitionErrorKind::UnsupportedSchemaVersion(2),
-                "unsupported schema_version 2; this build accepts 1",
+                DefinitionErrorKind::MalformedSchemaVersion(SchemaVersionError::ComponentCount),
+                "schema version must be written as '<major>.<minor>.<patch>'",
+            ),
+            (
+                DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
+                "unsupported schema version '0.0.2'; this build accepts '0.0.1'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -210,6 +225,17 @@ mod tests {
                 },
                 "unknown value 'always'; expected one of \"never\", \"exact\"",
             ),
+        ];
+
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// The kinds that reject a locally well-formed construct on its own rules.
+    #[test]
+    fn every_construct_rule_error_kind_has_a_stable_message() {
+        let cases = [
             (
                 DefinitionErrorKind::ConflictingInputSource,
                 "input entry declares both 'from' and 'evidence-from'",
@@ -235,6 +261,14 @@ mod tests {
                 concat!(
                     "fault rule target 'unit-tests' is not a declared Summon, and a fault ",
                     "campaign targets the Wakings of a declared Summon"
+                ),
+            ),
+            (
+                DefinitionErrorKind::DuplicateFaultTarget(Name::new("unit-tests").unwrap()),
+                concat!(
+                    "Summon 'unit-tests' already carries a fault rule, and it carries at most ",
+                    "one: a precedence order between competing rules would be a rule GIWRI ",
+                    "never states"
                 ),
             ),
         ];

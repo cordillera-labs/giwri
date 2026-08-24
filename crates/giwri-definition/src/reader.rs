@@ -73,12 +73,6 @@ impl<'a> ValueReader<'a> {
             .ok_or_else(|| self.wrong_type("a string"))
     }
 
-    pub(crate) fn integer(&self) -> Result<i64> {
-        self.value
-            .as_integer()
-            .ok_or_else(|| self.wrong_type("an integer"))
-    }
-
     pub(crate) fn float(&self) -> Result<f64> {
         self.value
             .as_float()
@@ -263,9 +257,9 @@ mod tests {
 
     #[test]
     fn readers_claim_keys_and_reject_the_rest() {
-        let parsed = table("known = 1\nstray = 2\n");
+        let parsed = table("known = \"yes\"\nstray = 2\n");
         let mut reader = TableReader::new("root", &parsed);
-        assert_eq!(reader.required("known").unwrap().integer().unwrap(), 1);
+        assert_eq!(reader.required("known").unwrap().string().unwrap(), "yes");
         let error = reader.finish().err().unwrap();
         assert_eq!(error.location(), "root.stray");
         assert_eq!(
@@ -330,17 +324,6 @@ mod tests {
             );
             assert_eq!(error.location(), "root.value");
         }
-
-        let parsed = table("value = \"text\"\n");
-        let mut reader = TableReader::new("root", &parsed);
-        let value = reader.required("value").unwrap();
-        assert_eq!(
-            value.integer().err().unwrap().kind(),
-            &DefinitionErrorKind::UnexpectedType {
-                expected: "an integer",
-                found: "string",
-            }
-        );
     }
 
     #[test]
@@ -359,7 +342,6 @@ mod tests {
         let mut reader = TableReader::new("root", &parsed);
 
         assert!(reader.required("nested").unwrap().table().is_ok());
-        assert_eq!(reader.required("number").unwrap().integer().unwrap(), 2);
         assert!((reader.required("fraction").unwrap().float().unwrap() - 0.5).abs() < f64::EPSILON);
         assert_eq!(
             reader.required("list").unwrap().strings().unwrap(),

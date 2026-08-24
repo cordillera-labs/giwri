@@ -14,10 +14,19 @@
 //! canonicalization version travels with the content rather than beside it.
 //! Changing any decision below is a new layout version.
 //!
-//! Record keys mirror the authored key vocabulary (`command`, `reuse`,
-//! `runtime`, `input`, `binding`, `slots`, `policy`, `after`, `summon`,
-//! `expansion`, `gather`, `root_seed`, `derivation`, `rule`), so a record can
-//! be read against the surface it came from.
+//! `"schema"` and the authored surface versions are two different kinds of
+//! version and are not interchangeable: `"schema"` is
+//! [`CANONICAL_RECORD_SCHEMA`], the version of this record encoding, decided
+//! by this build; `"ritual_schema"` and `"fault_overlay_schema"` are the
+//! authored surface versions the document declared, decided by its author,
+//! one per independently versioned surface. A record therefore states both
+//! what it encodes and what it was encoded from.
+//!
+//! Record keys mirror the authored key vocabulary (`ritual_schema`,
+//! `fault_overlay_schema`, `command`, `reuse`, `runtime`, `input`, `binding`,
+//! `slots`, `policy`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
+//! `derivation`, `rule`), so a record can be read against the surface it came
+//! from.
 //!
 //! ## Ordering
 //!
@@ -29,17 +38,17 @@
 //! reorder arrays:
 //!
 //! - **`command`** keeps its authored order. Argv order is semantic.
-//! - **`fault_overlay.rule`** keeps its authored order. The overlay rule
-//!   vocabulary is explicitly unsettled, so a future precedence rule could
-//!   make order meaningful; reordering now would be normalization inventing
-//!   semantics.
 //! - **Metadata arrays** keep their authored order. The metadata domain is
 //!   unconstrained content preserved faithfully, not interpreted.
 //! - **Every other list is a set**: `entries`, `input`, `binding`, `after`,
-//!   `runtime.capabilities`, and each `policy` class. These are ordered by the
-//!   canonical bytes of each element and deduplicated, because a repeated
-//!   element carries no additional semantic content. One rule covers lists of
-//!   names and lists of records alike.
+//!   `runtime.capabilities`, `fault_overlay.rule`, and each `policy` class.
+//!   These are ordered by the canonical bytes of each element and
+//!   deduplicated, because a repeated element carries no additional semantic
+//!   content. One rule covers lists of names and lists of records alike.
+//!   `fault_overlay.rule` joins them because a Summon carries at most one
+//!   fault rule: with targets unique, authored rule order cannot express
+//!   anything, and preserving it would let a reordered file claim a new
+//!   overlay identity.
 //!
 //! ## Absence
 //!
@@ -62,11 +71,11 @@
 //! floats are refused for the reasons RFC 8785 gives.
 
 use crate::canonical_json::{CanonicalJson, CanonicalJsonError};
+use crate::document::RitualDocument;
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
 use crate::ritual::{
-    Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, Ritual, Runtime, Summon,
-    SummonSlot,
+    Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, Runtime, Summon, SummonSlot,
 };
 use std::fmt;
 
@@ -133,10 +142,19 @@ impl std::error::Error for NormalizationError {}
 
 /// The canonical record of the `[ritual]` domain, digested under
 /// `normalized-definition`.
+///
+/// The whole document is read rather than its `[ritual]` table alone, because
+/// the authored surface version the Ritual was written against is a
+/// root-level key and belongs to the content the Ritual identity covers.
 #[must_use]
-pub fn normalized_ritual_record(ritual: &Ritual) -> CanonicalJson {
+pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
+    let ritual = &document.ritual;
     let mut members = vec![
         schema_marker(),
+        member(
+            "ritual_schema",
+            CanonicalJson::string(document.schema_version.to_string()),
+        ),
         member("name", CanonicalJson::string(ritual.name.as_str())),
         member(
             "entries",
@@ -167,6 +185,10 @@ pub fn normalized_fault_overlay_record(
 ) -> Result<CanonicalJson, NormalizationError> {
     let mut members = vec![
         schema_marker(),
+        member(
+            "fault_overlay_schema",
+            CanonicalJson::string(overlay.schema_version.to_string()),
+        ),
         member("root_seed", CanonicalJson::string(&overlay.root_seed)),
         member("derivation", CanonicalJson::string(&overlay.derivation)),
     ];
@@ -183,8 +205,9 @@ pub fn normalized_fault_overlay_record(
             member("probability", probability),
         ]));
     }
-    // Authored rule order is preserved; see the module's ordering rules.
-    push_unless_empty(&mut members, "rule", rules);
+    // Rules are a set: a Summon carries at most one, so authored order is not
+    // content. See the module's ordering rules.
+    push_unless_empty(&mut members, "rule", canonical_set(rules));
 
     Ok(CanonicalJson::object_of_distinct_members(members))
 }
@@ -454,7 +477,7 @@ fn metadata_value(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
+    use crate::document::{SCHEMA_VERSION, SchemaVersion};
     use crate::fault_overlay::{FaultOverlay, FaultRule};
 
     fn document(text: &str) -> RitualDocument {
@@ -466,13 +489,13 @@ mod tests {
     }
 
     fn ritual_record(text: &str) -> String {
-        rendered(&normalized_ritual_record(&document(text).ritual))
+        rendered(&normalized_ritual_record(&document(text)))
     }
 
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "schema_version = 1\n",
+                "ritual_schema = \"0.0.1\"\n",
                 "[ritual]\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -489,7 +512,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "schema_version = 1\n",
+        "ritual_schema = \"0.0.1\"\n",
         "[ritual]\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -505,7 +528,8 @@ mod tests {
         assert_eq!(
             ritual_record(MINIMAL),
             concat!(
-                r#"{"entries":["only"],"name":"minimal","schema":1,"#,
+                r#"{"entries":["only"],"name":"minimal","#,
+                r#""ritual_schema":"0.0.1","schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             )
         );
@@ -515,7 +539,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "schema_version = 1\n",
+            "ritual_schema = \"0.0.1\"\n",
             "[ritual]\n",
             "name = \"r\"\n",
             "entries = [\"first\"]\n",
@@ -553,7 +577,7 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","schema":1,"#,
+                r#""name":"r","ritual_schema":"0.0.1","schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""binding":[{"kind":"output","path":"/dist/"}],"#,
                 r#""command":["make","build"],"#,
@@ -572,7 +596,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "schema_version = 1\n",
+            "ritual_schema = \"0.0.1\"\n",
             "[ritual]\n",
             "name = \"r\"\n",
             "entries = [\"zeta\", \"alpha\", \"zeta\"]\n",
@@ -658,8 +682,9 @@ mod tests {
     }
 
     #[test]
-    fn a_fault_overlay_records_its_seed_derivation_and_authored_rule_order() {
+    fn a_fault_overlay_records_its_version_seed_derivation_and_sorted_rules() {
         let overlay = FaultOverlay {
+            schema_version: SchemaVersion::new(SCHEMA_VERSION).unwrap(),
             root_seed: "b7f2".to_owned(),
             derivation: "giwri-fault-prng-v1".to_owned(),
             rules: vec![
@@ -678,12 +703,23 @@ mod tests {
         assert_eq!(
             rendered(&normalized_fault_overlay_record(&overlay).unwrap()),
             concat!(
-                r#"{"derivation":"giwri-fault-prng-v1","root_seed":"b7f2","#,
-                r#""rule":[{"family":"slow-io","probability":1,"target":"zeta"},"#,
-                r#"{"family":"process-kill","probability":0.05,"target":"alpha"}],"#,
+                r#"{"derivation":"giwri-fault-prng-v1","#,
+                r#""fault_overlay_schema":"0.0.1","root_seed":"b7f2","#,
+                r#""rule":[{"family":"process-kill","probability":0.05,"target":"alpha"},"#,
+                r#"{"family":"slow-io","probability":1,"target":"zeta"}],"#,
                 r#""schema":1}"#
             ),
-            "rule order is authored order: overlay precedence is not settled"
+            "rules are a set ordered by canonical bytes: a Summon carries at most one"
+        );
+
+        let reordered = FaultOverlay {
+            rules: overlay.rules.iter().rev().cloned().collect(),
+            ..overlay.clone()
+        };
+        assert_eq!(
+            rendered(&normalized_fault_overlay_record(&reordered).unwrap()),
+            rendered(&normalized_fault_overlay_record(&overlay).unwrap()),
+            "authored rule order is not overlay content"
         );
 
         let inert = FaultOverlay {
@@ -692,12 +728,15 @@ mod tests {
         };
         assert_eq!(
             rendered(&normalized_fault_overlay_record(&inert).unwrap()),
-            r#"{"derivation":"giwri-fault-prng-v1","root_seed":"b7f2","schema":1}"#
+            concat!(
+                r#"{"derivation":"giwri-fault-prng-v1","#,
+                r#""fault_overlay_schema":"0.0.1","root_seed":"b7f2","schema":1}"#
+            )
         );
 
         let unrepresentable = FaultOverlay {
             rules: vec![FaultRule {
-                target: Name::new("alpha").unwrap(),
+                target: Name::new("gamma").unwrap(),
                 family: "process-kill".to_owned(),
                 probability: f64::INFINITY,
             }],

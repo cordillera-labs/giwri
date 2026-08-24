@@ -73,7 +73,7 @@ impl DocumentIdentity {
             definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
             normalized_definition: digest_of(
                 DigestDomain::NormalizedDefinition,
-                &normalized_ritual_record(&document.ritual),
+                &normalized_ritual_record(document),
             ),
             normalized_fault_overlay,
             normalized_run_metadata,
@@ -124,7 +124,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "schema_version = 1\n",
+        "ritual_schema = \"0.0.1\"\n",
         "\n",
         "[ritual]\n",
         "name = \"styled\"\n",
@@ -146,7 +146,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "schema_version = 1\n",
+        "ritual_schema = \"0.0.1\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -265,6 +265,7 @@ mod tests {
 
         let overlay = concat!(
             "\n[fault_overlay]\n",
+            "fault_overlay_schema = \"0.0.1\"\n",
             "root_seed = \"b7f2\"\n",
             "derivation = \"giwri-fault-prng-v1\"\n",
             "[[fault_overlay.rule]]\n",
@@ -303,15 +304,15 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:01a56160e72c53fa433e887160a848eb8ce7ee275c2fd863ad1b8c9a4c3e7dec"
+            "definition-text:b3:151e1bf2cf12ef0f825419b62b0af750767533662263ec7d906cc63288486fb9"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:628f4e0ebbf30c0e4b2336616fdcf5d60e8ee0fd4c9ec660615617dfdc6cd6b2"
+            "normalized-definition:b3:74e9ab27f47d4742d9766c8817f2e45f3e8bd4c52da01431ae150d561024058a"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),
-            "normalized-fault-overlay:b3:785372e8d0cc68c40dfba7fdc46eb5b80fe8b7827b5bafbddc9f5b85da6b439d"
+            "normalized-fault-overlay:b3:7e19e68e12db8ad1f53a26a309866d72b9b5f34b3f17c7bbf85ff75d8edbca48"
         );
         assert_eq!(
             identity.normalized_run_metadata().unwrap().to_string(),
@@ -328,6 +329,7 @@ mod tests {
 
         let mut faulted = RitualDocument::parse(KEYED_STYLE).unwrap();
         faulted.fault_overlay = Some(FaultOverlay {
+            schema_version: faulted.schema_version,
             root_seed: "b7f2".to_owned(),
             derivation: "giwri-fault-prng-v1".to_owned(),
             rules: vec![FaultRule {
