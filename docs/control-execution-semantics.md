@@ -251,6 +251,17 @@ If a workflow needs to preserve both divergent trees it binds them to distinct d
 
 The durable resolved-input record already preserves the exact sources, targets, access modes, and immutable values needed to explain the assembled input set and any conflict. No separate fan-in join-mode field is required for V1.
 
+### Evidence inputs — settled for V1
+
+A declared input may bind **retained evidence** instead of a resolution value. The two source classes share one mechanism and differ only in what they resolve against:
+
+- an ordinary input resolves a named slot against the producer's committed `ActivationResolution` and therefore requires a resolved producer;
+- an evidence input resolves the same slot vocabulary against the **retained evidence of the triggering Waking** — the terminal physical attempt whose disposition activated the edge into this consumer — and is the ordinary input mechanism for successors activated on failure dispositions.
+
+A slot declaration therefore also tells the engine what to harvest into retained evidence, subject to persistence policy, even when the result contract as a whole failed. A representative case: an implementation Summon exposes its whole workspace as a tree slot; on `resolved` a review Summon consumes it as an ordinary input, and on `contract_failed` a diagnosis Summon consumes the same slot as an evidence input. Whole-view access is slot granularity, not a separate mechanism.
+
+To the consumer and to the reuse envelope both classes are identical — an immutable value bound at a target path. In the durable resolved-input record they remain explicitly distinct, preserving the law that retained evidence becomes visible to a fresh execution only through an explicit evidence/input binding and never as ambient context. The triggering-Waking rule makes evidence references deterministic: no evidence input ever selects among historical attempts by recency or search.
+
 ---
 
 ## Success result commit, failure evidence, and scratch are distinct
