@@ -262,6 +262,20 @@ A slot declaration therefore also tells the engine what to harvest into retained
 
 To the consumer and to the reuse envelope both classes are identical — an immutable value bound at a target path. In the durable resolved-input record they remain explicitly distinct, preserving the law that retained evidence becomes visible to a fresh execution only through an explicit evidence/input binding and never as ambient context. The triggering-Waking rule makes evidence references deterministic: no evidence input ever selects among historical attempts by recency or search.
 
+### Entry declaration and selection — settled for V1
+
+A Ritual **declares its activation roots explicitly**; entry is never inferred from in-degree. A Summon with no derived incoming edges that is neither a declared entry nor an expansion template is a validation error rather than a silent additional root, and every Summon must be reachable from a declared entry or be an expansion template. An entry Summon has no derived incoming edges.
+
+Which declared entries activate is an **invocation-time selection**, supplied when the graph instance is created or later queued:
+
+- a Ritual with exactly one declared entry needs no selection — the sole entry is selected automatically;
+- with two or more declared entries, selection is mandatory, and an invocation without one fails with a diagnostic enumerating the configured entry points;
+- several entries may be selected together; each selected entry activates as an ordinary root.
+
+The selected entry set is part of the **effective instance configuration**, recorded in the configuration snapshot and explainable by `--why` — never a mutation of the definition. The precondition that motivated a selection is external reality: GIWRI records which entries were selected, not why, per semantic opacity.
+
+Reserved, not V1: alternative entries whose branches reconverge on a shared downstream consumer. V1 fan-in is an AND-join, so a consumer fed by an unselected branch is `skipped` through ordinary propagation; alternative-entry convergence belongs to the later OR-join/conditional-control work.
+
 ---
 
 ## Success result commit, failure evidence, and scratch are distinct

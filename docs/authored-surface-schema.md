@@ -56,6 +56,23 @@ schema_version = 1
 
 No key may straddle domains; the table boundary is the domain boundary.
 
+## Entries
+
+Every Ritual declares its activation roots explicitly:
+
+```toml
+[ritual]
+name = "ci-pipeline"
+entries = ["fetch-sources"]
+```
+
+- `entries` is **required** and names declared Summons. Entry is never inferred from graph structure: a Summon with no derived incoming edges that is not a declared entry (and not an expansion template) is a validation error, not a silent second root.
+- An entry Summon must have no derived incoming edges — a root that waits on predecessors could never activate.
+- Every Summon must be reachable from a declared entry or be an expansion template; unreachable Summons are a validation error.
+- **Selection**: at invocation (including deferred/queued starts) the invoker selects which entries activate. A Ritual with exactly one declared entry needs no selection — the sole entry is selected automatically. With two or more, selection is mandatory: invocation without one fails with a message enumerating the configured entry points and telling the user to pass one. Several entries may be selected together.
+- The selected entry set is recorded in the effective configuration snapshot, never in the definition: same definition revision, different selections are different instance configurations.
+- Why an entry was chosen — the external precondition — stays outside GIWRI, per semantic opacity. Alternative entries whose branches converge on a shared tail are reserved for the later OR-join/conditional-control work; V1 fan-in is an AND-join, so an unactivated alternative branch skips shared consumers.
+
 ## Summons
 
 ```toml
@@ -179,6 +196,7 @@ schema_version = 1
 
 [ritual]
 name = "ci-pipeline"
+entries = ["fetch-sources"]
 
 [ritual.summon.fetch-sources]
 command = ["scripts/fetch-sources.sh"]
