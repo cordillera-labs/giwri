@@ -286,6 +286,8 @@ V1 ships only the fixed AND-join default described above. These three shapes mot
 
 The intended implementation direction for that later work is **decoupling gather from control flow** rather than growing a privileged join-mode algebra. Gather stays a pure collector: it assembles the n runtime mapped results — including per-member disposition and failure facts where the declared projection binds them — into one coherent schema. The *decision* about what that population means is then an ordinary Summon that consumes the gathered schema as ordinary input, performs its computation the normal way, and routes through the same producer-side disposition/policy machinery every node uses for output branching. No second branching mechanism is introduced at the join. The strict AND, recorded-loss, and hybrid-gate shapes above would then ship as pre-made routing Summons — composition sugar over general gather semantics and the generic control flow, not new engine semantics.
 
+This composition also keeps the decision space open-ended without growing the engine: richer selection and branching logic — requiring x% of members to have succeeded, choosing the top-k results, or any other population-level criterion — is built by the workflows that want it out of the supplied primitives, rather than GIWRI attempting to design a vocabulary for every possible branching decision shape.
+
 ---
 
 ## Success result commit, failure evidence, and scratch are distinct
