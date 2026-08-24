@@ -100,14 +100,18 @@ slots.artifacts = { path = "/dist/", kind = "tree" }
 
 ## Slots
 
-A slot is a **named handle on the Summon's result contract**, not a file: a stable name that resolves per-Activation to one committed immutable value.
+**The commit unit is the snapshot, not the slot.** A terminal Waking commits one immutable result state — the post-state of the Summon's writable scopes, composed with its already-immutable resolved inputs where a whole-view value is wanted — as a Merkle tree in the CAS. That snapshot is the single mechanism: it is what flows between nodes, what persistence policy retains as failure evidence, and what Publish can apply to the mutable project root. Bindings are authority/scope declarations that shape the view and therefore the snapshot; they are not dataflow constructs.
+
+A slot is **sugar over that snapshot**: a stable name for a `(snapshot, path)` reference.
 
 ```toml
 slots.<name> = { path = "<view path>", kind = "file" | "tree" | "collection" }
 ```
 
-- At commit, the engine harvests the slot path from the execution view into an immutable value of the declared kind. A missing or malformed slot value makes the Waking `contract_failed`.
-- The `ActivationResolution` maps slot names to committed digests; downstream resolved input sets record `(source_resolution, source_slot)` per the frozen dataflow model.
+- Because the snapshot is a Merkle tree, the subtree at the slot path already has its own digest as an inner node — resolving a slot reads off an existing digest; nothing is extracted or copied. `build.artifacts` and "build's snapshot narrowed to `/dist/`" are the same value.
+- What the slot adds beyond the name is the **contract check**: at commit the declared path must exist in the snapshot and match the declared kind, else the Waking is `contract_failed`. A collection slot additionally requires a single JSON array, canonicalized at collection commit.
+- The `ActivationResolution` maps slot names to these digests; downstream resolved input sets record `(source_resolution, source_slot)` per the frozen dataflow model.
+- Content in writable scopes **not covered by any slot** is still committed into the snapshot — persisted, publishable, present in retained evidence, reachable through a whole-view slot or an evidence input — but has no stable dataflow name and cannot be bound downstream. This is the no-pathname-coupling law: dataflow references are declared names, never agreements about producer-internal paths. A producer may reorganize its view paths as a producer-side edit while every consumer's `from` reference is untouched.
 - Producer and consumer view paths never need to agree; the slot is what crosses between private views.
 - A whole-view or whole-scope snapshot is expressed by slot granularity (`path = "/"` or an edit scope), not by a separate mechanism.
 - Slot names are stable across definition revisions while content changes per run — the longitudinal address of "the same output."
