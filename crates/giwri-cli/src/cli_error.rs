@@ -29,6 +29,8 @@ pub enum CliErrorKind {
     NoSuchEdge { producer: String, consumer: String },
     /// `why summon` / `why skipped-if`: the named Summon is not declared.
     UnknownSummon(String),
+    /// An OS-level process argument is not valid UTF-8.
+    NonUtf8Argument,
 }
 
 impl fmt::Display for CliErrorKind {
@@ -53,6 +55,7 @@ impl fmt::Display for CliErrorKind {
                 "'{producer}' and '{consumer}' are both declared, but no derived edge connects them"
             ),
             Self::UnknownSummon(name) => write!(f, "no Summon named '{name}' is declared"),
+            Self::NonUtf8Argument => f.write_str("the argument is not valid UTF-8"),
         }
     }
 }
@@ -218,6 +221,10 @@ mod tests {
             (
                 CliErrorKind::UnknownSummon("report".to_owned()),
                 "no Summon named 'report' is declared",
+            ),
+            (
+                CliErrorKind::NonUtf8Argument,
+                "the argument is not valid UTF-8",
             ),
         ];
         for (kind, message) in cases {

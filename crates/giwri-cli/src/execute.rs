@@ -4,10 +4,14 @@
 //! Success: exit 0, a human-readable report on stdout, or with `--json` a
 //! [`MachineEnvelope`] payload on stdout. Failure: exit nonzero, the located
 //! error message on stderr, or with `--json` a [`MachineErrorEnvelope`] on
-//! stdout carrying a stable machine code.
+//! stdout carrying a stable machine code. That `--json` envelope contract
+//! covers command *execution* errors only; a usage/argument-parse failure —
+//! clap rejecting the invocation, or [`run`] rejecting a non-UTF-8 argument
+//! before clap ever sees it — is always an exit-2 stderr diagnostic, `--json`
+//! or not, matching how clap itself reports a bad flag.
 
 use crate::cli::{Cli, Command, WhyQuestion};
-use crate::cli_error::GiwriError;
+use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
 use crate::error_code;
 use crate::inspect_command::{inspect_payload, render_table as render_inspect_table};
@@ -18,6 +22,7 @@ use crate::why_command::{
 use clap::Parser;
 use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope};
 use serde::Serialize;
+use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -31,13 +36,60 @@ const EXIT_USAGE: u8 = 2;
 /// This is the only call `main` makes: every other line of behavior lives in
 /// [`execute`], which is unit-testable without touching real process I/O.
 /// GIWRI paths and names are UTF-8 (the authored surface requires Unicode
-/// NFC throughout), so reading arguments as `String` rather than `OsString`
-/// costs nothing a GIWRI invocation would ever need.
+/// NFC throughout), but the *shell* can still hand this process an
+/// arbitrary non-UTF-8 byte string as an argument. Rather than assume that
+/// never happens — `String::from_utf8` on such a byte string panics — a
+/// non-UTF-8 argument is rejected gracefully here, before [`execute`] or
+/// clap ever sees it: a located message on stderr and exit 2, the same
+/// usage-error shape clap itself uses for a bad flag.
 #[must_use]
 pub fn run() -> ExitCode {
-    let owned: Vec<String> = std::env::args().collect();
-    let args: Vec<&str> = owned.iter().map(String::as_str).collect();
-    execute(&args, &mut std::io::stdout(), &mut std::io::stderr())
+    run_os(
+        std::env::args_os(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
+}
+
+/// Converts OS-level process arguments to UTF-8, or runs the resulting
+/// command; the thin, unit-testable seam beneath [`run`].
+///
+/// Splitting this out of [`run`] is what makes the non-UTF-8 rejection path
+/// reachable from a test: [`run`] itself can only ever observe this test
+/// binary's own real, UTF-8 arguments, but [`run_os`] accepts any
+/// `OsString` iterator, including one built from arbitrary bytes.
+fn run_os(
+    args_os: impl Iterator<Item = OsString>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match convert_argv(args_os) {
+        Ok(owned) => {
+            let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+            execute(&args, out, err)
+        }
+        Err(error) => {
+            let _ = writeln!(err, "{error}");
+            ExitCode::from(EXIT_USAGE)
+        }
+    }
+}
+
+/// Converts every OS-level argument to UTF-8, or names the first one that
+/// is not, located by its position in argv.
+///
+/// Since we can't know whether `--json` was requested when the very byte
+/// that would tell us might be the broken one, this never produces a
+/// `--json` envelope: the caller always reports it as a plain stderr
+/// diagnostic, matching a clap usage error.
+fn convert_argv(args_os: impl Iterator<Item = OsString>) -> Result<Vec<String>, CliError> {
+    args_os
+        .enumerate()
+        .map(|(index, arg)| {
+            arg.into_string()
+                .map_err(|_| CliError::new(format!("argv[{index}]"), CliErrorKind::NonUtf8Argument))
+        })
+        .collect()
 }
 
 /// Parses `args` and runs the resulting command, writing to `out` and `err`
@@ -365,5 +417,63 @@ mod tests {
         // through captured writers, but it must not panic and must return
         // control however this test binary's own arguments happen to parse.
         let _ = run();
+    }
+
+    fn run_os_args(args_os: Vec<OsString>) -> (String, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _ = run_os(args_os.into_iter(), &mut out, &mut err);
+        (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    #[test]
+    fn valid_utf8_os_args_run_normally_through_run_os() {
+        let file = fixture(WORKED_EXAMPLE);
+        let args_os: Vec<OsString> = ["giwri", "validate", file.path().to_str().unwrap()]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let (stdout, stderr) = run_os_args(args_os);
+        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stderr.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_argument_is_a_located_usage_error_on_stderr() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let broken = OsString::from_vec(vec![0xFF, 0x2E, b't', b'o', b'm', b'l']);
+        let args_os = vec![OsString::from("giwri"), OsString::from("validate"), broken];
+        let (stdout, stderr) = run_os_args(args_os);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("argv[2]"));
+        assert!(stderr.contains("the argument is not valid UTF-8"));
+    }
+
+    #[test]
+    fn convert_argv_locates_the_first_non_utf8_argument_by_index() {
+        let owned = convert_argv(
+            ["giwri", "validate"]
+                .into_iter()
+                .map(OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(owned, vec!["giwri".to_owned(), "validate".to_owned()]);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let broken = OsString::from_vec(vec![0xFF]);
+            let error =
+                convert_argv(vec![OsString::from("giwri"), broken].into_iter()).unwrap_err();
+            assert_eq!(error.location(), "argv[1]");
+            assert_eq!(error.kind(), &CliErrorKind::NonUtf8Argument);
+        }
     }
 }

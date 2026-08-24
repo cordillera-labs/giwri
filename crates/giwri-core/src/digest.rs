@@ -349,10 +349,23 @@ mod tests {
             (DigestDomain::Tree, "tree"),
             (DigestDomain::DefinitionText, "definition-text"),
             (DigestDomain::NormalizedDefinition, "normalized-definition"),
+            (
+                DigestDomain::NormalizedFaultOverlay,
+                "normalized-fault-overlay",
+            ),
+            (
+                DigestDomain::NormalizedRunMetadata,
+                "normalized-run-metadata",
+            ),
             (DigestDomain::ElaboratedGraph, "elaborated-graph"),
+            (
+                DigestDomain::EffectiveConfiguration,
+                "effective-configuration",
+            ),
             (DigestDomain::CollectionValue, "collection-value"),
             (DigestDomain::GatherPopulation, "gather-population"),
         ];
+        assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {
             assert_eq!(domain.as_str(), name);
             assert_eq!(domain.to_string(), name);

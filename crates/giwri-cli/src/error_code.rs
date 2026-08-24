@@ -99,6 +99,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::UnknownConsumer(_) => "unknown_consumer",
         CliErrorKind::NoSuchEdge { .. } => "no_such_edge",
         CliErrorKind::UnknownSummon(_) => "unknown_summon",
+        CliErrorKind::NonUtf8Argument => "non_utf8_argument",
     }
 }
 
@@ -381,6 +382,7 @@ mod tests {
                 "no_such_edge",
             ),
             (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
+            (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));

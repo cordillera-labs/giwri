@@ -234,11 +234,13 @@ pub fn render_table(payload: &InspectPayload) -> String {
     let mut out = String::new();
     writeln!(out, "plan:").unwrap();
     for summon in &payload.plan {
-        let role = match (summon.is_entry, summon.is_template) {
-            (true, _) => " [entry]",
-            (_, true) => " [template]",
-            _ => "",
-        };
+        let mut role = String::new();
+        if summon.is_entry {
+            role.push_str(" [entry]");
+        }
+        if summon.is_template {
+            role.push_str(" [template]");
+        }
         writeln!(out, "  rank {}: {}{}", summon.rank, summon.name, role).unwrap();
         for slot in &summon.slots {
             let path = slot
@@ -398,6 +400,30 @@ mod tests {
         assert!(table.contains("digests:"));
         assert!(table.contains("normalized-fault-overlay:"));
         assert!(table.contains("normalized-run-metadata:"));
+    }
+
+    #[test]
+    fn a_summon_that_is_both_entry_and_template_shows_both_markers() {
+        let text = concat!(
+            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\", \"provider\"]\n",
+            "[ritual.summon.provider]\ncommand = [\"true\"]\n",
+            "slots.items = { path = \"/list.json\", kind = \"collection\" }\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "slots.result = { path = \"/result.json\", kind = \"file\" }\n",
+            "[ritual.expansion.exp]\ntemplate = \"only\"\ncollection = \"provider.items\"\n",
+            "key = \"id\"\nitem = { target = \"/item.json\", access = \"read\" }\n",
+        );
+        let payload = inspect_payload(&loaded(text));
+        let only = payload
+            .plan
+            .iter()
+            .find(|summon| summon.name == "only")
+            .unwrap();
+        assert!(only.is_entry);
+        assert!(only.is_template);
+
+        let table = render_table(&payload);
+        assert!(table.contains("only [entry] [template]"));
     }
 
     #[test]

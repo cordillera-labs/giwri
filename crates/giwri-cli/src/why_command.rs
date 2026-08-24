@@ -95,11 +95,15 @@ fn parse_declared_consumer(graph: &ValidatedRitual, raw: &str) -> Result<Name, G
     }
 }
 
-fn parse_declared_summon(graph: &ValidatedRitual, raw: &str) -> Result<Name, GiwriError> {
+fn parse_declared_summon(
+    graph: &ValidatedRitual,
+    raw: &str,
+    location: &'static str,
+) -> Result<Name, GiwriError> {
     let name = Name::new(raw).ok();
     match name {
         Some(name) if graph.ritual().summons.contains_key(&name) => Ok(name),
-        _ => Err(CliError::new("why.summon", CliErrorKind::UnknownSummon(raw.to_owned())).into()),
+        _ => Err(CliError::new(location, CliErrorKind::UnknownSummon(raw.to_owned())).into()),
     }
 }
 
@@ -265,7 +269,7 @@ pub fn explain_summon(
     plan: &StaticPlan,
     name: &str,
 ) -> Result<WhySummon, GiwriError> {
-    let summon_name = parse_declared_summon(graph, name)?;
+    let summon_name = parse_declared_summon(graph, name, "why.summon")?;
     let is_entry = graph.entries().contains(&summon_name);
     let path = witness_path(graph, &summon_name);
 
@@ -285,7 +289,7 @@ pub fn explain_summon(
 ///
 /// Returns [`GiwriError`] locating an unknown Summon name.
 pub fn explain_skipped_if(graph: &ValidatedRitual, name: &str) -> Result<WhySkippedIf, GiwriError> {
-    let summon_name = parse_declared_summon(graph, name)?;
+    let summon_name = parse_declared_summon(graph, name, "why.skipped-if")?;
 
     let mut predecessors: Vec<Name> = graph
         .edges()
@@ -554,7 +558,7 @@ mod tests {
         assert_eq!(error.location(), "why.summon");
 
         let skipped_error = explain_skipped_if(&graph, "absent").unwrap_err();
-        assert_eq!(skipped_error.location(), "why.summon");
+        assert_eq!(skipped_error.location(), "why.skipped-if");
     }
 
     #[test]

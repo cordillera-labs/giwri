@@ -40,7 +40,12 @@
 //! On failure, every command exits nonzero and prints the located error
 //! message to stderr; `--json` instead prints a
 //! [`giwri_protocol::MachineErrorEnvelope`] to stdout, carrying the stable
-//! code from [`error_code::code`].
+//! code from [`error_code::code`]. That `--json` envelope contract covers
+//! command *execution* errors only. A usage or argument-parse failure — an
+//! unknown subcommand, conflicting flags, or a non-UTF-8 argument the OS
+//! itself hands the process before parsing can even begin — is always an
+//! exit-2 diagnostic on stderr, `--json` or not, matching how `clap` reports
+//! its own usage errors.
 
 mod cli;
 mod cli_error;

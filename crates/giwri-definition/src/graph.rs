@@ -563,37 +563,53 @@ fn check_chant_circles(
     Ok(())
 }
 
+/// The successors one open frame of the walk still has to descend into.
+type Successors<'a> = std::iter::Flatten<std::option::IntoIter<&'a BTreeSet<Name>>>;
+
 /// Depth-first walk returning the first cycle witness found beneath `node`.
+///
+/// The walk carries its own frame stack rather than recursing, so a chain of
+/// authored dependencies is bounded by the heap rather than by the stack of
+/// whichever thread happens to validate.
 fn walk(
     node: &Name,
     adjacency: &BTreeMap<Name, BTreeSet<Name>>,
     visited: &mut BTreeMap<Name, Visit>,
     path: &mut Vec<Name>,
 ) -> Option<Vec<Name>> {
-    match visited.get(node) {
-        Some(Visit::Done) => return None,
-        Some(Visit::Active) => {
-            let start = path
-                .iter()
-                .position(|seen| seen == node)
-                .unwrap_or_default();
-            let mut circle = path[start..].to_vec();
-            circle.push(node.clone());
-            return Some(circle);
+    let mut stack: Vec<Successors<'_>> = Vec::new();
+    let mut pending = Some(node);
+    loop {
+        if let Some(node) = pending.take() {
+            match visited.get(node) {
+                Some(Visit::Done) => {}
+                Some(Visit::Active) => {
+                    let start = path
+                        .iter()
+                        .position(|seen| seen == node)
+                        .unwrap_or_default();
+                    let mut circle = path[start..].to_vec();
+                    circle.push(node.clone());
+                    return Some(circle);
+                }
+                None => {
+                    visited.insert(node.clone(), Visit::Active);
+                    path.push(node.clone());
+                    stack.push(adjacency.get(node).into_iter().flatten());
+                }
+            }
+        } else if stack.pop().is_some() {
+            // The frame's successors are exhausted, so the node it opened is
+            // settled and leaves the active path.
+            let done = path
+                .pop()
+                .expect("the active path holds one entry per open frame");
+            visited.insert(done, Visit::Done);
+        } else {
+            return None;
         }
-        None => {}
+        pending = stack.last_mut().and_then(Iterator::next);
     }
-
-    visited.insert(node.clone(), Visit::Active);
-    path.push(node.clone());
-    for next in adjacency.get(node).into_iter().flatten() {
-        if let Some(circle) = walk(next, adjacency, visited, path) {
-            return Some(circle);
-        }
-    }
-    path.pop();
-    visited.insert(node.clone(), Visit::Done);
-    None
 }
 
 /// Rejects Summons no declared entry can reach.
@@ -1477,6 +1493,30 @@ slots.report = { path = "/report.html", kind = "file" }
             )),
             GraphErrorKind::ChantCircle(vec![name("b"), name("b")]),
             "a Summon may not activate itself"
+        );
+    }
+
+    #[test]
+    fn a_deep_chain_is_validated_without_a_stack_proportional_to_its_depth() {
+        use std::fmt::Write as _;
+
+        const DEPTH: usize = 50_000;
+        let mut body = String::from("entries = [\"s00000\"]\n");
+        for step in 0..DEPTH {
+            let after = step
+                .checked_sub(1)
+                .map(|prior| format!("after = [\"s{prior:05}\"]\n"))
+                .unwrap_or_default();
+            write!(
+                body,
+                "[ritual.summon.s{step:05}]\ncommand = [\"true\"]\n{after}"
+            )
+            .expect("writing to a String cannot fail");
+        }
+        assert_eq!(
+            validate(&body).unwrap().summons().len(),
+            DEPTH,
+            "a machine-generated chain is depth, not an input-size limit"
         );
     }
 
