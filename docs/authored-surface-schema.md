@@ -40,6 +40,8 @@ exclude = [
 
 Capture patterns use the **binding path-scope algebra** — exact file or recursive directory, refined by the narrower scope — not a glob or gitignore pattern language. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
 
+Capture is **preservation-first**. Omitting `[capture]`, or declaring it without `include`, captures the whole mutable project root except the engine-reserved paths. An explicit `include = []` is an intentionally empty Capture, distinct from omission. `exclude` entries refine whichever effective boundary applies. A narrowing that is valid but has no effect — an `exclude` against an explicitly empty capture, one that refines no `include`, or one that swallows an `include` whole — is a loud warning, not a rejection.
+
 Open, deferred to the tracked-Ritual registration design: whether `giwri.toml` carries a tracked-Ritual registry or default-Ritual pointer.
 
 ## Ritual root document

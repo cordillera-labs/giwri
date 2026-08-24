@@ -9,7 +9,14 @@
 //! clap rejecting the invocation, or [`run`] rejecting a non-UTF-8 argument
 //! before clap ever sees it — is always an exit-2 stderr diagnostic, `--json`
 //! or not, matching how clap itself reports a bad flag.
+//!
+//! A `--project` configuration can also be valid and still carry a Capture
+//! narrowing that narrows nothing. That is a warning, never a failure: exit
+//! codes and reported identities are untouched, human mode prints a
+//! `warning:` line per inert entry on stderr ahead of the report, and `--json`
+//! carries them in the success envelope's `warnings` array.
 
+use crate::capture_warning_report::{capture_warnings, warning_line};
 use crate::cli::{Cli, Command, WhyQuestion};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
@@ -20,7 +27,7 @@ use crate::why_command::{
     explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
 };
 use clap::Parser;
-use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope};
+use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, MachineWarning};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::io::Write;
@@ -109,13 +116,20 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Err(parse_error) => return report_parse_error(&parse_error, out, err),
     };
 
+    let mut warnings = Vec::new();
     if let Some(project_path) = &cli.project {
-        if let Err(error) = load_project(project_path) {
-            return report_error(&error, cli.json, out, err);
+        match load_project(project_path) {
+            Ok(config) => warnings = capture_warnings(&config),
+            Err(error) => return report_error(&error, cli.json, out, err),
+        }
+        if !cli.json {
+            for warning in &warnings {
+                let _ = writeln!(err, "{}", warning_line(warning));
+            }
         }
     }
 
-    match run_command(&cli) {
+    match run_command(&cli, warnings) {
         Ok(report) => {
             let _ = writeln!(out, "{report}");
             ExitCode::from(EXIT_SUCCESS)
@@ -160,32 +174,37 @@ fn report_error(
 
 /// Renders a successful payload: the pretty `MachineEnvelope` JSON under
 /// `--json`, or `human(&payload)` otherwise.
+///
+/// `warnings` rides along only in the machine envelope; the human report has
+/// already had them printed to stderr, so that they are visible even when the
+/// command that follows goes on to fail.
 fn render_success<T: Serialize>(
     json: bool,
+    warnings: Vec<MachineWarning>,
     payload: T,
     human: impl FnOnce(&T) -> String,
 ) -> String {
     if json {
-        serde_json::to_string_pretty(&MachineEnvelope::new(payload))
+        serde_json::to_string_pretty(&MachineEnvelope::with_warnings(payload, warnings))
             .expect("a machine envelope always serializes")
     } else {
         human(&payload)
     }
 }
 
-fn run_command(cli: &Cli) -> Result<String, GiwriError> {
+fn run_command(cli: &Cli, warnings: Vec<MachineWarning>) -> Result<String, GiwriError> {
     match &cli.command {
         Command::Validate { file } => {
             let loaded = load(&file.resolve()?)?;
             let payload = validate_payload(&loaded);
-            Ok(render_success(cli.json, payload, |payload| {
+            Ok(render_success(cli.json, warnings, payload, |payload| {
                 summary_line(payload)
             }))
         }
         Command::Inspect { file } => {
             let loaded = load(&file.resolve()?)?;
             let payload = inspect_payload(&loaded);
-            Ok(render_success(cli.json, payload, |payload| {
+            Ok(render_success(cli.json, warnings, payload, |payload| {
                 render_inspect_table(payload)
             }))
         }
@@ -194,19 +213,19 @@ fn run_command(cli: &Cli) -> Result<String, GiwriError> {
             match question {
                 WhyQuestion::Edge { producer, consumer } => {
                     let answer = explain_edge(&loaded.graph, producer, consumer)?;
-                    Ok(render_success(cli.json, answer, |answer| {
+                    Ok(render_success(cli.json, warnings, answer, |answer| {
                         render_edge(answer)
                     }))
                 }
                 WhyQuestion::Summon { name } => {
                     let answer = explain_summon(&loaded.graph, &loaded.plan, name)?;
-                    Ok(render_success(cli.json, answer, |answer| {
+                    Ok(render_success(cli.json, warnings, answer, |answer| {
                         render_summon(answer)
                     }))
                 }
                 WhyQuestion::SkippedIf { name } => {
                     let answer = explain_skipped_if(&loaded.graph, name)?;
-                    Ok(render_success(cli.json, answer, |answer| {
+                    Ok(render_success(cli.json, warnings, answer, |answer| {
                         render_skipped_if(answer)
                     }))
                 }
@@ -372,6 +391,84 @@ mod tests {
         ]);
         assert!(!stdout.is_empty());
         assert!(stderr.is_empty());
+    }
+
+    /// A `giwri.toml` whose `exclude` entry refines none of its `include`
+    /// entries: valid path-scope algebra that narrows nothing.
+    const USELESS_NARROWING: &str = concat!(
+        "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+        "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
+    );
+
+    fn run_with_project(project: &str, json: bool) -> (String, String, ExitCode) {
+        let ritual = fixture(WORKED_EXAMPLE);
+        let project = fixture(project);
+        let mut args = vec!["giwri", "--project", project.path().to_str().unwrap()];
+        if json {
+            args.push("--json");
+        }
+        args.extend(["validate", ritual.path().to_str().unwrap()]);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = execute(&args, &mut out, &mut err);
+        (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+            status,
+        )
+    }
+
+    #[test]
+    fn a_useless_capture_narrowing_warns_on_stderr_and_still_succeeds() {
+        let (stdout, stderr, status) = run_with_project(USELESS_NARROWING, false);
+        assert_eq!(
+            stderr,
+            concat!(
+                "warning: capture.exclude[0]: exclude 'docs/' refines no include pattern ",
+                "and narrows nothing\n"
+            )
+        );
+        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+    }
+
+    #[test]
+    fn a_useless_capture_narrowing_rides_the_json_envelopes_warnings_array() {
+        let (stdout, stderr, status) = run_with_project(USELESS_NARROWING, true);
+        assert!(stderr.is_empty(), "--json reports on stdout only");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["payload"]["summon_count"], 9);
+        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
+        assert_eq!(
+            value["warnings"][0]["message"],
+            "exclude 'docs/' refines no include pattern and narrows nothing"
+        );
+    }
+
+    #[test]
+    fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
+        let effective = concat!(
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
+        );
+        let (_, stderr, _) = run_with_project(effective, false);
+        assert!(stderr.is_empty());
+
+        let (stdout, _, _) = run_with_project(effective, true);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(value.get("warnings").is_none(), "an empty array is omitted");
     }
 
     #[test]

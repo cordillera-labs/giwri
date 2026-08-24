@@ -37,6 +37,13 @@
 //! static analysis of a Ritual does not otherwise depend on it) and a global
 //! `--json`.
 //!
+//! A `--project` configuration whose Capture narrowing is valid but has no
+//! effect is reported without failing: [`capture_warnings`] names each inert
+//! exclude entry, human mode prints it as a `warning: <location>: <message>`
+//! line on stderr before the report, and `--json` carries it in the success
+//! envelope's `warnings` array. Warnings never change an exit code and never
+//! enter any digest.
+//!
 //! On failure, every command exits nonzero and prints the located error
 //! message to stderr; `--json` instead prints a
 //! [`giwri_protocol::MachineErrorEnvelope`] to stdout, carrying the stable
@@ -47,6 +54,7 @@
 //! exit-2 diagnostic on stderr, `--json` or not, matching how `clap` reports
 //! its own usage errors.
 
+mod capture_warning_report;
 mod cli;
 mod cli_error;
 mod document_loading;
@@ -58,6 +66,7 @@ mod validate_command;
 mod why_command;
 mod worked_example;
 
+pub use capture_warning_report::{capture_warnings, warning_line};
 pub use cli::{Cli, Command, WhyQuestion};
 pub use cli_error::{CliError, CliErrorKind, GiwriError};
 pub use document_loading::{FileArgs, Loaded, load, load_project};

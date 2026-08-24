@@ -12,6 +12,10 @@
 //! stage — [`ValidatedRitual::validate`] resolves every reference, derives the
 //! edge set, enforces the declared-root and reachability rules, rejects chant
 //! circles, and composes each Summon's declared path scopes.
+//!
+//! A construct that is well-formed and algebraically valid but has no effect is
+//! neither rejected nor silently kept: [`Capture::useless_narrowing`] reports it
+//! as a located [`CaptureWarning`] the caller surfaces without failing.
 
 mod canonical_json;
 mod document;
@@ -50,8 +54,8 @@ pub use graph_error::{GraphError, GraphErrorKind};
 pub use name::{
     Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
 };
-pub use path_overlap::{Containment, containment, refines};
-pub use project::{Capture, Project, ProjectConfig};
+pub use path_overlap::{Containment, capture_containment, containment, refines};
+pub use project::{Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig};
 pub use ritual::{
     AccessMode, Binding, BindingKind, Disposition, Expansion, Gather, GatherSlot, InputEntry,
     InputSource, ItemBinding, OutputPolicy, ReusePolicy, Ritual, Runtime, SlotKind, Summon,

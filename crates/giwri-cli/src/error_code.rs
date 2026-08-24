@@ -1,15 +1,18 @@
-//! The stable machine error code every [`GiwriError`] maps to.
+//! The stable machine error and warning codes every diagnostic maps to.
 //!
 //! `--json` output must carry a code a caller can branch on without parsing
 //! prose, and that code must not shift silently when a diagnostic's wording
 //! changes. Every mapping lives in this one module, in one exhaustive match
 //! per source `Kind` enum, so that a new variant anywhere in the definition,
 //! graph, normalization, or CLI error vocabularies fails to compile here
-//! until it is given a stable `snake_case` code.
+//! until it is given a stable `snake_case` code. Warnings are a sibling table
+//! under the same rule: they never fail a command, but a caller branches on
+//! their codes exactly the same way.
 
 use crate::cli_error::{CliErrorKind, GiwriError};
 use giwri_definition::{
-    CanonicalJsonError, DefinitionErrorKind, GraphErrorKind, NormalizationErrorKind,
+    CanonicalJsonError, CaptureWarningKind, DefinitionErrorKind, GraphErrorKind,
+    NormalizationErrorKind,
 };
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
@@ -21,6 +24,16 @@ pub fn code(error: &GiwriError) -> &'static str {
         GiwriError::Graph(error) => graph_code(error.kind()),
         GiwriError::Normalization(error) => normalization_code(error.kind()),
         GiwriError::Cli(error) => cli_code(error.kind()),
+    }
+}
+
+/// The stable machine code for one Capture narrowing warning.
+#[must_use]
+pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
+    match kind {
+        CaptureWarningKind::ExcludeRefinesEmptyCapture(_) => "exclude_refines_empty_capture",
+        CaptureWarningKind::ExcludeRefinesNoInclude(_) => "exclude_refines_no_include",
+        CaptureWarningKind::ExcludeSwallowsInclude { .. } => "exclude_swallows_include",
     }
 }
 
@@ -432,6 +445,31 @@ mod tests {
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_capture_warning_kind_has_a_stable_code() {
+        let pattern = giwri_definition::CapturePattern::new("src/").unwrap();
+        let cases: &[(CaptureWarningKind, &str)] = &[
+            (
+                CaptureWarningKind::ExcludeRefinesEmptyCapture(pattern.clone()),
+                "exclude_refines_empty_capture",
+            ),
+            (
+                CaptureWarningKind::ExcludeRefinesNoInclude(pattern.clone()),
+                "exclude_refines_no_include",
+            ),
+            (
+                CaptureWarningKind::ExcludeSwallowsInclude {
+                    exclude: pattern.clone(),
+                    include: pattern,
+                },
+                "exclude_swallows_include",
+            ),
+        ];
+        for (kind, expected) in cases {
+            assert_eq!((kind, warning_code(kind)), (kind, *expected));
         }
     }
 }

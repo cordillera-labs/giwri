@@ -8,7 +8,7 @@
 //! depends on inherited content the ancestor removed.
 
 use crate::ritual::BindingKind;
-use crate::scope::ViewPath;
+use crate::scope::{CapturePattern, ViewPath};
 
 /// How one declared scope sits relative to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,14 +35,14 @@ fn body(path: &ViewPath) -> &str {
 /// pair, because the same node would have to be both one exact file and the
 /// directory holding that descendant. The scope algebra rejects that; leaving
 /// it out of the overlap relation would silently accept it instead.
-fn contains(outer: &ViewPath, inner: &ViewPath) -> bool {
-    inner.as_str().starts_with(&format!("{}/", body(outer)))
+fn contains(outer: &str, inner: &str) -> bool {
+    inner.starts_with(&format!("{outer}/"))
 }
 
-/// Reports how two declared scopes overlap, or `None` when they are disjoint.
-#[must_use]
-pub fn containment(first: &ViewPath, second: &ViewPath) -> Option<Containment> {
-    if body(first) == body(second) {
+/// The one containment relation, over the scope-stripped path bodies of
+/// whichever coordinate system the caller addresses.
+fn related(first: &str, second: &str) -> Option<Containment> {
+    if first == second {
         return Some(Containment::Equal);
     }
     if contains(first, second) {
@@ -52,6 +52,23 @@ pub fn containment(first: &ViewPath, second: &ViewPath) -> Option<Containment> {
         return Some(Containment::ContainedBy);
     }
     None
+}
+
+/// Reports how two declared scopes overlap, or `None` when they are disjoint.
+#[must_use]
+pub fn containment(first: &ViewPath, second: &ViewPath) -> Option<Containment> {
+    related(body(first), body(second))
+}
+
+/// Reports how two Capture boundary entries overlap, or `None` when they are
+/// disjoint.
+///
+/// Capture entries address project-relative content rather than an execution
+/// view, but they are the same scope model and are related by exactly the same
+/// segment-boundary containment as [`containment`].
+#[must_use]
+pub fn capture_containment(first: &CapturePattern, second: &CapturePattern) -> Option<Containment> {
+    related(first.path().as_str(), second.path().as_str())
 }
 
 /// Whether `narrow` may refine the broader scope it sits inside.
@@ -129,6 +146,32 @@ mod tests {
             containment(&path("/app"), &path("/app/")),
             Some(Containment::Equal),
             "one node cannot be both a file and a directory"
+        );
+    }
+
+    #[test]
+    fn capture_entries_are_related_by_the_same_containment_as_view_paths() {
+        fn pattern(value: &str) -> CapturePattern {
+            CapturePattern::new(value).unwrap()
+        }
+
+        assert_eq!(
+            capture_containment(&pattern("src/"), &pattern("src/generated/")),
+            Some(Containment::Contains)
+        );
+        assert_eq!(
+            capture_containment(&pattern("src/lib.rs"), &pattern("src/")),
+            Some(Containment::ContainedBy)
+        );
+        assert_eq!(
+            capture_containment(&pattern("src/"), &pattern("src")),
+            Some(Containment::Equal),
+            "the trailing slash marks scope, not a different node"
+        );
+        assert_eq!(
+            capture_containment(&pattern("src/"), &pattern("srcery/")),
+            None,
+            "containment is settled on segment boundaries, not text prefixes"
         );
     }
 
