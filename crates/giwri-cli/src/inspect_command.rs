@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(
             role("only"),
             (false, true),
-            "a template is activated by expansion membership and never also an entry"
+            "a template's activation flows through its declared expansion site and it is never also an entry"
         );
 
         let table = render_table(&payload);

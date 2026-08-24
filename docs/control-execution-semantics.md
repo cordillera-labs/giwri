@@ -276,6 +276,14 @@ The selected entry set is part of the **effective instance configuration**, reco
 
 Reserved, not V1: alternative entries whose branches reconverge on a shared downstream consumer. V1 fan-in is an AND-join, so a consumer fed by an unselected branch is `skipped` through ordinary propagation; alternative-entry convergence belongs to the later OR-join/conditional-control work.
 
+Reserved, not V1: configurable join/failure tolerance at a fan-in. The motivating taxonomy for that later work has at least three distinct shapes, none of which V1's fixed AND-join attempts to serve:
+
+- **strict AND-join** — any activation failure among the fan-out's members invalidates the whole fan-out and its join. This is the shape for parallel computation where every member is necessary, e.g. compiling a set of translation units where one failed compile invalidates the link.
+- **recorded-loss joins** — member failures are acceptable and simply recorded rather than invalidating the join, e.g. a tournament that dispatches many candidate implementations and selects the best result, tolerating a small fraction of failed Wakings as ordinary loss rather than a join failure.
+- **hybrid gates** — successes are already useful and actionable as they arrive, but the gate withholds advancement until full coverage is achieved, re-running only what is still missing, e.g. code review split over disjoint subtrees, where each completed subtree's findings are actionable immediately while the gate still requires every subtree in the change set to be reviewed before advancement.
+
+V1 ships only the fixed AND-join default described above. These three shapes motivate the later configurable join-mode work; they are not V1 surface.
+
 ---
 
 ## Success result commit, failure evidence, and scratch are distinct

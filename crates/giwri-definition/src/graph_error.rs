@@ -46,19 +46,22 @@ pub enum GraphErrorKind {
     UndeclaredMemberSlot { template: Name, slot: Name },
     /// A policy successor must be a declared Summon.
     UndeclaredSuccessor(Name),
-    /// Templates are activated by expansion membership only.
+    /// A template's activation flows through its declared expansion site,
+    /// not a policy successor.
     SuccessorIsAnExpansionTemplate(Name),
     /// An `after` predecessor must be a declared Summon.
     UndeclaredPredecessor(Name),
     /// An entry must be a declared Summon.
     UndeclaredEntry(Name),
-    /// Templates are activated by expansion membership only, so declaring one
-    /// as a second activation root is a contradiction.
+    /// A template's activation flows through its declared expansion site,
+    /// not an entry declaration, so declaring one as a second activation
+    /// root is a contradiction.
     EntryIsAnExpansionTemplate(Name),
     /// A root that waits on a predecessor could never activate.
     EntryHasIncomingEdge { entry: Name, producer: Name },
     /// An `after` or `input` declaration routed a derived edge into a
-    /// template, which expansion membership alone activates.
+    /// template, whose activation flows through its declared expansion site
+    /// instead.
     TemplateHasIncomingEdge { template: Name, producer: Name },
     /// A Summon with no derived incoming edges that declares no entry role.
     SilentRoot(Name),
@@ -140,7 +143,8 @@ impl fmt::Display for GraphErrorKind {
             }
             Self::SuccessorIsAnExpansionTemplate(successor) => write!(
                 f,
-                "'{successor}' is an expansion template and is activated by expansion membership only"
+                "'{successor}' is an expansion template, and its activation flows through its \
+                 declared expansion site rather than a policy successor"
             ),
             Self::UndeclaredPredecessor(producer) => {
                 write!(f, "'{producer}' is not a declared Summon to order after")
@@ -150,7 +154,8 @@ impl fmt::Display for GraphErrorKind {
             }
             Self::EntryIsAnExpansionTemplate(entry) => write!(
                 f,
-                "entry '{entry}' is an expansion template and is activated by expansion membership only"
+                "entry '{entry}' is an expansion template, and its activation flows through its \
+                 declared expansion site rather than an entry declaration"
             ),
             Self::EntryHasIncomingEdge { entry, producer } => write!(
                 f,
@@ -158,7 +163,9 @@ impl fmt::Display for GraphErrorKind {
             ),
             Self::TemplateHasIncomingEdge { template, producer } => write!(
                 f,
-                "expansion template '{template}' has a derived incoming edge from '{producer}' and is activated by expansion membership only"
+                "expansion template '{template}' has a derived incoming edge from '{producer}', \
+                 but its activation flows through its declared expansion site rather than a \
+                 derived edge"
             ),
             Self::SilentRoot(summon) => write!(
                 f,
@@ -344,7 +351,7 @@ mod tests {
             ),
             (
                 GraphErrorKind::SuccessorIsAnExpansionTemplate(name("run")),
-                "'run' is an expansion template and is activated by expansion membership only",
+                "'run' is an expansion template, and its activation flows through its declared expansion site rather than a policy successor",
             ),
             (
                 GraphErrorKind::UndeclaredPredecessor(name("build")),
@@ -356,7 +363,7 @@ mod tests {
             ),
             (
                 GraphErrorKind::EntryIsAnExpansionTemplate(name("run")),
-                "entry 'run' is an expansion template and is activated by expansion membership only",
+                "entry 'run' is an expansion template, and its activation flows through its declared expansion site rather than an entry declaration",
             ),
             (
                 GraphErrorKind::EntryHasIncomingEdge {
@@ -370,10 +377,7 @@ mod tests {
                     template: name("run"),
                     producer: name("list"),
                 },
-                concat!(
-                    "expansion template 'run' has a derived incoming edge from 'list' ",
-                    "and is activated by expansion membership only"
-                ),
+                "expansion template 'run' has a derived incoming edge from 'list', but its activation flows through its declared expansion site rather than a derived edge",
             ),
             (
                 GraphErrorKind::SilentRoot(name("orphan")),

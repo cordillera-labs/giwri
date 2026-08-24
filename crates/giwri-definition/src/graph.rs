@@ -68,8 +68,12 @@ pub struct DerivedEdge {
 
 /// Why one construct structurally precedes another.
 ///
-/// Expansion wiring is not a derived edge — no Summon activates another here —
-/// but it is a real dependency for cycle detection and reachability.
+/// Structural relations represent declared expansion connectivity: they carry
+/// activation through the expansion site rather than through a
+/// disposition-routed derived edge. (How mapped activations are actually
+/// created and propagated at runtime is declared-multiplicity fan-out,
+/// settled at Milestone 4, not here.) They are still a real dependency for
+/// cycle detection and reachability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelationKind {
     /// The Summon whose collection slot the expansion site consumes.
@@ -198,7 +202,8 @@ impl ValidatedRitual {
         &self.entries
     }
 
-    /// The Summons activated by expansion membership rather than by an edge.
+    /// The Summons whose activation flows through their declared expansion
+    /// site rather than through a derived edge.
     #[must_use]
     pub const fn templates(&self) -> &BTreeSet<Name> {
         &self.templates

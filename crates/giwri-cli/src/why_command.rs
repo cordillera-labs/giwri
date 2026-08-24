@@ -344,7 +344,10 @@ pub fn render_summon(answer: &WhySummon) -> String {
         ));
     }
     if answer.is_template {
-        lines.push("  it is an expansion template, activated by expansion membership".to_owned());
+        lines.push(
+            "  it is an expansion template, activated through its declared expansion site"
+                .to_owned(),
+        );
     }
     lines.join("\n")
 }
@@ -356,7 +359,7 @@ pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
         return format!("'{}' has no predecessors to leave it skipped", answer.name);
     }
     let mut lines = vec![format!(
-        "'{}' is skipped unless one predecessor activates it:",
+        "'{}' is skipped unless every predecessor activates it:",
         answer.name
     )];
     for predecessor in &answer.predecessors {
