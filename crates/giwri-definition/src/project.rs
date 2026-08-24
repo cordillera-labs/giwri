@@ -4,6 +4,13 @@
 //! contains Ritual definitions. Its include/exclude entries are the binding
 //! path-scope algebra — exact file or recursive directory, refined by the
 //! narrower scope — not a glob or gitignore pattern language.
+//!
+//! Capture is preservation-first. If the author omits `[capture]`, or declares
+//! `[capture]` without `include`, the effective boundary is the whole mutable
+//! project root except engine-reserved paths. An explicit `include = []`
+//! instead means "capture no project content". The distinction is preserved in
+//! the parsed model so elaboration can apply the safe whole-root default rather
+//! than collapsing omission into an empty selection.
 
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::DefinitionError;
@@ -26,34 +33,48 @@ impl Project {
     }
 }
 
-/// The Capture boundary: which project content a Captured project state
-/// contains.
+/// The authored Capture boundary.
+///
+/// `include = None` means the author omitted `include`, which elaborates to
+/// the whole mutable project root (excluding engine-reserved paths). An
+/// explicit `include = []` is represented as `Some(Vec::new())` and means an
+/// intentionally empty Capture. Narrower excludes refine either the implicit
+/// whole-root selection or an explicit include set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Capture {
-    pub include: Vec<CapturePattern>,
-    /// Narrower excludes refine broader includes.
+    pub include: Option<Vec<CapturePattern>>,
+    /// Narrower excludes refine the effective include boundary.
     pub exclude: Vec<CapturePattern>,
 }
 
 impl Capture {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let include = read_patterns(&mut reader, "include")?;
-        let exclude = read_patterns(&mut reader, "exclude")?;
+        let include = read_optional_patterns(&mut reader, "include")?;
+        let exclude = read_optional_patterns(&mut reader, "exclude")?.unwrap_or_default();
         reader.finish()?;
         Ok(Self { include, exclude })
     }
+
+    /// Whether the author relies on the preservation-first whole-root default.
+    #[must_use]
+    pub const fn uses_default_whole_root(&self) -> bool {
+        self.include.is_none()
+    }
 }
 
-fn read_patterns(reader: &mut TableReader<'_>, key: &'static str) -> Result<Vec<CapturePattern>> {
-    let mut patterns = Vec::new();
+fn read_optional_patterns(
+    reader: &mut TableReader<'_>,
+    key: &'static str,
+) -> Result<Option<Vec<CapturePattern>>> {
     let Some(entry) = reader.optional(key) else {
-        return Ok(patterns);
+        return Ok(None);
     };
+    let mut patterns = Vec::new();
     for pattern in entry.array()? {
         patterns.push(pattern.capture_pattern()?);
     }
-    Ok(patterns)
+    Ok(Some(patterns))
 }
 
 /// A parsed `giwri.toml`.
@@ -67,7 +88,7 @@ pub struct ProjectConfig {
     /// own surface is [`DomainSchemas::project`].
     pub schemas: DomainSchemas,
     pub project: Project,
-    /// Absent `[capture]` declares no boundary rather than a default one.
+    /// Authored Capture narrowing. Omission preserves the whole-root default.
     pub capture: Capture,
 }
 
@@ -140,15 +161,13 @@ exclude = [
         assert_eq!(
             config.capture,
             Capture {
-                include: vec![pattern("src/"), pattern("Cargo.toml")],
+                include: Some(vec![pattern("src/"), pattern("Cargo.toml")]),
                 exclude: vec![pattern("target/"), pattern("src/generated/")],
             }
         );
-        assert_eq!(
-            config.capture.include[0].scope(),
-            PathScope::RecursiveDirectory
-        );
-        assert_eq!(config.capture.include[1].scope(), PathScope::File);
+        let include = config.capture.include.as_ref().unwrap();
+        assert_eq!(include[0].scope(), PathScope::RecursiveDirectory);
+        assert_eq!(include[1].scope(), PathScope::File);
 
         let copy = config.clone();
         assert_eq!(copy, config);
@@ -156,17 +175,29 @@ exclude = [
     }
 
     #[test]
-    fn an_absent_capture_table_declares_no_boundary() {
-        let config =
+    fn omission_and_explicit_empty_capture_are_distinct() {
+        let omitted =
             ProjectConfig::parse("giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n").unwrap();
-        assert_eq!(config.capture, Capture::default());
+        assert!(omitted.capture.uses_default_whole_root());
+        assert!(omitted.capture.exclude.is_empty());
+
+        let capture_without_include = ProjectConfig::parse(
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\nexclude = [\"target/\"]\n",
+        )
+        .unwrap();
+        assert!(capture_without_include.capture.uses_default_whole_root());
+        assert_eq!(
+            capture_without_include.capture.exclude,
+            vec![pattern("target/")]
+        );
 
         let empty = ProjectConfig::parse(
             "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n[capture]\ninclude = []\n",
         )
         .unwrap();
-        assert!(empty.capture.include.is_empty());
+        assert_eq!(empty.capture.include, Some(Vec::new()));
         assert!(empty.capture.exclude.is_empty());
+        assert!(!empty.capture.uses_default_whole_root());
     }
 
     #[test]
