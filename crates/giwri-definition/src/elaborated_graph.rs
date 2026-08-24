@@ -396,8 +396,8 @@ mod tests {
         assert!(
             record.contains(concat!(
                 r#"{"consumer":"scenario-runs","kind":"collection","producer":"list-scenarios"},"#,
-                r#"{"consumer":"scenario-results","kind":"gathered","producer":"run-scenario"},"#,
-                r#"{"consumer":"run-scenario","kind":"template","producer":"scenario-runs"}"#
+                r#"{"consumer":"run-scenario","kind":"template","producer":"scenario-runs"},"#,
+                r#"{"consumer":"scenario-results","kind":"gathered","producer":"scenario-runs"}"#
             )),
             "structural relations keep their producer-then-consumer order: {record}"
         );

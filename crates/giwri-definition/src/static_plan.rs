@@ -20,12 +20,16 @@
 //! hash-based collection or on authored declaration order.
 //!
 //! Expansion sites and gathers are real structural dependencies (an
-//! expansion site waits on its collection producer; its template waits on
-//! it; a gather waits on its template) but are not Summons, so they
+//! expansion site waits on its collection producer; both its template and
+//! the gathers over its population wait on it) but are not Summons, so they
 //! participate in the topological walk and then are dropped from the
 //! reported order and ranks. Concretely: `list.items` before the expansion
-//! site before the template before the gather before the gather's consumers
-//! still holds precedence-wise, but only the Summons among them are listed.
+//! site before both the template and the gather before the gather's
+//! consumers still holds precedence-wise, but only the Summons among them
+//! are listed. A template and a gather over the same site may therefore
+//! share a rank: what makes the gather wait for the template's mapped
+//! Activations is the runtime population of that expansion instance, not a
+//! static edge.
 //! An expansion template therefore appears in the plan positioned exactly
 //! where its structural relations place it, never inferred from an incoming
 //! edge — a template has none.

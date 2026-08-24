@@ -80,7 +80,7 @@ pub enum RelationKind {
     Collection,
     /// The expansion site to the Summon it maps.
     Template,
-    /// The template to the gather over its membership.
+    /// The expansion site to the gather projecting its population.
     Gathered,
 }
 
@@ -515,8 +515,15 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
     edges
 }
 
-/// Derives the expansion wiring: collection producer → site → template →
-/// gather.
+/// Derives the expansion wiring: collection producer → site, site → template,
+/// site → gather.
+///
+/// A gather attaches to the expansion site whose population it projects, not
+/// to the reusable template that site maps: one Summon template may be mapped
+/// by several expansion sites, and only the site identity says which
+/// authoritative membership a gather observes. That the template's mapped
+/// Activations populate that site is a runtime population fact of the
+/// expansion instance, not a static edge.
 fn structural_relations(ritual: &Ritual) -> Vec<StructuralRelation> {
     let mut relations = Vec::new();
     for (name, expansion) in &ritual.expansions {
@@ -533,7 +540,7 @@ fn structural_relations(ritual: &Ritual) -> Vec<StructuralRelation> {
     }
     for (name, gather) in &ritual.gathers {
         relations.push(StructuralRelation {
-            producer: ritual.expansions[&gather.expansion].template.clone(),
+            producer: gather.expansion.clone(),
             consumer: name.clone(),
             kind: RelationKind::Gathered,
         });
@@ -1188,14 +1195,14 @@ slots.report = { path = "/report.html", kind = "file" }
                     kind: RelationKind::Collection,
                 },
                 StructuralRelation {
-                    producer: name("run-scenario"),
-                    consumer: name("scenario-results"),
-                    kind: RelationKind::Gathered,
-                },
-                StructuralRelation {
                     producer: name("scenario-runs"),
                     consumer: name("run-scenario"),
                     kind: RelationKind::Template,
+                },
+                StructuralRelation {
+                    producer: name("scenario-runs"),
+                    consumer: name("scenario-results"),
+                    kind: RelationKind::Gathered,
                 },
             ]
         );
@@ -1478,6 +1485,94 @@ slots.report = { path = "/report.html", kind = "file" }
         );
     }
 
+    /// One reusable template mapped by two expansion sites: each gather names
+    /// the site whose authoritative population it projects, so the two
+    /// populations never cross-wire through the shared template.
+    #[test]
+    fn one_template_may_be_mapped_by_two_expansion_sites() {
+        let graph = validate(concat!(
+            "entries = [\"list\"]\n",
+            "[ritual.summon.list]\n",
+            "command = [\"true\"]\n",
+            "slots.smoke = { path = \"/smoke.json\", kind = \"collection\" }\n",
+            "slots.full = { path = \"/full.json\", kind = \"collection\" }\n",
+            "[ritual.summon.run]\n",
+            "command = [\"true\"]\n",
+            "binding = [{ kind = \"output\", path = \"/result.json\" }]\n",
+            "slots.result = { path = \"/result.json\", kind = \"file\" }\n",
+            "[ritual.summon.report]\n",
+            "command = [\"true\"]\n",
+            "input = [\n",
+            "  { from = \"smoke-results.population\", target = \"/smoke/\", access = \"read\" },\n",
+            "  { from = \"full-results.population\", target = \"/full/\", access = \"read\" },\n",
+            "]\n",
+            "[ritual.expansion.smoke-runs]\n",
+            "template = \"run\"\n",
+            "collection = \"list.smoke\"\n",
+            "key = \"id\"\n",
+            "item = { target = \"/item.json\", access = \"read\" }\n",
+            "[ritual.expansion.full-runs]\n",
+            "template = \"run\"\n",
+            "collection = \"list.full\"\n",
+            "key = \"id\"\n",
+            "item = { target = \"/item.json\", access = \"read\" }\n",
+            "[ritual.gather.smoke-results]\n",
+            "expansion = \"smoke-runs\"\n",
+            "member-slot = \"result\"\n",
+            "slots.population = { kind = \"collection\" }\n",
+            "[ritual.gather.full-results]\n",
+            "expansion = \"full-runs\"\n",
+            "member-slot = \"result\"\n",
+            "slots.population = { kind = \"collection\" }\n"
+        ))
+        .unwrap();
+
+        assert_eq!(
+            graph.templates(),
+            &BTreeSet::from([name("run")]),
+            "the reused template is one template, mapped twice"
+        );
+        assert_eq!(
+            graph
+                .relations()
+                .iter()
+                .filter(|relation| relation.kind == RelationKind::Gathered)
+                .map(|relation| (relation.producer.as_str(), relation.consumer.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("full-runs", "full-results"),
+                ("smoke-runs", "smoke-results")
+            ],
+            "each gather is wired to its own expansion site, never to the shared template"
+        );
+    }
+
+    /// A gather is a projection over a population, not a Summon: it has no
+    /// terminal disposition to branch on and no activation to route.
+    #[test]
+    fn a_gather_may_not_stand_where_a_summon_routes_activation() {
+        assert_rejections(&[
+            (
+                format!(
+                    "{EXPANSION}[ritual.summon.trigger]\ncommand = [\"true\"]\n\
+                     after = [\"list\"]\npolicy.resolved = [\"results\"]\n"
+                ),
+                GraphErrorKind::UndeclaredSuccessor(name("results")),
+            ),
+            (
+                format!(
+                    "{EXPANSION}[ritual.summon.trigger]\ncommand = [\"true\"]\n\
+                     after = [\"results\"]\n"
+                ),
+                GraphErrorKind::UndeclaredPredecessor(name("results")),
+            ),
+            (
+                EXPANSION.replace("entries = [\"list\"]", "entries = [\"results\"]"),
+                GraphErrorKind::UndeclaredEntry(name("results")),
+            ),
+        ]);
+    }
+
     #[test]
     fn one_relation_carries_every_slot_authored_between_a_pair() {
         let graph = validate(concat!(
@@ -1640,7 +1735,6 @@ slots.report = { path = "/report.html", kind = "file" }
             GraphErrorKind::ChantCircle(vec![
                 name("list"),
                 name("runs"),
-                name("run"),
                 name("results"),
                 name("list"),
             ]),
