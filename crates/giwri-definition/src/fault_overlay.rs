@@ -1,0 +1,258 @@
+//! The `[fault_overlay]` domain: deterministic fault injection layered over a
+//! Ritual.
+//!
+//! The overlay is its own semantic domain with its own lineage: changing only
+//! fault configuration must not imply the functional Ritual became a new
+//! conceptual revision. The rule schema beyond this illustrative shape is
+//! deliberately open, so this type stays loose — typed and located, but not
+//! pretending to settle a vocabulary the semantics have not settled.
+
+use crate::error::DefinitionErrorKind;
+use crate::name::Name;
+use crate::reader::{Result, ValueReader};
+
+/// One authored fault rule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaultRule {
+    /// The construct the rule targets.
+    pub target: Name,
+    /// The fault family. The family vocabulary is open and not validated here.
+    pub family: String,
+    pub probability: f64,
+}
+
+impl FaultRule {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let target = reader.required("target")?.name()?;
+        let family = reader.required("family")?.string()?.to_owned();
+        let probability_entry = reader.required("probability")?;
+        let probability = probability_entry.float()?;
+        if !(0.0..=1.0).contains(&probability) {
+            return Err(
+                probability_entry.error(DefinitionErrorKind::ProbabilityOutOfRange(probability))
+            );
+        }
+        reader.finish()?;
+        Ok(Self {
+            target,
+            family,
+            probability,
+        })
+    }
+}
+
+/// The execution-overlay domain of a Ritual root document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaultOverlay {
+    /// Seed material for the overlay's deterministic derivation.
+    pub root_seed: String,
+    /// The named derivation the seed feeds.
+    pub derivation: String,
+    pub rules: Vec<FaultRule>,
+}
+
+impl FaultOverlay {
+    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let root_seed = reader.required("root_seed")?.string()?.to_owned();
+        let derivation = reader.required("derivation")?.string()?.to_owned();
+
+        let mut rules = Vec::new();
+        if let Some(entry) = reader.optional("rule") {
+            for rule in entry.array()? {
+                rules.push(FaultRule::parse(&rule)?);
+            }
+        }
+        reader.finish()?;
+        Ok(Self {
+            root_seed,
+            derivation,
+            rules,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::RitualDocument;
+    use crate::error::{DefinitionError, DefinitionErrorKind};
+    use crate::name::NameError;
+
+    fn overlay(body: &str) -> std::result::Result<FaultOverlay, DefinitionError> {
+        let text = format!(
+            concat!(
+                "schema_version = 1\n",
+                "[ritual]\n",
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "[ritual.summon.only]\n",
+                "command = [\"true\"]\n",
+                "[fault_overlay]\n",
+                "{}"
+            ),
+            body
+        );
+        RitualDocument::parse(&text).map(|document| document.fault_overlay.unwrap())
+    }
+
+    const SEEDED: &str = "root_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n";
+
+    #[test]
+    fn an_overlay_carries_its_seed_derivation_and_rules() {
+        let parsed = overlay(&format!(
+            concat!(
+                "{}",
+                "[[fault_overlay.rule]]\n",
+                "target = \"only\"\n",
+                "family = \"process-kill\"\n",
+                "probability = 0.05\n",
+                "[[fault_overlay.rule]]\n",
+                "target = \"only\"\n",
+                "family = \"slow-io\"\n",
+                "probability = 1.0\n"
+            ),
+            SEEDED
+        ))
+        .unwrap();
+
+        assert_eq!(parsed.root_seed, "b7f2");
+        assert_eq!(parsed.derivation, "giwri-fault-prng-v1");
+        assert_eq!(parsed.rules.len(), 2);
+        assert_eq!(parsed.rules[1].family, "slow-io");
+        assert!((parsed.rules[1].probability - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn an_overlay_without_rules_is_a_declared_but_inert_overlay() {
+        assert!(overlay(SEEDED).unwrap().rules.is_empty());
+    }
+
+    #[test]
+    fn overlay_seeds_are_required_and_the_table_is_closed() {
+        assert_eq!(
+            overlay("derivation = \"d\"\n").err().unwrap().kind(),
+            &DefinitionErrorKind::MissingKey
+        );
+        assert_eq!(
+            overlay("root_seed = \"s\"\n").err().unwrap().kind(),
+            &DefinitionErrorKind::MissingKey
+        );
+        assert_eq!(
+            overlay(&format!("{SEEDED}strategy = \"chaos\"\n"))
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnknownKey("strategy".to_owned())
+        );
+        assert_eq!(
+            overlay("root_seed = 1\nderivation = \"d\"\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            }
+        );
+        assert_eq!(
+            overlay(&format!("{SEEDED}rule = 1\n"))
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "an array",
+                found: "integer",
+            }
+        );
+    }
+
+    #[test]
+    fn rules_are_typed_targeted_and_probabilistic() {
+        fn rule(body: &str) -> DefinitionError {
+            overlay(&format!("{SEEDED}[[fault_overlay.rule]]\n{body}"))
+                .err()
+                .unwrap()
+        }
+
+        assert_eq!(
+            rule("family = \"process-kill\"\nprobability = 0.5\n").kind(),
+            &DefinitionErrorKind::MissingKey
+        );
+        assert_eq!(
+            rule("target = \"a b\"\nfamily = \"f\"\nprobability = 0.5\n").kind(),
+            &DefinitionErrorKind::InvalidName(NameError::Whitespace)
+        );
+        assert_eq!(
+            rule("target = \"only\"\nfamily = \"f\"\nprobability = 1\n").kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a float",
+                found: "integer",
+            }
+        );
+
+        let out_of_range = rule("target = \"only\"\nfamily = \"f\"\nprobability = 1.5\n");
+        assert_eq!(
+            out_of_range.kind(),
+            &DefinitionErrorKind::ProbabilityOutOfRange(1.5)
+        );
+        assert_eq!(out_of_range.location(), "fault_overlay.rule[0].probability");
+        assert_eq!(
+            rule("target = \"only\"\nfamily = \"f\"\nprobability = -0.5\n").kind(),
+            &DefinitionErrorKind::ProbabilityOutOfRange(-0.5)
+        );
+        assert_eq!(
+            rule("target = \"only\"\nfamily = \"f\"\nprobability = 0.5\nsince = \"now\"\n").kind(),
+            &DefinitionErrorKind::UnknownKey("since".to_owned())
+        );
+    }
+
+    #[test]
+    fn overlay_keys_are_typed_and_located() {
+        let string_expected = DefinitionErrorKind::UnexpectedType {
+            expected: "a string",
+            found: "integer",
+        };
+
+        assert_eq!(
+            overlay("root_seed = \"s\"\nderivation = 1\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &string_expected
+        );
+        assert_eq!(
+            overlay(&format!("{SEEDED}rule = [1]\n"))
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a table",
+                found: "integer",
+            }
+        );
+
+        for (body, expected) in [
+            (
+                "target = \"only\"\nprobability = 0.5\n",
+                &DefinitionErrorKind::MissingKey,
+            ),
+            (
+                "target = \"only\"\nfamily = 1\nprobability = 0.5\n",
+                &string_expected,
+            ),
+            (
+                "target = \"only\"\nfamily = \"f\"\n",
+                &DefinitionErrorKind::MissingKey,
+            ),
+        ] {
+            let kind = overlay(&format!("{SEEDED}[[fault_overlay.rule]]\n{body}"))
+                .err()
+                .unwrap()
+                .kind()
+                .clone();
+            assert_eq!((body, &kind), (body, expected));
+        }
+    }
+}

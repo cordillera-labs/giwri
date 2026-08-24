@@ -1,0 +1,1458 @@
+//! The `[ritual]` domain: the functional definition of a Ritual.
+//!
+//! This is the normalized-definition domain of a Ritual root document and is
+//! kept in its own type precisely because the table boundary is the domain
+//! boundary — nothing here may leak into the fault-overlay or metadata
+//! domains, and neither of those may contribute execution-affecting values
+//! here.
+//!
+//! Everything in this module is parse-and-local-validation only. Edges are
+//! derived rather than authored, so no cross-construct relation is resolved
+//! here: `entries`, `policy` successors, `after`, `template`, `expansion`, and
+//! every [`SlotRef`] are captured as validated names awaiting graph
+//! elaboration.
+
+use crate::error::DefinitionErrorKind;
+use crate::name::{Name, SlotRef};
+use crate::reader::{Keyword, Result, TableReader, ValueReader};
+use crate::scope::ViewPath;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Whether a Summon may reuse a previous equivalent result.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReusePolicy {
+    /// The settled conservative default when `reuse` is omitted.
+    #[default]
+    Never,
+    Exact,
+}
+
+impl Keyword for ReusePolicy {
+    const EXPECTED: &'static str = "\"never\", \"exact\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "never" => Some(Self::Never),
+            "exact" => Some(Self::Exact),
+            _ => None,
+        }
+    }
+}
+
+/// The V1 runtime/capability contract. The vocabulary is deliberately minimal
+/// and additive; nothing here is a resource-scheduling declaration yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Runtime {
+    pub capabilities: Vec<String>,
+    /// Authored timeout text. The duration grammar is not settled, so it is
+    /// preserved verbatim rather than interpreted here.
+    pub timeout: Option<String>,
+}
+
+impl Runtime {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let capabilities = match reader.optional("capabilities") {
+            Some(entry) => entry.strings()?,
+            None => Vec::new(),
+        };
+        let timeout = match reader.optional("timeout") {
+            Some(entry) => Some(entry.string()?.to_owned()),
+            None => None,
+        };
+        reader.finish()?;
+        Ok(Self {
+            capabilities,
+            timeout,
+        })
+    }
+}
+
+/// How a consumer's view exposes a bound value. V1 declares reads only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AccessMode {
+    Read,
+}
+
+impl Keyword for AccessMode {
+    const EXPECTED: &'static str = "\"read\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "read" => Some(Self::Read),
+            _ => None,
+        }
+    }
+}
+
+/// The closed five filesystem binding kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BindingKind {
+    Read,
+    Edit,
+    Output,
+    Scratch,
+    Effect,
+}
+
+impl Keyword for BindingKind {
+    const EXPECTED: &'static str = "\"read\", \"edit\", \"output\", \"scratch\", \"effect\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "read" => Some(Self::Read),
+            "edit" => Some(Self::Edit),
+            "output" => Some(Self::Output),
+            "scratch" => Some(Self::Scratch),
+            "effect" => Some(Self::Effect),
+            _ => None,
+        }
+    }
+}
+
+/// One declared filesystem binding of a Summon's execution view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub kind: BindingKind,
+    pub path: ViewPath,
+}
+
+impl Binding {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let kind = reader.required("kind")?.keyword()?;
+        let path = reader.required("path")?.view_path()?;
+        reader.finish()?;
+        Ok(Self { kind, path })
+    }
+}
+
+/// How a declared slot value is observed and validated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SlotKind {
+    File,
+    Tree,
+    /// A single JSON array, committed as a canonical collection value.
+    Collection,
+}
+
+impl Keyword for SlotKind {
+    const EXPECTED: &'static str = "\"file\", \"tree\", \"collection\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "file" => Some(Self::File),
+            "tree" => Some(Self::Tree),
+            "collection" => Some(Self::Collection),
+            _ => None,
+        }
+    }
+}
+
+/// A named semantic output of a Summon's result contract.
+///
+/// `path` and `kind` describe how the shell result is observed; they are not
+/// the identity of the slot value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummonSlot {
+    pub path: ViewPath,
+    pub kind: SlotKind,
+}
+
+impl SummonSlot {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let path = reader
+            .optional("path")
+            .ok_or_else(|| value.error(DefinitionErrorKind::MissingSlotPath))?
+            .view_path()?;
+        let kind = reader.required("kind")?.keyword()?;
+        reader.finish()?;
+        Ok(Self { path, kind })
+    }
+}
+
+/// A named semantic output of a gather. The value is engine-produced from the
+/// authoritative population facts, so it has no filesystem adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatherSlot {
+    pub kind: SlotKind,
+}
+
+impl GatherSlot {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        if reader.optional("path").is_some() {
+            return Err(value.error(DefinitionErrorKind::UnexpectedSlotPath));
+        }
+        let kind = reader.required("kind")?.keyword()?;
+        reader.finish()?;
+        Ok(Self { kind })
+    }
+}
+
+/// Which durable source class supplies an input's immutable value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputSource {
+    /// `from`: the producer's committed `ActivationResolution` output.
+    Resolution(SlotRef),
+    /// `evidence-from`: the retained candidate slot evidence of the
+    /// triggering Waking.
+    Evidence(SlotRef),
+}
+
+impl InputSource {
+    /// The referenced slot, whichever source class supplies it.
+    #[must_use]
+    pub const fn slot_ref(&self) -> &SlotRef {
+        match self {
+            Self::Resolution(reference) | Self::Evidence(reference) => reference,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_evidence(&self) -> bool {
+        matches!(self, Self::Evidence(_))
+    }
+}
+
+/// One consumer-side value binding. The entry *is* the consumer side of a
+/// derived edge: `target` and `access` are stated here and nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputEntry {
+    pub source: InputSource,
+    pub target: ViewPath,
+    pub access: AccessMode,
+}
+
+impl InputEntry {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let from = reader.optional("from");
+        let evidence_from = reader.optional("evidence-from");
+        let source = match (from, evidence_from) {
+            (Some(_), Some(_)) => {
+                return Err(value.error(DefinitionErrorKind::ConflictingInputSource));
+            }
+            (Some(entry), None) => InputSource::Resolution(entry.slot_ref()?),
+            (None, Some(entry)) => InputSource::Evidence(entry.slot_ref()?),
+            (None, None) => return Err(value.error(DefinitionErrorKind::MissingInputSource)),
+        };
+        let target = reader.required("target")?.view_path()?;
+        let access = reader.required("access")?.keyword()?;
+        reader.finish()?;
+        Ok(Self {
+            source,
+            target,
+            access,
+        })
+    }
+}
+
+/// The closed terminal disposition vocabulary policy switches on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Disposition {
+    Resolved,
+    ExecutionFailed,
+    ContractFailed,
+    Abandoned,
+    Skipped,
+}
+
+impl Disposition {
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "resolved" => Some(Self::Resolved),
+            "execution_failed" => Some(Self::ExecutionFailed),
+            "contract_failed" => Some(Self::ContractFailed),
+            "abandoned" => Some(Self::Abandoned),
+            "skipped" => Some(Self::Skipped),
+            _ => None,
+        }
+    }
+}
+
+/// Producer-side activation routing.
+///
+/// Only explicitly declared classes appear. An absent class is not an empty
+/// class: a wholly omitted `policy` takes the settled default (activate every
+/// derived successor on `resolved`), while a declared but empty class
+/// activates nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputPolicy {
+    pub successors: BTreeMap<Disposition, Vec<Name>>,
+}
+
+impl OutputPolicy {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let reader = value.table()?;
+        let mut successors = BTreeMap::new();
+        for (key, entry) in reader.entries() {
+            let disposition = Disposition::from_key(key)
+                .ok_or_else(|| entry.error(DefinitionErrorKind::UnknownKey(key.to_owned())))?;
+            let mut names = Vec::new();
+            for successor in entry.array()? {
+                names.push(successor.name()?);
+            }
+            successors.insert(disposition, names);
+        }
+        Ok(Self { successors })
+    }
+}
+
+/// One authored action: a command, its view, its result contract, and its
+/// activation routing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summon {
+    pub command: Vec<String>,
+    pub reuse: ReusePolicy,
+    pub runtime: Option<Runtime>,
+    pub inputs: Vec<InputEntry>,
+    pub bindings: Vec<Binding>,
+    pub slots: BTreeMap<Name, SummonSlot>,
+    /// `None` selects the settled default policy rather than an empty one.
+    pub policy: Option<OutputPolicy>,
+    pub after: Vec<Name>,
+}
+
+impl Summon {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+
+        let command = reader.required("command")?.non_empty_array()?;
+        let command = command
+            .iter()
+            .map(|argument| argument.string().map(str::to_owned))
+            .collect::<Result<Vec<_>>>()?;
+
+        let reuse = match reader.optional("reuse") {
+            Some(entry) => entry.keyword()?,
+            None => ReusePolicy::default(),
+        };
+        let runtime = match reader.optional("runtime") {
+            Some(entry) => Some(Runtime::parse(&entry)?),
+            None => None,
+        };
+
+        let mut inputs = Vec::new();
+        if let Some(entry) = reader.optional("input") {
+            for input in entry.array()? {
+                inputs.push(InputEntry::parse(&input)?);
+            }
+        }
+
+        let mut bindings = Vec::new();
+        if let Some(entry) = reader.optional("binding") {
+            for binding in entry.array()? {
+                bindings.push(Binding::parse(&binding)?);
+            }
+        }
+
+        let mut slots = BTreeMap::new();
+        if let Some(entry) = reader.optional("slots") {
+            for (name, slot) in entry.table()?.entries() {
+                let name = declared_key(name, &slot)?;
+                slots.insert(name, SummonSlot::parse(&slot)?);
+            }
+        }
+
+        let policy = match reader.optional("policy") {
+            Some(entry) => Some(OutputPolicy::parse(&entry)?),
+            None => None,
+        };
+
+        let mut after = Vec::new();
+        if let Some(entry) = reader.optional("after") {
+            for producer in entry.array()? {
+                after.push(producer.name()?);
+            }
+        }
+
+        reader.finish()?;
+        Ok(Self {
+            command,
+            reuse,
+            runtime,
+            inputs,
+            bindings,
+            slots,
+            policy,
+            after,
+        })
+    }
+}
+
+/// The mapped-item binding declared on an expansion site, wiring each
+/// committed occurrence's value into the template's view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemBinding {
+    pub target: ViewPath,
+    pub access: AccessMode,
+}
+
+impl ItemBinding {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let target = reader.required("target")?.view_path()?;
+        let access = reader.required("access")?.keyword()?;
+        reader.finish()?;
+        Ok(Self { target, access })
+    }
+}
+
+/// A mapped-expansion site over a committed finite collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expansion {
+    pub template: Name,
+    pub collection: SlotRef,
+    pub key: Name,
+    pub item: ItemBinding,
+}
+
+impl Expansion {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let template = reader.required("template")?.name()?;
+        let collection = reader.required("collection")?.slot_ref()?;
+        let key = reader.required("key")?.name()?;
+        let item = ItemBinding::parse(&reader.required("item")?)?;
+        reader.finish()?;
+        Ok(Self {
+            template,
+            collection,
+            key,
+            item,
+        })
+    }
+}
+
+/// A gather over one expansion site's membership, exposing engine-produced
+/// population slots consumed like any other producer's slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gather {
+    pub expansion: Name,
+    pub member_slot: Name,
+    pub slots: BTreeMap<Name, GatherSlot>,
+}
+
+impl Gather {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let expansion = reader.required("expansion")?.name()?;
+        let member_slot = reader.required("member-slot")?.name()?;
+
+        let mut slots = BTreeMap::new();
+        for (name, slot) in reader.required("slots")?.table()?.entries() {
+            let name = declared_key(name, &slot)?;
+            slots.insert(name, GatherSlot::parse(&slot)?);
+        }
+        reader.finish()?;
+        Ok(Self {
+            expansion,
+            member_slot,
+            slots,
+        })
+    }
+}
+
+/// Validates a TOML key that names a construct or slot.
+fn declared_key(key: &str, value: &ValueReader<'_>) -> Result<Name> {
+    Name::new(key).map_err(|error| value.error(DefinitionErrorKind::InvalidName(error)))
+}
+
+/// The functional definition domain of a Ritual root document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ritual {
+    pub name: Name,
+    /// Declared activation roots. Entry is never inferred from graph shape.
+    pub entries: Vec<Name>,
+    pub summons: BTreeMap<Name, Summon>,
+    pub expansions: BTreeMap<Name, Expansion>,
+    pub gathers: BTreeMap<Name, Gather>,
+}
+
+impl Ritual {
+    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let name = reader.required("name")?.name()?;
+
+        let mut entries = Vec::new();
+        for entry in reader.required("entries")?.non_empty_array()? {
+            entries.push(entry.name()?);
+        }
+
+        let mut claimed = BTreeSet::new();
+        let summons = read_constructs(&mut reader, "summon", &mut claimed, Summon::parse)?;
+        let expansions = read_constructs(&mut reader, "expansion", &mut claimed, Expansion::parse)?;
+        let gathers = read_constructs(&mut reader, "gather", &mut claimed, Gather::parse)?;
+
+        reader.finish()?;
+        Ok(Self {
+            name,
+            entries,
+            summons,
+            expansions,
+            gathers,
+        })
+    }
+
+    /// Whether any construct declares this producer name.
+    #[must_use]
+    pub fn declares_producer(&self, name: &Name) -> bool {
+        self.summons.contains_key(name)
+            || self.expansions.contains_key(name)
+            || self.gathers.contains_key(name)
+    }
+}
+
+/// Reads one keyed construct table, enforcing the shared producer namespace.
+fn read_constructs<T>(
+    reader: &mut TableReader<'_>,
+    key: &'static str,
+    claimed: &mut BTreeSet<Name>,
+    parse: impl Fn(&ValueReader<'_>) -> Result<T>,
+) -> Result<BTreeMap<Name, T>> {
+    let mut constructs = BTreeMap::new();
+    let Some(entry) = reader.optional(key) else {
+        return Ok(constructs);
+    };
+    for (name, construct) in entry.table()?.entries() {
+        let name = claim_producer_name(name, &construct, claimed)?;
+        constructs.insert(name, parse(&construct)?);
+    }
+    Ok(constructs)
+}
+
+/// Claims one name in the producer namespace shared by Summons, expansion
+/// sites, and gathers.
+fn claim_producer_name(
+    key: &str,
+    value: &ValueReader<'_>,
+    claimed: &mut BTreeSet<Name>,
+) -> Result<Name> {
+    let name = declared_key(key, value)?;
+    if name.is_reserved_producer() {
+        return Err(value.error(DefinitionErrorKind::ReservedProducerName));
+    }
+    if !claimed.insert(name.clone()) {
+        return Err(value.error(DefinitionErrorKind::DuplicateProducerName));
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::RitualDocument;
+    use crate::error::DefinitionError;
+    use crate::name::{NameError, SlotRefError};
+    use crate::scope::ViewPathError;
+
+    fn name(value: &str) -> Name {
+        Name::new(value).unwrap()
+    }
+
+    /// Wraps an authored `[ritual]` body in the smallest valid document.
+    fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+        let text = format!("schema_version = 1\n[ritual]\n{body}\n");
+        RitualDocument::parse(&text).map(|document| document.ritual)
+    }
+
+    /// Wraps an authored Summon body in the smallest valid document.
+    fn summon(body: &str) -> std::result::Result<Summon, DefinitionError> {
+        let text = format!(
+            "name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n{body}"
+        );
+        ritual(&text).map(|parsed| parsed.summons[&name("only")].clone())
+    }
+
+    fn kind_of(body: &str) -> DefinitionErrorKind {
+        summon(body).err().unwrap().kind().clone()
+    }
+
+    #[test]
+    fn a_summon_declaring_only_a_command_takes_every_settled_default() {
+        let parsed = summon("").unwrap();
+        assert_eq!(parsed.command, vec!["true".to_owned()]);
+        assert_eq!(parsed.reuse, ReusePolicy::Never);
+        assert_eq!(parsed.runtime, None);
+        assert!(parsed.inputs.is_empty());
+        assert!(parsed.bindings.is_empty());
+        assert!(parsed.slots.is_empty());
+        assert_eq!(parsed.policy, None);
+        assert!(parsed.after.is_empty());
+    }
+
+    #[test]
+    fn ordering_only_predecessors_are_declared_by_the_consumer() {
+        let parsed = ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"first\"]\n",
+            "[ritual.summon.first]\n",
+            "command = [\"true\"]\n",
+            "[ritual.summon.second]\n",
+            "command = [\"true\"]\n",
+            "after = [\"first\"]\n"
+        ))
+        .unwrap();
+        assert_eq!(parsed.summons[&name("second")].after, vec![name("first")]);
+        assert!(
+            parsed.summons[&name("first")].after.is_empty(),
+            "the producer states nothing about ordering"
+        );
+    }
+
+    #[test]
+    fn the_command_is_a_required_non_empty_argv_of_strings() {
+        let missing = ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "[ritual.summon.only]\n",
+            "reuse = \"never\"\n"
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(missing.location(), "ritual.summon.only.command");
+        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
+
+        assert_eq!(
+            ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "[ritual.summon.only]\n",
+                "command = []\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::EmptyList
+        );
+
+        assert_eq!(
+            ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "[ritual.summon.only]\n",
+                "command = [1]\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            }
+        );
+    }
+
+    #[test]
+    fn closed_vocabularies_reject_unknown_spellings() {
+        assert_eq!(
+            kind_of("reuse = \"always\"\n"),
+            DefinitionErrorKind::UnknownValue {
+                value: "always".to_owned(),
+                expected: "\"never\", \"exact\"",
+            }
+        );
+        assert_eq!(
+            kind_of("binding = [{ kind = \"delete\", path = \"/x\" }]\n"),
+            DefinitionErrorKind::UnknownValue {
+                value: "delete".to_owned(),
+                expected: "\"read\", \"edit\", \"output\", \"scratch\", \"effect\"",
+            }
+        );
+        assert_eq!(
+            kind_of("slots.a = { path = \"/x\", kind = \"stream\" }\n"),
+            DefinitionErrorKind::UnknownValue {
+                value: "stream".to_owned(),
+                expected: "\"file\", \"tree\", \"collection\"",
+            }
+        );
+        assert_eq!(
+            kind_of("input = [{ from = \"p.s\", target = \"/x\", access = \"write\" }]\n"),
+            DefinitionErrorKind::UnknownValue {
+                value: "write".to_owned(),
+                expected: "\"read\"",
+            }
+        );
+    }
+
+    #[test]
+    fn every_binding_kind_and_scope_is_accepted() {
+        let parsed = summon(concat!(
+            "binding = [\n",
+            "  { kind = \"read\",    path = \"/config/sources.lock\" },\n",
+            "  { kind = \"edit\",    path = \"/workspace/generated/\" },\n",
+            "  { kind = \"output\",  path = \"/dist/\" },\n",
+            "  { kind = \"scratch\", path = \"/scratch/\" },\n",
+            "  { kind = \"effect\",  path = \"/external/registry\" },\n",
+            "]\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed
+                .bindings
+                .iter()
+                .map(|binding| binding.kind)
+                .collect::<Vec<_>>(),
+            vec![
+                BindingKind::Read,
+                BindingKind::Edit,
+                BindingKind::Output,
+                BindingKind::Scratch,
+                BindingKind::Effect,
+            ]
+        );
+
+        assert_eq!(
+            kind_of("binding = [{ kind = \"read\" }]\n"),
+            DefinitionErrorKind::MissingKey
+        );
+        assert_eq!(
+            kind_of("binding = [{ kind = \"read\", path = \"/x\", mode = 1 }]\n"),
+            DefinitionErrorKind::UnknownKey("mode".to_owned())
+        );
+        assert_eq!(
+            kind_of("binding = 1\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "an array",
+                found: "integer",
+            }
+        );
+        assert_eq!(
+            kind_of("binding = [{ kind = \"read\", path = \"relative\" }]\n"),
+            DefinitionErrorKind::InvalidViewPath(ViewPathError::Relative)
+        );
+    }
+
+    #[test]
+    fn the_runtime_contract_is_minimal_and_closed() {
+        let parsed = summon("runtime = { capabilities = [\"network\"], timeout = \"15m\" }\n")
+            .unwrap()
+            .runtime
+            .unwrap();
+        assert_eq!(parsed.capabilities, vec!["network".to_owned()]);
+        assert_eq!(parsed.timeout.as_deref(), Some("15m"));
+
+        assert_eq!(
+            summon("runtime = {}\n").unwrap().runtime,
+            Some(Runtime::default())
+        );
+
+        assert_eq!(
+            kind_of("runtime = { cpu = 4 }\n"),
+            DefinitionErrorKind::UnknownKey("cpu".to_owned())
+        );
+        assert_eq!(
+            kind_of("runtime = { timeout = 15 }\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            }
+        );
+    }
+
+    #[test]
+    fn an_input_entry_declares_exactly_one_source_class() {
+        let parsed = summon(concat!(
+            "input = [\n",
+            "  { from = \"build.artifacts\", target = \"/dist/\", access = \"read\" },\n",
+            "  { evidence-from = \"build.workspace\", target = \"/evidence/\", access = \"read\" },\n",
+            "]\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed.inputs[0].source,
+            InputSource::Resolution(SlotRef::parse("build.artifacts").unwrap())
+        );
+        assert_eq!(parsed.inputs[0].source.slot_ref().slot, name("artifacts"));
+        assert!(parsed.inputs[1].source.is_evidence());
+        assert_eq!(parsed.inputs[1].source.slot_ref().producer, name("build"));
+
+        assert_eq!(
+            kind_of(concat!(
+                "input = [{ from = \"a.b\", evidence-from = \"a.b\",",
+                " target = \"/x\", access = \"read\" }]\n"
+            )),
+            DefinitionErrorKind::ConflictingInputSource
+        );
+        assert_eq!(
+            kind_of("input = [{ target = \"/x\", access = \"read\" }]\n"),
+            DefinitionErrorKind::MissingInputSource
+        );
+        assert_eq!(
+            kind_of("input = [{ from = \"artifacts\", target = \"/x\", access = \"read\" }]\n"),
+            DefinitionErrorKind::InvalidSlotReference(SlotRefError::MissingSeparator)
+        );
+        assert_eq!(
+            kind_of("input = [{ from = \"a.b\", access = \"read\" }]\n"),
+            DefinitionErrorKind::MissingKey
+        );
+        assert_eq!(
+            kind_of("input = [{ from = \"a.b\", target = \"/x\", access = \"read\", n = 1 }]\n"),
+            DefinitionErrorKind::UnknownKey("n".to_owned())
+        );
+        assert_eq!(
+            kind_of("input = 1\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "an array",
+                found: "integer",
+            }
+        );
+    }
+
+    #[test]
+    fn a_summon_slot_requires_its_observation_adapter() {
+        let parsed =
+            summon("slots.report = { path = \"/report.json\", kind = \"file\" }\n").unwrap();
+        assert_eq!(
+            parsed.slots[&name("report")],
+            SummonSlot {
+                path: ViewPath::new("/report.json").unwrap(),
+                kind: SlotKind::File,
+            }
+        );
+
+        assert_eq!(
+            kind_of("slots.report = { kind = \"file\" }\n"),
+            DefinitionErrorKind::MissingSlotPath
+        );
+        assert_eq!(
+            kind_of("slots.report = { path = \"/report.json\" }\n"),
+            DefinitionErrorKind::MissingKey
+        );
+        assert_eq!(
+            kind_of("slots.report = { path = \"/r\", kind = \"file\", adapter = 1 }\n"),
+            DefinitionErrorKind::UnknownKey("adapter".to_owned())
+        );
+        assert_eq!(
+            kind_of("slots.\"a.b\" = { path = \"/r\", kind = \"file\" }\n"),
+            DefinitionErrorKind::InvalidName(NameError::DottedSeparator)
+        );
+        assert_eq!(
+            kind_of("slots = 1\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a table",
+                found: "integer",
+            }
+        );
+    }
+
+    #[test]
+    fn output_policy_maps_the_closed_disposition_vocabulary() {
+        let parsed = summon(concat!(
+            "policy.resolved         = [\"report\"]\n",
+            "policy.execution_failed = []\n",
+            "policy.contract_failed  = [\"diagnose\"]\n",
+            "policy.abandoned        = [\"audit\"]\n",
+            "policy.skipped          = [\"audit\"]\n"
+        ))
+        .unwrap()
+        .policy
+        .unwrap();
+        assert_eq!(
+            parsed.successors[&Disposition::Resolved],
+            vec![name("report")]
+        );
+        assert!(
+            parsed.successors[&Disposition::ExecutionFailed].is_empty(),
+            "an explicitly empty class activates nothing"
+        );
+        assert_eq!(parsed.successors.len(), 5);
+
+        assert_eq!(
+            kind_of("policy.retried = [\"x\"]\n"),
+            DefinitionErrorKind::UnknownKey("retried".to_owned())
+        );
+        assert_eq!(
+            kind_of("policy.resolved = \"report\"\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "an array",
+                found: "string",
+            }
+        );
+        assert_eq!(
+            kind_of("policy.resolved = [\"a b\"]\n"),
+            DefinitionErrorKind::InvalidName(NameError::Whitespace)
+        );
+        assert_eq!(
+            kind_of("policy = 1\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a table",
+                found: "integer",
+            }
+        );
+    }
+
+    #[test]
+    fn unknown_summon_keys_are_rejected() {
+        assert_eq!(
+            kind_of("outputs = []\n"),
+            DefinitionErrorKind::UnknownKey("outputs".to_owned())
+        );
+        assert_eq!(
+            kind_of("after = [1]\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            }
+        );
+    }
+
+    #[test]
+    fn an_expansion_site_declares_its_template_collection_key_and_item() {
+        let parsed = ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+            "[ritual.expansion.runs]\n",
+            "template = \"only\"\n",
+            "collection = \"only.scenarios\"\n",
+            "key = \"scenario_id\"\n",
+            "item = { target = \"/scenario.json\", access = \"read\" }\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed.expansions[&name("runs")],
+            Expansion {
+                template: name("only"),
+                collection: SlotRef::parse("only.scenarios").unwrap(),
+                key: name("scenario_id"),
+                item: ItemBinding {
+                    target: ViewPath::new("/scenario.json").unwrap(),
+                    access: AccessMode::Read,
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn expansion_sites_reject_missing_and_unknown_keys() {
+        fn expansion(body: &str) -> DefinitionErrorKind {
+            let text = format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n",
+                    "[ritual.expansion.runs]\n",
+                    "{}"
+                ),
+                body
+            );
+            ritual(&text).err().unwrap().kind().clone()
+        }
+
+        assert_eq!(expansion(""), DefinitionErrorKind::MissingKey);
+        assert_eq!(
+            expansion(concat!(
+                "template = \"only\"\n",
+                "collection = \"only.s\"\n",
+                "key = \"k\"\n",
+                "item = { target = \"/i\", access = \"read\" }\n",
+                "mode = \"eager\"\n"
+            )),
+            DefinitionErrorKind::UnknownKey("mode".to_owned())
+        );
+        assert_eq!(
+            expansion(concat!(
+                "template = \"only\"\n",
+                "collection = \"only.s\"\n",
+                "key = \"k\"\n",
+                "item = { target = \"/i\", access = \"read\", copy = true }\n"
+            )),
+            DefinitionErrorKind::UnknownKey("copy".to_owned())
+        );
+        assert_eq!(
+            expansion(concat!(
+                "template = \"only\"\n",
+                "collection = \"only.s\"\n",
+                "key = \"k\"\n",
+                "item = { access = \"read\" }\n"
+            )),
+            DefinitionErrorKind::MissingKey
+        );
+    }
+
+    #[test]
+    fn a_gather_names_engine_produced_population_slots() {
+        fn gather(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+            let text = format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n",
+                    "[ritual.gather.results]\n",
+                    "{}"
+                ),
+                body
+            );
+            ritual(&text)
+        }
+
+        let parsed = gather(concat!(
+            "expansion = \"runs\"\n",
+            "member-slot = \"result\"\n",
+            "slots.population = { kind = \"collection\" }\n"
+        ))
+        .unwrap();
+        let declared = &parsed.gathers[&name("results")];
+        assert_eq!(declared.expansion, name("runs"));
+        assert_eq!(declared.member_slot, name("result"));
+        assert_eq!(
+            declared.slots[&name("population")],
+            GatherSlot {
+                kind: SlotKind::Collection
+            }
+        );
+
+        assert_eq!(
+            gather(concat!(
+                "expansion = \"runs\"\n",
+                "member-slot = \"result\"\n",
+                "slots.population = { kind = \"collection\", path = \"/p.json\" }\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::UnexpectedSlotPath
+        );
+        assert_eq!(
+            gather("expansion = \"runs\"\n").err().unwrap().kind(),
+            &DefinitionErrorKind::MissingKey
+        );
+        assert_eq!(
+            gather(concat!(
+                "expansion = \"runs\"\n",
+                "member-slot = \"result\"\n",
+                "slots.population = { kind = \"collection\" }\n",
+                "complete = true\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::UnknownKey("complete".to_owned())
+        );
+        assert_eq!(
+            gather(concat!(
+                "expansion = \"runs\"\n",
+                "member-slot = \"result\"\n",
+                "slots.\"a b\" = { kind = \"collection\" }\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::InvalidName(NameError::Whitespace)
+        );
+    }
+
+    #[test]
+    fn the_three_construct_kinds_share_one_producer_namespace() {
+        let error = ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+            "[ritual.gather.only]\n",
+            "expansion = \"runs\"\n",
+            "member-slot = \"result\"\n",
+            "slots.population = { kind = \"collection\" }\n"
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(error.location(), "ritual.gather.only");
+        assert_eq!(error.kind(), &DefinitionErrorKind::DuplicateProducerName);
+    }
+
+    #[test]
+    fn no_construct_may_claim_the_reserved_project_producer() {
+        for keyed in [
+            "[ritual.summon.project]\ncommand = [\"true\"]\n",
+            concat!(
+                "[ritual.expansion.project]\ntemplate = \"only\"\n",
+                "collection = \"only.s\"\nkey = \"k\"\n",
+                "item = { target = \"/i\", access = \"read\" }\n"
+            ),
+            concat!(
+                "[ritual.gather.project]\nexpansion = \"runs\"\n",
+                "member-slot = \"result\"\nslots.population = { kind = \"collection\" }\n"
+            ),
+        ] {
+            let text = format!(
+                "name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n{keyed}"
+            );
+            let kind = ritual(&text).err().unwrap().kind().clone();
+            assert_eq!(
+                (keyed, kind),
+                (keyed, DefinitionErrorKind::ReservedProducerName)
+            );
+        }
+    }
+
+    #[test]
+    fn entries_are_required_named_and_non_empty() {
+        let missing = ritual("name = \"r\"\n").err().unwrap();
+        assert_eq!(missing.location(), "ritual.entries");
+        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
+
+        assert_eq!(
+            ritual("name = \"r\"\nentries = []\n").err().unwrap().kind(),
+            &DefinitionErrorKind::EmptyList
+        );
+        assert_eq!(
+            ritual("name = \"r\"\nentries = [\"a.b\"]\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::InvalidName(NameError::DottedSeparator)
+        );
+    }
+
+    #[test]
+    fn the_ritual_domain_rejects_unknown_and_mistyped_keys() {
+        let missing_name = ritual("entries = [\"a\"]\n").err().unwrap();
+        assert_eq!(missing_name.location(), "ritual.name");
+        assert_eq!(missing_name.kind(), &DefinitionErrorKind::MissingKey);
+
+        assert_eq!(
+            ritual("name = \"r\"\nentries = [\"a\"]\nversion = 2\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnknownKey("version".to_owned())
+        );
+        assert_eq!(
+            ritual("name = \"r\"\nentries = [\"a\"]\nsummon = 1\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a table",
+                found: "integer",
+            }
+        );
+        assert_eq!(
+            RitualDocument::parse("schema_version = 1\nritual = 1\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a table",
+                found: "integer",
+            }
+        );
+        assert_eq!(
+            ritual("name = 1\nentries = [\"a\"]\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            }
+        );
+    }
+
+    /// Every authored key is typed: a value of the wrong TOML type is located
+    /// at its own key rather than collapsed into a document-level failure.
+    #[test]
+    fn summon_keys_are_typed_and_located() {
+        let table_expected = DefinitionErrorKind::UnexpectedType {
+            expected: "a table",
+            found: "integer",
+        };
+        let array_expected = DefinitionErrorKind::UnexpectedType {
+            expected: "an array",
+            found: "integer",
+        };
+        let string_expected = DefinitionErrorKind::UnexpectedType {
+            expected: "a string",
+            found: "integer",
+        };
+
+        for (body, expected) in [
+            ("runtime = 1\n", &table_expected),
+            ("runtime = { capabilities = 1 }\n", &array_expected),
+            ("binding = [1]\n", &table_expected),
+            ("input = [1]\n", &table_expected),
+            ("slots.a = 1\n", &table_expected),
+            ("after = 1\n", &array_expected),
+            (
+                "input = [{ from = 1, target = \"/x\", access = \"read\" }]\n",
+                &string_expected,
+            ),
+            (
+                "input = [{ from = \"a.b\", target = 1, access = \"read\" }]\n",
+                &string_expected,
+            ),
+            (
+                "input = [{ from = \"a.b\", target = \"/x\", access = 1 }]\n",
+                &string_expected,
+            ),
+        ] {
+            assert_eq!((body, &kind_of(body)), (body, expected));
+        }
+
+        assert_eq!(
+            ritual("name = \"r\"\nentries = [\"only\"]\nsummon.only = 1\n")
+                .err()
+                .unwrap()
+                .kind(),
+            &table_expected
+        );
+        assert_eq!(
+            ritual("name = \"r\"\nentries = 1\n").err().unwrap().kind(),
+            &array_expected
+        );
+        assert_eq!(
+            ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "[ritual.summon.\"a.b\"]\n",
+                "command = [\"true\"]\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::InvalidName(NameError::DottedSeparator)
+        );
+        assert_eq!(
+            ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "[ritual.summon.only]\n",
+                "command = 1\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &array_expected
+        );
+    }
+
+    #[test]
+    fn each_keyed_construct_table_must_be_a_table() {
+        for key in ["summon", "expansion", "gather"] {
+            let text = format!("name = \"r\"\nentries = [\"only\"]\n{key} = 1\n");
+            let kind = ritual(&text).err().unwrap().kind().clone();
+            assert_eq!(
+                (key, kind),
+                (
+                    key,
+                    DefinitionErrorKind::UnexpectedType {
+                        expected: "a table",
+                        found: "integer",
+                    }
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_never_reuse_is_the_same_as_omitting_it() {
+        assert_eq!(
+            summon("reuse = \"never\"\n").unwrap().reuse,
+            summon("").unwrap().reuse
+        );
+    }
+
+    #[test]
+    fn input_and_slot_entries_are_validated_key_by_key() {
+        for (body, expected) in [
+            (
+                "input = [{ evidence-from = \"workspace\", target = \"/x\", access = \"read\" }]\n",
+                DefinitionErrorKind::InvalidSlotReference(SlotRefError::MissingSeparator),
+            ),
+            (
+                "input = [{ from = \"a.b\", target = \"relative\", access = \"read\" }]\n",
+                DefinitionErrorKind::InvalidViewPath(ViewPathError::Relative),
+            ),
+            (
+                "input = [{ from = \"a.b\", target = \"/x\" }]\n",
+                DefinitionErrorKind::MissingKey,
+            ),
+            (
+                "slots.a = { path = \"relative\", kind = \"file\" }\n",
+                DefinitionErrorKind::InvalidViewPath(ViewPathError::Relative),
+            ),
+            (
+                "binding = [{ path = \"/x\" }]\n",
+                DefinitionErrorKind::MissingKey,
+            ),
+        ] {
+            assert_eq!((body, kind_of(body)), (body, expected));
+        }
+    }
+
+    #[test]
+    fn expansion_sites_validate_every_declared_key() {
+        fn expansion(body: &str) -> DefinitionErrorKind {
+            let text = format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n",
+                    "[ritual.expansion.runs]\n",
+                    "{}"
+                ),
+                body
+            );
+            ritual(&text).err().unwrap().kind().clone()
+        }
+
+        assert_eq!(
+            ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "[ritual.summon.only]\n",
+                "command = [\"true\"]\n",
+                "[ritual.expansion]\n",
+                "runs = 1\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a table",
+                found: "integer",
+            }
+        );
+
+        let complete = concat!(
+            "template = \"only\"\n",
+            "collection = \"only.s\"\n",
+            "key = \"k\"\n"
+        );
+        for (body, expected) in [
+            (
+                "template = \"a.b\"\n".to_owned(),
+                DefinitionErrorKind::InvalidName(NameError::DottedSeparator),
+            ),
+            (
+                "template = \"only\"\n".to_owned(),
+                DefinitionErrorKind::MissingKey,
+            ),
+            (
+                "template = \"only\"\ncollection = \"s\"\n".to_owned(),
+                DefinitionErrorKind::InvalidSlotReference(SlotRefError::MissingSeparator),
+            ),
+            (
+                "template = \"only\"\ncollection = \"only.s\"\nkey = \"a.b\"\n".to_owned(),
+                DefinitionErrorKind::InvalidName(NameError::DottedSeparator),
+            ),
+            (
+                "template = \"only\"\ncollection = \"only.s\"\n".to_owned(),
+                DefinitionErrorKind::MissingKey,
+            ),
+            (complete.to_owned(), DefinitionErrorKind::MissingKey),
+            (
+                format!("{complete}item = 1\n"),
+                DefinitionErrorKind::UnexpectedType {
+                    expected: "a table",
+                    found: "integer",
+                },
+            ),
+            (
+                format!("{complete}item = {{ target = \"rel\", access = \"read\" }}\n"),
+                DefinitionErrorKind::InvalidViewPath(ViewPathError::Relative),
+            ),
+            (
+                format!("{complete}item = {{ target = \"/i\" }}\n"),
+                DefinitionErrorKind::MissingKey,
+            ),
+            (
+                format!("{complete}item = {{ target = \"/i\", access = \"write\" }}\n"),
+                DefinitionErrorKind::UnknownValue {
+                    value: "write".to_owned(),
+                    expected: "\"read\"",
+                },
+            ),
+        ] {
+            assert_eq!((&body, expansion(&body)), (&body, expected));
+        }
+    }
+
+    #[test]
+    fn gathers_validate_every_declared_key() {
+        fn gather(body: &str) -> DefinitionErrorKind {
+            let text = format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n",
+                    "[ritual.gather.results]\n",
+                    "{}"
+                ),
+                body
+            );
+            ritual(&text).err().unwrap().kind().clone()
+        }
+
+        assert_eq!(
+            ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "[ritual.summon.only]\n",
+                "command = [\"true\"]\n",
+                "[ritual.gather]\n",
+                "results = 1\n"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+            &DefinitionErrorKind::UnexpectedType {
+                expected: "a table",
+                found: "integer",
+            }
+        );
+
+        let named = "expansion = \"runs\"\nmember-slot = \"result\"\n";
+        for (body, expected) in [
+            (String::new(), DefinitionErrorKind::MissingKey),
+            (
+                "expansion = \"a.b\"\n".to_owned(),
+                DefinitionErrorKind::InvalidName(NameError::DottedSeparator),
+            ),
+            (
+                "expansion = \"runs\"\nmember-slot = \"a.b\"\n".to_owned(),
+                DefinitionErrorKind::InvalidName(NameError::DottedSeparator),
+            ),
+            (named.to_owned(), DefinitionErrorKind::MissingKey),
+            (
+                format!("{named}slots = 1\n"),
+                DefinitionErrorKind::UnexpectedType {
+                    expected: "a table",
+                    found: "integer",
+                },
+            ),
+            (
+                format!("{named}slots.population = 1\n"),
+                DefinitionErrorKind::UnexpectedType {
+                    expected: "a table",
+                    found: "integer",
+                },
+            ),
+            (
+                format!("{named}slots.population = {{}}\n"),
+                DefinitionErrorKind::MissingKey,
+            ),
+            (
+                format!("{named}slots.population = {{ kind = \"stream\" }}\n"),
+                DefinitionErrorKind::UnknownValue {
+                    value: "stream".to_owned(),
+                    expected: "\"file\", \"tree\", \"collection\"",
+                },
+            ),
+            (
+                format!("{named}slots.population = {{ kind = \"collection\", size = 1 }}\n"),
+                DefinitionErrorKind::UnknownKey("size".to_owned()),
+            ),
+        ] {
+            assert_eq!((&body, gather(&body)), (&body, expected));
+        }
+    }
+}
