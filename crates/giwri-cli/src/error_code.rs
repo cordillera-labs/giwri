@@ -44,11 +44,13 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::ProbabilityOutOfRange(_) => "probability_out_of_range",
+        DefinitionErrorKind::UndeclaredFaultTarget(_) => "undeclared_fault_target",
     }
 }
 
 fn graph_code(kind: &GraphErrorKind) -> &'static str {
     match kind {
+        GraphErrorKind::DuplicateInputEntry { .. } => "duplicate_input_entry",
         GraphErrorKind::UndeclaredProducer(_) => "undeclared_producer",
         GraphErrorKind::UndeclaredSlot(_) => "undeclared_slot",
         GraphErrorKind::UndeclaredProjectSlot(_) => "undeclared_project_slot",
@@ -65,12 +67,15 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::SuccessorIsAnExpansionTemplate(_) => "successor_is_an_expansion_template",
         GraphErrorKind::UndeclaredPredecessor(_) => "undeclared_predecessor",
         GraphErrorKind::UndeclaredEntry(_) => "undeclared_entry",
+        GraphErrorKind::EntryIsAnExpansionTemplate(_) => "entry_is_an_expansion_template",
         GraphErrorKind::EntryHasIncomingEdge { .. } => "entry_has_incoming_edge",
+        GraphErrorKind::TemplateHasIncomingEdge { .. } => "template_has_incoming_edge",
         GraphErrorKind::SilentRoot(_) => "silent_root",
         GraphErrorKind::UnreachableSummon(_) => "unreachable_summon",
         GraphErrorKind::ChantCircle(_) => "chant_circle",
         GraphErrorKind::OverlappingInputTargets { .. } => "overlapping_input_targets",
         GraphErrorKind::ContradictoryScopes { .. } => "contradictory_scopes",
+        GraphErrorKind::FileScopeContainsDescendant { .. } => "file_scope_contains_descendant",
         GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
     }
 }
@@ -186,6 +191,10 @@ mod tests {
                 DefinitionErrorKind::ProbabilityOutOfRange(1.5),
                 "probability_out_of_range",
             ),
+            (
+                DefinitionErrorKind::UndeclaredFaultTarget(name("a")),
+                "undeclared_fault_target",
+            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
@@ -197,6 +206,12 @@ mod tests {
     fn every_reference_resolution_graph_error_kind_has_a_stable_code() {
         let reference = giwri_definition::SlotRef::parse("a.b").unwrap();
         let cases: &[(GraphErrorKind, &str)] = &[
+            (
+                GraphErrorKind::DuplicateInputEntry {
+                    declared_at: String::new(),
+                },
+                "duplicate_input_entry",
+            ),
             (
                 GraphErrorKind::UndeclaredProducer(name("a")),
                 "undeclared_producer",
@@ -270,11 +285,22 @@ mod tests {
                 "undeclared_entry",
             ),
             (
+                GraphErrorKind::EntryIsAnExpansionTemplate(name("a")),
+                "entry_is_an_expansion_template",
+            ),
+            (
                 GraphErrorKind::EntryHasIncomingEdge {
                     entry: name("a"),
                     producer: name("b"),
                 },
                 "entry_has_incoming_edge",
+            ),
+            (
+                GraphErrorKind::TemplateHasIncomingEdge {
+                    template: name("a"),
+                    producer: name("b"),
+                },
+                "template_has_incoming_edge",
             ),
             (GraphErrorKind::SilentRoot(name("a")), "silent_root"),
             (
@@ -295,6 +321,13 @@ mod tests {
                     declared_at: String::new(),
                 },
                 "contradictory_scopes",
+            ),
+            (
+                GraphErrorKind::FileScopeContainsDescendant {
+                    file: giwri_definition::ViewPath::new("/a").unwrap(),
+                    descendant: giwri_definition::ViewPath::new("/a/b").unwrap(),
+                },
+                "file_scope_contains_descendant",
             ),
             (
                 GraphErrorKind::IncoherentRefinement {

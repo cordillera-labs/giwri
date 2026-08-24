@@ -118,10 +118,11 @@ impl ValidatedRitual {
     /// # Errors
     ///
     /// Returns [`GraphError`] locating the authored key that carries the first
-    /// unresolvable reference, illegal activation root, chant circle,
-    /// unreachable Summon, or incoherent declared scope.
+    /// unresolvable reference, repeated input entry, illegal activation root,
+    /// chant circle, unreachable Summon, or incoherent declared scope.
     pub fn validate(ritual: &Ritual) -> Result<Self, GraphError> {
         resolve_input_references(ritual)?;
+        check_duplicate_inputs(ritual)?;
         resolve_expansions(ritual)?;
         let templates: BTreeSet<Name> = ritual
             .expansions
@@ -220,6 +221,33 @@ fn resolve_input_references(ritual: &Ritual) -> Result<(), GraphError> {
                     kind,
                 )
             })?;
+        }
+    }
+    Ok(())
+}
+
+/// Rejects an input entry one Summon declares twice over.
+///
+/// A repeated entry derives a repeated edge binding, which the reported edge
+/// set would carry twice while the digested elaborated graph carries it once.
+/// Rejecting the authored repetition keeps the derived structure and the
+/// hashed structure the same structure. Distinct entries binding one value
+/// from different producers are ordinary fan-in and stay legal.
+fn check_duplicate_inputs(ritual: &Ritual) -> Result<(), GraphError> {
+    for (name, summon) in &ritual.summons {
+        for (index, input) in summon.inputs.iter().enumerate() {
+            let Some(first) = summon.inputs[..index]
+                .iter()
+                .position(|earlier| earlier == input)
+            else {
+                continue;
+            };
+            return Err(GraphError::new(
+                format!("ritual.summon.{name}.input[{index}]"),
+                GraphErrorKind::DuplicateInputEntry {
+                    declared_at: format!("ritual.summon.{name}.input[{first}]"),
+                },
+            ));
         }
     }
     Ok(())
@@ -338,6 +366,12 @@ fn resolve_routing(ritual: &Ritual, templates: &BTreeSet<Name>) -> Result<(), Gr
             return Err(GraphError::new(
                 "ritual.entries",
                 GraphErrorKind::UndeclaredEntry(entry.clone()),
+            ));
+        }
+        if templates.contains(entry) {
+            return Err(GraphError::new(
+                "ritual.entries",
+                GraphErrorKind::EntryIsAnExpansionTemplate(entry.clone()),
             ));
         }
     }
@@ -470,8 +504,15 @@ fn structural_relations(ritual: &Ritual) -> Vec<StructuralRelation> {
     relations
 }
 
-/// Enforces the declared-root rules: an entry waits on nothing, and nothing
-/// else may become a silent second root.
+/// Enforces the declared-root rules: an entry waits on nothing, a template
+/// waits on nothing but its expansion, and nothing else may become a silent
+/// second root.
+///
+/// The template rule is stated over the derived edge set rather than over each
+/// authored source, so `after`, `input`, and `policy` are governed by one rule
+/// that no later edge source can slip past. The `policy` case is additionally
+/// refused while its reference is resolved, which locates that rejection at
+/// the authored successor list itself.
 fn check_activation_roots(
     ritual: &Ritual,
     entries: &BTreeSet<Name>,
@@ -489,6 +530,18 @@ fn check_activation_roots(
                 "ritual.entries",
                 GraphErrorKind::EntryHasIncomingEdge {
                     entry: entry.clone(),
+                    producer: (*producer).clone(),
+                },
+            ));
+        }
+    }
+
+    for template in templates {
+        if let Some(producer) = incoming.get(template) {
+            return Err(GraphError::new(
+                format!("ritual.summon.{template}"),
+                GraphErrorKind::TemplateHasIncomingEdge {
+                    template: template.clone(),
                     producer: (*producer).clone(),
                 },
             ));
@@ -742,6 +795,15 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
         Containment::Contains => (earlier, later),
         Containment::ContainedBy => (later, earlier),
     };
+    if !broad.path.scope().is_recursive() {
+        return Err(GraphError::new(
+            later.location.clone(),
+            GraphErrorKind::FileScopeContainsDescendant {
+                file: broad.path.clone(),
+                descendant: narrow.path.clone(),
+            },
+        ));
+    }
     if refines(broad.kind, narrow.kind) {
         return Ok(());
     }
@@ -1572,22 +1634,170 @@ slots.report = { path = "/report.html", kind = "file" }
             beside_pair(&format!(
                 "[ritual.summon.c]\ncommand = [\"true\"]\ninput = [\n\
                    {{ from = \"a.out\", target = \"/in\", access = \"read\" }},\n\
-                   {{ {second}, target = \"/in\", access = \"read\" }},\n\
+                   {{ {second} }},\n\
                  ]\n"
             ))
         };
 
         assert!(
-            validate(&twice("from = \"a.out\"")).is_ok(),
-            "the same immutable value at one target converges"
+            validate(&twice(
+                "from = \"a.out\", target = \"/in/\", access = \"read\""
+            ))
+            .is_ok(),
+            "the same immutable value at one node converges, whichever scope marker reaches it"
         );
         assert_eq!(
-            kind(&twice("evidence-from = \"a.out\"")),
+            kind(&twice(
+                "evidence-from = \"a.out\", target = \"/in\", access = \"read\""
+            )),
             GraphErrorKind::OverlappingInputTargets {
                 first: ViewPath::new("/in").unwrap(),
                 second: ViewPath::new("/in").unwrap(),
             },
             "the two source classes may resolve to different values"
+        );
+    }
+
+    #[test]
+    fn one_summon_may_not_declare_the_same_input_entry_twice() {
+        let repeated = error(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "input = [\n",
+            "  { from = \"a.out\", target = \"/in\", access = \"read\" },\n",
+            "  { from = \"a.out\", target = \"/in\", access = \"read\" },\n",
+            "]\n"
+        )));
+        assert_eq!(repeated.location(), "ritual.summon.c.input[1]");
+        assert_eq!(
+            repeated.kind(),
+            &GraphErrorKind::DuplicateInputEntry {
+                declared_at: "ritual.summon.c.input[0]".to_owned(),
+            },
+            "a repeated entry would derive a binding the digested graph carries once"
+        );
+
+        assert!(
+            validate(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "input = [\n",
+                "  { from = \"a.out\", target = \"/in/a\", access = \"read\" },\n",
+                "  { from = \"b.out\", target = \"/in/b\", access = \"read\" },\n",
+                "]\n"
+            )))
+            .is_ok(),
+            "fan-in from distinct producers is ordinary, not a repetition"
+        );
+    }
+
+    #[test]
+    fn a_template_may_not_be_routed_into_by_any_derived_edge() {
+        let ordered = error(&EXPANSION.replace(
+            "[ritual.summon.run]\ncommand = [\"true\"]\n",
+            "[ritual.summon.run]\ncommand = [\"true\"]\nafter = [\"list\"]\n",
+        ));
+        assert_eq!(ordered.location(), "ritual.summon.run");
+        assert_eq!(
+            ordered.kind(),
+            &GraphErrorKind::TemplateHasIncomingEdge {
+                template: name("run"),
+                producer: name("list"),
+            },
+            "an implicit ordering edge is the routing an explicit policy already refuses"
+        );
+
+        assert_eq!(
+            kind(&EXPANSION.replace(
+                "[ritual.summon.run]\ncommand = [\"true\"]\n",
+                concat!(
+                    "[ritual.summon.run]\ncommand = [\"true\"]\n",
+                    "input = [{ from = \"list.items\", target = \"/all.json\",",
+                    " access = \"read\" }]\n"
+                ),
+            )),
+            GraphErrorKind::TemplateHasIncomingEdge {
+                template: name("run"),
+                producer: name("list"),
+            },
+            "a value binding routes into the template just as an ordering declaration does"
+        );
+    }
+
+    #[test]
+    fn a_template_may_not_also_be_a_declared_entry() {
+        let rejected =
+            error(&EXPANSION.replace("entries = [\"list\"]", "entries = [\"list\", \"run\"]"));
+        assert_eq!(rejected.location(), "ritual.entries");
+        assert_eq!(
+            rejected.kind(),
+            &GraphErrorKind::EntryIsAnExpansionTemplate(name("run"))
+        );
+    }
+
+    #[test]
+    fn a_file_scope_may_not_also_be_the_directory_holding_a_declared_descendant() {
+        let claimed = error(&beside_pair(concat!(
+            "[ritual.summon.c]\n",
+            "command = [\"true\"]\n",
+            "after = [\"a\"]\n",
+            "binding = [\n",
+            "  { kind = \"output\", path = \"/x\" },\n",
+            "  { kind = \"output\", path = \"/x/y\" },\n",
+            "]\n"
+        )));
+        assert_eq!(claimed.location(), "ritual.summon.c.binding[1].path");
+        assert_eq!(
+            claimed.kind(),
+            &GraphErrorKind::FileScopeContainsDescendant {
+                file: ViewPath::new("/x").unwrap(),
+                descendant: ViewPath::new("/x/y").unwrap(),
+            }
+        );
+
+        assert_eq!(
+            kind(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "after = [\"a\"]\n",
+                "binding = [\n",
+                "  { kind = \"output\", path = \"/x/y\" },\n",
+                "  { kind = \"output\", path = \"/x\" },\n",
+                "]\n"
+            ))),
+            GraphErrorKind::FileScopeContainsDescendant {
+                file: ViewPath::new("/x").unwrap(),
+                descendant: ViewPath::new("/x/y").unwrap(),
+            },
+            "the file scope is the ancestor whichever side declares it first"
+        );
+
+        assert!(
+            validate(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "after = [\"a\"]\n",
+                "binding = [\n",
+                "  { kind = \"output\", path = \"/x\" },\n",
+                "  { kind = \"output\", path = \"/xy\" },\n",
+                "]\n"
+            )))
+            .is_ok(),
+            "containment is settled on segment boundaries, so '/xy' is a disjoint file"
+        );
+
+        assert!(
+            validate(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "after = [\"a\"]\n",
+                "binding = [\n",
+                "  { kind = \"output\", path = \"/x/\" },\n",
+                "  { kind = \"output\", path = \"/x/y\" },\n",
+                "]\n"
+            )))
+            .is_ok(),
+            "a recursive directory still hosts the descendants the refinement table permits"
         );
     }
 

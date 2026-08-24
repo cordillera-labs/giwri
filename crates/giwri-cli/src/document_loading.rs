@@ -183,6 +183,26 @@ mod tests {
     }
 
     #[test]
+    fn an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error() {
+        let file = write_fixture(concat!(
+            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "[fault_overlay]\n",
+            "root_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
+            "[[fault_overlay.rule]]\n",
+            "target = \"no-such-summon\"\nfamily = \"process-kill\"\nprobability = 0.05\n",
+        ));
+        let error = load(file.path()).unwrap_err();
+        assert_eq!(layer(&error), "definition");
+        assert_eq!(error.location(), "fault_overlay.rule[0].target");
+        assert!(
+            error
+                .to_string()
+                .contains("'no-such-summon' is not a declared Summon")
+        );
+    }
+
+    #[test]
     fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
         let file = write_fixture("schema_version = 1\n[project]\nname = \"p\"\n");
         let config = load_project(file.path()).unwrap();

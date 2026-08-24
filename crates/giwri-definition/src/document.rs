@@ -55,7 +55,7 @@ impl RitualDocument {
 
         let ritual = Ritual::parse(&reader.required("ritual")?)?;
         let fault_overlay = match reader.optional("fault_overlay") {
-            Some(entry) => Some(FaultOverlay::parse(&entry)?),
+            Some(entry) => Some(FaultOverlay::parse(&entry, &ritual)?),
             None => None,
         };
         let metadata = match reader.optional("metadata") {

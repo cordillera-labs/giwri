@@ -54,7 +54,7 @@ schema_version = 1
 [metadata]      # descriptive only — its own domain; never execution-affecting
 ```
 
-No key may straddle domains; the table boundary is the domain boundary.
+No key may straddle domains; the table boundary is the domain boundary. The one cross-domain fact the overlay carries is a reference: each `[[fault_overlay.rule]]` `target` names a declared Summon whose Wakings the rule targets, and a target that resolves to nothing is a validation error rather than an inert rule. The rule `family` vocabulary stays open and is not validated.
 
 ## Entries
 
@@ -68,6 +68,7 @@ entries = ["fetch-sources"]
 
 - `entries` is **required** and names declared Summons. Entry is never inferred from graph structure: a Summon with no derived incoming edges that is not a declared entry (and not an expansion template) is a validation error, not a silent second root.
 - An entry Summon must have no derived incoming edges — a root that waits on predecessors could never activate.
+- An expansion template may not be a declared entry: it is activated by expansion membership, and naming it as a second activation root is a validation error.
 - Every Summon must be reachable from a declared entry or be an expansion template; unreachable Summons are a validation error.
 - **Selection**: at invocation (including deferred/queued starts) the invoker selects which entries activate. A Ritual with exactly one declared entry needs no selection — the sole entry is selected automatically. With two or more, selection is mandatory: invocation without one fails with a message enumerating the configured entry points and telling the user to pass one. Several entries may be selected together.
 - The selected entry set is recorded in the effective configuration snapshot, never in the definition: same definition revision, different selections are different instance configurations.
@@ -94,9 +95,9 @@ slots.artifacts = { path = "/dist/", kind = "tree" }
 - **`command`** — argv array. Shell interpretation only when explicitly spelled (`["sh", "-c", ...]`).
 - **`reuse`** — reuse policy; `"never"` when omitted, per the settled conservative default.
 - **`runtime`** — the runtime/capability contract. The V1 vocabulary is deliberately minimal (`capabilities` string list, `timeout`); the full capability/resource vocabulary is open and additive.
-- **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `output` / `scratch` / `effect`); `path` uses the trailing-slash scope convention. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
+- **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `output` / `scratch` / `effect`); `path` uses the trailing-slash scope convention: a trailing slash is the recursive directory scope, and anything else names exactly one file. A file-scoped path may therefore not also be the directory holding another declared path of the same view — one node cannot be both — and that claim is a validation error rather than a silently disjoint pair. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
 - **`slots`** — the named semantic outputs of the Summon's result contract (below).
-- **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice.
+- **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice. Each entry is stated once: two byte-identical entries in one `input` list are a validation error, because the repetition would derive one binding twice while the elaborated graph carries it once.
 
 ## Slots
 
@@ -232,6 +233,7 @@ slots.population = { kind = "collection" }
 ```
 
 - The mapped-item binding is declared **on the expansion site** (`item`), wiring each committed occurrence's value into the template's view; the template itself declares no input for it.
+- A template is activated by expansion membership only. No derived edge may route into it, whichever authored source would derive that edge — a producer's `policy` successor list, or the template's own `after` or `input` entries — and each of those is a validation error.
 - Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three, and a gather's slots are consumed with ordinary `from = "scenario-results.population"` input entries. No special gather-edge syntax exists.
 - A gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical collection value and therefore needs no filesystem `path` adapter. The gather primitive defines how that named semantic value is derived from the authoritative population facts.
 - Gather completion, membership authority, and projection semantics are entirely the settled mapped-expansion rules; the surface adds only names.

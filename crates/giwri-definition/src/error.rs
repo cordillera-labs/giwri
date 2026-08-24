@@ -5,7 +5,7 @@
 //! document" is not an actionable diagnosis. The location is carried beside
 //! the kind rather than duplicated into each message.
 
-use crate::name::{NameError, SlotRefError};
+use crate::name::{Name, NameError, SlotRefError};
 use crate::scope::{CapturePatternError, ViewPathError};
 use std::fmt;
 
@@ -38,6 +38,8 @@ pub enum DefinitionErrorKind {
     MissingSlotPath,
     UnexpectedSlotPath,
     ProbabilityOutOfRange(f64),
+    /// A fault rule targets the Wakings of a Summon the Ritual never declares.
+    UndeclaredFaultTarget(Name),
 }
 
 impl fmt::Display for DefinitionErrorKind {
@@ -84,6 +86,10 @@ impl fmt::Display for DefinitionErrorKind {
             Self::ProbabilityOutOfRange(probability) => {
                 write!(f, "probability {probability} must be between 0 and 1")
             }
+            Self::UndeclaredFaultTarget(target) => write!(
+                f,
+                "fault rule target '{target}' is not a declared Summon, and a fault campaign targets the Wakings of a declared Summon"
+            ),
         }
     }
 }
@@ -223,6 +229,13 @@ mod tests {
             (
                 DefinitionErrorKind::ProbabilityOutOfRange(1.5),
                 "probability 1.5 must be between 0 and 1",
+            ),
+            (
+                DefinitionErrorKind::UndeclaredFaultTarget(Name::new("unit-tests").unwrap()),
+                concat!(
+                    "fault rule target 'unit-tests' is not a declared Summon, and a fault ",
+                    "campaign targets the Wakings of a declared Summon"
+                ),
             ),
         ];
 

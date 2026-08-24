@@ -10,11 +10,12 @@
 use crate::error::DefinitionErrorKind;
 use crate::name::Name;
 use crate::reader::{Result, ValueReader};
+use crate::ritual::Ritual;
 
 /// One authored fault rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaultRule {
-    /// The construct the rule targets.
+    /// The declared Summon whose Wakings the rule targets.
     pub target: Name,
     /// The fault family. The family vocabulary is open and not validated here.
     pub family: String,
@@ -22,9 +23,15 @@ pub struct FaultRule {
 }
 
 impl FaultRule {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+    fn parse(value: &ValueReader<'_>, ritual: &Ritual) -> Result<Self> {
         let mut reader = value.table()?;
-        let target = reader.required("target")?.name()?;
+        let target_entry = reader.required("target")?;
+        let target = target_entry.name()?;
+        if !ritual.summons.contains_key(&target) {
+            return Err(
+                target_entry.error(DefinitionErrorKind::UndeclaredFaultTarget(target.clone()))
+            );
+        }
         let family = reader.required("family")?.string()?.to_owned();
         let probability_entry = reader.required("probability")?;
         let probability = probability_entry.float()?;
@@ -53,7 +60,13 @@ pub struct FaultOverlay {
 }
 
 impl FaultOverlay {
-    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
+    /// Parses the overlay against the Ritual it layers over.
+    ///
+    /// The Ritual is the only cross-domain fact the overlay needs: a rule
+    /// targets the Wakings of a declared Summon, so an unresolvable target is
+    /// an orphaned rule rather than an inert one. Reading it here keeps the
+    /// check at the one place that sees both a rule and the declared Summons.
+    pub(crate) fn parse(value: &ValueReader<'_>, ritual: &Ritual) -> Result<Self> {
         let mut reader = value.table()?;
         let root_seed = reader.required("root_seed")?.string()?.to_owned();
         let derivation = reader.required("derivation")?.string()?.to_owned();
@@ -61,7 +74,7 @@ impl FaultOverlay {
         let mut rules = Vec::new();
         if let Some(entry) = reader.optional("rule") {
             for rule in entry.array()? {
-                rules.push(FaultRule::parse(&rule)?);
+                rules.push(FaultRule::parse(&rule, ritual)?);
             }
         }
         reader.finish()?;
@@ -206,6 +219,28 @@ mod tests {
             rule("target = \"only\"\nfamily = \"f\"\nprobability = 0.5\nsince = \"now\"\n").kind(),
             &DefinitionErrorKind::UnknownKey("since".to_owned())
         );
+    }
+
+    #[test]
+    fn a_rule_targets_the_wakings_of_a_declared_summon() {
+        let orphaned = overlay(&format!(
+            "{SEEDED}[[fault_overlay.rule]]\n\
+             target = \"no-such-summon\"\nfamily = \"process-kill\"\nprobability = 0.05\n"
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(orphaned.location(), "fault_overlay.rule[0].target");
+        assert_eq!(
+            orphaned.kind(),
+            &DefinitionErrorKind::UndeclaredFaultTarget(Name::new("no-such-summon").unwrap())
+        );
+
+        let resolved = overlay(&format!(
+            "{SEEDED}[[fault_overlay.rule]]\n\
+             target = \"only\"\nfamily = \"process-kill\"\nprobability = 0.05\n"
+        ))
+        .unwrap();
+        assert_eq!(resolved.rules[0].target, Name::new("only").unwrap());
     }
 
     #[test]

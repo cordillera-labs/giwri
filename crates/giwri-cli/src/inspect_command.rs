@@ -403,9 +403,9 @@ mod tests {
     }
 
     #[test]
-    fn a_summon_that_is_both_entry_and_template_shows_both_markers() {
+    fn the_entry_and_template_markers_render_on_the_rows_that_carry_them() {
         let text = concat!(
-            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"only\", \"provider\"]\n",
+            "schema_version = 1\n[ritual]\nname = \"r\"\nentries = [\"provider\"]\n",
             "[ritual.summon.provider]\ncommand = [\"true\"]\n",
             "slots.items = { path = \"/list.json\", kind = \"collection\" }\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -414,16 +414,24 @@ mod tests {
             "key = \"id\"\nitem = { target = \"/item.json\", access = \"read\" }\n",
         );
         let payload = inspect_payload(&loaded(text));
-        let only = payload
-            .plan
-            .iter()
-            .find(|summon| summon.name == "only")
-            .unwrap();
-        assert!(only.is_entry);
-        assert!(only.is_template);
+        let role = |name: &str| {
+            let summon = payload
+                .plan
+                .iter()
+                .find(|summon| summon.name == name)
+                .unwrap();
+            (summon.is_entry, summon.is_template)
+        };
+        assert_eq!(role("provider"), (true, false));
+        assert_eq!(
+            role("only"),
+            (false, true),
+            "a template is activated by expansion membership and never also an entry"
+        );
 
         let table = render_table(&payload);
-        assert!(table.contains("only [entry] [template]"));
+        assert!(table.contains("provider [entry]"));
+        assert!(table.contains("only [template]"));
     }
 
     #[test]

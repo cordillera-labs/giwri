@@ -22,6 +22,8 @@ fn render_cycle(path: &[Name]) -> String {
 /// What was wrong about the graph the authored constructs describe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphErrorKind {
+    /// One Summon declares the same input entry twice.
+    DuplicateInputEntry { declared_at: String },
     /// A reference names a producer no construct declares.
     UndeclaredProducer(Name),
     /// The referenced producer declares no slot of that name.
@@ -50,8 +52,14 @@ pub enum GraphErrorKind {
     UndeclaredPredecessor(Name),
     /// An entry must be a declared Summon.
     UndeclaredEntry(Name),
+    /// Templates are activated by expansion membership only, so declaring one
+    /// as a second activation root is a contradiction.
+    EntryIsAnExpansionTemplate(Name),
     /// A root that waits on a predecessor could never activate.
     EntryHasIncomingEdge { entry: Name, producer: Name },
+    /// An `after` or `input` declaration routed a derived edge into a
+    /// template, which expansion membership alone activates.
+    TemplateHasIncomingEdge { template: Name, producer: Name },
     /// A Summon with no derived incoming edges that declares no entry role.
     SilentRoot(Name),
     /// A Summon no declared entry can reach.
@@ -62,6 +70,11 @@ pub enum GraphErrorKind {
     OverlappingInputTargets { first: ViewPath, second: ViewPath },
     /// Two declarations contradict each other at one node of the view.
     ContradictoryScopes { path: ViewPath, declared_at: String },
+    /// A file scope names exactly one file, so nothing may sit beneath it.
+    FileScopeContainsDescendant {
+        file: ViewPath,
+        descendant: ViewPath,
+    },
     /// A narrower scope cannot refine the broader one it sits inside.
     IncoherentRefinement {
         broad: BindingKind,
@@ -75,6 +88,10 @@ impl fmt::Display for GraphErrorKind {
     #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::DuplicateInputEntry { declared_at } => write!(
+                f,
+                "this input entry is identical to the one declared at {declared_at}; each derived binding is stated exactly once"
+            ),
             Self::UndeclaredProducer(producer) => write!(
                 f,
                 "no Summon, expansion site, or gather named '{producer}' is declared"
@@ -131,9 +148,17 @@ impl fmt::Display for GraphErrorKind {
             Self::UndeclaredEntry(entry) => {
                 write!(f, "entry '{entry}' is not a declared Summon")
             }
+            Self::EntryIsAnExpansionTemplate(entry) => write!(
+                f,
+                "entry '{entry}' is an expansion template and is activated by expansion membership only"
+            ),
             Self::EntryHasIncomingEdge { entry, producer } => write!(
                 f,
                 "entry '{entry}' has a derived incoming edge from '{producer}' and could never activate"
+            ),
+            Self::TemplateHasIncomingEdge { template, producer } => write!(
+                f,
+                "expansion template '{template}' has a derived incoming edge from '{producer}' and is activated by expansion membership only"
             ),
             Self::SilentRoot(summon) => write!(
                 f,
@@ -155,6 +180,10 @@ impl fmt::Display for GraphErrorKind {
             Self::ContradictoryScopes { path, declared_at } => write!(
                 f,
                 "'{path}' is already declared at {declared_at}; equal scopes are contradictions rather than priorities"
+            ),
+            Self::FileScopeContainsDescendant { file, descendant } => write!(
+                f,
+                "'{descendant}' sits beneath '{file}', which names exactly one file rather than a directory"
             ),
             Self::IncoherentRefinement {
                 broad,
@@ -249,6 +278,15 @@ mod tests {
         let reference = SlotRef::parse("build.artifacts").unwrap();
         assert_messages(&[
             (
+                GraphErrorKind::DuplicateInputEntry {
+                    declared_at: "ritual.summon.report.input[0]".to_owned(),
+                },
+                concat!(
+                    "this input entry is identical to the one declared at ",
+                    "ritual.summon.report.input[0]; each derived binding is stated exactly once"
+                ),
+            ),
+            (
                 GraphErrorKind::UndeclaredProducer(name("build")),
                 "no Summon, expansion site, or gather named 'build' is declared",
             ),
@@ -317,11 +355,25 @@ mod tests {
                 "entry 'start' is not a declared Summon",
             ),
             (
+                GraphErrorKind::EntryIsAnExpansionTemplate(name("run")),
+                "entry 'run' is an expansion template and is activated by expansion membership only",
+            ),
+            (
                 GraphErrorKind::EntryHasIncomingEdge {
                     entry: name("start"),
                     producer: name("build"),
                 },
                 "entry 'start' has a derived incoming edge from 'build' and could never activate",
+            ),
+            (
+                GraphErrorKind::TemplateHasIncomingEdge {
+                    template: name("run"),
+                    producer: name("list"),
+                },
+                concat!(
+                    "expansion template 'run' has a derived incoming edge from 'list' ",
+                    "and is activated by expansion membership only"
+                ),
             ),
             (
                 GraphErrorKind::SilentRoot(name("orphan")),
@@ -356,6 +408,16 @@ mod tests {
                 concat!(
                     "'/app/src/' is already declared at ritual.summon.build.binding[0].path; ",
                     "equal scopes are contradictions rather than priorities"
+                ),
+            ),
+            (
+                GraphErrorKind::FileScopeContainsDescendant {
+                    file: ViewPath::new("/results/report.json").unwrap(),
+                    descendant: ViewPath::new("/results/report.json/rows/").unwrap(),
+                },
+                concat!(
+                    "'/results/report.json/rows/' sits beneath '/results/report.json', ",
+                    "which names exactly one file rather than a directory"
                 ),
             ),
             (

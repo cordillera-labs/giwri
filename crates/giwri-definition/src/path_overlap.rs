@@ -15,9 +15,9 @@ use crate::scope::ViewPath;
 pub enum Containment {
     /// Both declarations address the same node of the view.
     Equal,
-    /// The first scope recursively contains the second.
+    /// The first scope sits above the second in the view tree.
     Contains,
-    /// The second scope recursively contains the first.
+    /// The second scope sits above the first in the view tree.
     ContainedBy,
 }
 
@@ -28,9 +28,15 @@ fn body(path: &ViewPath) -> &str {
     text.strip_suffix('/').unwrap_or(text)
 }
 
-/// Whether `outer` is a recursive directory scope strictly containing `inner`.
+/// Whether `outer` sits strictly above `inner`, on a segment boundary.
+///
+/// The declared scope of `outer` is deliberately not consulted: a file scope
+/// that sits above another declared path is an overlap rather than a disjoint
+/// pair, because the same node would have to be both one exact file and the
+/// directory holding that descendant. The scope algebra rejects that; leaving
+/// it out of the overlap relation would silently accept it instead.
 fn contains(outer: &ViewPath, inner: &ViewPath) -> bool {
-    outer.scope().is_recursive() && inner.as_str().starts_with(&format!("{}/", body(outer)))
+    inner.as_str().starts_with(&format!("{}/", body(outer)))
 }
 
 /// Reports how two declared scopes overlap, or `None` when they are disjoint.
@@ -90,9 +96,26 @@ mod tests {
     }
 
     #[test]
-    fn a_file_scope_contains_nothing_and_disjoint_scopes_do_not_overlap() {
-        assert_eq!(containment(&path("/app"), &path("/app/src")), None);
+    fn a_file_scope_sitting_above_another_path_still_overlaps_it() {
+        assert_eq!(
+            containment(&path("/app"), &path("/app/src")),
+            Some(Containment::Contains),
+            "the same node cannot be both one exact file and a directory"
+        );
+        assert_eq!(
+            containment(&path("/app/src"), &path("/app")),
+            Some(Containment::ContainedBy)
+        );
+    }
+
+    #[test]
+    fn disjoint_scopes_do_not_overlap() {
         assert_eq!(containment(&path("/app/"), &path("/apple/")), None);
+        assert_eq!(
+            containment(&path("/app"), &path("/appliance")),
+            None,
+            "containment is settled on segment boundaries, not text prefixes"
+        );
         assert_eq!(containment(&path("/a/b"), &path("/a/c")), None);
     }
 
