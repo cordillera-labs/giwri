@@ -206,17 +206,17 @@ pub fn normalized_run_metadata_record(
     ]))
 }
 
-fn schema_marker() -> (String, CanonicalJson) {
+pub(crate) fn schema_marker() -> (String, CanonicalJson) {
     member("schema", CanonicalJson::integer(CANONICAL_RECORD_SCHEMA))
 }
 
-fn member(name: &str, value: CanonicalJson) -> (String, CanonicalJson) {
+pub(crate) fn member(name: &str, value: CanonicalJson) -> (String, CanonicalJson) {
     (name.to_owned(), value)
 }
 
 /// Adds a keyed construct table as an object member, unless no construct of
 /// that kind is declared.
-fn push_keyed_constructs<T>(
+pub(crate) fn push_keyed_constructs<T>(
     members: &mut Vec<(String, CanonicalJson)>,
     key: &str,
     constructs: &std::collections::BTreeMap<Name, T>,
@@ -235,7 +235,7 @@ fn push_keyed_constructs<T>(
     ));
 }
 
-fn push_unless_empty(
+pub(crate) fn push_unless_empty(
     members: &mut Vec<(String, CanonicalJson)>,
     key: &str,
     values: Vec<CanonicalJson>,
@@ -246,7 +246,7 @@ fn push_unless_empty(
     members.push(member(key, CanonicalJson::array(values)));
 }
 
-fn names(names: &[Name]) -> Vec<CanonicalJson> {
+pub(crate) fn names(names: &[Name]) -> Vec<CanonicalJson> {
     names
         .iter()
         .map(|name| CanonicalJson::string(name.as_str()))
@@ -255,7 +255,7 @@ fn names(names: &[Name]) -> Vec<CanonicalJson> {
 
 /// Orders a set-valued list by the canonical bytes of its elements and drops
 /// repeats, which carry no additional semantic content.
-fn canonical_set(items: Vec<CanonicalJson>) -> Vec<CanonicalJson> {
+pub(crate) fn canonical_set(items: Vec<CanonicalJson>) -> Vec<CanonicalJson> {
     let mut keyed: Vec<(Vec<u8>, CanonicalJson)> = items
         .into_iter()
         .map(|item| (item.to_canonical_bytes(), item))
@@ -265,14 +265,14 @@ fn canonical_set(items: Vec<CanonicalJson>) -> Vec<CanonicalJson> {
     keyed.into_iter().map(|(_, item)| item).collect()
 }
 
-const fn reuse_keyword(policy: ReusePolicy) -> &'static str {
+pub(crate) const fn reuse_keyword(policy: ReusePolicy) -> &'static str {
     match policy {
         ReusePolicy::Never => "never",
         ReusePolicy::Exact => "exact",
     }
 }
 
-const fn access_keyword(access: AccessMode) -> &'static str {
+pub(crate) const fn access_keyword(access: AccessMode) -> &'static str {
     match access {
         AccessMode::Read => "read",
     }
@@ -326,7 +326,7 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(members)
 }
 
-fn runtime_record(runtime: &Runtime) -> CanonicalJson {
+pub(crate) fn runtime_record(runtime: &Runtime) -> CanonicalJson {
     let mut members = Vec::new();
     let capabilities = runtime
         .capabilities
@@ -340,7 +340,7 @@ fn runtime_record(runtime: &Runtime) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(members)
 }
 
-fn input_record(input: &InputEntry) -> CanonicalJson {
+pub(crate) fn input_record(input: &InputEntry) -> CanonicalJson {
     let (source_key, reference) = match &input.source {
         InputSource::Resolution(reference) => ("from", reference),
         InputSource::Evidence(reference) => ("evidence-from", reference),
@@ -355,7 +355,7 @@ fn input_record(input: &InputEntry) -> CanonicalJson {
     ])
 }
 
-fn binding_record(binding: &Binding) -> CanonicalJson {
+pub(crate) fn binding_record(binding: &Binding) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member("kind", CanonicalJson::string(binding.kind.to_string())),
         member("path", CanonicalJson::string(binding.path.as_str())),
@@ -378,7 +378,7 @@ fn policy_record(policy: &OutputPolicy) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(classes)
 }
 
-fn expansion_record(expansion: &Expansion) -> CanonicalJson {
+pub(crate) fn expansion_record(expansion: &Expansion) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member(
             "template",
@@ -405,7 +405,7 @@ fn expansion_record(expansion: &Expansion) -> CanonicalJson {
     ])
 }
 
-fn gather_record(gather: &Gather) -> CanonicalJson {
+pub(crate) fn gather_record(gather: &Gather) -> CanonicalJson {
     let slots = gather
         .slots
         .iter()

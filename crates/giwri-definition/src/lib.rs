@@ -17,6 +17,7 @@ mod canonical_json;
 mod document;
 mod document_identity;
 mod document_normalization;
+mod elaborated_graph;
 mod error;
 mod fault_overlay;
 mod graph;
@@ -27,6 +28,7 @@ mod project;
 mod reader;
 mod ritual;
 mod scope;
+mod static_plan;
 
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
 pub use document::{RitualDocument, SCHEMA_VERSION};
@@ -35,6 +37,7 @@ pub use document_normalization::{
     CANONICAL_RECORD_SCHEMA, NormalizationError, NormalizationErrorKind,
     normalized_fault_overlay_record, normalized_ritual_record, normalized_run_metadata_record,
 };
+pub use elaborated_graph::{elaborated_graph_digest, elaborated_graph_record};
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
 pub use graph::{
@@ -56,3 +59,4 @@ pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, PathScope, ViewPath,
     ViewPathError,
 };
+pub use static_plan::StaticPlan;
