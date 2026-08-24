@@ -214,7 +214,7 @@ input = [
 
 `project` is reserved and cannot name a Summon. A Summon with no inputs receives an empty view plus its own bindings.
 
-A slot value never silently carries undeclared project context, so "the whole current project plus this node's outputs" is produced by **explicit composition**, not by any node's own commit: a downstream Summon binds `project.capture` at `/` alongside the producer's output slot (fan-in assembles the descendant project state as Merkle references), or Merge Publish composes the captured destination with the selected value before applying, per its settled semantics. Project-state ancestry belongs to Capture states and these explicitly composed descendants — not to every activation view.
+A slot value never silently carries undeclared project context. "The whole current project plus this node's outputs" therefore requires **explicit composition**: a downstream Activation may bind `project.capture` together with producer slot values into one declared execution view and may explicitly expose that composed view as a new tree slot; alternatively, Merge Publish composes its preserved operands according to its settled semantics. Merely assembling inputs for an Activation does not by itself create a new semantic project-state value. Project-state ancestry belongs to Capture states and explicitly committed composed descendants, not to arbitrary Activation views.
 
 ## Expansion sites and gathers
 
