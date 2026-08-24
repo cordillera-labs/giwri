@@ -3,13 +3,16 @@
 //!
 //! The overlay is its own semantic domain with its own lineage: changing only
 //! fault configuration must not imply the functional Ritual became a new
-//! conceptual revision. The rule schema beyond this illustrative shape is
-//! deliberately open, so this type stays loose — typed and located, but not
-//! pretending to settle a vocabulary the semantics have not settled.
+//! conceptual revision. The authored `fault_overlay` 0.0.1 shape parsed here
+//! is deliberately small but closed and versioned: unknown fields require a
+//! future schema-version change rather than being silently accepted.
 //!
-//! What is settled is the cardinality: a declared Summon carries at most one
-//! rule. Two rules over one target would need a precedence order to mean
-//! anything, and an implied precedence order is a rule GIWRI never states.
+//! This surface settlement does not settle the Milestone-5 fault engine. The
+//! fault-family vocabulary remains open, and concrete interventions, richer
+//! policy, and fault execution semantics remain deferred. What is additionally
+//! settled here is cardinality: a declared Summon carries at most one rule.
+//! Two rules over one target would need a precedence order to mean anything,
+//! and an implied precedence order is a rule GIWRI never states.
 
 use crate::error::DefinitionErrorKind;
 use crate::name::Name;
