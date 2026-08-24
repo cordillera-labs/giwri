@@ -57,6 +57,9 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
         DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
+        DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
+        DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
+        DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
         DefinitionErrorKind::ProbabilityOutOfRange(_) => "probability_out_of_range",
         DefinitionErrorKind::UndeclaredFaultTarget(_) => "undeclared_fault_target",
         DefinitionErrorKind::DuplicateFaultTarget(_) => "duplicate_fault_target",
@@ -219,6 +222,29 @@ mod tests {
             (
                 DefinitionErrorKind::DuplicateFaultTarget(name("a")),
                 "duplicate_fault_target",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The V0.0.1 authored Gather surface's document-shape errors.
+    #[test]
+    fn every_gather_shape_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::UndefinedGatherSlot(name("a")),
+                "undefined_gather_slot",
+            ),
+            (
+                DefinitionErrorKind::UndefinedGatherSlotKind(giwri_definition::SlotKind::File),
+                "undefined_gather_slot_kind",
+            ),
+            (
+                DefinitionErrorKind::MissingGatherPopulationSlot,
+                "missing_gather_population_slot",
             ),
         ];
         for (kind, expected) in cases {

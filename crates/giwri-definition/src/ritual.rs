@@ -491,6 +491,9 @@ impl Expansion {
     }
 }
 
+/// The one Gather output slot name the V0.0.1 authored surface defines.
+const POPULATION_SLOT: &str = "population";
+
 /// A gather over one expansion site's membership, exposing engine-produced
 /// population slots consumed like any other producer's slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -506,10 +509,26 @@ impl Gather {
         let expansion = reader.required("expansion")?.name()?;
         let member_slot = reader.required("member-slot")?.name()?;
 
+        // V0.0.1 defines exactly one Gather output: a `population` slot of
+        // kind `collection`. The map stays keyed rather than collapsing to a
+        // single field because the underlying total population model is
+        // richer than this first shorthand and future schema versions may
+        // widen it (see docs/gather-projection-and-materialization-semantics.md
+        // "V0.0.1 authored Gather surface").
         let mut slots = BTreeMap::new();
         for (name, slot) in reader.required("slots")?.table()?.entries() {
             let name = declared_key(name, &slot)?;
-            slots.insert(name, GatherSlot::parse(&slot)?);
+            if name.as_str() != POPULATION_SLOT {
+                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlot(name)));
+            }
+            let parsed = GatherSlot::parse(&slot)?;
+            if parsed.kind != SlotKind::Collection {
+                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlotKind(parsed.kind)));
+            }
+            slots.insert(name, parsed);
+        }
+        if slots.is_empty() {
+            return Err(value.error(DefinitionErrorKind::MissingGatherPopulationSlot));
         }
         reader.finish()?;
         Ok(Self {
@@ -1110,6 +1129,75 @@ mod tests {
             .unwrap()
             .kind(),
             &DefinitionErrorKind::InvalidName(NameError::Whitespace)
+        );
+    }
+
+    /// The V0.0.1 authored Gather surface accepts exactly one slot, named
+    /// `population`, of kind `collection`; see
+    /// `docs/gather-projection-and-materialization-semantics.md` "V0.0.1
+    /// authored Gather surface".
+    #[test]
+    fn gather_slots_are_constrained_to_the_v0_0_1_population_shape() {
+        fn gather(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+            let text = format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n",
+                    "[ritual.gather.results]\n",
+                    "{}"
+                ),
+                body
+            );
+            ritual(&text)
+        }
+
+        let undefined_slot = gather(concat!(
+            "expansion = \"runs\"\n",
+            "member-slot = \"result\"\n",
+            "slots.extra = { kind = \"collection\" }\n"
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(
+            undefined_slot.location(),
+            "ritual.gather.results.slots.extra"
+        );
+        assert_eq!(
+            undefined_slot.kind(),
+            &DefinitionErrorKind::UndefinedGatherSlot(name("extra"))
+        );
+
+        for kind in ["file", "tree"] {
+            let undefined_kind = gather(&format!(
+                "expansion = \"runs\"\nmember-slot = \"result\"\nslots.population = {{ kind = \"{kind}\" }}\n"
+            ))
+            .err()
+            .unwrap();
+            assert_eq!(
+                undefined_kind.location(),
+                "ritual.gather.results.slots.population"
+            );
+            let expected_kind = if kind == "file" {
+                SlotKind::File
+            } else {
+                SlotKind::Tree
+            };
+            assert_eq!(
+                undefined_kind.kind(),
+                &DefinitionErrorKind::UndefinedGatherSlotKind(expected_kind)
+            );
+        }
+
+        let missing_population =
+            gather("expansion = \"runs\"\nmember-slot = \"result\"\nslots = {}\n")
+                .err()
+                .unwrap();
+        assert_eq!(missing_population.location(), "ritual.gather.results");
+        assert_eq!(
+            missing_population.kind(),
+            &DefinitionErrorKind::MissingGatherPopulationSlot
         );
     }
 
