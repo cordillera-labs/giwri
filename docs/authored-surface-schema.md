@@ -195,6 +195,41 @@ slots.population = { kind = "collection" }
 - Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three, and a gather's slots are consumed with ordinary `from = "scenario-results.population"` input entries. No special gather-edge syntax exists.
 - Gather completion, membership authority, and projection semantics are entirely the settled mapped-expansion rules; the surface adds only names.
 
+## Pattern: threaded workspace slots
+
+A workspace that accumulates changes across nodes is threaded by convention, not by a channel primitive: each **writer** binds the incoming tree, modifies its writable scopes inside it, and re-exposes the slot under the same name; non-writers simply never declare that name.
+
+```toml
+[ritual.summon.implement]                 # writer: re-exposes source
+input = [
+  { from = "project.capture", target = "/src/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/src/app/ui/" },
+]
+slots.source = { path = "/src/", kind = "tree" }
+
+[ritual.summon.tests]                     # non-writer: not in the thread
+input = [
+  { from = "implement.source", target = "/src/", access = "read" },
+]
+binding = [
+  { kind = "output", path = "/report.json" },
+]
+slots.report = { path = "/report.json", kind = "file" }
+policy.resolved = ["review"]
+
+[ritual.summon.review]                    # takes the thread from the LAST WRITER
+input = [
+  { from = "implement.source", target = "/src/", access = "read" },
+  { from = "tests.report",     target = "/inputs/report.json", access = "read" },
+]
+```
+
+- Thread references are always **qualified by the last writer** (`implement.source`), never a bare Ritual-global name. A bare channel would mean "most recent writer," which is ambiguous under parallel branches and is exactly the banned latest-result resolution. Two parallel writers of one thread force an explicit choice: bind both at distinct targets, or reconcile in an explicit downstream Summon.
+- A writer that binds the whole tree carries the whole tree in its reuse envelope. V1 accepts this as an **authorship choice**: bind the whole tree and re-expose the thread (simple wiring, broader invalidation), or stay narrow and let consumers compose base-plus-deltas themselves (minimal envelopes, consumers enumerate the deltas and new writers mean touching consumers). Both are correct; the trade is envelope breadth against wiring effort.
+- A **composed slot** — a slot declared as an engine-side Merkle graft of an input base plus the Summon's writable overlays, with substitution recomposing cached overlays onto the current base — would give narrow envelopes and one-hop threading together. It is deterministic engine assembly under the same algebra fan-in already uses, and is reserved below rather than part of V1.
+
 ## Worked example
 
 ```toml
@@ -333,6 +368,7 @@ tags      = ["ci", "demo"]
 - the typed result-envelope contract (reserved for future policy predicates);
 - the fault-overlay rule schema beyond the illustrative shape above;
 - tracked-Ritual registry/default pointer in `giwri.toml`;
-- JSONL acceptance as a producer convenience for collection slots.
+- JSONL acceptance as a producer convenience for collection slots;
+- the composed-slot primitive (base-plus-overlay Merkle grafting with recomposing substitution) for narrow-envelope workspace threading.
 
 Everything open is additive: nothing above forecloses these, and none of them may be resolved implicitly by implementation.
