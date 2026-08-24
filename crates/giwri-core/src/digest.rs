@@ -27,8 +27,14 @@ pub enum DigestDomain {
     DefinitionText,
     /// Normalized workflow definition revisions as canonical values.
     NormalizedDefinition,
+    /// Normalized fault-overlay domains of a Ritual root document.
+    NormalizedFaultOverlay,
+    /// Normalized descriptive run-metadata domains of a Ritual root document.
+    NormalizedRunMetadata,
     /// Canonical elaborated graphs selected for graph instances.
     ElaboratedGraph,
+    /// Effective non-secret configuration snapshots pinned by graph instances.
+    EffectiveConfiguration,
     /// Committed finite collection values as canonical values.
     CollectionValue,
     /// Semantic gather population records as canonical values.
@@ -36,12 +42,15 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
         Self::NormalizedDefinition,
+        Self::NormalizedFaultOverlay,
+        Self::NormalizedRunMetadata,
         Self::ElaboratedGraph,
+        Self::EffectiveConfiguration,
         Self::CollectionValue,
         Self::GatherPopulation,
     ];
@@ -53,7 +62,10 @@ impl DigestDomain {
             Self::Tree => "tree",
             Self::DefinitionText => "definition-text",
             Self::NormalizedDefinition => "normalized-definition",
+            Self::NormalizedFaultOverlay => "normalized-fault-overlay",
+            Self::NormalizedRunMetadata => "normalized-run-metadata",
             Self::ElaboratedGraph => "elaborated-graph",
+            Self::EffectiveConfiguration => "effective-configuration",
             Self::CollectionValue => "collection-value",
             Self::GatherPopulation => "gather-population",
         }
@@ -71,7 +83,10 @@ impl DigestDomain {
             Self::Tree => "giwri:v1:tree",
             Self::DefinitionText => "giwri:v1:definition-text",
             Self::NormalizedDefinition => "giwri:v1:normalized-definition",
+            Self::NormalizedFaultOverlay => "giwri:v1:normalized-fault-overlay",
+            Self::NormalizedRunMetadata => "giwri:v1:normalized-run-metadata",
             Self::ElaboratedGraph => "giwri:v1:elaborated-graph",
+            Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
             Self::CollectionValue => "giwri:v1:collection-value",
             Self::GatherPopulation => "giwri:v1:gather-population",
         }
