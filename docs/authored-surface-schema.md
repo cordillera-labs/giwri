@@ -54,7 +54,9 @@ giwri_schema = "0.0.1"
 [metadata]      # descriptive only — its own domain; never execution-affecting
 ```
 
-No key may straddle domains; the table boundary is the domain boundary. The one cross-domain fact the overlay carries is a reference: each `[[fault_overlay.rule]]` `target` names a declared Summon whose Wakings the rule targets, and a target that resolves to nothing is a validation error rather than an inert rule. The rule `family` vocabulary stays open and is not validated. Each declared Summon carries **at most one** fault rule — a second rule over the same target is a validation error, because ordering competing rules would be an implicit precedence rule — and rule order is therefore not meaningful: normalization sorts the rule list.
+No key may straddle domains; the table boundary is the domain boundary. The one cross-domain fact the overlay carries is a reference: each `[[fault_overlay.rule]]` `target` names a declared Summon whose Wakings the rule targets, and a target that resolves to nothing is a validation error rather than an inert rule. Each declared Summon carries **at most one** fault rule — a second rule over the same target is a validation error, because ordering competing rules would be an implicit precedence rule — and rule order is therefore not meaningful: normalization sorts the rule list.
+
+The **`fault_overlay` 0.0.1 authored surface is closed and versioned**. Its accepted shape is `root_seed`, `derivation`, and zero or more rules containing `target`, `family`, and `probability`; unknown fields require a future schema-version change rather than being silently accepted. This small surface exists now so overlays can be validated and canonically identified before the fault engine ships. It does **not** settle the Milestone-5 fault engine: the `family` vocabulary remains open, and concrete fault families, intervention behavior, richer policies, and execution semantics remain deferred.
 
 ## Schema versions
 
@@ -66,7 +68,7 @@ giwri_schema = "0.0.1"
 
 The value is a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes, so every version has exactly one spelling. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
 
-Underneath, the domains still version separately: the `[ritual]` surface, the `[fault_overlay]` surface, and the `giwri.toml` surface each have their own schema version and their own lineage. An author never spells that combination. The engine holds an internal table mapping each accepted `giwri_schema` to the per-domain versions it selects, and that table is the only statement of the mapping:
+Underneath, the domains still version separately: the `[ritual]` surface, the `[fault_overlay]` surface, and the `giwri.toml` surface each have their own schema version and their own lineage. An author never spells that combination. The engine keeps an **append-only historical mapping table** recording which per-domain schema versions each published `giwri_schema` selected, and that table is the only statement of the mapping:
 
 | `giwri_schema` | ritual | fault_overlay | project |
 | --- | --- | --- | --- |
@@ -76,7 +78,7 @@ One authored constant therefore cannot name a combination of domain versions the
 
 **The per-domain versions are what the normalized records carry**, never the authored constant. This is what keeps domain isolation intact across a bump: when a future `giwri_schema` moves only the overlay surface, its table row leaves `ritual` where it was, and every existing Ritual record stays byte-identical — the same definition still has the same `normalized-definition` identity. Had the records carried `giwri_schema` itself, that bump would silently renumber every domain of every document. None of these is the canonical *record* schema either, which is an engine-side encoding version carried inside digested bytes and never authored.
 
-A `giwri_schema` this build does not accept is a hard located error at the key. There are no versioned parsers and no migration: reconstructing an old workflow exactly means running the binary that matches its declared version, which is what exact reconstruction means in the first place. The version exists to keep longitudinal continuity for statistics across a study, not to make one binary read every surface revision. Until `1.0.0` the surfaces remain in flux and a bump may well be breaking, so pinning the binary alongside the definition is the expected practice rather than a workaround.
+The mapping table is **history, not parser dispatch**. A build accepts exactly its current `SCHEMA_VERSION`; retaining older rows does not promise that the current parser understands those older authored surfaces. A different `giwri_schema` is a hard located error at the key unless a future design explicitly introduces versioned parsers or migration. Reconstructing an old workflow exactly therefore means running the binary that matches its declared version. Until `1.0.0` the surfaces remain in flux and a bump may well be breaking, so pinning the binary alongside the definition is the expected practice rather than a workaround.
 
 Reserved for the multi-file definition layout of `definition-bundling-and-continuation-semantics.md` (a Ritual document beside its own `faults.giwri`): every file of one authored definition declares the same `giwri_schema`, and a disagreement between them is a typed error rather than a precedence question.
 
@@ -435,7 +437,7 @@ tags      = ["ci", "demo"]
 - non-filesystem `effect` addressing (network, databases, services);
 - the full runtime/capability/resource vocabulary beyond the minimal V1 set;
 - the typed result-envelope contract (reserved for future policy predicates);
-- the fault-overlay rule schema beyond the illustrative shape above;
+- the fault-family vocabulary and Milestone-5 fault execution semantics beyond the closed `fault_overlay` 0.0.1 authored shape;
 - tracked-Ritual registry/default pointer in `giwri.toml`;
 - JSONL acceptance as a producer convenience for collection slots;
 - the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
