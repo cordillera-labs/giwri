@@ -26,6 +26,17 @@ pub enum ValueSource {
     Evidence,
 }
 
+impl ValueSource {
+    /// The keyword this source class is recorded and reported as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Resolution => "resolution",
+            Self::Evidence => "evidence",
+        }
+    }
+}
+
 /// One producer slot bound into a consumer's view by a derived edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EdgeBinding {
@@ -67,6 +78,18 @@ pub enum RelationKind {
     Template,
     /// The template to the gather over its membership.
     Gathered,
+}
+
+impl RelationKind {
+    /// The keyword this relation kind is recorded and reported as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Collection => "collection",
+            Self::Template => "template",
+            Self::Gathered => "gathered",
+        }
+    }
 }
 
 /// One structural relation of the expansion wiring.
@@ -203,6 +226,18 @@ impl ValidatedRitual {
     #[must_use]
     pub fn policy(&self, summon: &Name) -> Option<&EffectivePolicy> {
         self.policies.get(summon)
+    }
+
+    /// The forward successor adjacency every traversal of this graph walks:
+    /// the union of the derived edge set and the expansion-wiring structural
+    /// relations, producer to consumer.
+    ///
+    /// This is the one adjacency validation itself walks for reachability and
+    /// chant circles, so a planner or an explanation derives nothing new by
+    /// asking for it.
+    #[must_use]
+    pub fn successors(&self) -> BTreeMap<Name, BTreeSet<Name>> {
+        adjacency(&self.edges, &self.relations)
     }
 }
 

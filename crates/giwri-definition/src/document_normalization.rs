@@ -65,8 +65,8 @@ use crate::canonical_json::{CanonicalJson, CanonicalJsonError};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
 use crate::ritual::{
-    AccessMode, Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, ReusePolicy,
-    Ritual, Runtime, Summon,
+    Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, Ritual, Runtime, Summon,
+    SummonSlot,
 };
 use std::fmt;
 
@@ -265,19 +265,6 @@ pub(crate) fn canonical_set(items: Vec<CanonicalJson>) -> Vec<CanonicalJson> {
     keyed.into_iter().map(|(_, item)| item).collect()
 }
 
-pub(crate) const fn reuse_keyword(policy: ReusePolicy) -> &'static str {
-    match policy {
-        ReusePolicy::Never => "never",
-        ReusePolicy::Exact => "exact",
-    }
-}
-
-pub(crate) const fn access_keyword(access: AccessMode) -> &'static str {
-    match access {
-        AccessMode::Read => "read",
-    }
-}
-
 fn summon_record(summon: &Summon) -> CanonicalJson {
     let mut members = vec![member(
         "command",
@@ -286,7 +273,7 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     )];
 
     if let Some(reuse) = summon.reuse {
-        members.push(member("reuse", CanonicalJson::string(reuse_keyword(reuse))));
+        members.push(member("reuse", CanonicalJson::string(reuse.keyword())));
     }
     if let Some(runtime) = &summon.runtime {
         members.push(member("runtime", runtime_record(runtime)));
@@ -298,25 +285,7 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     let bindings = summon.bindings.iter().map(binding_record).collect();
     push_unless_empty(&mut members, "binding", canonical_set(bindings));
 
-    if !summon.slots.is_empty() {
-        let slots = summon
-            .slots
-            .iter()
-            .map(|(name, slot)| {
-                member(
-                    name.as_str(),
-                    CanonicalJson::object_of_distinct_members(vec![
-                        member("path", CanonicalJson::string(slot.path.as_str())),
-                        member("kind", CanonicalJson::string(slot.kind.to_string())),
-                    ]),
-                )
-            })
-            .collect();
-        members.push(member(
-            "slots",
-            CanonicalJson::object_of_distinct_members(slots),
-        ));
-    }
+    push_keyed_constructs(&mut members, "slots", &summon.slots, summon_slot_record);
 
     if let Some(policy) = &summon.policy {
         members.push(member("policy", policy_record(policy)));
@@ -348,10 +317,14 @@ pub(crate) fn input_record(input: &InputEntry) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member(source_key, CanonicalJson::string(reference.to_string())),
         member("target", CanonicalJson::string(input.target.as_str())),
-        member(
-            "access",
-            CanonicalJson::string(access_keyword(input.access)),
-        ),
+        member("access", CanonicalJson::string(input.access.keyword())),
+    ])
+}
+
+pub(crate) fn summon_slot_record(slot: &SummonSlot) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("path", CanonicalJson::string(slot.path.as_str())),
+        member("kind", CanonicalJson::string(slot.kind.to_string())),
     ])
 }
 
@@ -398,7 +371,7 @@ pub(crate) fn expansion_record(expansion: &Expansion) -> CanonicalJson {
                 ),
                 member(
                     "access",
-                    CanonicalJson::string(access_keyword(expansion.item.access)),
+                    CanonicalJson::string(expansion.item.access.keyword()),
                 ),
             ]),
         ),

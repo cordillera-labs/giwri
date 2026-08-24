@@ -3,7 +3,7 @@
 
 use crate::document_loading::Loaded;
 use crate::identity_payload::{IdentityPayload, identity_payload};
-use giwri_definition::{EdgeKind, Name, RelationKind, ValueSource};
+use giwri_definition::{EdgeKind, Name};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -89,27 +89,6 @@ fn slot_kind(kind: giwri_definition::SlotKind) -> String {
     kind.to_string()
 }
 
-fn source_keyword(source: ValueSource) -> &'static str {
-    match source {
-        ValueSource::Resolution => "resolution",
-        ValueSource::Evidence => "evidence",
-    }
-}
-
-fn access_keyword(access: giwri_definition::AccessMode) -> &'static str {
-    match access {
-        giwri_definition::AccessMode::Read => "read",
-    }
-}
-
-fn relation_kind_keyword(kind: RelationKind) -> &'static str {
-    match kind {
-        RelationKind::Collection => "collection",
-        RelationKind::Template => "template",
-        RelationKind::Gathered => "gathered",
-    }
-}
-
 /// Builds the `inspect` payload from an already-loaded and validated
 /// document.
 #[must_use]
@@ -161,9 +140,9 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .iter()
                 .map(|binding| BindingPayload {
                     slot: binding.slot.to_string(),
-                    source: source_keyword(binding.source).to_owned(),
+                    source: binding.source.keyword().to_owned(),
                     target: binding.target.as_str().to_owned(),
-                    access: access_keyword(binding.access).to_owned(),
+                    access: binding.access.keyword().to_owned(),
                 })
                 .collect(),
         })
@@ -176,7 +155,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
         .map(|relation| RelationPayload {
             producer: relation.producer.to_string(),
             consumer: relation.consumer.to_string(),
-            kind: relation_kind_keyword(relation.kind).to_owned(),
+            kind: relation.kind.keyword().to_owned(),
         })
         .collect();
 

@@ -9,9 +9,9 @@
 //! re-derives graph semantics.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{Disposition, EdgeKind, Name, StaticPlan, ValidatedRitual, ValueSource};
+use giwri_definition::{Disposition, EdgeKind, Name, StaticPlan, ValidatedRitual};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 /// One value binding cited as a reason a value edge exists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,13 +62,6 @@ pub struct PredecessorRouting {
 pub struct WhySkippedIf {
     pub name: String,
     pub predecessors: Vec<PredecessorRouting>,
-}
-
-fn source_keyword(source: ValueSource) -> &'static str {
-    match source {
-        ValueSource::Resolution => "resolution",
-        ValueSource::Evidence => "evidence",
-    }
 }
 
 fn parse_declared_producer(graph: &ValidatedRitual, raw: &str) -> Result<Name, GiwriError> {
@@ -171,7 +164,7 @@ pub fn explain_edge(
         .iter()
         .map(|binding| WhyBinding {
             slot: binding.slot.to_string(),
-            source: source_keyword(binding.source).to_owned(),
+            source: binding.source.keyword().to_owned(),
             target: binding.target.as_str().to_owned(),
         })
         .collect();
@@ -199,30 +192,11 @@ pub fn explain_edge(
     })
 }
 
-/// The union of derived edges and expansion-wiring structural relations,
-/// forward from producer to consumer.
-fn adjacency(graph: &ValidatedRitual) -> BTreeMap<Name, BTreeSet<Name>> {
-    let mut adjacency: BTreeMap<Name, BTreeSet<Name>> = BTreeMap::new();
-    for edge in graph.edges() {
-        adjacency
-            .entry(edge.producer.clone())
-            .or_default()
-            .insert(edge.consumer.clone());
-    }
-    for relation in graph.relations() {
-        adjacency
-            .entry(relation.producer.clone())
-            .or_default()
-            .insert(relation.consumer.clone());
-    }
-    adjacency
-}
-
 /// One deterministic witness path from a declared entry to `target`, found by
 /// a multi-source breadth-first walk seeded by every entry in lexicographic
 /// order.
 fn witness_path(graph: &ValidatedRitual, target: &Name) -> Vec<Name> {
-    let forward = adjacency(graph);
+    let forward = graph.successors();
     let mut parent: BTreeMap<Name, Option<Name>> = BTreeMap::new();
     let mut queue: VecDeque<Name> = VecDeque::new();
     for entry in graph.entries() {

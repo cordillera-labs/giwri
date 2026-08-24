@@ -70,13 +70,11 @@
 
 use crate::canonical_json::CanonicalJson;
 use crate::document_normalization::{
-    access_keyword, binding_record, canonical_set, expansion_record, gather_record, input_record,
-    member, names, push_keyed_constructs, push_unless_empty, reuse_keyword, runtime_record,
-    schema_marker,
+    binding_record, canonical_set, expansion_record, gather_record, input_record, member, names,
+    push_keyed_constructs, push_unless_empty, runtime_record, schema_marker, summon_slot_record,
 };
 use crate::graph::{
-    DerivedEdge, EdgeBinding, EffectivePolicy, RelationKind, StructuralRelation, ValidatedRitual,
-    ValueSource,
+    DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
 use crate::ritual::{Disposition, Runtime, Summon};
 use giwri_core::{ContentDigest, DigestDomain};
@@ -148,7 +146,7 @@ fn elaborated_summon_record(summon: &Summon, policy: &EffectivePolicy) -> Canoni
 
     members.push(member(
         "reuse",
-        CanonicalJson::string(reuse_keyword(summon.reuse.unwrap_or_default())),
+        CanonicalJson::string(summon.reuse.unwrap_or_default().keyword()),
     ));
 
     let default_runtime = Runtime::default();
@@ -161,25 +159,7 @@ fn elaborated_summon_record(summon: &Summon, policy: &EffectivePolicy) -> Canoni
     let bindings = summon.bindings.iter().map(binding_record).collect();
     push_unless_empty(&mut members, "binding", canonical_set(bindings));
 
-    if !summon.slots.is_empty() {
-        let slots = summon
-            .slots
-            .iter()
-            .map(|(name, slot)| {
-                member(
-                    name.as_str(),
-                    CanonicalJson::object_of_distinct_members(vec![
-                        member("path", CanonicalJson::string(slot.path.as_str())),
-                        member("kind", CanonicalJson::string(slot.kind.to_string())),
-                    ]),
-                )
-            })
-            .collect();
-        members.push(member(
-            "slots",
-            CanonicalJson::object_of_distinct_members(slots),
-        ));
-    }
+    push_keyed_constructs(&mut members, "slots", &summon.slots, summon_slot_record);
 
     members.push(member("policy", elaborated_policy_record(policy)));
 
@@ -219,23 +199,10 @@ fn elaborated_edge_record(edge: &DerivedEdge) -> CanonicalJson {
 fn elaborated_binding_record(binding: &EdgeBinding) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member("slot", CanonicalJson::string(binding.slot.as_str())),
-        member(
-            "source",
-            CanonicalJson::string(source_keyword(binding.source)),
-        ),
+        member("source", CanonicalJson::string(binding.source.keyword())),
         member("target", CanonicalJson::string(binding.target.as_str())),
-        member(
-            "access",
-            CanonicalJson::string(access_keyword(binding.access)),
-        ),
+        member("access", CanonicalJson::string(binding.access.keyword())),
     ])
-}
-
-const fn source_keyword(source: ValueSource) -> &'static str {
-    match source {
-        ValueSource::Resolution => "resolution",
-        ValueSource::Evidence => "evidence",
-    }
 }
 
 fn elaborated_relation_record(relation: &StructuralRelation) -> CanonicalJson {
@@ -248,19 +215,8 @@ fn elaborated_relation_record(relation: &StructuralRelation) -> CanonicalJson {
             "consumer",
             CanonicalJson::string(relation.consumer.as_str()),
         ),
-        member(
-            "kind",
-            CanonicalJson::string(relation_kind_keyword(relation.kind)),
-        ),
+        member("kind", CanonicalJson::string(relation.kind.keyword())),
     ])
-}
-
-const fn relation_kind_keyword(kind: RelationKind) -> &'static str {
-    match kind {
-        RelationKind::Collection => "collection",
-        RelationKind::Template => "template",
-        RelationKind::Gathered => "gathered",
-    }
 }
 
 #[cfg(test)]

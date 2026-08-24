@@ -28,6 +28,18 @@ pub enum ReusePolicy {
     Exact,
 }
 
+impl ReusePolicy {
+    /// The authored `reuse` keyword this policy is written as, and the
+    /// spelling every canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::Exact => "exact",
+        }
+    }
+}
+
 impl Keyword for ReusePolicy {
     const EXPECTED: &'static str = "\"never\", \"exact\"";
 
@@ -73,6 +85,17 @@ impl Runtime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AccessMode {
     Read,
+}
+
+impl AccessMode {
+    /// The authored `access` keyword this mode is written as, and the
+    /// spelling every canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+        }
+    }
 }
 
 impl Keyword for AccessMode {

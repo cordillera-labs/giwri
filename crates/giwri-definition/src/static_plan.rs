@@ -71,19 +71,7 @@ impl StaticPlan {
         nodes.extend(ritual.expansions.keys().cloned());
         nodes.extend(ritual.gathers.keys().cloned());
 
-        let mut successors: BTreeMap<Name, BTreeSet<Name>> = BTreeMap::new();
-        for edge in graph.edges() {
-            successors
-                .entry(edge.producer.clone())
-                .or_default()
-                .insert(edge.consumer.clone());
-        }
-        for relation in graph.relations() {
-            successors
-                .entry(relation.producer.clone())
-                .or_default()
-                .insert(relation.consumer.clone());
-        }
+        let successors = graph.successors();
 
         let mut indegree: BTreeMap<Name, usize> =
             nodes.iter().cloned().map(|name| (name, 0)).collect();

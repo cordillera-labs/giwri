@@ -37,6 +37,10 @@ use std::fmt::Write as _;
 /// Appendix B note (1) recommends staying within.
 const SAFE_INTEGER_MAGNITUDE: i64 = 9_007_199_254_740_991;
 
+/// The first integer double precision no longer represents exactly: 2^53, one
+/// above [`SAFE_INTEGER_MAGNITUDE`].
+const EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
+
 /// Largest decimal exponent ECMAScript renders in positional notation.
 const POSITIONAL_EXPONENT_LIMIT: usize = 21;
 
@@ -333,10 +337,18 @@ const EXACT_FRACTION_DIGITS: usize = 1080;
 /// A tie exists precisely when the value's *exact* decimal expansion is the
 /// shortest digits with one further digit, a `5`, appended — so the check
 /// compares against that expansion rather than guessing.
+///
+/// Expanding a double to its last exact digit is expensive, so two cases that
+/// provably cannot be ties are settled first: a shortest form already ending
+/// in an even digit is what the tie rule would pick anyway, and a double that
+/// is exactly an integer below 2^53 *is* its own exact decimal expansion, so
+/// its expansion can never be one digit longer than its shortest form. The
+/// second case matters because the schema marker every canonical record
+/// carries is the odd integer 1.
 fn round_ties_to_even(value: f64, shortest: &str) -> String {
     let mut digits: Vec<u8> = shortest.bytes().collect();
     let last = digits.len() - 1;
-    if (digits[last] - b'0') % 2 == 0 {
+    if (digits[last] - b'0') % 2 == 0 || is_exact_integer(value) {
         return shortest.to_owned();
     }
     digits[last] -= 1;
@@ -345,6 +357,13 @@ fn round_ties_to_even(value: f64, shortest: &str) -> String {
         return lowered;
     }
     shortest.to_owned()
+}
+
+/// Whether a positive double carries no fractional part and is small enough
+/// that every integer of its magnitude is represented exactly, which makes its
+/// exact decimal expansion its own digits and nothing further.
+fn is_exact_integer(value: f64) -> bool {
+    value.fract() == 0.0 && value < EXACT_INTEGER_LIMIT
 }
 
 /// The significant digits of a positive double's exact decimal expansion,
@@ -557,6 +576,40 @@ mod tests {
             let rejected = CanonicalJson::number(f64::from_bits(bits)).unwrap_err();
             assert_eq!(format!("{rejected:?}"), rendered);
         }
+    }
+
+    /// The integer fast path of [`round_ties_to_even`] is an optimization, so
+    /// it is pinned against the exact decimal expansion it skips: for an
+    /// integer double below 2^53 the expansion is the shortest digits
+    /// themselves, one digit shorter than any tie, so the general path would
+    /// answer `shortest` too.
+    #[test]
+    fn the_integer_fast_path_answers_what_the_exact_expansion_would() {
+        for value in [
+            1.0,
+            3.0,
+            7.0,
+            9.0,
+            15.0,
+            1_000_000_000_000_001.0,
+            4_503_599_627_370_497.0,
+            9_007_199_254_740_991.0,
+        ] {
+            let shortest = format!("{value}");
+            assert!(is_exact_integer(value), "{value} is an exact integer");
+            assert_eq!(
+                exact_significant_digits(value),
+                shortest,
+                "an integer double expands to exactly its own digits"
+            );
+            assert_eq!(round_ties_to_even(value, &shortest), shortest);
+            assert_eq!(serialize_number(-value), format!("-{shortest}"));
+        }
+
+        // The gate must not swallow a genuine tie, which always has a
+        // fractional part, nor an integer too large to be exact.
+        assert!(!is_exact_integer(f64::from_bits(0x4314_3ff3_c1cb_0959)));
+        assert!(!is_exact_integer(1e23));
     }
 
     /// The notation boundaries ECMAScript switches at, plus the integer forms
