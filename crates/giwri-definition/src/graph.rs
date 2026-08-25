@@ -116,13 +116,21 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
             }
 
             // The structural validator has already rejected expansion sites,
-            // undeclared producers, and evidence from non-Summons, so every
-            // remaining producer has one effective Summon policy.
-            let policy = &graph.policies()[producer];
-            let routed: Vec<Disposition> = Disposition::ALL
-                .into_iter()
-                .filter(|disposition| policy.successors(*disposition).contains(consumer))
-                .collect();
+            // undeclared producers, and evidence from non-Summons, so exactly
+            // one effective Summon policy has this producer name. Iterate the
+            // map instead of partial indexing so this layer introduces no
+            // unreachable panic branch solely to restate that invariant.
+            let mut routed = Vec::new();
+            for (candidate, policy) in graph.policies() {
+                if candidate != producer {
+                    continue;
+                }
+                for disposition in Disposition::ALL {
+                    if policy.successors(disposition).contains(consumer) {
+                        routed.push(disposition);
+                    }
+                }
+            }
 
             let key = if input.source.is_evidence() {
                 "evidence-from"
