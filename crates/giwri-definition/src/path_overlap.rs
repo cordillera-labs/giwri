@@ -203,10 +203,7 @@ mod tests {
             equal_scope_join(BindingKind::Edit, BindingKind::Output),
             None
         );
-        assert_eq!(
-            equal_scope_join(BindingKind::Read, BindingKind::Read),
-            None
-        );
+        assert_eq!(equal_scope_join(BindingKind::Read, BindingKind::Read), None);
     }
 
     #[test]
