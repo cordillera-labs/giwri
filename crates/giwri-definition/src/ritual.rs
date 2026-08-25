@@ -321,6 +321,7 @@ pub enum Disposition {
     Resolved,
     ExecutionFailed,
     ContractFailed,
+    InputConflicted,
     Abandoned,
     Skipped,
 }
@@ -329,10 +330,11 @@ impl Disposition {
     /// Every terminal disposition an output policy may route, in a fixed
     /// order so that effective-policy iteration never depends on which
     /// classes an author happened to declare.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
+        Self::InputConflicted,
         Self::Abandoned,
         Self::Skipped,
     ];
@@ -344,6 +346,7 @@ impl Disposition {
             Self::Resolved => "resolved",
             Self::ExecutionFailed => "execution_failed",
             Self::ContractFailed => "contract_failed",
+            Self::InputConflicted => "input_conflicted",
             Self::Abandoned => "abandoned",
             Self::Skipped => "skipped",
         }
@@ -948,6 +951,7 @@ mod tests {
             "policy.resolved         = [\"report\"]\n",
             "policy.execution_failed = []\n",
             "policy.contract_failed  = [\"diagnose\"]\n",
+            "policy.input_conflicted = [\"reconcile\"]\n",
             "policy.abandoned        = [\"audit\"]\n",
             "policy.skipped          = [\"audit\"]\n"
         ))
@@ -958,11 +962,15 @@ mod tests {
             parsed.successors[&Disposition::Resolved],
             vec![name("report")]
         );
+        assert_eq!(
+            parsed.successors[&Disposition::InputConflicted],
+            vec![name("reconcile")]
+        );
         assert!(
             parsed.successors[&Disposition::ExecutionFailed].is_empty(),
             "an explicitly empty class activates nothing"
         );
-        assert_eq!(parsed.successors.len(), 5);
+        assert_eq!(parsed.successors.len(), 6);
 
         assert_eq!(
             kind_of("policy.retried = [\"x\"]\n"),
@@ -1449,6 +1457,7 @@ mod tests {
             "policy.resolved         = []\n",
             "policy.execution_failed = []\n",
             "policy.contract_failed  = []\n",
+            "policy.input_conflicted = []\n",
             "policy.abandoned        = []\n",
             "policy.skipped          = []\n"
         ))
