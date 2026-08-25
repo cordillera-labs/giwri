@@ -215,7 +215,7 @@ shared immutable expanded tree
             |
    +--------+---------+
    |                  |
-private edit       fresh output/scratch
+private edit       fresh create/scratch
 projection         projections
 ```
 
@@ -440,7 +440,7 @@ terminal outcome classified
         |
 persistence policy evaluated
         |
-eligible edit/output state harvested
+eligible edit/create state harvested
         |
 immutable content stored
         |

@@ -136,7 +136,7 @@ impl BindingKind {
         match self {
             Self::Read => "read",
             Self::Edit => "edit",
-            Self::Create => "output",
+            Self::Create => "create",
             Self::Scratch => "scratch",
             Self::Effect => "effect",
         }
@@ -144,7 +144,7 @@ impl BindingKind {
 }
 
 impl Keyword for BindingKind {
-    const EXPECTED: &'static str = "\"read\", \"edit\", \"output\", \"scratch\", \"effect\"";
+    const EXPECTED: &'static str = "\"read\", \"edit\", \"create\", \"scratch\", \"effect\"";
 
     fn from_keyword(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.keyword() == value)
@@ -765,7 +765,7 @@ mod tests {
             kind_of("binding = [{ kind = \"delete\", path = \"/x\" }]\n"),
             DefinitionErrorKind::UnknownValue {
                 value: "delete".to_owned(),
-                expected: "\"read\", \"edit\", \"output\", \"scratch\", \"effect\"",
+                expected: "\"read\", \"edit\", \"create\", \"scratch\", \"effect\"",
             }
         );
         assert_eq!(
