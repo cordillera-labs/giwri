@@ -10,6 +10,19 @@ This document records the design direction before the exact storage format or au
 
 See [`decentralized-project-state.md`](decentralized-project-state.md) for the replication model that makes this history portable across machines while preserving branch structure and mergeable execution evidence.
 
+### Current implementation
+
+The M1 `giwri-lore` store and `giwri ritual` CLI implement the settled
+portions of this design: immutable revision records with observation
+identity, compare-and-set heads, two-level (textual/semantic) divergence
+reporting, unbound lineage, and apocryphal imports recovered by exact content
+identity. Cross-replica reconciliation and entity-lineage correspondence
+remain unimplemented, matching the open questions below. The CLI subcommand
+vocabulary (`track`/`status`/`commit`/`snapshot`/`import`) is intentionally
+unstable and not a claim about the eventual reconciliation surface. See
+[`definition-revision-store.md`](definition-revision-store.md) for the
+as-built guide.
+
 ## A separate authoritative state domain
 
 Workflow-definition history should be a distinct engine-authoritative state domain, separate from ordinary workflow artifacts and outside workflow capabilities.

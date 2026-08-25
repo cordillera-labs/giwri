@@ -133,6 +133,18 @@ Under the jokes, Skivrik has a stubbornly serious engineering ethic: wake only w
 
 > **“The dead deserve rest. The living deserve short feedback loops.”**
 
+## Definition history
+
+GIWRI treats a workflow definition the way Necroburough treats a body: exact
+facts about it — what it contained, which revision produced it, what ran
+because of it — are always recoverable, even when the longer story of what it
+*continues* is still being argued over. `giwri-lore` is the part of GIWRI
+that keeps those two questions separate on purpose. It will tell you
+precisely which Ritual revision a run used. It will tell you, honestly, when
+it doesn't yet know whether that revision is a rename, a replacement, or
+something genuinely new — and it will never quietly decide for you. See
+[`giwri ritual`](docs/definition-revision-store.md) for the CLI surface.
+
 ## Documentation
 
 - [`docs/empirical-agentic-graph-engineering.md`](docs/empirical-agentic-graph-engineering.md) — research framing for treating agentic graph architecture as a measurable, perturbable, and eventually simulatable experimental object.
@@ -140,6 +152,7 @@ Under the jokes, Skivrik has a stubbornly serious engineering ethic: wake only w
 - [`docs/workflow-tooling-failure-matrix.md`](docs/workflow-tooling-failure-matrix.md) — comparative investigation of workflow-tool mechanisms by failure mode, ending in GIWRI adopt/adapt/reject decisions and reference invariants.
 - [`docs/control-execution-semantics.md`](docs/control-execution-semantics.md) — pre-format semantic decisions for declared structure, runtime mapped multiplicity, retries, revenance, reuse, outcomes, failure retention, fan-out, Vigils, resume, and fault campaigns.
 - [`docs/workflow-definition-lineage.md`](docs/workflow-definition-lineage.md) — design direction for durable workflow source history, exact definition revisions, entity lineage, graph-instance pinning, and coherent longitudinal statistics across evolving Rituals.
+- [`docs/definition-revision-store.md`](docs/definition-revision-store.md) — the as-built `giwri-lore` revision store and `giwri ritual` CLI: on-disk shape, two-level divergence, and a worked track/commit/snapshot/import walkthrough.
 - [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local architecture snapshot aligned with the current normative semantic documents and schema-freeze boundaries.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.

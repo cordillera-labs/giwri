@@ -45,6 +45,8 @@ The friendly technical product name is **Goblin Loop Engine**. Operators commonl
 | Bell Tower | Durable human-attention routing, not workflow truth |
 | Ash Drawer | Retained failure/rejected-branch evidence |
 | Interment | Deliberate retirement of retained state |
+| Extinct branch | A revision authored and permanently preserved, but never joined to a maintained tracked lineage |
+| Resurrection ambiguity | The cross-replica case where one history continues a lineage unaware another has already treated it as settled; convergence never silently picks a winner |
 | Reliquarians | Custodians of provenance, retained remains, and reclamation policy |
 | Useful Bone Drawer | A generic `util` / `utils` / `helper` / `helpers` module that accumulates unrelated responsibilities |
 
