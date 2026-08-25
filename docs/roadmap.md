@@ -14,7 +14,7 @@ V1 must include:
 
 - declared acyclic artifact causality and stable identities, with finite runtime mapped activation multiplicity only at declared expansion sites;
 - generic local shell actions and a small set of deterministic convenience actions;
-- `read` / `edit` / `output` / `scratch` / `effect` semantics;
+- `read` / `edit` / `create` / `scratch` / `effect` semantics;
 - per-activation private execution views;
 - immutable local CAS/Merkle directory representation with logical identity separated from physical representation;
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
@@ -82,7 +82,7 @@ This prevents a static-only persistence model from hardening into the implementa
 ### Milestone 2: V1 transactional shell execution and private state
 
 - Freeze/import source state as immutable trees rather than mutating the live checkout by default.
-- Implement the first execution-view backend and `read` / `edit` / `output` / `scratch` / `effect` bindings.
+- Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` / `effect` bindings.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
 - Implement Waking authorization, scratch cleanup, transactional result commit, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.

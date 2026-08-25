@@ -1,0 +1,665 @@
+//! Ties argument parsing to the command library functions and decides exit
+//! codes and where output goes.
+//!
+//! Success: exit 0, a human-readable report on stdout, or with `--json` a
+//! [`MachineEnvelope`] payload on stdout. Failure: exit nonzero, the located
+//! error message on stderr, or with `--json` a [`MachineErrorEnvelope`] on
+//! stdout carrying a stable machine code. That `--json` envelope contract
+//! covers command *execution* errors only; a usage/argument-parse failure —
+//! clap rejecting the invocation, [`run`] rejecting a non-UTF-8 argument
+//! before clap ever sees it, or the one Ritual document being named neither
+//! or both ways — is always an exit-2 stderr diagnostic, `--json` or not,
+//! matching how clap itself reports a bad flag.
+//!
+//! A `--project` configuration can also be valid and still carry a Capture
+//! boundary entry that has no effect. That is a warning, never a failure:
+//! exit codes and reported identities are untouched, human mode prints a
+//! `warning:` line per inert entry on stderr ahead of the report, and `--json`
+//! carries them in the envelope's `warnings` array — the *error* envelope's
+//! as much as the success envelope's, so that a warning about the invocation
+//! stays visible however the command it preceded turns out.
+
+use crate::capture_warning_report::{capture_warnings, warning_line};
+use crate::cli::{Cli, Command, WhyQuestion};
+use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::document_loading::{load, load_project};
+use crate::error_code;
+use crate::inspect_command::{inspect_payload, render_table as render_inspect_table};
+use crate::validate_command::{summary_line, validate_payload};
+use crate::why_command::{
+    explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
+};
+use clap::Parser;
+use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, MachineWarning};
+use serde::Serialize;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::Path;
+use std::process::ExitCode;
+
+const EXIT_SUCCESS: u8 = 0;
+const EXIT_FAILURE: u8 = 1;
+const EXIT_USAGE: u8 = 2;
+
+/// Parses the real process arguments and runs the resulting command against
+/// the real process stdout and stderr.
+///
+/// This is the only call `main` makes: every other line of behavior lives in
+/// [`execute`], which is unit-testable without touching real process I/O.
+/// GIWRI paths and names are UTF-8 (the authored surface requires Unicode
+/// NFC throughout), but the *shell* can still hand this process an
+/// arbitrary non-UTF-8 byte string as an argument. Rather than assume that
+/// never happens — `String::from_utf8` on such a byte string panics — a
+/// non-UTF-8 argument is rejected gracefully here, before [`execute`] or
+/// clap ever sees it: a located message on stderr and exit 2, the same
+/// usage-error shape clap itself uses for a bad flag.
+#[must_use]
+pub fn run() -> ExitCode {
+    run_os(
+        std::env::args_os(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
+}
+
+/// Converts OS-level process arguments to UTF-8, or runs the resulting
+/// command; the thin, unit-testable seam beneath [`run`].
+///
+/// Splitting this out of [`run`] is what makes the non-UTF-8 rejection path
+/// reachable from a test: [`run`] itself can only ever observe this test
+/// binary's own real, UTF-8 arguments, but [`run_os`] accepts any
+/// `OsString` iterator, including one built from arbitrary bytes.
+fn run_os(
+    args_os: impl Iterator<Item = OsString>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match convert_argv(args_os) {
+        Ok(owned) => {
+            let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+            execute(&args, out, err)
+        }
+        Err(error) => {
+            let _ = writeln!(err, "{error}");
+            ExitCode::from(EXIT_USAGE)
+        }
+    }
+}
+
+/// Converts every OS-level argument to UTF-8, or names the first one that
+/// is not, located by its position in argv.
+///
+/// Since we can't know whether `--json` was requested when the very byte
+/// that would tell us might be the broken one, this never produces a
+/// `--json` envelope: the caller always reports it as a plain stderr
+/// diagnostic, matching a clap usage error.
+fn convert_argv(args_os: impl Iterator<Item = OsString>) -> Result<Vec<String>, CliError> {
+    args_os
+        .enumerate()
+        .map(|(index, arg)| {
+            arg.into_string()
+                .map_err(|_| CliError::new(format!("argv[{index}]"), CliErrorKind::NonUtf8Argument))
+        })
+        .collect()
+}
+
+/// Parses `args` and runs the resulting command, writing to `out` and `err`
+/// instead of the real process streams.
+///
+/// `args` is a plain string slice and `out`/`err` are trait objects, rather
+/// than generic parameters, so that every caller — the real process
+/// arguments and streams in [`run`], and the in-memory argument lists and
+/// buffers this crate's own tests use — shares exactly one monomorphization
+/// of every function below. A generic parameter here would give every
+/// distinctly-shaped call site (every different argument-list length, in
+/// particular) its own separate instantiation, most of which only a fraction
+/// of this crate's tests could ever reach.
+pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let cli = match Cli::try_parse_from(args.iter().copied()) {
+        Ok(cli) => cli,
+        Err(parse_error) => return report_parse_error(&parse_error, out, err),
+    };
+
+    // The one Ritual document path is resolved here, beside clap's own usage
+    // errors and before any file is read: naming neither or both of its two
+    // forms is a usage error, and the contract is that a usage error is
+    // always an exit-2 stderr diagnostic, `--json` or not.
+    let path = match cli.command.file_args().resolve() {
+        Ok(path) => path,
+        Err(usage_error) => {
+            let _ = writeln!(err, "{usage_error}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+
+    let mut warnings = Vec::new();
+    if let Some(project_path) = &cli.project {
+        match load_project(project_path) {
+            Ok(config) => warnings = capture_warnings(&config),
+            Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
+        }
+        if !cli.json {
+            for warning in &warnings {
+                let _ = writeln!(err, "{}", warning_line(warning));
+            }
+        }
+    }
+
+    match run_command(&cli, &path, warnings.clone()) {
+        Ok(report) => {
+            let _ = writeln!(out, "{report}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, cli.json, warnings, out, err),
+    }
+}
+
+fn report_parse_error(
+    parse_error: &clap::Error,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if parse_error.use_stderr() {
+        let _ = write!(err, "{}", parse_error.render());
+        ExitCode::from(EXIT_USAGE)
+    } else {
+        let _ = write!(out, "{}", parse_error.render());
+        ExitCode::from(EXIT_SUCCESS)
+    }
+}
+
+/// Reports a command-execution failure, carrying along any warnings already
+/// collected: human mode has printed them to stderr already, and `--json`
+/// carries them in the error envelope, so they stay visible either way.
+fn report_error(
+    error: &GiwriError,
+    json: bool,
+    warnings: Vec<MachineWarning>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if json {
+        let envelope = MachineErrorEnvelope::with_warnings(
+            MachineError::new(error_code::code(error), error.to_string()),
+            warnings,
+        );
+        let rendered = serde_json::to_string_pretty(&envelope)
+            .expect("a machine error envelope always serializes");
+        let _ = writeln!(out, "{rendered}");
+    } else {
+        let _ = writeln!(err, "{error}");
+    }
+    ExitCode::from(EXIT_FAILURE)
+}
+
+/// Renders a successful payload: the pretty `MachineEnvelope` JSON under
+/// `--json`, or `human(&payload)` otherwise.
+///
+/// `warnings` rides along only in the machine envelope; the human report has
+/// already had them printed to stderr, so that they are visible even when the
+/// command that follows goes on to fail.
+fn render_success<T: Serialize>(
+    json: bool,
+    warnings: Vec<MachineWarning>,
+    payload: T,
+    human: impl FnOnce(&T) -> String,
+) -> String {
+    if json {
+        serde_json::to_string_pretty(&MachineEnvelope::with_warnings(payload, warnings))
+            .expect("a machine envelope always serializes")
+    } else {
+        human(&payload)
+    }
+}
+
+fn run_command(
+    cli: &Cli,
+    path: &Path,
+    warnings: Vec<MachineWarning>,
+) -> Result<String, GiwriError> {
+    match &cli.command {
+        Command::Validate { .. } => {
+            let loaded = load(path)?;
+            let payload = validate_payload(&loaded);
+            Ok(render_success(cli.json, warnings, payload, |payload| {
+                summary_line(payload)
+            }))
+        }
+        Command::Inspect { .. } => {
+            let loaded = load(path)?;
+            let payload = inspect_payload(&loaded);
+            Ok(render_success(cli.json, warnings, payload, |payload| {
+                render_inspect_table(payload)
+            }))
+        }
+        Command::Why { question, .. } => {
+            let loaded = load(path)?;
+            match question {
+                WhyQuestion::Edge { producer, consumer } => {
+                    let answer = explain_edge(&loaded.graph, producer, consumer)?;
+                    Ok(render_success(cli.json, warnings, answer, |answer| {
+                        render_edge(answer)
+                    }))
+                }
+                WhyQuestion::Summon { name } => {
+                    let answer = explain_summon(&loaded.graph, &loaded.plan, name)?;
+                    Ok(render_success(cli.json, warnings, answer, |answer| {
+                        render_summon(answer)
+                    }))
+                }
+                WhyQuestion::SkippedIf { name } => {
+                    let answer = explain_skipped_if(&loaded.graph, name)?;
+                    Ok(render_success(cli.json, warnings, answer, |answer| {
+                        render_skipped_if(answer)
+                    }))
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use giwri_definition::WORKED_EXAMPLE;
+
+    fn fixture(text: &str) -> tempfile::NamedTempFile {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file
+    }
+
+    fn run_args(args: &[&str]) -> (String, String) {
+        let (stdout, stderr, _) = run_args_with_status(args);
+        (stdout, stderr)
+    }
+
+    #[test]
+    fn validate_reports_a_human_summary_on_success() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
+        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn validate_reports_a_machine_envelope_under_json() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, stderr) =
+            run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["payload"]["summon_count"], 9);
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn a_failed_validate_reports_the_located_error_on_stderr() {
+        let file = fixture("giwri_schema = ");
+        let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("invalid TOML"));
+    }
+
+    #[test]
+    fn a_failed_validate_reports_a_machine_error_envelope_on_stdout_under_json() {
+        let file = fixture("giwri_schema = ");
+        let (stdout, stderr) =
+            run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
+        assert!(stderr.is_empty());
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["error"]["code"], "syntax");
+    }
+
+    #[test]
+    fn inspect_reports_a_table_and_a_machine_envelope() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, _) = run_args(&["giwri", "inspect", file.path().to_str().unwrap()]);
+        assert!(stdout.contains("plan:"));
+
+        let (json_stdout, _) =
+            run_args(&["giwri", "--json", "inspect", file.path().to_str().unwrap()]);
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert!(value["payload"]["plan"].is_array());
+    }
+
+    #[test]
+    fn why_edge_summon_and_skipped_if_all_report_successfully() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+
+        let (edge_stdout, _) = run_args(&["giwri", "why", path, "edge", "build", "unit-tests"]);
+        assert!(edge_stdout.contains("build -> unit-tests"));
+
+        let (summon_stdout, _) = run_args(&["giwri", "why", path, "summon", "report"]);
+        assert!(summon_stdout.contains("rank"));
+
+        let (skipped_stdout, _) = run_args(&["giwri", "why", path, "skipped-if", "report"]);
+        assert!(skipped_stdout.contains("skipped"));
+    }
+
+    #[test]
+    fn why_edge_reports_a_located_error_for_an_unknown_name() {
+        let file = fixture(WORKED_EXAMPLE);
+        let (stdout, stderr) = run_args(&[
+            "giwri",
+            "why",
+            file.path().to_str().unwrap(),
+            "edge",
+            "absent",
+            "build",
+        ]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("no Summon, expansion site, or gather named 'absent'"));
+    }
+
+    #[test]
+    fn a_broken_document_fails_inspect_and_every_why_question() {
+        let file = fixture("giwri_schema = ");
+        let path = file.path().to_str().unwrap();
+
+        let (stdout, stderr) = run_args(&["giwri", "inspect", path]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("invalid TOML"));
+
+        let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "a"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("invalid TOML"));
+    }
+
+    #[test]
+    fn why_summon_and_skipped_if_report_located_errors_for_unknown_names() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+
+        let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "absent"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("no Summon named 'absent' is declared"));
+
+        let (stdout, stderr) = run_args(&["giwri", "why", path, "skipped-if", "absent"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("no Summon named 'absent' is declared"));
+    }
+
+    #[test]
+    fn a_project_flag_is_validated_before_the_command_runs() {
+        let ritual = fixture(WORKED_EXAMPLE);
+        let broken_project = fixture("giwri_schema = \"0.0.1\"\n");
+        let (stdout, stderr) = run_args(&[
+            "giwri",
+            "--project",
+            broken_project.path().to_str().unwrap(),
+            "validate",
+            ritual.path().to_str().unwrap(),
+        ]);
+        assert!(stdout.is_empty());
+        assert!(!stderr.is_empty());
+    }
+
+    #[test]
+    fn a_valid_project_flag_lets_the_command_run() {
+        let ritual = fixture(WORKED_EXAMPLE);
+        let project = fixture("giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n");
+        let (stdout, stderr) = run_args(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "validate",
+            ritual.path().to_str().unwrap(),
+        ]);
+        assert!(!stdout.is_empty());
+        assert!(stderr.is_empty());
+    }
+
+    /// A `giwri.toml` whose `exclude` entry refines none of its `include`
+    /// entries: valid path-scope algebra that narrows nothing.
+    const USELESS_NARROWING: &str = concat!(
+        "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+        "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
+    );
+
+    fn run_with_project(project: &str, json: bool) -> (String, String, ExitCode) {
+        let ritual = fixture(WORKED_EXAMPLE);
+        let project = fixture(project);
+        let mut args = vec!["giwri", "--project", project.path().to_str().unwrap()];
+        if json {
+            args.push("--json");
+        }
+        args.extend(["validate", ritual.path().to_str().unwrap()]);
+        run_args_with_status(&args)
+    }
+
+    #[test]
+    fn a_useless_capture_narrowing_warns_on_stderr_and_still_succeeds() {
+        let (stdout, stderr, status) = run_with_project(USELESS_NARROWING, false);
+        assert_eq!(
+            stderr,
+            concat!(
+                "warning: capture.exclude[0]: exclude 'docs/' refines no include pattern ",
+                "and narrows nothing\n"
+            )
+        );
+        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+    }
+
+    #[test]
+    fn a_useless_capture_narrowing_rides_the_json_envelopes_warnings_array() {
+        let (stdout, stderr, status) = run_with_project(USELESS_NARROWING, true);
+        assert!(stderr.is_empty(), "--json reports on stdout only");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["payload"]["summon_count"], 9);
+        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
+        assert_eq!(
+            value["warnings"][0]["message"],
+            "exclude 'docs/' refines no include pattern and narrows nothing"
+        );
+    }
+
+    /// Runs `validate` over a broken Ritual document beside `project`.
+    fn run_failing_with_project(project: &str, json: bool) -> (String, String, ExitCode) {
+        let ritual = fixture("giwri_schema = ");
+        let project = fixture(project);
+        let mut args = vec!["giwri", "--project", project.path().to_str().unwrap()];
+        if json {
+            args.push("--json");
+        }
+        args.extend(["validate", ritual.path().to_str().unwrap()]);
+        run_args_with_status(&args)
+    }
+
+    #[test]
+    fn a_capture_warning_stays_visible_when_the_command_it_preceded_fails() {
+        let (stdout, stderr, status) = run_failing_with_project(USELESS_NARROWING, false);
+        assert!(stdout.is_empty());
+        assert!(
+            stderr.starts_with("warning: capture.exclude[0]:"),
+            "human mode prints the warning ahead of the failure"
+        );
+        assert!(stderr.contains("invalid TOML"));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+
+        let (json_stdout, json_stderr, json_status) =
+            run_failing_with_project(USELESS_NARROWING, true);
+        assert!(json_stderr.is_empty(), "--json reports on stdout only");
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert_eq!(value["error"]["code"], "syntax");
+        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
+    }
+
+    #[test]
+    fn a_failure_with_no_warnings_carries_no_warnings_array() {
+        let effective = concat!(
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
+        );
+        let (stdout, _, _) = run_failing_with_project(effective, true);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(value.get("warnings").is_none(), "an empty array is omitted");
+    }
+
+    #[test]
+    fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
+        let effective = concat!(
+            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
+        );
+        let (_, stderr, _) = run_with_project(effective, false);
+        assert!(stderr.is_empty());
+
+        let (stdout, _, _) = run_with_project(effective, true);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(value.get("warnings").is_none(), "an empty array is omitted");
+    }
+
+    fn run_args_with_status(args: &[&str]) -> (String, String, ExitCode) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = execute(args, &mut out, &mut err);
+        (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+            status,
+        )
+    }
+
+    fn assert_usage_error(args: &[&str], expected: &str) {
+        let (stdout, stderr, status) = run_args_with_status(args);
+        assert!(stdout.is_empty(), "a usage error writes no report");
+        assert!(stderr.contains(expected), "stderr was {stderr:?}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_USAGE)),
+            "usage errors are exit 2"
+        );
+    }
+
+    #[test]
+    fn naming_the_document_both_ways_or_no_way_is_an_exit_2_usage_error() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+
+        assert_usage_error(&["giwri", "validate", path, "--file", path], "both");
+        assert_usage_error(&["giwri", "inspect", path, "--file", path], "both");
+        assert_usage_error(
+            &["giwri", "why", path, "--file", path, "summon", "a"],
+            "both",
+        );
+        assert_usage_error(&["giwri", "validate"], "no Ritual document was named");
+    }
+
+    #[test]
+    fn a_file_argument_usage_error_stays_a_stderr_diagnostic_under_json() {
+        let file = fixture(WORKED_EXAMPLE);
+        let path = file.path().to_str().unwrap();
+
+        assert_usage_error(
+            &["giwri", "--json", "validate", path, "--file", path],
+            "both",
+        );
+        assert_usage_error(
+            &["giwri", "--json", "validate"],
+            "no Ritual document was named",
+        );
+    }
+
+    #[test]
+    fn help_is_printed_to_stdout_and_exits_success() {
+        let (stdout, stderr) = run_args(&["giwri", "--help"]);
+        assert!(!stdout.is_empty());
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_subcommand_is_a_usage_error_on_stderr() {
+        let (stdout, stderr) = run_args(&["giwri", "frobnicate"]);
+        assert!(stdout.is_empty());
+        assert!(!stderr.is_empty());
+    }
+
+    #[test]
+    fn run_delegates_to_execute_against_the_real_process_arguments_and_streams() {
+        // `run` reads the real process arguments and cannot be observed
+        // through captured writers, but it must not panic and must return
+        // control however this test binary's own arguments happen to parse.
+        let _ = run();
+    }
+
+    fn run_os_args(args_os: Vec<OsString>) -> (String, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _ = run_os(args_os.into_iter(), &mut out, &mut err);
+        (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    #[test]
+    fn valid_utf8_os_args_run_normally_through_run_os() {
+        let file = fixture(WORKED_EXAMPLE);
+        let args_os: Vec<OsString> = ["giwri", "validate", file.path().to_str().unwrap()]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let (stdout, stderr) = run_os_args(args_os);
+        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stderr.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_argument_is_a_located_usage_error_on_stderr() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let broken = OsString::from_vec(vec![0xFF, 0x2E, b't', b'o', b'm', b'l']);
+        let args_os = vec![OsString::from("giwri"), OsString::from("validate"), broken];
+        let (stdout, stderr) = run_os_args(args_os);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("argv[2]"));
+        assert!(stderr.contains("the argument is not valid UTF-8"));
+    }
+
+    #[test]
+    fn convert_argv_locates_the_first_non_utf8_argument_by_index() {
+        let owned = convert_argv(
+            ["giwri", "validate"]
+                .into_iter()
+                .map(OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(owned, vec!["giwri".to_owned(), "validate".to_owned()]);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let broken = OsString::from_vec(vec![0xFF]);
+            let error =
+                convert_argv(vec![OsString::from("giwri"), broken].into_iter()).unwrap_err();
+            assert_eq!(error.location(), "argv[1]");
+            assert_eq!(error.kind(), &CliErrorKind::NonUtf8Argument);
+        }
+    }
+}

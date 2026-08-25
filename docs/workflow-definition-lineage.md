@@ -99,14 +99,16 @@ The identity scheme for definition revisions is settled. It follows the uniform 
 
 ### Normalization contract — settled
 
-Normalization is **minimal and syntactic**:
+Normalized definition identity is the **canonical identity of what was explicitly authored, modulo representation choices that the authoring surface declares non-semantic, but before semantic elaboration**:
 
 - the authored document is parsed into typed per-domain structures; each domain's canonical value is encoded with RFC 8785 canonical JSON and digested under that domain's context;
-- normalization erases only comments, formatting, and table/key ordering;
-- it does **not** fill defaults, desugar, or otherwise resolve semantics: an omitted field is absent from the canonical record, and default resolution happens later, at elaboration, under the elaborated-graph identity;
-- authored identifiers are not normalized; identifier validation requires NFC input instead.
+- normalization erases authoring representation differences that the surface schema declares non-semantic: comments, formatting, map/table key ordering, and ordering within explicitly unordered collections;
+- collection order remains content wherever the surface declares it meaningful, such as command argv or other sequence-valued fields; reordering a set-valued field does not manufacture a new normalized content identity;
+- multiplicity follows the authored collection contract rather than falling out accidentally from serialization: where a collection is a set, repeated identical members carry no additional content and may be rejected during validation or collapse to one canonical member; ordered or multiplicity-bearing collections preserve their declared semantics;
+- normalization does **not** fill defaults, desugar constructs, canonicalize authored identifiers or path spelling, derive graph structure, resolve scope equivalence, or otherwise perform elaboration: an omitted field remains absent from the normalized record, and effective/default semantics are resolved later under the elaborated-graph identity;
+- authored identifiers are not rewritten; identifier validation requires NFC input instead.
 
-Consequently two definitions differing only by an explicit-default versus an omitted field have distinct normalized identities; their semantic equality surfaces at the elaborated-graph digest, not before.
+Consequently two definitions differing only in the ordering of an order-free collection have the same normalized identity, while two definitions differing by an explicit default versus an omitted field remain distinct normalized identities. Likewise, authored spellings that the surface preserves, such as `/x` versus `/x/`, may remain distinct at normalized identity even when elaboration proves them semantically equivalent. Those later equivalences surface at the elaborated-graph digest, not by erasing authored intent prematurely.
 
 ### Cross-replica convergence is deliberately not identity-level
 

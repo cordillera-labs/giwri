@@ -1,0 +1,16 @@
+[package]
+name = "giwri-definition"
+description = "Typed authored-surface document model and strict parser for GIWRI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+giwri-core = { path = "../giwri-core" }
+toml.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true
