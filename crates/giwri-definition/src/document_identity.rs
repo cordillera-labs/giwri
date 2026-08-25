@@ -1,21 +1,64 @@
-//! Domain-separated identities for one authored Ritual document.
+//! The four content identities an authored Ritual root document carries.
 //!
-//! A whole raw document snapshot answers the exact-byte provenance question.
-//! Independently normalized domain digests answer which maintained semantic
-//! content changed. Neither identity is the revision observation identity: a
-//! later persistence layer gives each independently created revision its own
-//! UUIDv7 `DefinitionRevisionId` and points that observation at these content
-//! identities.
+//! The document snapshot and the per-domain normalized identities are
+//! different identity roles, not two spellings of one thing:
+//!
+//! - the **document snapshot** digests the whole root document's raw bytes
+//!   under `definition-text`. It is provenance evidence and execution-pinning
+//!   material: byte-identical text has identical identity, and any edit at all
+//!   — a comment, a reflowed table — produces a new snapshot;
+//! - each **normalized domain digest** is that domain's content identity,
+//!   taken over the RFC 8785 bytes of its canonical record under its own
+//!   digest domain.
+//!
+//! Because the domains are normalized independently, a change confined to
+//! descriptive metadata or to fault configuration produces a new snapshot
+//! without producing a new Ritual content identity, and a formatting-only edit
+//! produces a new snapshot without changing any normalized identity at all.
+//! Divergence reporting is correspondingly two-level: a working file may be
+//! textually diverged while semantically identical, and the two conditions are
+//! distinguishable by construction.
+//!
+//! A domain that is absent from the document has no record and therefore no
+//! identity in its domain — absence is not an empty record.
 
+use crate::canonical_json::CanonicalJson;
 use crate::document::RitualDocument;
-use crate::document_normalization::{normalize_document, DocumentNormalizationError};
+use crate::document_normalization::{
+    NormalizationError, normalized_fault_overlay_record, normalized_ritual_record,
+    normalized_run_metadata_record,
+};
 use crate::error::DefinitionError;
 use giwri_core::{ContentDigest, DigestDomain};
+use std::fmt;
 
-/// Every content identity carried by one successfully parsed authored document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why one authored text has no identity.
+///
+/// Identity is taken over a document, so the text must first be a document:
+/// [`DocumentIdentity::compute`] parses and digests as one act, and this is
+/// the union of the two rejections that act can produce.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IdentityError {
+    /// The text is not a well-formed Ritual root document.
+    Definition(DefinitionError),
+    /// A domain holds a value with no canonical form.
+    Normalization(NormalizationError),
+}
+
+impl fmt::Display for IdentityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Definition(error) => write!(f, "{error}"),
+            Self::Normalization(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for IdentityError {}
+
+/// The content identities of one authored Ritual root document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DocumentIdentity {
-    document: RitualDocument,
     definition_text: ContentDigest,
     normalized_definition: ContentDigest,
     normalized_fault_overlay: Option<ContentDigest>,
@@ -23,174 +66,257 @@ pub struct DocumentIdentity {
 }
 
 impl DocumentIdentity {
-    /// Parses one authored Ritual root document and computes every independent
-    /// content identity over its frozen canonical representation.
-    pub fn compute(text: &str) -> Result<Self, DocumentIdentityError> {
-        let document = RitualDocument::parse(text).map_err(DocumentIdentityError::Definition)?;
-        let normalized = normalize_document(&document).map_err(DocumentIdentityError::Normalization)?;
-        let definition_text = ContentDigest::new(DigestDomain::DefinitionText, text.as_bytes());
-        let normalized_definition = ContentDigest::new(
+    /// Parses `text` and computes the four identities of the document it
+    /// spells, returning both.
+    ///
+    /// The parse happens here rather than in the caller because the snapshot
+    /// identity is taken over these bytes while the normalized identities are
+    /// taken over their parse. Were both supplied by a caller, one file's text
+    /// could be paired with another file's parse, and the recorded snapshot
+    /// would not carry the content it claims. One entry point taking one text
+    /// makes that pairing unspellable, and the returned document is the parse
+    /// the identities were taken over, so no caller parses twice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IdentityError::Definition`] when `text` is not a well-formed
+    /// Ritual root document, and [`IdentityError::Normalization`] when a
+    /// domain holds a value with no canonical JSON representation — a metadata
+    /// datetime, a non-finite number, or an integer outside the exactly
+    /// representable range.
+    pub fn compute(text: &str) -> Result<(Self, RitualDocument), IdentityError> {
+        let document = RitualDocument::parse(text).map_err(IdentityError::Definition)?;
+        let normalized = normalized_identities(&document).map_err(IdentityError::Normalization)?;
+        let identity = Self {
+            definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
+            normalized_definition: normalized.definition,
+            normalized_fault_overlay: normalized.fault_overlay,
+            normalized_run_metadata: normalized.run_metadata,
+        };
+        Ok((identity, document))
+    }
+
+    /// The exact authored bytes of the whole root document.
+    #[must_use]
+    pub const fn definition_text(&self) -> ContentDigest {
+        self.definition_text
+    }
+
+    /// The content identity of the `[ritual]` domain.
+    #[must_use]
+    pub const fn normalized_definition(&self) -> ContentDigest {
+        self.normalized_definition
+    }
+
+    /// The content identity of the `[fault_overlay]` domain, absent for an
+    /// unfaulted Ritual.
+    #[must_use]
+    pub const fn normalized_fault_overlay(&self) -> Option<ContentDigest> {
+        self.normalized_fault_overlay
+    }
+
+    /// The content identity of the `[metadata]` domain, absent when the
+    /// document declares none.
+    #[must_use]
+    pub const fn normalized_run_metadata(&self) -> Option<ContentDigest> {
+        self.normalized_run_metadata
+    }
+}
+
+/// The identities taken over a parse alone, with no authored text in reach.
+struct NormalizedIdentities {
+    definition: ContentDigest,
+    fault_overlay: Option<ContentDigest>,
+    run_metadata: Option<ContentDigest>,
+}
+
+/// Digests each present domain's canonical record.
+///
+/// Nothing here takes the authored text, so the domain identities cannot be
+/// taken over one document while the snapshot is taken over another.
+fn normalized_identities(
+    document: &RitualDocument,
+) -> Result<NormalizedIdentities, NormalizationError> {
+    let fault_overlay = match &document.fault_overlay {
+        Some(overlay) => Some(digest_of(
+            DigestDomain::NormalizedFaultOverlay,
+            &normalized_fault_overlay_record(&document.schemas, overlay)?,
+        )),
+        None => None,
+    };
+    let run_metadata = match &document.metadata {
+        Some(metadata) => Some(digest_of(
+            DigestDomain::NormalizedRunMetadata,
+            &normalized_run_metadata_record(metadata)?,
+        )),
+        None => None,
+    };
+    Ok(NormalizedIdentities {
+        definition: digest_of(
             DigestDomain::NormalizedDefinition,
-            normalized.ritual().as_bytes(),
-        );
-        let normalized_fault_overlay = normalized.fault_overlay().map(|value| {
-            ContentDigest::new(DigestDomain::NormalizedFaultOverlay, value.as_bytes())
-        });
-        let normalized_run_metadata = normalized.metadata().map(|value| {
-            ContentDigest::new(DigestDomain::NormalizedRunMetadata, value.as_bytes())
-        });
-
-        Ok(Self {
-            document,
-            definition_text,
-            normalized_definition,
-            normalized_fault_overlay,
-            normalized_run_metadata,
-        })
-    }
-
-    /// The typed parse used to derive every normalized content identity.
-    #[must_use]
-    pub const fn document(&self) -> &RitualDocument {
-        &self.document
-    }
-
-    /// Exact raw bytes of the whole root document under the `definition-text`
-    /// digest domain.
-    #[must_use]
-    pub const fn definition_text(&self) -> &ContentDigest {
-        &self.definition_text
-    }
-
-    /// Canonical explicitly-authored Ritual domain content.
-    #[must_use]
-    pub const fn normalized_definition(&self) -> &ContentDigest {
-        &self.normalized_definition
-    }
-
-    /// Canonical fault-overlay domain content, absent when the authored domain
-    /// is absent.
-    #[must_use]
-    pub const fn normalized_fault_overlay(&self) -> Option<&ContentDigest> {
-        self.normalized_fault_overlay.as_ref()
-    }
-
-    /// Canonical descriptive run-metadata domain content, absent when the
-    /// authored domain is absent.
-    #[must_use]
-    pub const fn normalized_run_metadata(&self) -> Option<&ContentDigest> {
-        self.normalized_run_metadata.as_ref()
-    }
+            &normalized_ritual_record(document),
+        ),
+        fault_overlay,
+        run_metadata,
+    })
 }
 
-/// A failure to turn authored text into all of its content identities.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DocumentIdentityError {
-    /// The authored root document did not parse or validate as a typed document.
-    Definition(DefinitionError),
-    /// One parsed domain could not be represented in its canonical record.
-    Normalization(DocumentNormalizationError),
+fn digest_of(domain: DigestDomain, record: &CanonicalJson) -> ContentDigest {
+    ContentDigest::compute(domain, &record.to_canonical_bytes())
 }
-
-impl std::fmt::Display for DocumentIdentityError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Definition(error) => error.fmt(formatter),
-            Self::Normalization(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl std::error::Error for DocumentIdentityError {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fault_overlay::{FaultOverlay, FaultRule};
+    use crate::name::Name;
     use crate::worked_example::WORKED_EXAMPLE;
 
-    const KEYED_STYLE: &str = r#"giwri_schema = "0.0.1"
-
-[ritual]
-name = "identity"
-entries = ["build"]
-
-[ritual.summon.build]
-command = ["true"]
-"#;
-
-    const DOTTED_STYLE: &str = r#"giwri_schema = "0.0.1"
-ritual.name = "identity"
-ritual.entries = ["build"]
-ritual.summon.build.command = ["true"]
-"#;
-
     fn identity(text: &str) -> DocumentIdentity {
-        DocumentIdentity::compute(text).unwrap()
+        DocumentIdentity::compute(text).unwrap().0
     }
 
-    fn with_metadata(base: &str, metadata: &str) -> String {
-        format!("{base}\n[metadata]\n{metadata}\n")
+    /// The canonical authoring style of the surface documentation.
+    const KEYED_STYLE: &str = concat!(
+        "giwri_schema = \"0.0.1\"\n",
+        "\n",
+        "[ritual]\n",
+        "name = \"styled\"\n",
+        "entries = [\"build\", \"lint\"]\n",
+        "\n",
+        "[ritual.summon.build]\n",
+        "command = [\"make\", \"build\"]\n",
+        "binding = [\n",
+        "  { kind = \"create\", path = \"/dist/\" },\n",
+        "]\n",
+        "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
+        "\n",
+        "[ritual.summon.lint]\n",
+        "command = [\"make\", \"lint\"]\n"
+    );
+
+    /// The same definition authored in every style the surface permits:
+    /// comments, reordered tables, reordered keys, a set written in another
+    /// order, array-of-tables instead of inline tables, and different
+    /// whitespace throughout.
+    const EXPANDED_STYLE: &str = concat!(
+        "giwri_schema = \"0.0.1\"\n",
+        "\n",
+        "# The bones remember the graph, not the formatting.\n",
+        "\n",
+        "[ritual.summon.lint]\n",
+        "command = [\"make\",   \"lint\"]\n",
+        "\n",
+        "[ritual]\n",
+        "entries = [\n",
+        "  \"lint\",   # a declared root set, not a sequence\n",
+        "  \"build\",\n",
+        "]\n",
+        "name = \"styled\"\n",
+        "\n",
+        "[ritual.summon.build]\n",
+        "command = [ \"make\",\n",
+        "            \"build\" ]\n",
+        "slots.artifacts = { kind = \"tree\", path = \"/dist/\" }\n",
+        "\n",
+        "[[ritual.summon.build.binding]]\n",
+        "kind = \"create\"\n",
+        "path = \"/dist/\"\n"
+    );
+
+    fn with_metadata(text: &str, body: &str) -> String {
+        format!("{text}\n[metadata]\n{body}\n")
     }
 
-    /// Raw byte provenance and normalized semantic identity answer different
-    /// questions: authoring style changes one but not the other.
+    /// Authoring style is not identity: the snapshot changes, the normalized
+    /// identity does not.
     #[test]
     fn authoring_style_changes_the_snapshot_but_not_the_normalized_identity() {
         let keyed = identity(KEYED_STYLE);
-        let dotted = identity(DOTTED_STYLE);
+        let expanded = identity(EXPANDED_STYLE);
 
-        assert_ne!(keyed.definition_text(), dotted.definition_text());
-        assert_eq!(keyed.normalized_definition(), dotted.normalized_definition());
-        assert_eq!(keyed.normalized_fault_overlay(), None);
-        assert_eq!(dotted.normalized_fault_overlay(), None);
-        assert_eq!(keyed.normalized_run_metadata(), None);
-        assert_eq!(dotted.normalized_run_metadata(), None);
+        assert_eq!(
+            keyed.normalized_definition(),
+            expanded.normalized_definition(),
+            "normalization erases comments, formatting, and table/key ordering"
+        );
+        assert_ne!(
+            keyed.definition_text(),
+            expanded.definition_text(),
+            "the snapshot preserves the exact bytes the author had"
+        );
+        assert_eq!(
+            keyed.definition_text(),
+            identity(KEYED_STYLE).definition_text(),
+            "byte-identical text has identical identity"
+        );
+
+        assert_eq!(
+            keyed.definition_text().domain(),
+            DigestDomain::DefinitionText
+        );
+        assert_eq!(
+            keyed.normalized_definition().domain(),
+            DigestDomain::NormalizedDefinition
+        );
     }
 
-    /// Metadata is independently maintained and never perturbs the Ritual
-    /// content identity.
+    /// DB-INV-02: semantic domains are independently normalized, so a change
+    /// confined to descriptive metadata does not mutate the Ritual revision.
     #[test]
     fn a_metadata_only_edit_leaves_the_ritual_identity_untouched() {
-        let first = identity(&with_metadata(KEYED_STYLE, "label = \"one\""));
-        let second = identity(&with_metadata(KEYED_STYLE, "label = \"two\""));
+        let baseline = identity(&with_metadata(KEYED_STYLE, "condition = \"baseline\""));
+        let edited = identity(&with_metadata(KEYED_STYLE, "condition = \"treatment\""));
 
-        assert_eq!(first.normalized_definition(), second.normalized_definition());
-        assert_ne!(
-            first.normalized_run_metadata(),
-            second.normalized_run_metadata()
-        );
-        assert_ne!(first.definition_text(), second.definition_text());
         assert_eq!(
-            first.normalized_run_metadata().unwrap().domain(),
+            baseline.normalized_definition(),
+            edited.normalized_definition(),
+            "DB-INV-02: metadata cannot reach the Ritual's content identity"
+        );
+        assert_ne!(
+            baseline.normalized_run_metadata(),
+            edited.normalized_run_metadata()
+        );
+        assert_ne!(
+            baseline.definition_text(),
+            edited.definition_text(),
+            "the document snapshot still records that the file changed"
+        );
+        assert_eq!(
+            baseline.normalized_run_metadata().unwrap().domain(),
             DigestDomain::NormalizedRunMetadata
         );
     }
 
-    /// A functional edit changes the Ritual domain and raw document bytes while
-    /// leaving independently maintained metadata alone.
+    /// The converse: an edit to the functional definition does not disturb the
+    /// descriptive domain's identity.
     #[test]
     fn a_ritual_edit_leaves_the_metadata_identity_untouched() {
-        let first_text = with_metadata(KEYED_STYLE, "label = \"same\"");
-        let second_text = with_metadata(
-            &KEYED_STYLE.replace("command = [\"true\"]", "command = [\"false\"]"),
-            "label = \"same\"",
-        );
-        let first = identity(&first_text);
-        let second = identity(&second_text);
+        let baseline = identity(&with_metadata(KEYED_STYLE, "condition = \"baseline\""));
+        let edited = identity(&with_metadata(
+            &KEYED_STYLE.replace("[\"make\", \"lint\"]", "[\"make\", \"lint\", \"--strict\"]"),
+            "condition = \"baseline\"",
+        ));
 
-        assert_ne!(first.normalized_definition(), second.normalized_definition());
         assert_eq!(
-            first.normalized_run_metadata(),
-            second.normalized_run_metadata()
+            baseline.normalized_run_metadata(),
+            edited.normalized_run_metadata()
         );
-        assert_ne!(first.definition_text(), second.definition_text());
+        assert_ne!(
+            baseline.normalized_definition(),
+            edited.normalized_definition(),
+            "argv content is semantic"
+        );
     }
 
-    /// Independently maintained fault configuration never perturbs the Ritual
-    /// content identity either.
+    /// DB-INV-04: the fault overlay carries its own lineage, and an unfaulted
+    /// Ritual has no identity in that domain at all.
     #[test]
     fn an_absent_domain_has_no_identity_and_a_faulted_one_is_separate() {
         let unfaulted = identity(KEYED_STYLE);
+        assert_eq!(unfaulted.normalized_fault_overlay(), None);
+        assert_eq!(unfaulted.normalized_run_metadata(), None);
+
         let overlay = concat!(
             "\n[fault_overlay]\n",
             "root_seed = \"b7f2\"\n",
@@ -262,23 +388,44 @@ ritual.summon.build.command = ["true"]
 
         let cloned = rejected.clone();
         assert_eq!(cloned, rejected);
+        assert!(format!("{rejected:?}").contains("Normalization"));
     }
 
-    /// The value object itself is plain data that can cross API/storage
-    /// boundaries without special behavior.
+    /// A probability the authored surface rejects — the fault overlay's only
+    /// number, and its only value that could lack a canonical form. No text
+    /// reaches this branch, because parsing refuses a non-finite probability
+    /// before an identity is ever taken; the branch is reached here through
+    /// the parse-free helper, over a document built by hand.
     #[test]
-    fn identities_are_plain_comparable_values() {
-        let first = identity(KEYED_STYLE);
-        let second = first.clone();
-        assert_eq!(first, second);
+    fn a_fault_overlay_with_no_canonical_form_refuses_to_produce_an_identity() {
+        let mut faulted = RitualDocument::parse(KEYED_STYLE).unwrap();
+        faulted.fault_overlay = Some(FaultOverlay {
+            root_seed: "b7f2".to_owned(),
+            derivation: "giwri-fault-prng-v1".to_owned(),
+            rules: vec![FaultRule {
+                target: Name::new("build").unwrap(),
+                family: "process-kill".to_owned(),
+                probability: f64::NAN,
+            }],
+        });
+        let rejected = normalized_identities(&faulted).err().unwrap();
+        assert_eq!(rejected.location(), "fault_overlay.rule[0].probability");
     }
 
-    /// Computing an identity must expose the same parsed document that was
-    /// digested, rather than forcing callers to parse the text twice and hope
-    /// both passes are identical.
+    /// The returned document is the parse the identities were taken over, so
+    /// a caller never parses the same text twice to get both.
     #[test]
     fn computing_an_identity_yields_the_parse_it_was_taken_over() {
+        let (computed, document) = DocumentIdentity::compute(WORKED_EXAMPLE).unwrap();
+        assert_eq!(document, RitualDocument::parse(WORKED_EXAMPLE).unwrap());
+        assert_eq!(computed, identity(WORKED_EXAMPLE));
+    }
+
+    #[test]
+    fn identities_are_plain_comparable_values() {
         let identity = identity(KEYED_STYLE);
-        assert_eq!(identity.document(), &RitualDocument::parse(KEYED_STYLE).unwrap());
+        let copied = identity;
+        assert_eq!(copied, identity);
+        assert!(format!("{identity:?}").contains("definition_text"));
     }
 }
