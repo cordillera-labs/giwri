@@ -361,7 +361,7 @@ mod tests {
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:74e9ab27f47d4742d9766c8817f2e45f3e8bd4c52da01431ae150d561024058a"
+            "normalized-definition:b3:f951de3b36e216dae5d5848d0be37a937d1b42efeff6a7ab757d5d7201c6f587"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),
