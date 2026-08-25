@@ -136,6 +136,10 @@ pub struct DomainSchemas {
 /// is how a new authored constant enters, and a row that moves only one
 /// domain leaves every other domain's identities byte-identical by
 /// construction.
+///
+/// The table is history, not an acceptance list: it records what each
+/// published constant selected, and a build accepts exactly the newest row —
+/// see [`read_schema_version`].
 const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[(
     "0.0.1",
     DomainSchemas {
@@ -157,8 +161,22 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[(
     },
 )];
 
+/// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
+/// [`SCHEMA_TABLE`], resolved at compile time.
+///
+/// That the newest row is the one [`SCHEMA_VERSION`] names is pinned by
+/// `the_schema_table_pins_what_each_authored_version_selects`, so the accepted
+/// version's resolution needs no runtime search and cannot fail.
+const CURRENT_SCHEMAS: DomainSchemas = SCHEMA_TABLE[SCHEMA_TABLE.len() - 1].1;
+
 /// Reads and validates the authored `giwri_schema`, returning it with the
 /// per-domain versions it selects.
+///
+/// Acceptance is equality with [`SCHEMA_VERSION`], never membership in
+/// [`SCHEMA_TABLE`]. The table's earlier rows are the frozen record of what
+/// each already-published constant selected — they are history a build reads,
+/// not a list of authored versions it still runs — so adding a row must never
+/// widen what this build accepts.
 ///
 /// The caller supplies the entry rather than the key, so a rejection is
 /// located at the key the author actually wrote in the file at hand.
@@ -168,12 +186,12 @@ pub(crate) fn read_schema_version(
     let text = entry.string()?;
     let version = SchemaVersion::new(text)
         .map_err(|error| entry.error(DefinitionErrorKind::MalformedSchemaVersion(error)))?;
-    let Some((_, schemas)) = SCHEMA_TABLE.iter().find(|(accepted, _)| *accepted == text) else {
+    if text != SCHEMA_VERSION {
         return Err(entry.error(DefinitionErrorKind::UnsupportedSchemaVersion(
             text.to_owned(),
         )));
-    };
-    Ok((version, *schemas))
+    }
+    Ok((version, CURRENT_SCHEMAS))
 }
 
 /// A parsed Ritual root document.
@@ -643,6 +661,65 @@ tags      = ["ci", "demo"]
         let copied = row;
         assert_eq!(copied, row);
         assert!(format!("{row:?}").contains("fault_overlay"));
+        assert_eq!(
+            CURRENT_SCHEMAS,
+            SCHEMA_TABLE.last().unwrap().1,
+            "the accepted version resolves to the newest row, with no runtime search"
+        );
+    }
+
+    /// Acceptance is `text == SCHEMA_VERSION`, not "`text` appears somewhere in
+    /// `SCHEMA_TABLE`".
+    ///
+    /// The distinction is invisible while the table holds one row and is the
+    /// whole point once it holds two: a historical row is kept so that already
+    /// computed identities can be read back under the domain versions they
+    /// were taken under, and keeping it must never make this build accept a
+    /// document authored against that older surface. This test states the rule
+    /// so that a second row cannot quietly change it — a lookup-based
+    /// acceptance would have to delete history to keep the same behaviour.
+    #[test]
+    fn the_accepted_version_is_the_one_constant_rather_than_any_row_of_the_table() {
+        let authored = |version: &str| {
+            format!(
+                concat!(
+                    "giwri_schema = \"{}\"\n",
+                    "[ritual]\n",
+                    "name = \"minimal\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                version
+            )
+        };
+
+        assert_eq!(
+            RitualDocument::parse(&authored(SCHEMA_VERSION))
+                .unwrap()
+                .schemas,
+            CURRENT_SCHEMAS,
+            "the one accepted constant selects the newest row's domain versions"
+        );
+
+        // A well-formed version that is not the accepted constant is rejected
+        // whether or not the table has ever carried it.
+        for version in ["0.0.0", "0.0.2", "1.0.0"] {
+            assert_eq!(
+                (
+                    version,
+                    RitualDocument::parse(&authored(version))
+                        .err()
+                        .unwrap()
+                        .kind()
+                ),
+                (
+                    version,
+                    &DefinitionErrorKind::UnsupportedSchemaVersion(version.to_owned())
+                ),
+                "acceptance is equality with the newest version, not table membership"
+            );
+        }
     }
 
     #[test]

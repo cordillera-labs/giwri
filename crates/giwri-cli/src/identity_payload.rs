@@ -39,7 +39,6 @@ pub fn identity_payload(identity: &DocumentIdentity, graph: &ValidatedRitual) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_definition::RitualDocument;
 
     const MINIMAL: &str = concat!(
         "giwri_schema = \"0.0.1\"\n",
@@ -52,8 +51,7 @@ mod tests {
 
     #[test]
     fn identity_payload_renders_present_and_absent_digests() {
-        let document = RitualDocument::parse(MINIMAL).unwrap();
-        let identity = DocumentIdentity::compute(MINIMAL, &document).unwrap();
+        let (identity, document) = DocumentIdentity::compute(MINIMAL).unwrap();
         let graph = ValidatedRitual::validate(&document.ritual).unwrap();
 
         let payload = identity_payload(&identity, &graph);

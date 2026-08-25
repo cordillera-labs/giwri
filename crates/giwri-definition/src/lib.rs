@@ -38,7 +38,7 @@ pub use canonical_json::{CanonicalJson, CanonicalJsonError};
 pub use document::{
     DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
 };
-pub use document_identity::DocumentIdentity;
+pub use document_identity::{DocumentIdentity, IdentityError};
 pub use document_normalization::{
     CANONICAL_RECORD_SCHEMA, NormalizationError, NormalizationErrorKind,
     normalized_fault_overlay_record, normalized_ritual_record, normalized_run_metadata_record,
@@ -47,8 +47,8 @@ pub use elaborated_graph::{elaborated_graph_digest, elaborated_graph_record};
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
 pub use graph::{
-    DerivedEdge, EdgeBinding, EdgeKind, EffectivePolicy, RelationKind, StructuralRelation,
-    ValidatedRitual, ValueSource,
+    DerivedEdge, EdgeBinding, EffectivePolicy, RelationKind, StructuralRelation, ValidatedRitual,
+    ValueSource,
 };
 pub use graph_error::{GraphError, GraphErrorKind};
 pub use name::{

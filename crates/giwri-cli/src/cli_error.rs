@@ -6,7 +6,7 @@
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
-use giwri_definition::{DefinitionError, GraphError, NormalizationError};
+use giwri_definition::{DefinitionError, GraphError, IdentityError, NormalizationError};
 use std::fmt;
 
 /// What the CLI itself rejected: an argument shape it cannot resolve to one
@@ -145,9 +145,14 @@ impl From<GraphError> for GiwriError {
     }
 }
 
-impl From<NormalizationError> for GiwriError {
-    fn from(error: NormalizationError) -> Self {
-        Self::Normalization(error)
+/// Computing a document's identity parses it first, so its rejection is
+/// already one of two layers this enum names.
+impl From<IdentityError> for GiwriError {
+    fn from(error: IdentityError) -> Self {
+        match error {
+            IdentityError::Definition(error) => Self::Definition(error),
+            IdentityError::Normalization(error) => Self::Normalization(error),
+        }
     }
 }
 
@@ -163,15 +168,16 @@ mod tests {
 
     /// A `NormalizationError` has no public constructor, so tests reach one
     /// the same way production code does: a metadata value with no canonical
-    /// JSON form.
-    fn normalization_error() -> NormalizationError {
+    /// JSON form, rejected while its document's identity is computed.
+    fn normalization_error() -> GiwriError {
         let text = concat!(
             "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
-        let document = giwri_definition::RitualDocument::parse(text).unwrap();
-        giwri_definition::DocumentIdentity::compute(text, &document).unwrap_err()
+        giwri_definition::DocumentIdentity::compute(text)
+            .unwrap_err()
+            .into()
     }
 
     #[test]
@@ -251,7 +257,7 @@ mod tests {
         assert_eq!(graph.location(), "ritual");
         assert!(graph.to_string().contains("chant circle"));
 
-        let normalization = GiwriError::from(normalization_error());
+        let normalization = normalization_error();
         assert_eq!(normalization.location(), "metadata.started_at");
         assert!(
             normalization

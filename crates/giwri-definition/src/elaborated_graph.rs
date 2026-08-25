@@ -310,10 +310,8 @@ mod tests {
             "an explicit 'never' and an omitted reuse elaborate to the same graph"
         );
 
-        let omitted_document = RitualDocument::parse(omitted).unwrap();
-        let explicit_document = RitualDocument::parse(explicit).unwrap();
-        let omitted_identity = DocumentIdentity::compute(omitted, &omitted_document).unwrap();
-        let explicit_identity = DocumentIdentity::compute(explicit, &explicit_document).unwrap();
+        let (omitted_identity, _) = DocumentIdentity::compute(omitted).unwrap();
+        let (explicit_identity, _) = DocumentIdentity::compute(explicit).unwrap();
         assert_ne!(
             omitted_identity.normalized_definition(),
             explicit_identity.normalized_definition(),

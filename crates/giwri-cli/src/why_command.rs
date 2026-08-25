@@ -9,7 +9,7 @@
 //! re-derives graph semantics.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{Disposition, EdgeKind, Name, StaticPlan, ValidatedRitual};
+use giwri_definition::{Disposition, Name, StaticPlan, ValidatedRitual};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -51,7 +51,9 @@ pub struct WhySummon {
 pub struct PredecessorRouting {
     pub producer: String,
     /// Whether `producer` is a Summon with terminal dispositions at all;
-    /// `false` for an expansion site or a gather.
+    /// `false` for a gather, the only non-Summon producer a derived edge has.
+    /// A gather closes when its projection commits and routes on no
+    /// disposition.
     pub has_dispositions: bool,
     pub activates_on: Vec<String>,
     pub does_not_activate_on: Vec<String>,
@@ -186,7 +188,7 @@ pub fn explain_edge(
     Ok(WhyEdge {
         producer: producer_name.to_string(),
         consumer: consumer_name.to_string(),
-        order_only: matches!(edge.kind, EdgeKind::Order),
+        order_only: edge.is_order_only(),
         bindings,
         reasons,
     })
@@ -372,7 +374,7 @@ pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
             ));
         } else {
             lines.push(format!(
-                "  '{}' has no terminal disposition (not a Summon)",
+                "  '{}' is a gather: its value becomes available when its projection commits, with no terminal disposition to route on",
                 predecessor.producer
             ));
         }
@@ -612,7 +614,10 @@ mod tests {
         let answer = explain_skipped_if(&graph, "report").unwrap();
         let rendered = render_skipped_if(&answer);
         assert!(rendered.contains("'unit-tests' activates it on:"));
-        assert!(rendered.contains("'scenario-results' has no terminal disposition"));
+        assert!(rendered.contains(concat!(
+            "'scenario-results' is a gather: its value becomes available when its ",
+            "projection commits, with no terminal disposition to route on"
+        )));
 
         let entry_answer = explain_skipped_if(&graph, "fetch-sources").unwrap();
         assert_eq!(

@@ -425,13 +425,10 @@ mod tests {
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
-        let document = giwri_definition::RitualDocument::parse(text).unwrap();
-        let normalization_error =
-            giwri_definition::DocumentIdentity::compute(text, &document).unwrap_err();
-        assert_eq!(
-            code(&GiwriError::Normalization(normalization_error)),
-            "unsupported_datetime"
-        );
+        let rejected: GiwriError = giwri_definition::DocumentIdentity::compute(text)
+            .unwrap_err()
+            .into();
+        assert_eq!(code(&rejected), "unsupported_datetime");
 
         for (kind, expected) in cases {
             assert_eq!((kind, normalization_code(kind)), (kind, *expected));

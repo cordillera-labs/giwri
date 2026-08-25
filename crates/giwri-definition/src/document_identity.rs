@@ -28,7 +28,33 @@ use crate::document_normalization::{
     NormalizationError, normalized_fault_overlay_record, normalized_ritual_record,
     normalized_run_metadata_record,
 };
+use crate::error::DefinitionError;
 use giwri_core::{ContentDigest, DigestDomain};
+use std::fmt;
+
+/// Why one authored text has no identity.
+///
+/// Identity is taken over a document, so the text must first be a document:
+/// [`DocumentIdentity::compute`] parses and digests as one act, and this is
+/// the union of the two rejections that act can produce.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IdentityError {
+    /// The text is not a well-formed Ritual root document.
+    Definition(DefinitionError),
+    /// A domain holds a value with no canonical form.
+    Normalization(NormalizationError),
+}
+
+impl fmt::Display for IdentityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Definition(error) => write!(f, "{error}"),
+            Self::Normalization(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for IdentityError {}
 
 /// The content identities of one authored Ritual root document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,44 +66,34 @@ pub struct DocumentIdentity {
 }
 
 impl DocumentIdentity {
-    /// Computes the four identities of `document`, whose exact authored bytes
-    /// are `text`.
+    /// Parses `text` and computes the four identities of the document it
+    /// spells, returning both.
     ///
-    /// `document` must be the parse of `text`: the snapshot identity is taken
-    /// over the bytes given here, and the normalized identities over the
-    /// parsed domains, so passing an unrelated pair would record a snapshot
-    /// that does not carry the content it claims.
+    /// The parse happens here rather than in the caller because the snapshot
+    /// identity is taken over these bytes while the normalized identities are
+    /// taken over their parse. Were both supplied by a caller, one file's text
+    /// could be paired with another file's parse, and the recorded snapshot
+    /// would not carry the content it claims. One entry point taking one text
+    /// makes that pairing unspellable, and the returned document is the parse
+    /// the identities were taken over, so no caller parses twice.
     ///
     /// # Errors
     ///
-    /// Returns [`NormalizationError`] when a domain holds a value with no
-    /// canonical JSON representation — a metadata datetime, a non-finite
-    /// number, or an integer outside the exactly representable range.
-    pub fn compute(text: &str, document: &RitualDocument) -> Result<Self, NormalizationError> {
-        let normalized_fault_overlay = match &document.fault_overlay {
-            Some(overlay) => Some(digest_of(
-                DigestDomain::NormalizedFaultOverlay,
-                &normalized_fault_overlay_record(&document.schemas, overlay)?,
-            )),
-            None => None,
-        };
-        let normalized_run_metadata = match &document.metadata {
-            Some(metadata) => Some(digest_of(
-                DigestDomain::NormalizedRunMetadata,
-                &normalized_run_metadata_record(metadata)?,
-            )),
-            None => None,
-        };
-
-        Ok(Self {
+    /// Returns [`IdentityError::Definition`] when `text` is not a well-formed
+    /// Ritual root document, and [`IdentityError::Normalization`] when a
+    /// domain holds a value with no canonical JSON representation — a metadata
+    /// datetime, a non-finite number, or an integer outside the exactly
+    /// representable range.
+    pub fn compute(text: &str) -> Result<(Self, RitualDocument), IdentityError> {
+        let document = RitualDocument::parse(text).map_err(IdentityError::Definition)?;
+        let normalized = normalized_identities(&document).map_err(IdentityError::Normalization)?;
+        let identity = Self {
             definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
-            normalized_definition: digest_of(
-                DigestDomain::NormalizedDefinition,
-                &normalized_ritual_record(document),
-            ),
-            normalized_fault_overlay,
-            normalized_run_metadata,
-        })
+            normalized_definition: normalized.definition,
+            normalized_fault_overlay: normalized.fault_overlay,
+            normalized_run_metadata: normalized.run_metadata,
+        };
+        Ok((identity, document))
     }
 
     /// The exact authored bytes of the whole root document.
@@ -107,6 +123,44 @@ impl DocumentIdentity {
     }
 }
 
+/// The identities taken over a parse alone, with no authored text in reach.
+struct NormalizedIdentities {
+    definition: ContentDigest,
+    fault_overlay: Option<ContentDigest>,
+    run_metadata: Option<ContentDigest>,
+}
+
+/// Digests each present domain's canonical record.
+///
+/// Nothing here takes the authored text, so the domain identities cannot be
+/// taken over one document while the snapshot is taken over another.
+fn normalized_identities(
+    document: &RitualDocument,
+) -> Result<NormalizedIdentities, NormalizationError> {
+    let fault_overlay = match &document.fault_overlay {
+        Some(overlay) => Some(digest_of(
+            DigestDomain::NormalizedFaultOverlay,
+            &normalized_fault_overlay_record(&document.schemas, overlay)?,
+        )),
+        None => None,
+    };
+    let run_metadata = match &document.metadata {
+        Some(metadata) => Some(digest_of(
+            DigestDomain::NormalizedRunMetadata,
+            &normalized_run_metadata_record(metadata)?,
+        )),
+        None => None,
+    };
+    Ok(NormalizedIdentities {
+        definition: digest_of(
+            DigestDomain::NormalizedDefinition,
+            &normalized_ritual_record(document),
+        ),
+        fault_overlay,
+        run_metadata,
+    })
+}
+
 fn digest_of(domain: DigestDomain, record: &CanonicalJson) -> ContentDigest {
     ContentDigest::compute(domain, &record.to_canonical_bytes())
 }
@@ -119,7 +173,7 @@ mod tests {
     use crate::name::Name;
 
     fn identity(text: &str) -> DocumentIdentity {
-        DocumentIdentity::compute(text, &RitualDocument::parse(text).unwrap()).unwrap()
+        DocumentIdentity::compute(text).unwrap().0
     }
 
     /// The canonical authoring style of the surface documentation.
@@ -319,13 +373,31 @@ mod tests {
         );
     }
 
+    /// Both ways one text can fail to have an identity, and the located
+    /// rejection each produces.
     #[test]
-    fn a_domain_with_no_canonical_form_refuses_to_produce_an_identity() {
-        let text = with_metadata(KEYED_STYLE, "started_at = 2026-08-23T10:00:00Z");
-        let document = RitualDocument::parse(&text).unwrap();
-        let rejected = DocumentIdentity::compute(&text, &document).unwrap_err();
-        assert_eq!(rejected.location(), "metadata.started_at");
+    fn text_that_is_not_a_document_and_a_domain_with_no_canonical_form_have_no_identity() {
+        let unparsed = DocumentIdentity::compute("giwri_schema = ").unwrap_err();
+        assert!(format!("{unparsed:?}").starts_with("Definition"));
+        assert!(unparsed.to_string().starts_with("ritual document: "));
 
+        let text = with_metadata(KEYED_STYLE, "started_at = 2026-08-23T10:00:00Z");
+        let rejected = DocumentIdentity::compute(&text).unwrap_err();
+        assert!(format!("{rejected:?}").starts_with("Normalization"));
+        assert!(rejected.to_string().starts_with("metadata.started_at: "));
+
+        let cloned = rejected.clone();
+        assert_eq!(cloned, rejected);
+        assert!(format!("{rejected:?}").contains("Normalization"));
+    }
+
+    /// A probability the authored surface rejects — the fault overlay's only
+    /// number, and its only value that could lack a canonical form. No text
+    /// reaches this branch, because parsing refuses a non-finite probability
+    /// before an identity is ever taken; the branch is reached here through
+    /// the parse-free helper, over a document built by hand.
+    #[test]
+    fn a_fault_overlay_with_no_canonical_form_refuses_to_produce_an_identity() {
         let mut faulted = RitualDocument::parse(KEYED_STYLE).unwrap();
         faulted.fault_overlay = Some(FaultOverlay {
             root_seed: "b7f2".to_owned(),
@@ -336,8 +408,17 @@ mod tests {
                 probability: f64::NAN,
             }],
         });
-        let rejected = DocumentIdentity::compute(KEYED_STYLE, &faulted).unwrap_err();
+        let rejected = normalized_identities(&faulted).err().unwrap();
         assert_eq!(rejected.location(), "fault_overlay.rule[0].probability");
+    }
+
+    /// The returned document is the parse the identities were taken over, so
+    /// a caller never parses the same text twice to get both.
+    #[test]
+    fn computing_an_identity_yields_the_parse_it_was_taken_over() {
+        let (computed, document) = DocumentIdentity::compute(WORKED_EXAMPLE).unwrap();
+        assert_eq!(document, RitualDocument::parse(WORKED_EXAMPLE).unwrap());
+        assert_eq!(computed, identity(WORKED_EXAMPLE));
     }
 
     #[test]

@@ -27,8 +27,8 @@ pub struct Loaded {
 /// # Errors
 ///
 /// Returns [`GiwriError`] locating the first failure: the file could not be
-/// read, the document does not parse, its graph does not validate, or one of
-/// its domains has no canonical identity.
+/// read, the document does not parse, one of its domains has no canonical
+/// identity, or its graph does not validate.
 pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
     let text = fs::read_to_string(path).map_err(|source| {
         CliError::new(
@@ -36,9 +36,8 @@ pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
             CliErrorKind::UnreadableFile(source.to_string()),
         )
     })?;
-    let document = RitualDocument::parse(&text)?;
+    let (identity, document) = DocumentIdentity::compute(&text)?;
     let graph = ValidatedRitual::validate(&document.ritual)?;
-    let identity = DocumentIdentity::compute(&text, &document)?;
     let plan = StaticPlan::compute(&graph);
     Ok(Loaded {
         document,

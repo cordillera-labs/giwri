@@ -3,7 +3,7 @@
 
 use crate::document_loading::Loaded;
 use crate::identity_payload::{IdentityPayload, identity_payload};
-use giwri_definition::{EdgeKind, Name};
+use giwri_definition::Name;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -134,7 +134,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
         .map(|edge| EdgePayload {
             producer: edge.producer.to_string(),
             consumer: edge.consumer.to_string(),
-            order_only: matches!(edge.kind, EdgeKind::Order),
+            order_only: edge.is_order_only(),
             bindings: edge
                 .bindings
                 .iter()

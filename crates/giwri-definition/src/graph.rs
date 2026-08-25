@@ -46,24 +46,27 @@ pub struct EdgeBinding {
     pub access: AccessMode,
 }
 
-/// Whether a derived edge carries value bindings or only ordering.
-///
-/// This describes the presence of a value binding, not a second edge class:
-/// both kinds participate identically in activation and cycle detection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EdgeKind {
-    Value,
-    Order,
-}
-
 /// One derived producer→consumer relation, carrying every slot binding
 /// authored between that pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DerivedEdge {
     pub producer: Name,
     pub consumer: Name,
-    pub kind: EdgeKind,
     pub bindings: Vec<EdgeBinding>,
+}
+
+impl DerivedEdge {
+    /// Whether this edge carries only ordering.
+    ///
+    /// The binding list is the single statement of that: an edge with no
+    /// binding orders its endpoints and moves no value. There is no second
+    /// edge class — an order-only edge participates identically in activation
+    /// and cycle detection — so the durable elaborated record hashes no
+    /// discriminator either.
+    #[must_use]
+    pub fn is_order_only(&self) -> bool {
+        self.bindings.is_empty()
+    }
 }
 
 /// Why one construct structurally precedes another.
@@ -498,7 +501,6 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
             DerivedEdge {
                 producer,
                 consumer,
-                kind: EdgeKind::Value,
                 bindings,
             }
         })
@@ -506,7 +508,6 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
     edges.extend(ordered.into_iter().map(|(producer, consumer)| DerivedEdge {
         producer,
         consumer,
-        kind: EdgeKind::Order,
         bindings: Vec::new(),
     }));
     edges.sort_by(|left, right| {
@@ -1136,7 +1137,6 @@ slots.report = { path = "/report.html", kind = "file" }
             [DerivedEdge {
                 producer: name("a"),
                 consumer: name("b"),
-                kind: EdgeKind::Value,
                 bindings: vec![EdgeBinding {
                     slot: name("out"),
                     source: ValueSource::Resolution,
@@ -1207,23 +1207,29 @@ slots.report = { path = "/report.html", kind = "file" }
             ]
         );
 
-        let routed: Vec<(&str, &str, EdgeKind)> = graph
+        let routed: Vec<(&str, &str, bool)> = graph
             .edges()
             .iter()
-            .map(|edge| (edge.producer.as_str(), edge.consumer.as_str(), edge.kind))
+            .map(|edge| {
+                (
+                    edge.producer.as_str(),
+                    edge.consumer.as_str(),
+                    edge.is_order_only(),
+                )
+            })
             .collect();
         assert_eq!(
             routed,
             [
-                ("build", "lint", EdgeKind::Value),
-                ("build", "unit-tests", EdgeKind::Value),
-                ("fetch-sources", "build", EdgeKind::Value),
-                ("fetch-sources", "list-scenarios", EdgeKind::Value),
-                ("lint", "report", EdgeKind::Value),
-                ("scenario-results", "report", EdgeKind::Value),
-                ("unit-tests", "audit-log", EdgeKind::Order),
-                ("unit-tests", "diagnose", EdgeKind::Value),
-                ("unit-tests", "report", EdgeKind::Value),
+                ("build", "lint", false),
+                ("build", "unit-tests", false),
+                ("fetch-sources", "build", false),
+                ("fetch-sources", "list-scenarios", false),
+                ("lint", "report", false),
+                ("scenario-results", "report", false),
+                ("unit-tests", "audit-log", true),
+                ("unit-tests", "diagnose", false),
+                ("unit-tests", "report", false),
             ],
             "a policy successor that binds no value derives the order-only edge"
         );
@@ -1593,7 +1599,7 @@ slots.report = { path = "/report.html", kind = "file" }
 
         assert_eq!(graph.edges().len(), 1, "one producer/consumer relation");
         let edge = &graph.edges()[0];
-        assert_eq!(edge.kind, EdgeKind::Value);
+        assert!(!edge.is_order_only());
         assert_eq!(
             edge.bindings
                 .iter()
