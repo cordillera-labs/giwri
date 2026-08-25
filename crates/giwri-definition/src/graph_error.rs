@@ -36,7 +36,7 @@ pub enum GraphErrorKind {
     EvidenceProducerIsNotASummon(Name),
     /// An input-derived edge exists but the producer can never activate it.
     InputEdgeNeverActivated { producer: Name, consumer: Name },
-    /// `from` requires an ActivationResolution, which this disposition lacks.
+    /// `from` requires an `ActivationResolution`, which this disposition lacks.
     ResolutionInputUnavailable {
         reference: SlotRef,
         disposition: Disposition,
@@ -368,6 +368,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn every_graph_shape_failure_has_a_stable_message() {
         let reference = SlotRef::parse("build.artifacts").unwrap();
         assert_messages(&[
