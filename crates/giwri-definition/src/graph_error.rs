@@ -7,7 +7,7 @@
 //! failure is only actionable when the author knows which line to edit.
 
 use crate::name::{Name, SlotRef};
-use crate::ritual::{BindingKind, SlotKind};
+use crate::ritual::{BindingKind, Disposition, SlotKind};
 use crate::scope::ViewPath;
 use std::fmt;
 
@@ -34,6 +34,18 @@ pub enum GraphErrorKind {
     ExpansionIsNotAValueProducer(SlotRef),
     /// Evidence is retained per Waking, so only a Summon can supply it.
     EvidenceProducerIsNotASummon(Name),
+    /// An input-derived edge exists but the producer can never activate it.
+    InputEdgeNeverActivated { producer: Name, consumer: Name },
+    /// `from` requires an ActivationResolution, which this disposition lacks.
+    ResolutionInputUnavailable {
+        reference: SlotRef,
+        disposition: Disposition,
+    },
+    /// `evidence-from` requires a failure Waking, which this disposition lacks.
+    EvidenceInputUnavailable {
+        reference: SlotRef,
+        disposition: Disposition,
+    },
     /// An expansion consumes a Summon's committed collection slot.
     CollectionProducerIsNotASummon(Name),
     /// The referenced slot exists but is not a collection.
@@ -113,6 +125,26 @@ impl fmt::Display for GraphErrorKind {
             Self::EvidenceProducerIsNotASummon(producer) => write!(
                 f,
                 "'{producer}' is not a Summon, and evidence is retained per Waking"
+            ),
+            Self::InputEdgeNeverActivated { producer, consumer } => write!(
+                f,
+                "input edge '{producer}' -> '{consumer}' can never activate under the producer's effective policy"
+            ),
+            Self::ResolutionInputUnavailable {
+                reference,
+                disposition,
+            } => write!(
+                f,
+                "resolution input '{reference}' is unavailable on '{}'; `from` requires the producer to resolve",
+                disposition.key()
+            ),
+            Self::EvidenceInputUnavailable {
+                reference,
+                disposition,
+            } => write!(
+                f,
+                "evidence input '{reference}' is unavailable on '{}'; `evidence-from` is only valid on execution_failed or contract_failed",
+                disposition.key()
             ),
             Self::CollectionProducerIsNotASummon(producer) => write!(
                 f,
@@ -337,6 +369,7 @@ mod tests {
 
     #[test]
     fn every_graph_shape_failure_has_a_stable_message() {
+        let reference = SlotRef::parse("build.artifacts").unwrap();
         assert_messages(&[
             (
                 GraphErrorKind::UndeclaredSuccessor(name("report")),
@@ -386,6 +419,27 @@ mod tests {
             (
                 GraphErrorKind::ChantCircle(vec![name("a"), name("b"), name("a")]),
                 "chant circle: dependencies cycle through a -> b -> a",
+            ),
+            (
+                GraphErrorKind::InputEdgeNeverActivated {
+                    producer: name("build"),
+                    consumer: name("report"),
+                },
+                "input edge 'build' -> 'report' can never activate under the producer's effective policy",
+            ),
+            (
+                GraphErrorKind::ResolutionInputUnavailable {
+                    reference: reference.clone(),
+                    disposition: Disposition::ContractFailed,
+                },
+                "resolution input 'build.artifacts' is unavailable on 'contract_failed'; `from` requires the producer to resolve",
+            ),
+            (
+                GraphErrorKind::EvidenceInputUnavailable {
+                    reference,
+                    disposition: Disposition::Resolved,
+                },
+                "evidence input 'build.artifacts' is unavailable on 'resolved'; `evidence-from` is only valid on execution_failed or contract_failed",
             ),
             (
                 GraphErrorKind::OverlappingInputTargets {
