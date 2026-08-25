@@ -34,42 +34,62 @@ shell/agent/ordinary Summon computation
 
 For V1, the engine-side Gather source population is **total over authoritative membership** and uses a closed vocabulary. Every authoritative expanded member appears exactly once. Absence caused by failure is represented explicitly rather than by dropping the member.
 
-"Total" here means that every semantic choice which matters to the population has one canonical representation. In particular, membership is exhaustive and each template resolution/evidence slot has an explicit value or `null`. It does **not** require every derivable aggregate or empty collection to be serialized if the eventual canonical record schema defines one unique omitted/derived representation for that fact.
+"Total" here means that every semantic choice which matters to the population has one canonical representation. In particular, membership is exhaustive and each template resolution/candidate-evidence slot has an explicit value or `null`. It does **not** require every derivable aggregate or empty collection to be serialized if the eventual canonical record schema defines one unique omitted/derived representation for that fact.
 
 Conceptually, each member carries the stable semantic facts needed for downstream population computation:
 
-- mapped key and ordinal/addressing information where those are part of the semantic population vocabulary;
+- mapped key and ordinal/addressing information only where those are part of the semantic population vocabulary;
 - the mapped semantic item that drove the member Activation;
-- terminal disposition and its registered typed detail;
+- terminal disposition and its registered typed semantic detail;
 - one named resolution-value entry for every slot declared by the mapped Summon template, with `null` when that slot did not participate in an `ActivationResolution` for this member;
-- one named retained-evidence entry for every declared template slot, with `null` when no retained candidate value exists for the relevant terminal attempt;
+- one named retained candidate-evidence entry for every declared template slot, with `null` when no retained candidate value exists for the relevant terminal attempt;
 - the other closed terminal facts V1 deliberately exposes for population reasoning.
 
 At population level the engine also knows exact authoritative cardinality/completeness and deterministic disposition counts or equivalent derivable facts.
 
-> **Every authoritative member is represented. Unavailable resolution/evidence values are `null`; failed members do not disappear.**
+> **Every authoritative member is represented. Unavailable resolution/candidate-evidence values are `null`; failed members do not disappear.**
 
 ## Semantic population and provenance are different identity layers
 
 The `GatherPopulation` semantic value is content-addressed. Incidental observation identities are not part of that content by default.
 
-The semantic population therefore does not need to carry `ExpansionInstanceId`, `MappedOccurrenceId`, `ActivationId`, `WakingId`, continuation identity, scheduler identity/order, wall-clock observations, or another runtime observation identifier. It also does not need the authored expansion-site name merely to identify where the value happened to arise. Two distinct sites or visits that produce the same canonical semantic population are allowed to converge to the same population content identity.
+The semantic population therefore does not carry `ExpansionInstanceId`, `MappedOccurrenceId`, `ActivationId`, `WakingId`, continuation identity, executor/scheduler identity, wall-clock observations, or another runtime observation identifier. It also does not carry the authored expansion-site name merely to identify where the value happened to arise. Two distinct sites or visits that produce the same canonical semantic population are allowed to converge to the same population content identity.
 
-The separate UUIDv7 provenance manifest owns those observation-specific relationships. It identifies the `ExpansionInstance` and authored site, occurrences, Activations, Wakings/results, timing/origin facts, and cross-references the semantic item/output/evidence values from which the population value is reconstructed. The provenance manifest and semantic population commit together according to the persistence contract and explicitly cross-reference one another.
+The separate UUIDv7 provenance manifest owns those observation-specific relationships. It identifies the `ExpansionInstance` and authored site, occurrences, Activations, Wakings/results, timing/origin facts, and the authoritative semantic records from which the population value is reconstructed.
 
-> **Source identity explains where a population was observed. It is not part of what the population value is.**
+The association is one-way in semantic payload: the provenance manifest authoritatively references the `GatherPopulation` content identity, while the pure-content `GatherPopulation` does not contain a provenance-manifest UUID. Reverse lookup from a population digest to one or more observing manifests is a derived index/query. This is required for convergence: several independent observations may legitimately reference one identical population value.
 
-A workflow may deliberately bind provenance/evidence when observation identity itself is experimental input. Doing so intentionally makes those observations semantic to that downstream Activation; they are never ambient Gather context.
+The association commits atomically after referenced semantic content is durable. If the same population content already exists, a later observation commits a new manifest→population association rather than manufacturing a second semantic value or mutating the population to point back at the new observation.
 
-## Retained evidence is semantic content; producing-attempt identity is provenance
+> **Source linkage explains where a population was observed. It is not part of what the population value is.**
 
-A retained candidate file/tree/collection can be a fact an authored Gather projection legitimately exposes to downstream computation. Its immutable semantic value reference therefore belongs in the semantic population model when that evidence was retained, with `null` when it was not.
+The authored expansion-site reference is source/structural linkage; runtime UUIDs such as `ExpansionInstanceId` and `WakingId` are observation identities. Both belong in provenance by default, but they are different identity roles.
+
+A workflow may deliberately bind provenance when observation identity, source linkage, or timing itself is experimental input. Doing so intentionally makes those observations semantic to that downstream Activation; they are never ambient Gather context.
+
+## Reconstructability means provenance plus its authoritative record closure
+
+The provenance manifest does not need to duplicate every semantic fact present in the population. Instead it must identify enough authoritative history to reconstruct those facts deterministically: the Expansion membership, mapped items, member Activations/resolutions or terminal facts, Wakings/results where needed, and retained immutable candidate evidence.
+
+A conformance reconstruction therefore starts from the manifest **plus the authoritative record closure it references**. Recomputing the semantic population from that closure must produce byte-identical canonical `GatherPopulation` content. This is stronger and less duplicative than requiring the manifest payload itself to repeat every semantic value reference.
+
+## Candidate-slot evidence and terminal-detail evidence are distinct
+
+A retained candidate file/tree/collection corresponding to a declared template slot can be a fact an authored Gather projection legitimately exposes to downstream computation. Its immutable semantic value reference therefore belongs in the semantic population's exhaustive candidate-evidence map when retained, with `null` when it was not.
 
 The identity of the `Waking`/`WakingResult` that produced that candidate belongs to the provenance manifest. This distinction keeps failure-evaluation workflows expressible without contaminating ordinary population identity with incidental execution UUIDs.
 
-This refines the earlier shorthand in `persistence-schema-freeze-requirements.md` §15: the provenance manifest owns the **observation provenance** of retained evidence, but the immutable retained-evidence **content reference** is part of the semantic population when present, because ordinary Gather projections must be able to expose it without consulting hidden scheduler state.
+Terminal/disposition detail is a separate typed layer. Process outcome facts, contract-validation details, structured abandonment/skip reason, or other registered terminal evidence may participate in `disposition_detail` without being declared-slot candidate values. Implementations must not duplicate one immutable candidate-slot evidence reference in both the exhaustive candidate-evidence map and terminal detail merely because that value helped classify the outcome.
+
+This refines the earlier shorthand in `persistence-schema-freeze-requirements.md` §15: the provenance manifest owns the **observation provenance** of retained evidence; the immutable retained candidate-evidence **content reference** is semantic population data when present; and registered terminal-detail evidence occupies its own typed semantic detail vocabulary.
 
 Retention/residency administration must not rewrite population meaning. Once the authoritative population references an immutable retained-evidence value, later Archive/Evict/Reclaim state may change where or whether payload bytes remain physically resident, but not the logical content reference or the already-committed population identity. Physical unavailability is storage state, not retroactive semantic absence.
+
+## Observation timestamps do not contaminate semantic population identity
+
+Authoritative runtime disposition/history records may carry wall-clock timestamps and other chronology evidence. `GatherPopulation` carries the semantic terminal disposition and semantic typed detail, not the timestamp at which that disposition was observed. Otherwise two semantically identical populations observed at different times could not converge.
+
+The same rule applies to executor identity, scheduler order, Waking IDs, and other observation-local facts. They remain provenance unless explicitly projected as experimental input.
 
 ## Semantic values are handles, not workflow-visible CAS addresses
 
@@ -90,17 +110,25 @@ Gather options answer:
 They may narrow the total source population by selecting, for example:
 
 - one or more template resolution slots;
-- terminal disposition and aggregate counts;
+- terminal disposition, typed terminal detail, and aggregate counts;
 - mapped semantic item data;
-- mapped key/ordinal information;
+- mapped key/ordinal information where ordering/addressing is deliberately semantic;
 - retained candidate evidence for selected slots;
 - other members of the closed population vocabulary.
 
 They do not answer whether the population is acceptable, what fraction is sufficient, which candidates are best, how divergent trees reconcile, or which control branch should run.
 
-A lightweight decision Summon may need only `resolved/total` plus score-like result data. A failure evaluator may instead need the mapped item, terminal disposition, and retained workspace evidence. An experimental analysis may deliberately request a richer projection. These are different projections over the same underlying population facts, not different Gather semantics.
+A lightweight decision Summon may need only `resolved/total` plus score-like result data. A failure evaluator may instead need the mapped item, terminal disposition/detail, and retained workspace evidence. An experimental analysis may deliberately request a richer projection. These are different projections over the same underlying population facts, not different Gather semantics.
 
 Facts not projected remain historical/provenance information rather than hidden semantic context for the consumer.
+
+## Ordering and ordinal remain an M4 encoding decision
+
+Mapped occurrence identity and ordinary source/scheduler ordinal are not automatically semantic population identity. M4 must choose a canonical representation for unkeyed populations without accidentally making incidental ordering reuse-affecting.
+
+One strong candidate is to treat an unkeyed population as a canonical multiset of semantic member records, sorting by canonical semantic member bytes while preserving duplicate multiplicity. That is valid only where collection order is not itself part of the mapped semantic item. If a workflow deliberately consumes order, the relevant ordering fact must be projected and thereby become semantic to that consumer.
+
+The non-normative record sketch keeps this choice open; it must be frozen before runtime `GatherPopulation` bytes are persisted.
 
 ## Named Gather outputs and downstream materialization
 
@@ -142,7 +170,7 @@ Accordingly, the V0.0.1 parser must accept exactly this Gather output shape. Arb
 
 The underlying total population model is richer than this first shorthand. Future schema versions may expose richer projection declarations and named materializable outputs without changing what an Expansion population means.
 
-The minimal/default projection may legitimately omit failure facts that its consumer did not request; that does **not** make failed members disappear from the authoritative total population. A consumer that cares about dispositions, failure membership, mapped items, counts, ordering, or retained evidence binds a projection that carries those facts, and those projected facts then correctly participate in its reuse identity.
+The minimal/default projection may legitimately omit failure facts that its consumer did not request; that does **not** make failed members disappear from the authoritative total population. A consumer that cares about dispositions, failure membership, mapped items, counts, ordering, retained candidate evidence, or typed terminal detail binds a projection that carries those facts, and those projected facts then correctly participate in its reuse identity.
 
 ## Gather completion and outgoing dataflow
 
@@ -174,7 +202,7 @@ A downstream Summon may implement arbitrary deterministic or agentic logic over 
 - require a fraction/count threshold;
 - select top-k results;
 - use successful outputs while separately handling failures;
-- classify retained failure evidence;
+- classify retained candidate evidence and typed terminal evidence;
 - construct retry sets;
 - reconcile divergent immutable trees;
 - score, filter, compare, or synthesize member results.
