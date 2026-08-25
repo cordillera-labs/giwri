@@ -421,7 +421,7 @@ A filesystem-oriented workflow may rely on heuristics such as “if output file 
 
 Resume reconstructs unresolved work from recorded facts under the exact pinned GraphInstance definition.
 
-Completed Activation resolutions remain completed. Failed attempts remain evidence. Uncommitted/interrupted work remains unresolved.
+Completed Activation resolutions remain completed. Failed attempts remain evidence. Interrupted work lacking authoritative terminal records remains unresolved.
 
 For mapped work, recorded expansion membership determines which semantic children exist rather than rerunning a producer and potentially discovering a different collection.
 

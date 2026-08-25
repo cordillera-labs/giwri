@@ -1084,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn committing_an_untracked_path_with_no_expect_head_is_ritual_not_tracked() {
+    fn recording_an_untracked_path_with_no_expect_head_is_ritual_not_tracked() {
         let project = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
         LoreStore::initialize_project(project.path()).unwrap();

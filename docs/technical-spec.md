@@ -242,7 +242,7 @@ See [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow
 
 ## Capture, Preserve, Record, Materialize, and Publish
 
-GIWRI reserves four distinct state-transition verbs:
+GIWRI reserves five distinct state-transition verbs:
 
 - **Preserve** — make selected immutable semantic values durably available under their content identities.
 - **Record** — establish authoritative immutable historical facts/references.
@@ -252,7 +252,7 @@ GIWRI reserves four distinct state-transition verbs:
 
 The mutable project root is therefore a working projection, not authoritative workflow state. A long-running workflow may Capture project state `R0`, generate and compare thousands of immutable descendants, and only optionally Publish a selected result back to the live project root.
 
-Publish must support a safe create-only mode and preservation-first merge/force semantics. Merge Publish captures the current destination, computes a merge from preserved immutable operands, records the merged state, and only then applies it to the mutable destination. Force Publish bypasses reconciliation but **does not bypass preservation**: state that GIWRI would overwrite or delete must become recoverable immutable GIWRI state before it becomes unreachable from the live root.
+Publish must support a safe create-only mode and preservation-first merge/force semantics. Merge Publish captures the current destination, computes a merge from preserved immutable operands, preserves the merged state, records the merge result, and only then applies it to the mutable destination. Force Publish bypasses reconciliation but **does not bypass preservation**: state that GIWRI would overwrite or delete must become recoverable immutable GIWRI state before it becomes unreachable from the live root.
 
 Entirely disjoint destination-only files need not be deleted by ordinary force publication; they may remain and become part of a later Capture. A future stronger clean/prune operation would require separate explicit authority.
 
@@ -311,14 +311,14 @@ persistence policy is evaluated
         |
 eligible edit/create state is harvested
         |
-immutable content is stored
+immutable content is preserved
         |
 authoritative immutable result record is recorded
 ```
 
 Binding type determines what is eligible to cross the sandbox/CAS boundary; terminal persistence policy determines which eligible state is actually retained for that outcome.
 
-- `read` content is input and is not recommitted merely because it appeared in the execution view.
+- `read` content is input and is not preserved again merely because it appeared in the execution view.
 - `edit` and `create` state may be retained according to success/failure/result policy.
 - `scratch` content never enters the harvest candidate set.
 - external `effect` state is outside ordinary CAS harvesting and requires explicit effect semantics.

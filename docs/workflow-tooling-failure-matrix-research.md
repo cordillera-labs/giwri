@@ -427,7 +427,7 @@ ReuseDecision
   Rejected(input_change | runtime_change | policy | treatment | age | audit)
   Bypassed(reuse_never | forced_execution | fault_treatment)
 
-CommitState
+AuthorityState
   Running | ProcessEnded | ContractValidated | Publishing | Recorded | Abandoned
 
 EffectEvidence

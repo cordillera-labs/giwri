@@ -450,7 +450,7 @@ immutable content stored
 authoritative immutable WakingResult recorded
 ```
 
-Scratch never enters the harvest candidate set. `read` content is input and is not recommitted merely because it appeared in an execution view. `edit` and `create` may be retained differently for success, declared-negative, contract-failure, or execution-failure outcomes.
+Scratch never enters the harvest candidate set. `read` content is input and is not preserved again merely because it appeared in an execution view. `edit` and `create` may be retained differently for success, declared-negative, contract-failure, or execution-failure outcomes.
 
 > **Preserve makes selected terminal values durable; Record makes the terminal facts that reference them authoritative. Neither means successful execution.**
 

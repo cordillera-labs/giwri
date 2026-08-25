@@ -401,7 +401,7 @@ Physical execution observations below a GraphInstance must be attributable to a 
 
 ### CT-INV-02 — Resume starts from recorded facts
 
-A child continuation begins from an exact recorded frontier, never from an uncommitted scheduler-memory snapshot treated as authority.
+A child continuation begins from an exact recorded frontier, never from an unrecorded scheduler-memory snapshot treated as authority.
 
 ### CT-INV-03 — Divergent resumes remain divergent
 

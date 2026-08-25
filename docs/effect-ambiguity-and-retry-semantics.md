@@ -84,7 +84,7 @@ one or more declared external effects/capabilities
 
 The workflow author may explicitly override the default.
 
-The reason is mechanical rather than interpretive. With no external-effect authority, uncommitted mutable process state is confined to the Waking's private execution view and can be abandoned before another Waking is created. Once external mutable authority is granted, GIWRI cannot determine what arbitrary code may already have changed before observation was lost.
+The reason is mechanical rather than interpretive. With no external-effect authority, non-authoritative mutable process state is confined to the Waking's private execution view and can be abandoned before another Waking is created. Once external mutable authority is granted, GIWRI cannot determine what arbitrary code may already have changed before observation was lost.
 
 > **Private execution is replayable by construction. External mutation is replayable only by declaration.**
 

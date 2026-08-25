@@ -773,7 +773,7 @@ The persistence freeze checklist should add or explicitly resolve the following 
 7. **Gather / CompletionManifest** containing expected membership, per-item resolution, completeness, and zero-member semantics.
 8. **ActivationResolution** as an authoritative semantic resolution distinct from process exit.
 9. **AttemptLifecycle** phases sufficient to distinguish process, contract, object durability, publication, and resolution.
-10. **ArtifactPublicationCommit** or equivalent transaction identity.
+10. **ArtifactPublicationRecord** or equivalent transaction identity.
 11. **EffectAttempt / EffectObservation** with ambiguity, retry-safety, idempotency/dedupe, and compensation metadata.
 12. **ReuseDecision** separate from **PriorEvidenceBinding**.
 13. **EffectiveActivationEnvelope** for bindings, visibility, capabilities, resources, and relevant runtime/tool/environment identity.

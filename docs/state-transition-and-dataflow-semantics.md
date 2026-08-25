@@ -53,9 +53,9 @@ A Record that names immutable values may become authoritative only after every r
 
 ### Capture
 
-**Capture** observes a mutable filesystem state, canonicalizes it as immutable logical content, stores any novel content, and records a durable capture observation/reference.
+**Capture** observes a mutable filesystem state, canonicalizes it as immutable logical content, preserves any novel content, and records a durable Capture observation/reference.
 
-Capture therefore inherently includes record.
+Capture therefore inherently composes preservation and recording.
 
 Capture does not require a Ritual, GraphInstance, Activation, or Waking. A standalone user operation must be possible so manually edited files can enter GIWRI history without running a workflow. Exact CLI syntax remains open; `giwri capture ...` is the conceptual operation.
 

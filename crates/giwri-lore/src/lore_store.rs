@@ -1107,7 +1107,7 @@ mod tests {
     }
 
     #[test]
-    fn committing_records_an_authoring_event_and_moves_the_head() {
+    fn recording_creates_an_authoring_event_and_moves_the_head() {
         let fixture = Fixture::new();
         let tracked = path("ci.toml");
         let registration = fixture.track(&tracked, BASE);

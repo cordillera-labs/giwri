@@ -37,7 +37,7 @@ while IFS= read -r occurrence; do
 done < <(
     git -C "${repo_root}" grep -n -i 'commit' -- \
         'README.md' 'DEFERRED.md' 'docs/*.md' 'crates/**/*.rs' \
-        'scripts/*.sh' 2>/dev/null \
+        'scripts/*.sh' ':!scripts/architecture-check.sh' 2>/dev/null \
     | grep -viE 'commitments?|pre-commit' \
     || true
 )
