@@ -14,6 +14,11 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
+      - name: Terminology audit
+        run: |
+          echo '=== commit-family occurrences ==='
+          grep -RInE --exclude=Cargo.lock --exclude-dir=.git --exclude-dir=target \
+            '\b[Cc]ommit(ted|ting|s)?\b|[Uu]ncommittable|[Cc]ommittable' . || true
       - name: Architecture rules
         run: |
           bash ./scripts/architecture-check.test.sh
