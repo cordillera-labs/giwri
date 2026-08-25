@@ -396,7 +396,7 @@ mod tests {
         assert!(
             record.contains(concat!(
                 r#""policy":{"abandoned":[],"contract_failed":[],"#,
-                r#""execution_failed":[],"resolved":[],"skipped":[]}"#
+                r#""execution_failed":[],"input_conflicted":[],"resolved":[],"skipped":[]}"#
             )),
             "an omitted policy is elaborated to its explicit default: {record}"
         );
