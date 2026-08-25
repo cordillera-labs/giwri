@@ -46,7 +46,7 @@ pub enum GraphErrorKind {
         reference: SlotRef,
         disposition: Disposition,
     },
-    /// An expansion consumes a Summon's committed collection slot.
+    /// An expansion consumes a Summon's recorded collection slot.
     CollectionProducerIsNotASummon(Name),
     /// The referenced slot exists but is not a collection.
     CollectionSlotIsNotACollection { reference: SlotRef, kind: SlotKind },

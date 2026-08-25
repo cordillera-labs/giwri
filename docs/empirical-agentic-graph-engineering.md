@@ -38,7 +38,7 @@ The goal is not one universal optimal graph. The goal is an evidence base for **
 
 ## Static graph, dynamic traversal
 
-A central requirement for this research framing is that a Ritual defines the declared executable templates and permitted connectivity before execution begins, while declared expansion sites may instantiate finite mapped activations from committed runtime collections.
+A central requirement for this research framing is that a Ritual defines the declared executable templates and permitted connectivity before execution begins, while declared expansion sites may instantiate finite mapped activations from recorded runtime collections.
 
 Artifact dependencies remain acyclic. The later workflow-control graph may contain deliberate bounded cycles. Runtime execution may traverse declared control and instantiate mapped activations only at declared expansion sites; it may not invent undeclared executable definitions or connectivity.
 
@@ -60,9 +60,9 @@ The legal executable structure is known. Realized path, expansion membership, re
 
 GIWRI's execution semantics are useful to this research program because they create durable boundaries around individual observations.
 
-A Servitor picks up a Waking, executes it inside private state, and either commits a durable terminal result/evidence record or does not. Eligible immutable outputs are stored and become authoritative only through Commit and an `ActivationResolution`; failed attempts can retain configurable evidence separately from successful artifact lineage. Interrupted work that never commits remains unresolved rather than becoming ambiguous partial success.
+A Servitor picks up a Waking, executes it inside private state, and either records a durable terminal result/evidence record or does not. Eligible immutable outputs are stored and become authoritative only through Record and an `ActivationResolution`; failed attempts can retain configurable evidence separately from successful artifact lineage. Interrupted work that never records remains unresolved rather than becoming ambiguous partial success.
 
-`Publish` is reserved for the separate operation that applies selected immutable state to an external mutable filesystem. It is not the verb for committing immutable execution outputs.
+`Publish` is reserved for the separate operation that applies selected immutable state to an external mutable filesystem. It is not the verb for recording immutable execution outputs.
 
 This supports exact historical statements such as:
 
@@ -123,7 +123,7 @@ Keeping those questions separate allows independent replicates, iterative repair
 
 Long-running experiments may contain hundreds or thousands of independent activations. If execution stops after 1,173 of 2,000 replicas have resolved, GIWRI should not conceptually restart the workflow.
 
-It should reconstruct the wake list from committed history.
+It should reconstruct the wake list from recorded history.
 
 ```text
 1173 resolved activations -> no work required
@@ -344,7 +344,7 @@ Before stabilizing the Ritual authoring format, GIWRI should maintain a suite of
 10. rare recovery branch exercised only through fault injection;
 11. human Vigil as a dedicated no-command branch decision;
 12. two sibling edits of one immutable parent with private mutable descendants;
-13. crash during wide fan-out around the authoritative result-commit boundary;
+13. crash during wide fan-out around the authoritative result-record boundary;
 14. simulation of retry, recurrence, fan-out, and topology changes against measured distributions.
 
 These scenarios should eventually serve both as design fixtures and as the beginnings of a benchmark/conformance corpus for empirical graph engineering.

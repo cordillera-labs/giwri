@@ -63,7 +63,7 @@ other.
 
 A **`DefinitionRevisionRecord`** is one immutable authoring event, keyed by an
 opaque `DefinitionRevisionId` (a UUIDv7 observation identity, never a content
-digest — two authors independently committing byte-identical text remain two
+digest — two authors independently recording byte-identical text remain two
 distinct historical facts). It carries:
 
 - `revision` / `lineage` — its own identity, and the Ritual lineage it was
@@ -130,7 +130,7 @@ given.
 | --- | --- | --- |
 | `track <path> --name <name>` | register a Ritual and record its root revision | no — creates one |
 | `status <path>` | report head identity and two-level divergence | yes |
-| `commit <path> [--expect-head <id>] [--allow-identical]` | record a new revision and move the head | yes |
+| `record <path> [--expect-head <id>] [--allow-identical]` | record a new revision and move the head | yes |
 | `snapshot <path> [--note <text>]` | preserve the exact working definition, unbound | yes |
 | `import <path> [--new-root --name <name>] [--note <text>]` | take in a definition of incomplete provenance | no — creates one |
 | `verify` | audit everything the store holds | yes |
@@ -157,9 +157,9 @@ tracked: ci (0198f2c4-...-a1b2) -- textually diverged, semantically identical
 ```
 
 The snapshot digest changed; every normalized domain digest didn't. Nothing
-to commit.
+to record.
 
-### 3. A semantic edit, then commit
+### 3. A semantic edit, then record
 
 Add a retry, reorder a Summon's inputs, anything that changes the `[ritual]`
 domain:
@@ -168,25 +168,25 @@ domain:
 $ giwri ritual status rituals/ci.toml
 tracked: ci (0198f2c4-...-a1b2) -- unregistered workflow changes: ritual
 
-$ giwri ritual commit rituals/ci.toml
-committed: 0198f2c9-...-e5f6 (1 parent(s))
+$ giwri ritual record rituals/ci.toml
+recorded: 0198f2c9-...-e5f6 (1 parent(s))
 
 $ giwri ritual status rituals/ci.toml
 tracked: ci (0198f2c4-...-a1b2) -- clean
 ```
 
-`commit` reads the current head at call start as the default expected
+`record` reads the current head at call start as the default expected
 parent, records a new `authored` revision with `parents: [<old head>]`, and
 moves the head — a compare-and-set, not a blind append.
 
 ### 4. A stale `--expect-head`
 
 Two authors working from the same head is the case `--expect-head` exists
-for. Suppose author A committed (as above) while author B was still holding
+for. Suppose author A recorded (as above) while author B was still holding
 the *old* head:
 
 ```console
-$ giwri ritual commit rituals/ci.toml --expect-head 0198f2c4-...-c3d4
+$ giwri ritual record rituals/ci.toml --expect-head 0198f2c4-...-c3d4
 error: the tracked head is 0198f2c9-...-e5f6, not the expected
 0198f2c4-...-c3d4; re-read the head and create a sibling revision
 ```
@@ -197,13 +197,13 @@ simply retries, this time against the head the store actually has (or omits
 `--expect-head`, which defaults to a fresh read):
 
 ```console
-$ giwri ritual commit rituals/ci.toml
-committed: 0198f2ce-...-a7b8 (1 parent(s))
+$ giwri ritual record rituals/ci.toml
+recorded: 0198f2ce-...-a7b8 (1 parent(s))
 ```
 
-This local store never lets two commits against the same expected head both
+This local store never lets two records against the same expected head both
 succeed, and that holds against genuine concurrency, not merely against one
-author typing twice. Every mutating operation — `track`, `commit`, `snapshot`,
+author typing twice. Every mutating operation — `track`, `record`, `snapshot`,
 `import`, and record absorption — takes one operating-system advisory lock on
 `.giwri/lore/mutation.lock` and holds it across its whole read-check-write
 sequence, so the compare and the set cannot be separated by another process's
@@ -215,7 +215,7 @@ no lock at all.
 
 Genuine sibling revisions — two authoring events that legitimately
 share one parent — only arise across independently-authored histories (for
-example, two clones committing offline against the same head, later brought
+example, two clones recording offline against the same head, later brought
 together). Reconciling those is deliberately out of scope here; see
 "Unbound lineage" below. Necro-engineering's records people have a name for
 the shape of that problem when two histories converge without agreeing which
@@ -240,7 +240,7 @@ This preserves the exact working definition as a new revision with
 `binding: unbound` and `origin: unbound_snapshot`, `parents: []` — the head
 does **not** move. `status` will still report unregistered workflow changes
 against the tracked head; `snapshot` records history, it does not resolve
-divergence. Unlike `commit` and `track`, `snapshot` only needs to parse and
+divergence. Unlike `record` and `track`, `snapshot` only needs to parse and
 compute identity — it does not require a valid graph, because preserving what
 was actually written matters more here than judging it.
 

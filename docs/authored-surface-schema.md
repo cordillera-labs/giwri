@@ -135,7 +135,7 @@ Path spelling is layered, like every other authored-versus-elaborated difference
 
 ## Slots
 
-A **slot is a definition-local named semantic output in a producer's result contract**. It is the stable authored address used to wire graph dataflow inside one normalized definition. For each terminal Waking, GIWRI may observe a candidate immutable value for each declared slot according to that slot's output adapter and contract. When an Activation resolves, its `ActivationResolution` maps the declared slot names to the committed immutable semantic values exposed to downstream dataflow.
+A **slot is a definition-local named semantic output in a producer's result contract**. It is the stable authored address used to wire graph dataflow inside one normalized definition. For each terminal Waking, GIWRI may observe a candidate immutable value for each declared slot according to that slot's output adapter and contract. When an Activation resolves, its `ActivationResolution` maps the declared slot names to the recorded immutable semantic values exposed to downstream dataflow.
 
 > **Slots name semantic values. They are not snapshots, storage objects, or filesystem paths.**
 
@@ -170,7 +170,7 @@ That declaration exposes the resulting declared execution view as one semantic o
 
 ### Collection slots
 
-For `kind = "collection"`, the filesystem path is an adapter input, not the final semantic identity. The value at the path must be a **single JSON array** (RFC 8259). GIWRI parses it, validates the collection contract, and commits the canonical JCS-encoded collection value under the collection semantic domain. The collection slot therefore resolves to the collection value's content identity, which need not equal the raw file-byte digest of the JSON producer artifact.
+For `kind = "collection"`, the filesystem path is an adapter input, not the final semantic identity. The value at the path must be a **single JSON array** (RFC 8259). GIWRI parses it, validates the collection contract, and records the canonical JCS-encoded collection value under the collection semantic domain. The collection slot therefore resolves to the collection value's content identity, which need not equal the raw file-byte digest of the JSON producer artifact.
 
 JSONL/NDJSON is not accepted in V1 (it is a convention, not a standard, and cannot pass through JCS as one value); accepting it later as a producer convenience would be a purely additive adapter change.
 
@@ -241,7 +241,7 @@ The V1 source classes have a closed disposition-availability rule for Summon-pro
 | `from` | `resolved` |
 | `evidence-from` | `execution_failed`, `contract_failed` |
 
-- `from` resolves the named slot against the producer's committed `ActivationResolution`. Successful semantic dataflow always goes through that resolution, including when exact substitution produced it without a Waking.
+- `from` resolves the named slot against the producer's recorded `ActivationResolution`. Successful semantic dataflow always goes through that resolution, including when exact substitution produced it without a Waking.
 - `evidence-from` resolves the same definition-local slot name against the **retained candidate slot evidence of the triggering failed Waking** — the terminal physical attempt whose `execution_failed` or `contract_failed` disposition activated the edge into this consumer. It is the V1 failure-recovery mechanism for requesting an output candidate observed from that specific failed attempt rather than searching historical evidence by recency.
 - `evidence-from` is deliberately **invalid on `resolved`**, even when that particular resolution happened to come from a physical Waking. A resolved producer already has an authoritative `ActivationResolution`, and permitting successful consumers to reach back into the incidental Waking would make graph satisfiability depend on whether execution or exact substitution happened to satisfy the Activation.
 - `input_conflicted` cannot supply either source class from the conflicted Activation: it has no `ActivationResolution` and no Waking. `skipped` likewise has neither. `abandoned` is not a V1 evidence-producing failure disposition; recovery that needs retained physical-attempt evidence routes from `execution_failed` or `contract_failed`.
@@ -249,7 +249,7 @@ The V1 source classes have a closed disposition-availability rule for Summon-pro
 - Evidence availability after a statically valid failure route is still factual and persistence-dependent. If the triggering failed Waking did not produce a valid candidate for that slot, or policy did not retain the required value, the evidence binding cannot resolve. A contract failure caused by a missing `report` slot therefore cannot magically supply `report` as evidence, while another successfully observed `workspace` slot from the same failed Waking may be available.
 - Once resolved, ordinary and evidence inputs are identical to the consumer and to the reuse envelope — an exact immutable semantic value bound at a target — but the durable resolved-input record preserves which source class supplied it.
 
-`project.capture` and Gather outputs are not Summon-terminal-disposition sources: the former is instance-initial immutable state and the latter becomes available when the Gather projection commits. Their ordinary `from` bindings therefore do not use the Summon disposition matrix above.
+`project.capture` and Gather outputs are not Summon-terminal-disposition sources: the former is instance-initial immutable state and the latter becomes available when the Gather projection is recorded. Their ordinary `from` bindings therefore do not use the Summon disposition matrix above.
 
 This preserves the frozen rule that retained evidence becomes visible to fresh execution only through explicit failure-recovery binding and never as ambient CAS context.
 
@@ -265,14 +265,14 @@ input = [
 
 `project` is reserved and cannot name a Summon. A Summon with no inputs receives an empty view plus its own bindings.
 
-A slot value never silently carries undeclared project context. "The whole current project plus this node's outputs" therefore requires **explicit composition**: a downstream Activation may bind `project.capture` together with producer slot values into one declared execution view and may explicitly expose that composed view as a new tree slot; alternatively, Merge Publish composes its preserved operands according to its settled semantics. Merely assembling inputs for an Activation does not by itself create a new semantic project-state value. Project-state ancestry belongs to Capture states and explicitly committed composed descendants, not to arbitrary Activation views.
+A slot value never silently carries undeclared project context. "The whole current project plus this node's outputs" therefore requires **explicit composition**: a downstream Activation may bind `project.capture` together with producer slot values into one declared execution view and may explicitly expose that composed view as a new tree slot; alternatively, Merge Publish composes its preserved operands according to its settled semantics. Merely assembling inputs for an Activation does not by itself create a new semantic project-state value. Project-state ancestry belongs to Capture states and explicitly recorded composed descendants, not to arbitrary Activation views.
 
 ## Expansion sites and gathers
 
 ```toml
 [ritual.expansion.scenario-runs]
 template   = "run-scenario"                 # already-declared Summon
-collection = "list-scenarios.scenarios"     # committed finite collection slot
+collection = "list-scenarios.scenarios"     # preserved finite collection slot
 key        = "scenario_id"                  # unique mapped key within membership
 item       = { target = "/scenario.json", access = "read" }
 
@@ -282,7 +282,7 @@ member-slot = "result"                      # member output selected by this pro
 slots.population = { kind = "collection" }
 ```
 
-- The mapped-item binding is declared **on the expansion site** (`item`), wiring each committed occurrence's value into the template's view; the template itself declares no input for it.
+- The mapped-item binding is declared **on the expansion site** (`item`), wiring each recorded occurrence's value into the template's view; the template itself declares no input for it.
 - A template's activation flows through its declared expansion site, not through a derived edge. No derived edge may route into it, whichever authored source would derive that edge — a producer's `policy` successor list, or the template's own `after` or `input` entries — and each of those is a validation error.
 - A Gather names the **Expansion population it projects**, not merely the reusable template Summon. The same Summon template may therefore be used by several expansion sites without combining their populations; each Gather's `expansion` reference identifies exactly which authoritative membership it observes.
 - **Gather is a projection declaration.** It closes when the named Expansion's authoritative population is terminal and turns the author-selected member facts/outputs into ordinary immutable Gather slot values. Gather options describe **which observations become data**, not whether the population is acceptable or which control branch should run.
@@ -480,4 +480,4 @@ Everything open is additive at the semantic level; because the authored `0.0.1` 
 
 ## Explicitly rejected
 
-**Streaming pipe/channel dataflow between Summons is a non-goal, not a deferred feature.** Named streaming pipes would require OS-specific integration, make provenance instrumentation of in-flight data intractable, and destroy crash recovery — a partially consumed stream cannot resume from committed facts, so any crash discards the run. The intended agentic workloads exchange committed values, not streams, and a genuine streaming stage always has an escape hatch: run the entire pipe inside a single Summon command, where it is one action with one committed result. This rejection is recorded so the idea is not re-litigated as a hypothetical.
+**Streaming pipe/channel dataflow between Summons is a non-goal, not a deferred feature.** Named streaming pipes would require OS-specific integration, make provenance instrumentation of in-flight data intractable, and destroy crash recovery — a partially consumed stream cannot resume from recorded facts, so any crash discards the run. The intended agentic workloads exchange recorded values, not streams, and a genuine streaming stage always has an escape hatch: run the entire pipe inside a single Summon command, where it is one action with one recorded result. This rejection is recorded so the idea is not re-litigated as a hypothetical.

@@ -45,7 +45,7 @@ pub enum CliErrorKind {
     /// `ritual`: the document's path, once made project-relative, is not a
     /// portable tracked path.
     MalformedTrackedPath(LogicalPathError),
-    /// `ritual commit --expect-head`: the given value does not name a
+    /// `ritual record --expect-head`: the given value does not name a
     /// revision.
     MalformedRevisionId(ObservationIdError),
     /// `ritual track --name` / `ritual import --name`: the given value is not

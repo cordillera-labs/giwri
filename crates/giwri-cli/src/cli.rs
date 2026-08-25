@@ -2,7 +2,7 @@
 //!
 //! CLI spelling is deliberately unfrozen (see the crate documentation): this
 //! is a reasonable surface over the static-definition stack and the
-//! definition-revision store beside it, not a committed contract. `main` is a
+//! definition-revision store beside it, not a frozen contract. `main` is a
 //! one-line delegation to [`crate::execute::run`]; every other line of
 //! behavior lives in a library function so it is unit-testable without
 //! spawning a process.
@@ -101,8 +101,8 @@ pub enum RitualCommand {
     },
     /// Record a new definition revision and its relationship to its
     /// parent(s).
-    Commit {
-        /// The Ritual root document to commit.
+    Record {
+        /// The Ritual root document to record.
         path: PathBuf,
         /// The exact revision expected at the current head. Defaults to the
         /// head read when this command starts; a stale value is refused
@@ -182,7 +182,7 @@ mod tests {
                 match action {
                     RitualCommand::Track { .. } => "track",
                     RitualCommand::Status { .. } => "status",
-                    RitualCommand::Commit { .. } => "commit",
+                    RitualCommand::Record { .. } => "record",
                     RitualCommand::Snapshot { .. } => "snapshot",
                     RitualCommand::Import { .. } => "import",
                     RitualCommand::Verify => "verify",
@@ -247,17 +247,17 @@ mod tests {
         let status = Cli::try_parse_from(["giwri", "ritual", "status", "r.toml"]).unwrap();
         assert_eq!(shape(&status.command), "ritual.status");
 
-        let commit = Cli::try_parse_from([
+        let record = Cli::try_parse_from([
             "giwri",
             "ritual",
-            "commit",
+            "record",
             "r.toml",
             "--expect-head",
             "0",
             "--allow-identical",
         ])
         .unwrap();
-        assert_eq!(shape(&commit.command), "ritual.commit");
+        assert_eq!(shape(&record.command), "ritual.record");
 
         let snapshot = Cli::try_parse_from([
             "giwri", "ritual", "snapshot", "r.toml", "--note", "raw edit",

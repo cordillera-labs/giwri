@@ -57,7 +57,7 @@ pub struct PredecessorRouting {
     /// Whether `producer` is a Summon with terminal dispositions at all;
     /// `false` for a gather, the only non-Summon producer a derived edge has
     /// — see [`ProducerKind`], which is the fact this flag renders. A gather
-    /// closes when its projection commits and routes on no disposition.
+    /// closes when its projection is recorded and routes on no disposition.
     pub has_dispositions: bool,
     pub activates_on: Vec<String>,
     pub does_not_activate_on: Vec<String>,
@@ -70,7 +70,7 @@ pub struct PredecessorRouting {
 /// so no disposition routing can explain why it would stay skipped. Its
 /// activation dependency is structural instead: the site produces no mapped
 /// activation when its collection producer fails to resolve, or when the
-/// collection it commits is empty.
+/// collection it records is empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpansionActivation {
     pub expansion_site: String,
@@ -464,7 +464,7 @@ pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
             ));
         } else {
             lines.push(format!(
-                "  '{}' is a gather: its value becomes available when its projection commits, with no terminal disposition to route on",
+                "  '{}' is a gather: its value becomes available when its projection is recorded, with no terminal disposition to route on",
                 predecessor.producer
             ));
         }
@@ -738,7 +738,7 @@ mod tests {
         assert!(rendered.contains("'unit-tests' activates it on:"));
         assert!(rendered.contains(concat!(
             "'scenario-results' is a gather: its value becomes available when its ",
-            "projection commits, with no terminal disposition to route on"
+            "projection is recorded, with no terminal disposition to route on"
         )));
 
         let entry_answer = explain_skipped_if(&graph, "fetch-sources").unwrap();

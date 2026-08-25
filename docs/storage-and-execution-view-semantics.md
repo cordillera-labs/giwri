@@ -4,7 +4,7 @@
 **Scope:** logical CAS identity, physical storage adapters, materialization, execution views, binding/path scope, terminal harvesting, and V1 portability guarantees  
 **Non-goals:** choosing a permanent physical CAS backend, choosing a permanent chunking/delta scheme, defining hosted synchronization, or duplicating the graph dataflow / mutable-project transition model frozen in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md)
 
-This document freezes the storage and execution-view boundaries required before GIWRI commits to durable persistence implementation details.
+This document freezes the storage and execution-view boundaries required before GIWRI records to durable persistence implementation details.
 
 The architecture law is:
 
@@ -14,8 +14,9 @@ A workflow must not change meaning because the same content is stored in SQLite,
 
 State-transition terminology is deliberately strict:
 
-- **Commit** establishes authoritative immutable GIWRI history.
-- **Capture** imports mutable filesystem state and commits it.
+- **Preserve** makes immutable semantic values durably available under their content identities.
+- **Record** establishes authoritative immutable historical facts/references.
+- **Capture** imports mutable filesystem state by preserving its content and recording the observation.
 - **Materialize** projects immutable state into a private Waking execution view.
 - **Publish** applies selected immutable state to an external mutable filesystem and is an explicit effect.
 
@@ -101,9 +102,9 @@ Authoritative facts such as Waking results, Activation resolutions, resolved-inp
 
 Physical object presence alone does not establish authoritative history.
 
-> **An object existing in physical storage does not mean GIWRI committed it as a result. Commit requires an authoritative immutable reference from project history.**
+> **Object presence alone proves neither preservation nor an authoritative result. Preserve requires the durability contract; Record requires an authoritative historical reference.**
 
-This permits interrupted object insertion or pre-materialization to leave unreachable objects without producing a half-committed semantic result. Unreferenced immutable objects may later be reclaimed by administrative storage maintenance.
+This permits interrupted object insertion or pre-materialization to leave unreachable objects without producing a half-recorded semantic result. Unreferenced immutable objects may later be reclaimed by administrative storage maintenance.
 
 ### 2.4 Backend guarantees are explicit
 
@@ -139,10 +140,10 @@ Representative conformance and benchmark workloads should eventually include:
 - interrupted writes;
 - corruption detection;
 - cold materialization;
-- high-contention authoritative result commits;
+- high-contention authoritative result records;
 - reclamation of unreachable physical objects.
 
-Metrics should distinguish logical bytes submitted, novel logical bytes, physical bytes written, deduplication ratio, hashing cost, objects/second, bytes/second, commit latency, materialization latency, and storage amplification.
+Metrics should distinguish logical bytes submitted, novel logical bytes, physical bytes written, deduplication ratio, hashing cost, objects/second, bytes/second, record latency, materialization latency, and storage amplification.
 
 The purpose is to let boring implementations compete empirically while semantic identity remains stable.
 
@@ -429,7 +430,7 @@ is valid: `/work/final/` is a durable product inside otherwise disposable workin
 
 ---
 
-## 13. Terminal harvesting and commit
+## 13. Terminal harvesting, preservation, and recording
 
 Binding type determines what state can be harvested; terminal persistence policy determines which eligible state is retained for a particular outcome.
 
@@ -446,14 +447,14 @@ eligible edit/create state harvested
         |
 immutable content stored
         |
-authoritative immutable WakingResult committed
+authoritative immutable WakingResult recorded
 ```
 
 Scratch never enters the harvest candidate set. `read` content is input and is not recommitted merely because it appeared in an execution view. `edit` and `create` may be retained differently for success, declared-negative, contract-failure, or execution-failure outcomes.
 
-> **Commit means durable preservation of selected terminal information, not successful execution.**
+> **Preserve makes selected terminal values durable; Record makes the terminal facts that reference them authoritative. Neither means successful execution.**
 
-A failed Waking may therefore commit valuable immutable evidence without becoming a successful Activation resolution.
+A failed Waking may therefore preserve valuable immutable evidence and record its terminal facts without becoming a successful Activation resolution.
 
 ---
 
@@ -479,10 +480,10 @@ The exact immutable values selected for an Activation are governed by [`state-tr
 
 The ordinary user/project root is not a CAS materialization and not authoritative execution state.
 
-- Capture turns mutable filesystem state into committed immutable state.
-- Publish applies committed immutable state to an external mutable filesystem.
+- Capture turns mutable filesystem state into preserved immutable values plus a recorded Capture observation.
+- Publish applies preserved immutable state to an external mutable filesystem.
 - Publish is an effect and has preservation-first merge/force semantics.
-- committing an output never implicitly publishes it.
+- preserving an output or recording its result never implicitly publishes it.
 - materializing an input never implicitly publishes it.
 
 The complete rules, including standalone Capture, immutable-value graph routing, `--merge`, `--force`, destination preservation, and Publish effect provenance, are normative in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
@@ -499,7 +500,7 @@ The complete rules, including standalone Capture, immutable-value graph routing,
 4. reflink-if-available, ordinary-copy fallback;
 5. slash-insensitive node-and-descendant path scopes;
 6. binding overlap validation;
-7. terminal harvesting and immutable commit;
+7. terminal harvesting and immutable record;
 8. resolved immutable-value dataflow between Activations;
 9. standalone Capture;
 10. preservation-first Publish boundary.
@@ -528,7 +529,7 @@ At minimum, implementation conformance should prove:
 1. identical logical content retains the same `ContentDigest` across physical representations;
 2. concurrent `put_if_absent` of identical content converges without clobbering;
 3. different bytes cannot replace an existing immutable physical identity;
-4. object presence without an authoritative history reference does not count as commit;
+4. object presence without an authoritative history reference does not count as record;
 5. materialization failure prevents user execution from starting with incomplete declared inputs;
 6. reflink and ordinary-copy materialization produce equivalent process-visible content;
 7. `read /app/` plus `edit /app/src/` permits creation under `/app/src/` and rejects writes elsewhere;
@@ -537,7 +538,7 @@ At minimum, implementation conformance should prove:
 10. scratch is never harvested, including on failure with maximal failure-evidence retention;
 11. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
 12. physical storage/materialization backend changes do not alter semantic execution identity;
-13. Commit and Publish remain distinguishable in persisted history and `--why` output;
+13. Record and Publish remain distinguishable in persisted history and `--why` output;
 14. Publish cannot obtain workflow-authoritative CAS access merely through filesystem aliasing.
 
 The broader dataflow/Capture/Publish conformance cases live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).

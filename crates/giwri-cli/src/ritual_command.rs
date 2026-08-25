@@ -13,7 +13,7 @@
 //!
 //! `track` and `import` create the store on first use
 //! ([`LoreStore::initialize_project`] adopts a store that is already there);
-//! `status`, `commit`, `snapshot`, and `verify` require one to already exist
+//! `status`, `record`, `snapshot`, and `verify` require one to already exist
 //! and surface [`giwri_lore::LoreErrorKind::StoreNotInitialized`] as an
 //! ordinary typed failure otherwise.
 
@@ -198,17 +198,17 @@ fn status_summary_line(status: &RitualStatus) -> String {
     }
 }
 
-/// The `--json` payload of a successful `ritual commit`.
+/// The `--json` payload of a successful `ritual record`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RitualCommitPayload {
+pub struct RitualRecordPayload {
     pub revision: String,
     pub lineage: String,
     pub parents: Vec<String>,
     pub identity: RevisionIdentityPayload,
 }
 
-fn commit_payload(record: &DefinitionRevisionRecord) -> RitualCommitPayload {
-    RitualCommitPayload {
+fn record_payload(record: &DefinitionRevisionRecord) -> RitualRecordPayload {
+    RitualRecordPayload {
         revision: record.revision.to_string(),
         lineage: record.lineage.to_string(),
         parents: record.parents.iter().map(ToString::to_string).collect(),
@@ -216,9 +216,9 @@ fn commit_payload(record: &DefinitionRevisionRecord) -> RitualCommitPayload {
     }
 }
 
-fn commit_summary_line(record: &DefinitionRevisionRecord) -> String {
+fn record_summary_line(record: &DefinitionRevisionRecord) -> String {
     format!(
-        "committed: {} ({} parent(s))",
+        "recorded: {} ({} parent(s))",
         record.revision,
         record.parents.len()
     )
@@ -459,7 +459,7 @@ fn read_text(path: &Path) -> Result<String, GiwriError> {
 }
 
 /// Reads and fully validates a Ritual root document: parse, content
-/// identity, and graph validation. `track` and `commit` register a new
+/// identity, and graph validation. `track` and `record` register a new
 /// authoring event, so an invalid graph must never become one.
 fn read_and_validate(path: &Path) -> Result<String, GiwriError> {
     let text = read_text(path)?;
@@ -493,7 +493,7 @@ fn parse_revision_id(value: &str) -> Result<DefinitionRevisionId, GiwriError> {
         .map_err(GiwriError::from)
 }
 
-/// The head revision `commit` builds against when no `--expect-head` was
+/// The head revision `record` builds against when no `--expect-head` was
 /// given: the head registered right now, read fresh at the start of this
 /// command.
 fn current_head(
@@ -579,11 +579,11 @@ pub fn run(
     match action {
         RitualCommand::Track { path, name } => run_track(json, &root, path, name),
         RitualCommand::Status { path } => run_status(json, &root, path),
-        RitualCommand::Commit {
+        RitualCommand::Record {
             path,
             expect_head,
             allow_identical,
-        } => run_commit(json, &root, path, expect_head.as_deref(), *allow_identical),
+        } => run_record(json, &root, path, expect_head.as_deref(), *allow_identical),
         RitualCommand::Snapshot { path, note } => run_snapshot(json, &root, path, note.as_deref()),
         RitualCommand::Import {
             path,
@@ -636,7 +636,7 @@ fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualRepo
     )))
 }
 
-fn run_commit(
+fn run_record(
     json: bool,
     project_root: &Path,
     path: &Path,
@@ -655,13 +655,13 @@ fn run_commit(
     } else {
         IdenticalContentPolicy::Refuse
     };
-    let record = store.commit(&tracked_path, &text, expected_head, policy)?;
-    let payload = commit_payload(&record);
+    let record = store.record_revision(&tracked_path, &text, expected_head, policy)?;
+    let payload = record_payload(&record);
     Ok(RitualReport::sound(render_success(
         json,
         Vec::new(),
         payload,
-        |_| commit_summary_line(&record),
+        |_| record_summary_line(&record),
     )))
 }
 
@@ -841,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    fn the_full_track_edit_status_commit_lifecycle_reports_correctly() {
+    fn the_full_track_edit_status_record_lifecycle_reports_correctly() {
         let project = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
         let file = write(project.path(), "ci.toml", BASE);
@@ -870,10 +870,10 @@ mod tests {
             "status was {edited_status:?}"
         );
 
-        let (commit_out, commit_err) =
-            run_args(&["giwri", "--project", root, "ritual", "commit", path]);
-        assert!(commit_err.is_empty(), "stderr was {commit_err:?}");
-        assert!(commit_out.starts_with("committed: "));
+        let (record_out, record_err) =
+            run_args(&["giwri", "--project", root, "ritual", "record", path]);
+        assert!(record_err.is_empty(), "stderr was {record_err:?}");
+        assert!(record_out.starts_with("recorded: "));
 
         let (clean_status, _) = run_args(&["giwri", "--project", root, "ritual", "status", path]);
         assert!(
@@ -947,7 +947,7 @@ mod tests {
         let stale_head = track_value["payload"]["root_revision"].as_str().unwrap();
 
         fs::write(&file, EDITED).unwrap();
-        run_args(&["giwri", "--project", root, "ritual", "commit", path]);
+        run_args(&["giwri", "--project", root, "ritual", "record", path]);
 
         fs::write(&file, BASE).unwrap();
         let mut out = Vec::new();
@@ -958,7 +958,7 @@ mod tests {
                 "--project",
                 root,
                 "ritual",
-                "commit",
+                "record",
                 path,
                 "--expect-head",
                 stale_head,
@@ -981,7 +981,7 @@ mod tests {
             "--project",
             root,
             "ritual",
-            "commit",
+            "record",
             path,
             "--expect-head",
             stale_head,
@@ -1096,7 +1096,7 @@ mod tests {
             "--project",
             root,
             "ritual",
-            "commit",
+            "record",
             file.to_str().unwrap(),
         ])
         .0;
@@ -1306,7 +1306,7 @@ mod tests {
                 "--project",
                 root,
                 "ritual",
-                "commit",
+                "record",
                 path,
             ],
             vec![
@@ -1377,7 +1377,7 @@ mod tests {
         let file = write(project.path(), "ci.toml", INVALID_GRAPH);
         let path = file.to_str().unwrap();
 
-        for args in [vec!["track", path, "--name", "ci"], vec!["commit", path]] {
+        for args in [vec!["track", path, "--name", "ci"], vec!["record", path]] {
             let mut full = vec!["giwri", "--json", "--project", root, "ritual"];
             full.extend(args);
             let (stdout, stderr) = run_args(&full);
@@ -1411,7 +1411,7 @@ mod tests {
         for args in [
             vec!["track", path, "--name", "ci"],
             vec!["status", path],
-            vec!["commit", path],
+            vec!["record", path],
             vec!["snapshot", path],
             vec!["import", path],
             vec!["verify"],
@@ -1844,7 +1844,7 @@ mod tests {
     }
 
     #[test]
-    fn an_identical_commit_must_be_deliberate() {
+    fn an_identical_record_must_be_deliberate() {
         let project = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
         let file = write(project.path(), "ci.toml", BASE);
@@ -1866,7 +1866,7 @@ mod tests {
             "--project",
             root,
             "ritual",
-            "commit",
+            "record",
             path,
         ])
         .0;
@@ -1878,12 +1878,12 @@ mod tests {
             "--project",
             root,
             "ritual",
-            "commit",
+            "record",
             path,
             "--allow-identical",
         ]);
         assert!(allowed_err.is_empty());
-        assert!(allowed_out.starts_with("committed: "));
+        assert!(allowed_out.starts_with("recorded: "));
 
         // A second authoring event for identical content is a second
         // historical fact sharing one preserved definition.
@@ -1937,7 +1937,7 @@ mod tests {
             "--project",
             root,
             "ritual",
-            "commit",
+            "record",
             path,
             "--expect-head",
             "not-a-revision",
@@ -1977,10 +1977,10 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&track).unwrap()).unwrap();
         assert_eq!(round_tripped, track);
 
-        let commit = commit_payload(&record);
-        let round_tripped: RitualCommitPayload =
-            serde_json::from_str(&serde_json::to_string(&commit).unwrap()).unwrap();
-        assert_eq!(round_tripped, commit);
+        let recorded_payload = record_payload(&record);
+        let round_tripped: RitualRecordPayload =
+            serde_json::from_str(&serde_json::to_string(&recorded_payload).unwrap()).unwrap();
+        assert_eq!(round_tripped, recorded_payload);
 
         let snapshot = snapshot_payload(&record);
         let round_tripped: RitualSnapshotPayload =
@@ -2095,14 +2095,14 @@ mod tests {
     }
 
     #[test]
-    fn a_path_outside_the_project_root_is_rejected_for_status_commit_and_snapshot() {
+    fn a_path_outside_the_project_root_is_rejected_for_status_record_and_snapshot() {
         let project = TempDir::new().unwrap();
         let outside = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
         let file = write(outside.path(), "ci.toml", BASE);
         let path = file.to_str().unwrap();
 
-        for subcommand in ["status", "commit", "snapshot"] {
+        for subcommand in ["status", "record", "snapshot"] {
             let json_out = run_args(&[
                 "giwri",
                 "--json",
@@ -2204,7 +2204,7 @@ mod tests {
     }
 
     #[test]
-    fn status_reports_an_uncommittable_working_document_as_a_typed_error() {
+    fn status_reports_an_unidentifiable_working_document_as_a_typed_error() {
         let project = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
         let file = write(project.path(), "ci.toml", BASE);
@@ -2234,7 +2234,7 @@ mod tests {
         ])
         .0;
         let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
-        assert_eq!(value["error"]["code"], "uncommittable_document");
+        assert_eq!(value["error"]["code"], "unidentifiable_document");
     }
 
     #[test]
@@ -2313,7 +2313,7 @@ mod tests {
     }
 
     #[test]
-    fn importing_uncommittable_text_is_a_typed_cli_error() {
+    fn importing_unidentifiable_text_is_a_typed_cli_error() {
         let project = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
         let file = write(project.path(), "not-a-document.toml", "not a document");
@@ -2329,7 +2329,7 @@ mod tests {
         ])
         .0;
         let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
-        assert_eq!(value["error"]["code"], "uncommittable_document");
+        assert_eq!(value["error"]["code"], "unidentifiable_document");
     }
 
     #[test]
@@ -2368,7 +2368,7 @@ mod tests {
             "--project",
             root,
             "ritual",
-            "commit",
+            "record",
             untracked.to_str().unwrap(),
         ])
         .0;

@@ -65,7 +65,7 @@ Consequences that this document does not restate individually:
 - numbers use the RFC 8785 (ECMAScript) number-to-string algorithm;
 - non-finite numbers cannot occur, because every number in this record is
   either an exact integer produced by the engine or a finite number that was
-  already admitted when the collection it came from was committed (see
+  already admitted when the collection it came from was recorded (see
   [Numbers](#numbers));
 - duplicate member names are impossible;
 - there is no insignificant whitespace anywhere in the encoded bytes.
@@ -137,14 +137,14 @@ Encoded member order is therefore always `disposition`,
 #### `key`
 
 **[Derived]** The mapped key when the expansion site declares `key`, and JSON
-`null` when it does not. Declared mapped keys are unique within a committed
+`null` when it does not. Declared mapped keys are unique within a recorded
 expansion membership, and duplicates fail the expansion before mapped children
 become eligible, so `key` is either absent from the whole population or a
 distinct string on every member of it.
 
 **[Settled 2026-08-25]** The key is the JSON string found at the item member
 named by the expansion site's `key` declaration, carried verbatim. A non-string
-value at that member is a membership-commit validation failure, not a value
+value at that member is a membership-record validation failure, not a value
 coerced to a string at encoding time.
 
 #### `item`
@@ -156,7 +156,7 @@ to identify what was evaluated even when no successful output exists.
 **[Proposed]** The item is **inlined as its canonical JSON value**, not
 referenced by digest. This follows from the frozen domain list rather than from
 preference: a collection element is not itself a value of any reserved digest
-domain. `collection-value` identifies a whole committed collection, and no
+domain. `collection-value` identifies a whole recorded collection, and no
 element domain exists; referencing an element by digest would therefore require
 adding a digest domain, which is a larger change than this freeze may make.
 Inlining is also exact — the element already exists as canonical JSON inside
@@ -345,7 +345,7 @@ it into that consumer's private execution view.
 **[Derived]** Retention and residency administration never rewrite these
 references. Archive, Evict, or Reclaim may change where or whether payload bytes
 remain physically resident; the logical content reference and the already
-committed population identity do not change. Physical unavailability is storage
+recorded population identity do not change. Physical unavailability is storage
 state, not retroactive semantic absence.
 
 ## Numbers
@@ -360,8 +360,8 @@ constructed through the exact-integer path. The only numbers the pinned layout
 admits are `schema` and whatever integers a registered `terminal_evidence`
 shape declares (for example a process exit code). Non-integer numbers may
 appear inside `item`, because an item is an arbitrary canonical JSON value
-carried verbatim from a committed collection; such values were already refused
-at collection-commit time if non-finite, so no additional rule is required
+carried verbatim from a recorded collection; such values were already refused
+at collection-record time if non-finite, so no additional rule is required
 here.
 
 ## Identity
@@ -452,7 +452,7 @@ the same posture the `giwri_schema` discussion takes for authored surfaces:
 - the `schema` member inside the new layout's bytes is `2`. It is redundant with
   the domain token by construction and is retained anyway, so a record is
   self-describing when read without its digest;
-- no record is rewritten and no digest is migrated. A population committed under
+- no record is rewritten and no digest is migrated. A population recorded under
   v1 keeps its v1 identity; only populations observed after the change encode
   under v2;
 - a reader that encounters a `schema` value it does not implement refuses the
@@ -620,7 +620,7 @@ preserved as **S1**–**S8** so earlier references stay traceable.
   conflicting-input-binding case. The `input_conflicted` evidence shape lists
   every conflicting binding (source and target), settled the same date.
 - **S2. Which crate owns the encoder — settled 2026-08-25.** The workspace
-  commits to exactly one JCS encoder (`CanonicalJson` in `giwri-definition`),
+  records to exactly one JCS encoder (`CanonicalJson` in `giwri-definition`),
   and the population encoder lives in its own dedicated crate depending on
   both `giwri-core` and `giwri-definition` — chosen over moving
   `canonical_json.rs` into `giwri-core` for narrower responsibilities and less
@@ -642,7 +642,7 @@ preserved as **S1**–**S8** so earlier references stay traceable.
   Cardinality is the length of `member`; disposition counts are obtained by
   counting. Counts belong to projections, not to population content.
 - **S6. Mapped key value type — settled 2026-08-25.** The item member named by
-  `key` must hold a JSON string, validated at membership commit. Admitting
+  `key` must hold a JSON string, validated at membership record. Admitting
   numbers would require a canonical number-to-string coercion rule and
   reintroduce the number-formatting question into identity.
 - **S7. Ordinal exclusion and order-sensitive workflows — settled

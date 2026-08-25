@@ -142,7 +142,7 @@ This story depends on:
 - definition revision pinning and lineage;
 - exact substitution versus forced fresh execution;
 - durable `ActivationResolution` history;
-- Capture/Commit/Materialize separation;
+- Capture/Record/Materialize separation;
 - content identity independent of physical storage location;
 - future sparse/archive payload storage;
 - retained historical evidence rather than destructive overwrite.
@@ -193,7 +193,7 @@ GIWRI captures the starting state as immutable state and gives each mutable bran
       R1      R2      R3 ...
 ```
 
-A branch cannot overwrite its sibling's state because mutable Waking state is private. Committed descendants become immutable values.
+A branch cannot overwrite its sibling's state because mutable Waking state is private. Recorded descendants become immutable values.
 
 Scoring or selection is ordinary graph computation. A selected result does not automatically change the user's working tree.
 
@@ -419,11 +419,11 @@ A filesystem-oriented workflow may rely on heuristics such as “if output file 
 
 ### The GIWRI goal
 
-Resume reconstructs unresolved work from committed facts under the exact pinned GraphInstance definition.
+Resume reconstructs unresolved work from recorded facts under the exact pinned GraphInstance definition.
 
 Completed Activation resolutions remain completed. Failed attempts remain evidence. Uncommitted/interrupted work remains unresolved.
 
-For mapped work, committed expansion membership determines which semantic children exist rather than rerunning a producer and potentially discovering a different collection.
+For mapped work, recorded expansion membership determines which semantic children exist rather than rerunning a producer and potentially discovering a different collection.
 
 ### User outcome
 
@@ -449,7 +449,7 @@ The user gets:
 - private mutable execution;
 - exact dataflow provenance;
 - incremental reuse;
-- interruption/resume from committed facts;
+- interruption/resume from recorded facts;
 - safe parallel branches;
 - explicit working-tree publication;
 - long-term storage/tiering without changing logical identity.
@@ -535,7 +535,7 @@ Minimal V1 should prove the architecture foundations that make these stories pos
 - immutable local CAS/Merkle state;
 - exact execution/dataflow identity;
 - private mutable execution views;
-- safe Commit boundaries;
+- safe Record boundaries;
 - exact reuse where declared;
 - durable execution/provenance records;
 - definition pinning/history;

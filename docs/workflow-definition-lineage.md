@@ -18,7 +18,7 @@ identity, compare-and-set heads, two-level (textual/semantic) divergence
 reporting, unbound lineage, and apocryphal imports recovered by exact content
 identity. Cross-replica reconciliation and entity-lineage correspondence
 remain unimplemented, matching the open questions below. The CLI subcommand
-vocabulary (`track`/`status`/`commit`/`snapshot`/`import`) is intentionally
+vocabulary (`track`/`status`/`record`/`snapshot`/`import`) is intentionally
 unstable and not a claim about the eventual reconciliation surface. See
 [`definition-revision-store.md`](definition-revision-store.md) for the
 as-built guide.
@@ -90,7 +90,7 @@ referenced definition revisions
 entity-lineage correspondence
 source origin metadata
 human/agent authoring provenance where known
-commit annotation/message where supplied
+record annotation/message where supplied
 ```
 
 Versions should form a history graph rather than assuming a single linear sequence. Experimental workflow development may branch, compare alternatives, and later merge decisions just as software source control does.
@@ -99,7 +99,7 @@ Versions should form a history graph rather than assuming a single linear sequen
 
 The identity scheme for definition revisions is settled. It follows the uniform durable identity law and the observation/content split already realized in `giwri-core`.
 
-**A definition revision is an independently created durable historical fact.** Creating one is an authoring event, and it receives its own opaque UUIDv7 observation identity, `DefinitionRevisionId`, joining the reserved observation namespaces. Two authors independently committing byte-identical content remain two distinct historical events; the revision record is not content-addressed.
+**A definition revision is an independently created durable historical fact.** Creating one is an authoring event, and it receives its own opaque UUIDv7 observation identity, `DefinitionRevisionId`, joining the reserved observation namespaces. Two authors independently recording byte-identical content remain two distinct historical events; the revision record is not content-addressed.
 
 **Parent pointers name revision observation identities.** Creating a revision against exact expected parent identities compares `DefinitionRevisionId` values. Concurrent authors working from the same parent naturally produce sibling revisions rather than last-writer-wins updates.
 
@@ -365,7 +365,7 @@ This supports controlled before/after studies, treatment branches, workflow abla
 
 ## Definition history is not Git, though Git is useful prior art
 
-An external Git repository can remain a useful authoring origin and GIWRI should record Git commit identity when definitions come from Git-controlled files.
+An external Git repository can remain a useful authoring origin and GIWRI should record Git revision identity when definitions come from Git-controlled files.
 
 But Git alone cannot provide the full longitudinal model GIWRI needs:
 
@@ -418,7 +418,7 @@ This direction should be settled before persisted graph identity is difficult to
 - whether control-edge lineage receives stable identity directly or is derived from endpoint/entity relationships plus edge role;
 - how subgraph extraction/inlining affects entity lineage;
 - how elaboration/configuration identity is represented;
-- how external Git commits, generated definitions, published examples, exported revisions, and imported subgraphs are recorded as origins;
+- how external Git revisions, generated definitions, published examples, exported revisions, and imported subgraphs are recorded as origins;
 - how content identity can recover provenance for copied/pasted definitions without requiring special transport tooling;
 - how definition-lineage merge revisions and cross-replica reconciliation are represented (branching by sibling revisions against explicit parents is settled; reconciliation is an intentional explicit operation, deferred);
 - how unbound sequences are bound into established lineage after raw editing;

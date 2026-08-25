@@ -99,7 +99,7 @@ pub enum LoreErrorKind {
     /// event for identical content is legal, but it must be deliberate.
     IdenticalContent,
     /// The working text is not a document, so it has no identity to record.
-    UncommittableDocument(IdentityError),
+    UnidentifiableDocument(IdentityError),
 }
 
 impl fmt::Display for LoreErrorKind {
@@ -178,7 +178,7 @@ impl fmt::Display for LoreErrorKind {
             Self::IdenticalContent => f.write_str(
                 "the working definition is byte-identical to the head revision; recording an authoring event for identical content must be explicit",
             ),
-            Self::UncommittableDocument(error) => {
+            Self::UnidentifiableDocument(error) => {
                 write!(f, "the working definition has no identity to record: {error}")
             }
         }
@@ -262,7 +262,7 @@ mod tests {
         ProvenanceNote::new("").expect_err("rejects an empty note")
     }
 
-    fn uncommittable() -> IdentityError {
+    fn unidentifiable() -> IdentityError {
         DocumentIdentity::compute("this is not a document").expect_err("rejects non-documents")
     }
 
@@ -406,10 +406,10 @@ mod tests {
                 "the working definition is byte-identical to the head revision; recording an authoring event for identical content must be explicit".to_owned(),
             ),
             (
-                LoreErrorKind::UncommittableDocument(uncommittable()),
+                LoreErrorKind::UnidentifiableDocument(unidentifiable()),
                 format!(
                     "the working definition has no identity to record: {}",
-                    uncommittable()
+                    unidentifiable()
                 ),
             ),
         ];

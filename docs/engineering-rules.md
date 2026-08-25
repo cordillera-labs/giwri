@@ -73,7 +73,7 @@ A successful check, a skipped check, and a check that never ran are distinct sta
 
 Diagnostics should identify the violated path/object/invariant whenever practical. `architecture violation` is weaker than `crates/giwri-core/src/utils.rs: generic module name 'utils' is forbidden`.
 
-## Pre-commit is a seatbelt; CI is authority
+## Pre-record is a seatbelt; CI is authority
 
 The repository hook exists for short feedback loops. It is bypassable and therefore cannot be the merge authority. `./scripts/check.sh` is the current local aggregate check; the intended long-term contributor interface is `giwri-dev check`. CI independently enforces merge invariants.
 

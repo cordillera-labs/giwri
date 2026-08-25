@@ -27,7 +27,7 @@
 //!
 //! A compare-and-set is only a compare-and-set if nothing can land between the
 //! compare and the set. Every mutating operation here —
-//! [`LoreStore::track`], [`LoreStore::commit`],
+//! [`LoreStore::track`], [`LoreStore::record_revision`],
 //! [`LoreStore::snapshot_unbound`], [`LoreStore::import`], and
 //! [`LoreStore::absorb_revision`] — therefore takes one advisory lock on
 //! `lore/mutation.lock` and holds it across its whole read-check-write
@@ -53,11 +53,11 @@ use giwri_core::{ContentDigest, DefinitionRevisionId, LogicalPath, WorkflowLinea
 use giwri_definition::{DocumentIdentity, Name};
 use std::path::Path;
 
-/// Whether a commit of byte-identical content is an authoring event or a
+/// Whether a record of byte-identical content is an authoring event or a
 /// mistake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdenticalContentPolicy {
-    /// Refuse: nothing changed, and an unnoticed re-commit is usually an
+    /// Refuse: nothing changed, and an unnoticed re-record is usually an
     /// accident.
     Refuse,
     /// Record the authoring event anyway. Deliberate, and legal.
@@ -186,7 +186,7 @@ impl LoreStore {
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::UncommittableDocument`] when `text` is not a
+    /// Returns [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a
     /// Ritual root document, [`LoreErrorKind::RitualAlreadyTracked`] when the
     /// path is already registered, and any store read or write rejection.
     pub fn track(
@@ -215,7 +215,7 @@ impl LoreStore {
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::UncommittableDocument`] when `text` is not a
+    /// Returns [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a
     /// Ritual root document — an unparseable file has no identity to compare —
     /// and any store read rejection.
     pub fn status(&self, tracked_path: &LogicalPath, text: &str) -> LoreResult<RitualStatus> {
@@ -249,9 +249,9 @@ impl LoreStore {
     /// expected revision — nothing is written, and the caller may create a
     /// sibling against the head it now sees — [`LoreErrorKind::IdenticalContent`]
     /// when the working text is byte-identical to the head under
-    /// [`IdenticalContentPolicy::Refuse`], [`LoreErrorKind::UncommittableDocument`]
+    /// [`IdenticalContentPolicy::Refuse`], [`LoreErrorKind::UnidentifiableDocument`]
     /// when `text` is not a document, and any store rejection.
-    pub fn commit(
+    pub fn record_revision(
         &self,
         tracked_path: &LogicalPath,
         text: &str,
@@ -307,7 +307,7 @@ impl LoreStore {
     /// # Errors
     ///
     /// Returns [`LoreErrorKind::RitualNotTracked`] for an unregistered path,
-    /// [`LoreErrorKind::UncommittableDocument`] when `text` is not a document,
+    /// [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a document,
     /// and any store rejection.
     pub fn snapshot_unbound(
         &self,
@@ -339,7 +339,7 @@ impl LoreStore {
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::UncommittableDocument`] when `text` is not a
+    /// Returns [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a
     /// document, [`LoreErrorKind::RitualAlreadyTracked`] when a new root would
     /// claim an already-registered path, and any store rejection.
     pub fn import(
@@ -351,7 +351,7 @@ impl LoreStore {
         let identity = identity_of(IMPORT_LOCATION, text)?;
         // Held even for the outcome that writes nothing: consulting exact
         // content identity and acting on the answer is the same
-        // read-check-write a commit performs, and the answer must not change
+        // read-check-write a record performs, and the answer must not change
         // underneath it.
         let _lock = self.files.lock_mutations()?;
         let recovered = self.revision_with_exact_content(identity.definition_text())?;
@@ -382,7 +382,7 @@ impl LoreStore {
     /// definition the record names,
     /// [`LoreErrorKind::RecordedIdentityMismatch`] when a normalized identity
     /// or the schema version the record declares is not what the definition
-    /// actually computes to, [`LoreErrorKind::UncommittableDocument`] when
+    /// actually computes to, [`LoreErrorKind::UnidentifiableDocument`] when
     /// `text` is not a document at all,
     /// [`LoreErrorKind::UnknownParentRevision`] when a parent is not in the
     /// store, [`LoreErrorKind::ConflictingRevisionRecord`] when the identity
@@ -770,7 +770,7 @@ fn identity_of(location: &str, text: &str) -> LoreResult<DocumentIdentity> {
         .map_err(|error| {
             LoreError::new(
                 location.to_owned(),
-                LoreErrorKind::UncommittableDocument(error),
+                LoreErrorKind::UnidentifiableDocument(error),
             )
         })
 }
@@ -842,7 +842,7 @@ mod tests {
 
     /// An identity rejection to compare a kind against: the text is not a
     /// document, so it has no identity at all.
-    fn uncommittable_document() -> giwri_definition::IdentityError {
+    fn unidentifiable_document() -> giwri_definition::IdentityError {
         DocumentIdentity::compute("not a document").expect_err("has no identity")
     }
 
@@ -1076,7 +1076,7 @@ mod tests {
                 .expect_err("no identity"),
             fixture
                 .store
-                .commit(
+                .record_revision(
                     &tracked,
                     "not a document",
                     registration.ritual.head,
@@ -1091,7 +1091,7 @@ mod tests {
             assert_eq!(error.location(), "ci.toml");
             assert_kind(
                 &error,
-                &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+                &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
             );
         }
 
@@ -1102,7 +1102,7 @@ mod tests {
         assert_eq!(imported.location(), "import");
         assert_kind(
             &imported,
-            &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
         );
     }
 
@@ -1114,13 +1114,13 @@ mod tests {
 
         let record = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 registration.ritual.head,
                 IdenticalContentPolicy::Refuse,
             )
-            .expect("commits");
+            .expect("records");
 
         assert_eq!(record.parents, vec![registration.ritual.head]);
         assert_eq!(record.binding, BindingStatus::Bound);
@@ -1158,12 +1158,12 @@ mod tests {
         let stale = registration.ritual.head;
         let winner = fixture
             .store
-            .commit(&tracked, &edited(), stale, IdenticalContentPolicy::Refuse)
-            .expect("the first author commits");
+            .record_revision(&tracked, &edited(), stale, IdenticalContentPolicy::Refuse)
+            .expect("the first author records");
 
         let error = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &commented(),
                 stale,
@@ -1195,7 +1195,7 @@ mod tests {
 
         let sibling = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &commented(),
                 winner.revision,
@@ -1206,14 +1206,14 @@ mod tests {
     }
 
     #[test]
-    fn an_identical_commit_must_be_deliberate() {
+    fn an_identical_record_must_be_deliberate() {
         let fixture = Fixture::new();
         let tracked = path("ci.toml");
         let registration = fixture.track(&tracked, BASE);
 
         let error = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 BASE,
                 registration.ritual.head,
@@ -1226,7 +1226,7 @@ mod tests {
 
         let deliberate = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 BASE,
                 registration.ritual.head,
@@ -1241,14 +1241,14 @@ mod tests {
     }
 
     #[test]
-    fn an_unregistered_path_has_nothing_to_commit_or_snapshot_against() {
+    fn an_unregistered_path_has_nothing_to_record_or_snapshot_against() {
         let fixture = Fixture::new();
         let tracked = path("ci.toml");
 
         for error in [
             fixture
                 .store
-                .commit(
+                .record_revision(
                     &tracked,
                     BASE,
                     DefinitionRevisionId::generate(),
@@ -1474,13 +1474,13 @@ mod tests {
         let copy = registration.root_revision.clone();
         let child = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 registration.ritual.head,
                 IdenticalContentPolicy::Refuse,
             )
-            .expect("commits");
+            .expect("records");
 
         fixture
             .store
@@ -1704,7 +1704,7 @@ mod tests {
         assert_eq!(error.location(), "ci.toml");
         assert_kind(
             &error,
-            &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
         );
     }
 
@@ -1723,7 +1723,7 @@ mod tests {
                 .expect_err("the registrations cannot be read"),
             fixture
                 .store
-                .commit(
+                .record_revision(
                     &tracked,
                     &edited(),
                     registration.ritual.head,
@@ -1827,7 +1827,7 @@ mod tests {
                 .expect_err("the head is gone"),
             fixture
                 .store
-                .commit(
+                .record_revision(
                     &tracked,
                     &edited(),
                     registration.ritual.head,
@@ -1857,7 +1857,7 @@ mod tests {
 
         let error = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 registration.ritual.head,
@@ -1941,13 +1941,13 @@ mod tests {
         let registration = source.track(&tracked, BASE);
         let child = source
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 registration.ritual.head,
                 IdenticalContentPolicy::Refuse,
             )
-            .expect("commits");
+            .expect("records");
 
         let fixture = Fixture::new();
         let relative = revision_relative(registration.root_revision.revision);
@@ -1976,7 +1976,7 @@ mod tests {
         fs::set_permissions(&rituals, fs::Permissions::from_mode(0o555))
             .expect("makes the directory unwritable");
 
-        let moving = fixture.store.commit(
+        let moving = fixture.store.record_revision(
             &tracked,
             &edited(),
             registration.ritual.head,
@@ -2022,13 +2022,13 @@ mod tests {
                 .expect_err("track mutates"),
             fixture
                 .store
-                .commit(
+                .record_revision(
                     &tracked,
                     &edited(),
                     registration.ritual.head,
                     IdenticalContentPolicy::Refuse,
                 )
-                .expect_err("commit mutates"),
+                .expect_err("record mutates"),
             fixture
                 .store
                 .snapshot_unbound(&tracked, &edited(), None)
@@ -2137,7 +2137,7 @@ mod tests {
         assert_eq!(error.location(), revision_relative(record.revision));
         assert_kind(
             &error,
-            &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
         );
     }
 
@@ -2148,22 +2148,22 @@ mod tests {
         let registration = fixture.track(&tracked, BASE);
         let child = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 registration.ritual.head,
                 IdenticalContentPolicy::Refuse,
             )
-            .expect("commits");
+            .expect("records");
         fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 child.revision,
                 IdenticalContentPolicy::Record,
             )
-            .expect("a deliberate identical commit shares one preserved definition");
+            .expect("a deliberate identical record shares one preserved definition");
 
         let audit = fixture.store.audit().expect("audits");
 
@@ -2188,13 +2188,13 @@ mod tests {
         let registration = fixture.track(&tracked, BASE);
         let child = fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 registration.ritual.head,
                 IdenticalContentPolicy::Refuse,
             )
-            .expect("commits");
+            .expect("records");
         fs::remove_file(fixture.file(&snapshot_relative(
             registration.root_revision.definition_text,
         )))
@@ -2230,13 +2230,13 @@ mod tests {
         let registration = fixture.track(&tracked, BASE);
         fixture
             .store
-            .commit(
+            .record_revision(
                 &tracked,
                 &edited(),
                 registration.ritual.head,
                 IdenticalContentPolicy::Refuse,
             )
-            .expect("commits");
+            .expect("records");
         let root = revision_relative(registration.root_revision.revision);
         fs::write(fixture.file(&root), b"nonsense").expect("garbles the root record");
         fs::write(

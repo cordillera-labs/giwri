@@ -11,7 +11,7 @@ The two central rules are:
 
 and:
 
-> **Resume continues one pinned GraphInstance from an exact committed frontier; it does not silently redefine the run.**
+> **Resume continues one pinned GraphInstance from an exact recorded frontier; it does not silently redefine the run.**
 
 ---
 
@@ -200,7 +200,7 @@ GraphInstance G
     Continuation C0
 ```
 
-If execution stops and is later resumed from its durable committed state, the new scheduler/execution session creates a child continuation:
+If execution stops and is later resumed from its durable recorded state, the new scheduler/execution session creates a child continuation:
 
 ```text
 G
@@ -208,13 +208,13 @@ G
     └── C1
 ```
 
-The child continues the same GraphInstance from the exact committed frontier left by its parent.
+The child continues the same GraphInstance from the exact recorded frontier left by its parent.
 
 The historical observation is not that C1 is a new workflow run. It is that physical execution of the same pinned GraphInstance continued in a new execution continuation.
 
 ---
 
-## 7. Continuations are rooted at exact committed frontiers
+## 7. Continuations are rooted at exact recorded frontiers
 
 An ExecutionContinuation must identify the authoritative frontier from which it proceeds.
 
@@ -225,13 +225,13 @@ ExecutionContinuation
     ContinuationId
     GraphInstanceId
     ParentContinuationId?      # absent for root
-    ParentFrontierDigest?       # exact committed frontier inherited
+    ParentFrontierDigest?       # exact recorded frontier inherited
     origin/actor/executor evidence where appropriate
 ```
 
-The exact frontier encoding remains a schema decision, but it must be derived from authoritative committed facts rather than from one scheduler's volatile in-memory queue.
+The exact frontier encoding remains a schema decision, but it must be derived from authoritative recorded facts rather than from one scheduler's volatile in-memory queue.
 
-The frontier includes whatever committed state is necessary to reconstruct unresolved work under the pinned GraphInstance semantics, such as committed activation resolutions, attempt/Waking outcomes, expansion memberships, artifact publications, and other authoritative execution records.
+The frontier includes whatever recorded state is necessary to reconstruct unresolved work under the pinned GraphInstance semantics, such as recorded activation resolutions, attempt/Waking outcomes, expansion memberships, artifact publications, and other authoritative execution records.
 
 Resume then reconstructs the wake list from those facts.
 
@@ -245,7 +245,7 @@ The normal user case is linear:
 C0 -> C1 -> C2
 ```
 
-Each continuation proceeds from the exact committed frontier of its parent. Shared ancestral observations are referenced as the same historical observations rather than duplicated into every continuation.
+Each continuation proceeds from the exact recorded frontier of its parent. Shared ancestral observations are referenced as the same historical observations rather than duplicated into every continuation.
 
 The continuation machinery may remain mostly invisible in ordinary CLI output. It must nevertheless be durable enough for provenance, `--why`, replication, and divergence detection.
 
@@ -255,7 +255,7 @@ The continuation machinery may remain mostly invisible in ordinary CLI output. I
 
 A project containing an unfinished GraphInstance may be copied to multiple replicas and independently resumed before those replicas reconverge.
 
-If both resumes start from the same committed frontier, they create sibling continuations:
+If both resumes start from the same recorded frontier, they create sibling continuations:
 
 ```text
 G
@@ -268,7 +268,7 @@ Both histories are legitimate observations. Neither may silently overwrite or co
 
 The invariant is:
 
-> **Concurrent resumes from one committed frontier create distinct sibling ExecutionContinuations.**
+> **Concurrent resumes from one recorded frontier create distinct sibling ExecutionContinuations.**
 
 When project histories later merge, common ancestral observations converge by stable identity while each continuation's new observations remain causally associated with the continuation that produced them.
 
@@ -351,7 +351,7 @@ This prevents restart mechanics from changing the semantic meaning of retries an
 
 ## 13. Intentional trajectory forking may reuse continuation lineage later
 
-Future research or exploration tooling may intentionally execute multiple futures from one committed frontier.
+Future research or exploration tooling may intentionally execute multiple futures from one recorded frontier.
 
 Structurally this is the same causal shape as divergent concurrent resume:
 
@@ -399,13 +399,13 @@ Future import resolution may change source organization but must resolve to the 
 
 Physical execution observations below a GraphInstance must be attributable to a root or descendant ExecutionContinuation.
 
-### CT-INV-02 — Resume starts from committed facts
+### CT-INV-02 — Resume starts from recorded facts
 
-A child continuation begins from an exact committed frontier, never from an uncommitted scheduler-memory snapshot treated as authority.
+A child continuation begins from an exact recorded frontier, never from an uncommitted scheduler-memory snapshot treated as authority.
 
 ### CT-INV-03 — Divergent resumes remain divergent
 
-Two resumes from one committed frontier receive distinct continuation identities and remain distinguishable after replication/merge.
+Two resumes from one recorded frontier receive distinct continuation identities and remain distinguishable after replication/merge.
 
 ### CT-INV-04 — Continuation cannot redefine the GraphInstance
 
@@ -487,15 +487,15 @@ The normalized semantic object identities are equal despite different physical s
 **Setup**
 
 - GraphInstance G executes in root continuation C0;
-- several observations are durably committed;
+- several observations are durably recorded;
 - execution stops;
 - G is resumed without changing pinned configuration.
 
 **Requirement**
 
 - resume creates child continuation C1;
-- C1 references the exact committed frontier inherited from C0;
-- committed observations from C0 are preserved rather than rerun merely because a new continuation exists;
+- C1 references the exact recorded frontier inherited from C0;
+- recorded observations from C0 are preserved rather than rerun merely because a new continuation exists;
 - unresolved work is reconstructed from authoritative history.
 
 ---
@@ -505,7 +505,7 @@ The normalized semantic object identities are equal despite different physical s
 **Setup**
 
 - an unfinished project containing G/C0 is copied to replicas A and B;
-- both replicas resume independently from the same committed frontier;
+- both replicas resume independently from the same recorded frontier;
 - their histories later merge.
 
 **Requirement**
@@ -550,7 +550,7 @@ W receives exactly the same deterministic intervention decision and parameters i
 
 **Setup**
 
-- retry-0 of Activation A fails and is durably committed in C0;
+- retry-0 of Activation A fails and is durably recorded in C0;
 - execution stops before retry-1;
 - child continuation C1 resumes.
 

@@ -6,203 +6,43 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  terminology-migration:
-    name: terminology-migration
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/m1-revision-store'
+  quality:
+    name: quality
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: feat/m1-revision-store
-          fetch-depth: 0
-      - name: Replace overloaded commit vocabulary
-        shell: bash
+      - name: Architecture rules
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          roots = [Path('README.md'), Path('DEFERRED.md')]
-          roots += sorted(Path('docs').rglob('*.md'))
-          roots += sorted(Path('crates').rglob('*.rs'))
-
-          word_replacements = [
-              (r'\bUncommittable\b', 'Unidentifiable'),
-              (r'\buncommittable\b', 'unidentifiable'),
-              (r'\bCommittable\b', 'Identifiable'),
-              (r'\bcommittable\b', 'identifiable'),
-              (r'\bCommitted\b', 'Recorded'),
-              (r'\bcommitted\b', 'recorded'),
-              (r'\bCommitting\b', 'Recording'),
-              (r'\bcommitting\b', 'recording'),
-              (r'\bCommits\b', 'Records'),
-              (r'\bcommits\b', 'records'),
-              (r'\bCommit\b', 'Record'),
-              (r'\bcommit\b', 'record'),
-          ]
-
-          for path in roots:
-              if not path.exists():
-                  continue
-              text = path.read_text()
-              # Where GIWRI talks about Git itself, prefer the neutral VCS term
-              # rather than retaining the overloaded word in our prose.
-              text = text.replace('Git commit', 'Git revision')
-              text = text.replace('git commit', 'git revision')
-              text = text.replace('commit SHA', 'revision SHA')
-              text = text.replace('commit hash', 'revision hash')
-              text = text.replace('pre-commit', '__GIWRI_PRE_COMMIT_HOOK__')
-              for pattern, replacement in word_replacements:
-                  text = re.sub(pattern, replacement, text)
-              text = text.replace('__GIWRI_PRE_COMMIT_HOOK__', 'pre-commit')
-              path.write_text(text)
-
-          # Rust API: user-facing command is `ritual record`; the store API is
-          # explicit that it records a definition revision.
-          ritual = Path('crates/giwri-cli/src/ritual_command.rs')
-          text = ritual.read_text()
-          text = text.replace('store.record(', 'store.record_revision(')
-          ritual.write_text(text)
-
-          lore_store = Path('crates/giwri-lore/src/lore_store.rs')
-          text = lore_store.read_text()
-          text = text.replace('pub fn record(', 'pub fn record_revision(')
-          lore_store.write_text(text)
-
-          # Preserve is about immutable values; Record is about authoritative
-          # historical facts/references. Freeze that distinction normatively.
-          state_path = Path('docs/state-transition-and-dataflow-semantics.md')
-          state = state_path.read_text()
-          state = state.replace(
-              'Capture, Record, Materialize, Publish, merge/force publication, and mutable project-root safety',
-              'Capture, Preserve, Record, Materialize, Publish, merge/force publication, and mutable project-root safety',
-          )
-          state = state.replace(
-              '> **Record preserves immutable GIWRI state. Capture imports mutable filesystem state and records it. Materialize projects immutable state into a private Waking view. Publish applies selected immutable state to an external mutable filesystem. None implies another.**',
-              '> **Preserve makes immutable values durable. Record makes historical facts authoritative. Capture composes preservation and recording when importing mutable filesystem state. Materialize projects immutable state into a private Waking view. Publish applies selected immutable state to an external mutable filesystem. Neither Preserve nor Record implies Publish.**',
-          )
-          section = re.compile(r'### Record\n\n.*?(?=\n### Capture\n)', re.S)
-          replacement = '''### Preserve
-
-**Preserve** means ensuring selected immutable semantic content is durably available under its logical content identity.
-
-Preservation is about values, not success, approval, or historical observation. Successful outputs, failed candidate evidence, captured project trees, merge results, and other immutable values may all be preserved. Physical deduplication is allowed because byte-identical values may share one content identity while remaining referenced by distinct historical observations.
-
-Preserve does **not** by itself assert that a workflow event occurred, select a value for downstream dataflow, or mutate an external filesystem.
-
-### Record
-
-**Record** means establishing an authoritative immutable historical fact or reference in GIWRI history.
-
-Examples include:
-
-- recording a terminal `WakingResult`;
-- recording an `ActivationResolution`;
-- recording a pre-Waking input-conflict fact and terminal disposition;
-- recording a Capture observation/reference;
-- recording a definition revision or provenance/effect observation.
-
-A Record that names immutable values may become authoritative only after every referenced value is preserved. Recording does not mean successful workflow execution: failed Wakings and pre-Waking conflicts may record valuable authoritative evidence.
-
-> **Preserve values before recording facts that name them.**
-
-'''
-          state, count = section.subn(replacement, state, count=1)
-          if count != 1:
-              raise SystemExit('could not rewrite Preserve/Record terminology section')
-          state = state.replace(
-              'Capture observes a mutable filesystem state, canonicalizes it as immutable logical content, stores any novel content, and records a durable capture observation/reference.\n\nCapture therefore inherently includes record.',
-              'Capture observes a mutable filesystem state, canonicalizes it as immutable logical content, preserves any novel content, and records a durable Capture observation/reference.\n\nCapture therefore inherently composes preservation and recording.',
-          )
-          state = state.replace('record novel immutable objects', 'preserve novel immutable objects')
-          state = state.replace('recorded immutable content', 'preserved immutable content')
-          state = state.replace('record immutable content', 'preserve immutable content')
-          state_path.write_text(state)
-
-          control_path = Path('docs/control-execution-semantics.md')
-          control = control_path.read_text()
-          control = control.replace(
-              '> **Write authority before action; write content before references.**',
-              '> **Record authority before action; preserve content before recording references.**',
-          )
-          control = control.replace('recorded immutable content', 'preserved immutable content')
-          control = control.replace('record immutable content', 'preserve immutable content')
-          control = control.replace('recorded semantic content', 'preserved semantic content')
-          control = control.replace('record semantic content', 'preserve semantic content')
-          control_path.write_text(control)
-
-          # A few generic post-migration phrases are about values, not facts.
-          for path in sorted(Path('docs').rglob('*.md')):
-              text = path.read_text()
-              for old, new in [
-                  ('record novel immutable objects', 'preserve novel immutable objects'),
-                  ('recorded immutable values', 'preserved immutable values'),
-                  ('record immutable values', 'preserve immutable values'),
-                  ('recorded immutable payload', 'preserved immutable payload'),
-                  ('record immutable payload', 'preserve immutable payload'),
-                  ('recorded content bytes', 'preserved content bytes'),
-                  ('record content bytes', 'preserve content bytes'),
-              ]:
-                  text = text.replace(old, new)
-              path.write_text(text)
-
-          # The command/API rename should be complete and the old identity error
-          # should not survive under a VCS-derived name.
-          required = {
-              Path('crates/giwri-cli/src/cli.rs'): ['RitualCommand::Record', 'ritual.record'],
-              Path('crates/giwri-cli/src/ritual_command.rs'): ['RitualRecordPayload', 'run_record', 'recorded:'],
-              Path('crates/giwri-lore/src/lore_store.rs'): ['pub fn record_revision'],
-              Path('crates/giwri-lore/src/lore_error.rs'): ['UnidentifiableDocument'],
-              Path('crates/giwri-cli/src/error_code.rs'): ['unidentifiable_document'],
-          }
-          for path, needles in required.items():
-              text = path.read_text()
-              for needle in needles:
-                  if needle not in text:
-                      raise SystemExit(f'{path}: missing expected migrated token {needle!r}')
-          PY
-
-          cargo +stable fmt --all
-
-          echo '=== remaining commit-family vocabulary in authored docs/code ==='
-          remaining="$(grep -RInE --include='*.rs' --include='*.md' \
-            '\b[Cc]ommit(ted|ting|s)?\b|[Uu]ncommittable|[Cc]ommittable' \
-            README.md DEFERRED.md docs crates || true)"
-          printf '%s\n' "$remaining"
-          # The actual Git hook filename is external Git vocabulary. Nothing
-          # else in GIWRI-owned prose/code should retain this term.
-          unexpected="$(printf '%s\n' "$remaining" | grep -v 'pre-commit' || true)"
-          test -z "$unexpected"
-
-      - name: Restore normal CI and remove audit helpers
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch origin main:refs/remotes/origin/main
-          git checkout origin/main -- .github/workflows/ci.yml
-          rm -f .github/workflows/terminology-audit.yml .github/workflows/terminology-audit-2.yml
-
-      - name: Validate migration
-        shell: bash
-        run: |
-          set -euo pipefail
           bash ./scripts/architecture-check.test.sh
           bash ./scripts/architecture-check.sh
-          cargo +stable fmt --all --check
-          cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
-          cargo +stable test --workspace --all-targets --all-features
-
-      - name: Record migration on PR branch
-        shell: bash
+      - name: Install Rust toolchain
         run: |
-          set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A
-          git diff --cached --quiet && exit 0
-          git commit -m 'terminology: separate preserve from record'
-          git push origin HEAD:feat/m1-revision-store
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Format
+        run: cargo +stable fmt --all --check
+      - name: Clippy
+        run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
+
+  coverage:
+    name: coverage-100
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+      - name: Install cargo-llvm-cov
+        run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --locked
+      - name: Require 100% coverage
+        run: ./scripts/coverage.sh

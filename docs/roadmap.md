@@ -18,7 +18,7 @@ V1 must include:
 - per-activation private execution views;
 - immutable local CAS/Merkle directory representation with logical identity separated from physical representation;
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
-- transactional authoritative result commit and safe interruption recovery, including explicit ambiguous-Waking replay policy;
+- transactional authoritative result record and safe interruption recovery, including explicit ambiguous-Waking replay policy;
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
 - immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
 - exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
@@ -30,7 +30,7 @@ V1 must include:
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
 - basic resource/concurrency ceilings;
-- committed finite collection results, declared mapped expansion, authoritative expansion membership, per-item mapped Activations, and gather/completion semantics;
+- preserved finite collection results, declared mapped expansion, authoritative expansion membership, per-item mapped Activations, and gather/completion semantics;
 - mapped occurrence identity that remains distinct from content equality and survives duplicate values, ordering changes, interruption, and reuse;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
 - storage/materialization interfaces that address logical content rather than assuming permanent binding to one local physical path/store;
@@ -42,7 +42,7 @@ The kernel should preserve durable raw observations even when V1 has no analysis
 
 Mapped expansion has a deliberate two-stage sequencing rule:
 
-> **Freeze mapped collection / occurrence / gather identity before the first durable schema is declared stable; implement mapped expansion runtime support late in V1, after static execution, transactional commit, CAS, exact reuse, provenance, and basic reclamation are working.**
+> **Freeze mapped collection / occurrence / gather identity before the first durable schema is declared stable; implement mapped expansion runtime support late in V1, after static execution, transactional record, CAS, exact reuse, provenance, and basic reclamation are working.**
 
 This prevents a static-only persistence model from hardening into the implementation while keeping the most demanding V1 control feature from blocking the simpler execution skeleton.
 
@@ -75,7 +75,7 @@ This prevents a static-only persistence model from hardening into the implementa
 - Create workflow revisions against exact expected parent identities so concurrent authors naturally produce branches rather than last-writer-wins updates.
 - Detect parsed/normalized working definitions that diverge from the registered tracked revision and report unregistered workflow changes rather than silently inventing lineage.
 - Allow explicit execution of unreconciled definitions by preserving an exact immutable revision with unbound lineage; allow provenance-incomplete imports to become explicit new roots or remain marked apocryphal until origin is established.
-- Keep copy/paste transport independent from provenance status: exact content identity may recover a known committed/imported origin.
+- Keep copy/paste transport independent from provenance status: exact content identity may recover a known recorded/imported origin.
 - Add output/input-binding conflict and chant-circle diagnostics.
 - Implement `validate`, `inspect`, and `scheme --why`.
 
@@ -85,9 +85,9 @@ This prevents a static-only persistence model from hardening into the implementa
 - Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` / `effect` bindings.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
-- Implement Waking authorization, scratch cleanup, transactional result commit, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.
+- Implement Waking authorization, scratch cleanup, transactional result record, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.
 - Implement `ambiguous_retry = safe | unsafe` for the Waking-without-`WakingResult` recovery case: default `safe` with no external-effect authority and `unsafe` when any external-effect authority is declared, with explicit workflow override. Known Waking outcomes remain governed by ordinary retry policy.
-- Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative commit boundaries without requiring a fine-grained transition log.
+- Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative record boundaries without requiring a fine-grained transition log.
 - Preserve UUIDv7 graph-instance/continuation/Activation/Waking observation identities suitable for later idempotent state merge.
 - Keep secret values and indiscriminate host/process-environment dumps out of retained provenance by default.
 - Record basic cleanup outcome fields even before rich residue enforcement exists.
@@ -97,7 +97,7 @@ This prevents a static-only persistence model from hardening into the implementa
 
 - Add local CAS and Merkle-style directory/state trees.
 - Keep logical content identity independent of whole-file/chunk physical representation and physical location.
-- Implement exact reuse for controlled contracts and committed task records.
+- Implement exact reuse for controlled contracts and recorded task records.
 - Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
 - Ensure retained execution observations root enough workflow-definition history to reconstruct the exact graph and configuration that produced them.
@@ -110,22 +110,22 @@ This prevents a static-only persistence model from hardening into the implementa
 
 ### Milestone 4: V1 declared mapped expansion and gather
 
-This is the final major V1 capability. It is intentionally implemented after the static execution/CAS/reuse foundation so mapped execution exercises already-established commit, recovery, provenance, and reuse semantics instead of inventing parallel versions of them.
+This is the final major V1 capability. It is intentionally implemented after the static execution/CAS/reuse foundation so mapped execution exercises already-established record, recovery, provenance, and reuse semantics instead of inventing parallel versions of them.
 
 - Implement runtime expansion only at expansion sites declared by the pinned definition, using already-declared executable templates and connectivity.
-- Consume committed finite collection values and commit an authoritative expansion membership before any mapped child becomes eligible.
+- Consume preserved finite collection values and record an authoritative expansion membership before any mapped child becomes eligible.
 - Give every expansion visit an `ExpansionInstance` identity distinct from the authored expansion site and from the collection value that drove it.
 - Represent every mapped item as an occurrence identity distinct from content equality, retaining content digest, optional stable key, and ordering/display metadata as appropriate.
 - Preserve duplicate values and ordering changes without collapsing distinct mapped occurrences or making ordinal position the sole durable identity.
-- Create current-run mapped Activations from committed membership; retries remain additional Wakings of the same mapped Activation, while a later recurrence through the expansion site creates a new expansion instance.
+- Create current-run mapped Activations from recorded membership; retries remain additional Wakings of the same mapped Activation, while a later recurrence through the expansion site creates a new expansion instance.
 - Keep mapped cardinality independent from scheduler concurrency and resource ceilings.
 - Allow mapped children to execute or exact-substitute independently according to the ordinary reuse rules.
 - Implement gather/completion against the authoritative expected membership set rather than inferring completeness from whichever outputs happen to exist.
-- Represent zero-cardinality expansion as a valid committed empty membership rather than globally treating it as `SKIPPED`.
+- Represent zero-cardinality expansion as a valid recorded empty membership rather than globally treating it as `SKIPPED`.
 - Preserve explicit per-member resolution so gather can distinguish pending, resolved, failed, skipped/abandoned where those states exist, and validly empty membership.
-- Resume from committed collection and expansion membership without rerunning a producer merely to reconstruct cardinality.
-- Make `--why` trace any mapped Activation through its expansion instance, committed collection occurrence, declared expansion site, bindings, and eventual gather relationship.
-- Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership commit, partial child completion, mixed per-item reuse, collection-producer reuse, bounded concurrency, and nested mapped structure where permitted by the definition model.
+- Resume from recorded collection and expansion membership without rerunning a producer merely to reconstruct cardinality.
+- Make `--why` trace any mapped Activation through its expansion instance, recorded collection occurrence, declared expansion site, bindings, and eventual gather relationship.
+- Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership record, partial child completion, mixed per-item reuse, collection-producer reuse, bounded concurrency, and nested mapped structure where permitted by the definition model.
 - Reject attempts to use mapping as a back door for undeclared executable definitions, undeclared connectivity, or dynamic dependency discovery.
 
 **A release after Milestone 4 is the minimal V1 target.** The late placement is intentional: mapped expansion is required for a practically useful V1, but the simpler execution substrate should exist before the capstone feature is wired through it.

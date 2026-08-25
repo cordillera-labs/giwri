@@ -13,7 +13,7 @@
 //!
 //! - **revisions** — immutable records of authoring events, keyed by
 //!   [`giwri_core::DefinitionRevisionId`]. Never content-addressed: two authors
-//!   independently committing byte-identical text remain two distinct facts,
+//!   independently recording byte-identical text remain two distinct facts,
 //!   and copied records reconverge idempotently by identity;
 //! - **registrations** — one head pointer per tracked Ritual, the only mutable
 //!   thing here, moved only by compare-and-set against the revision the caller

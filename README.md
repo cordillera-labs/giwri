@@ -69,7 +69,7 @@ Nothing in this repository should currently be treated as a stable API, file for
 
 - **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
 - **GIWRI is semantically opaque to node purpose.** It governs inputs, outputs, resources, capabilities, effects, reuse, gates, notifications, scheduling, and provenance; workflow authors decide what nodes mean.
-- **Declared structure bounds runtime execution.** The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime may traverse declared control and instantiate finite mapped activations at declared expansion sites from committed finite collections; it may not introduce undeclared executable definitions or connectivity relations.
+- **Declared structure bounds runtime execution.** The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime may traverse declared control and instantiate finite mapped activations at declared expansion sites from preserved finite collections; it may not introduce undeclared executable definitions or connectivity relations.
 - **The workflow is an experimental object.** Graph structure and policies should be measurable and, where practical, experimentally challengeable.
 - **Engine-private state is not a workflow capability.** Physical CAS internals, authoritative provenance, retention roots, and reclamation controls are never workflow-addressable.
 - **A workflow may declare disposability; it may not perform historical reclamation.**
@@ -152,7 +152,7 @@ something genuinely new — and it will never quietly decide for you. See
 - [`docs/workflow-tooling-failure-matrix.md`](docs/workflow-tooling-failure-matrix.md) — comparative investigation of workflow-tool mechanisms by failure mode, ending in GIWRI adopt/adapt/reject decisions and reference invariants.
 - [`docs/control-execution-semantics.md`](docs/control-execution-semantics.md) — pre-format semantic decisions for declared structure, runtime mapped multiplicity, retries, revenance, reuse, outcomes, failure retention, fan-out, Vigils, resume, and fault campaigns.
 - [`docs/workflow-definition-lineage.md`](docs/workflow-definition-lineage.md) — design direction for durable workflow source history, exact definition revisions, entity lineage, graph-instance pinning, and coherent longitudinal statistics across evolving Rituals.
-- [`docs/definition-revision-store.md`](docs/definition-revision-store.md) — the as-built `giwri-lore` revision store and `giwri ritual` CLI: on-disk shape, two-level divergence, and a worked track/commit/snapshot/import/verify walkthrough.
+- [`docs/definition-revision-store.md`](docs/definition-revision-store.md) — the as-built `giwri-lore` revision store and `giwri ritual` CLI: on-disk shape, two-level divergence, and a worked track/record/snapshot/import/verify walkthrough.
 - [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local architecture snapshot aligned with the current normative semantic documents and schema-freeze boundaries.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.

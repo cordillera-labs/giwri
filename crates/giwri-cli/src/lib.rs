@@ -79,7 +79,7 @@ pub use inspect_command::{
     SlotPayload, SummonPayload, inspect_payload, render_table,
 };
 pub use ritual_command::{
-    DivergencePayload, RevisionIdentityPayload, RitualCommitPayload, RitualImportPayload,
+    DivergencePayload, RevisionIdentityPayload, RitualImportPayload, RitualRecordPayload,
     RitualSnapshotPayload, RitualStatusPayload, RitualTrackPayload, run as run_ritual,
 };
 pub use validate_command::{ValidatePayload, summary_line, validate_payload};

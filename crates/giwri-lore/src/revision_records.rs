@@ -5,7 +5,7 @@
 //!
 //! - a [`DefinitionRevisionRecord`] is one immutable authoring event. It is
 //!   identified by an opaque `UUIDv7` observation identity, never by its
-//!   content: two authors independently committing byte-identical text remain
+//!   content: two authors independently recording byte-identical text remain
 //!   two distinct historical facts, and copied records reconverge idempotently
 //!   by identity.
 //! - a [`RegisteredRitual`] is the one mutable pointer in the store — a

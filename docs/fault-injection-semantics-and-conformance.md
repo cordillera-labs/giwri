@@ -29,7 +29,7 @@ The user-facing operational distinction is:
 
 A retry exists specifically because the Activation remains unresolved and another physical attempt is required. A retry therefore cannot be satisfied through exact substitution.
 
-A revenance creates a new Activation. The new Activation undergoes ordinary reuse planning. If its effective execution semantics and reuse policy permit exact substitution, it may resolve from a compatible committed success without a new Waking.
+A revenance creates a new Activation. The new Activation undergoes ordinary reuse planning. If its effective execution semantics and reuse policy permit exact substitution, it may resolve from a compatible recorded success without a new Waking.
 
 Therefore:
 
@@ -329,7 +329,7 @@ For a faulted Waking, `--why` must be able to explain at least:
 For a revenant Activation resolved by exact substitution, `--why` must instead explain:
 
 - control recurrence created a new Activation;
-- a compatible committed result satisfied exact reuse;
+- a compatible recorded result satisfied exact reuse;
 - no Waking occurred;
 - consequently no Waking-scoped fault decision was evaluated.
 
@@ -454,7 +454,7 @@ An Activation's retry-0 Waking receives a retryable injected failure. Retry poli
 
 **Setup**
 
-- Activation A.0 physically executes and commits an exact-reusable success;
+- Activation A.0 physically executes and records an exact-reusable success;
 - bounded control recurrence returns to the same Summon with unchanged effective reusable inputs.
 
 **Requirement**

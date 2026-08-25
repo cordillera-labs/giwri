@@ -59,7 +59,7 @@ The separate UUIDv7 provenance manifest owns those observation-specific relation
 
 The association is one-way in semantic payload: the provenance manifest authoritatively references the `GatherPopulation` content identity, while the pure-content `GatherPopulation` does not contain a provenance-manifest UUID. Reverse lookup from a population digest to one or more observing manifests is a derived index/query. This is required for convergence: several independent observations may legitimately reference one identical population value.
 
-The association commits atomically after referenced semantic content is durable. If the same population content already exists, a later observation commits a new manifest→population association rather than manufacturing a second semantic value or mutating the population to point back at the new observation.
+The association records atomically after referenced semantic content is durable. If the same population content already exists, a later observation records a new manifest→population association rather than manufacturing a second semantic value or mutating the population to point back at the new observation.
 
 > **Source linkage explains where a population was observed. It is not part of what the population value is.**
 
@@ -83,7 +83,7 @@ Terminal/disposition detail is a separate typed layer. Process outcome facts, co
 
 This refines the earlier shorthand in `persistence-schema-freeze-requirements.md` §15: the provenance manifest owns the **observation provenance** of retained evidence; the immutable retained candidate-evidence **content reference** is semantic population data when present; and registered terminal-detail evidence occupies its own typed semantic detail vocabulary.
 
-Retention/residency administration must not rewrite population meaning. Once the authoritative population references an immutable retained-evidence value, later Archive/Evict/Reclaim state may change where or whether payload bytes remain physically resident, but not the logical content reference or the already-committed population identity. Physical unavailability is storage state, not retroactive semantic absence.
+Retention/residency administration must not rewrite population meaning. Once the authoritative population references an immutable retained-evidence value, later Archive/Evict/Reclaim state may change where or whether payload bytes remain physically resident, but not the logical content reference or the already-recorded population identity. Physical unavailability is storage state, not retroactive semantic absence.
 
 ## Observation timestamps do not contaminate semantic population identity
 
@@ -176,7 +176,7 @@ The minimal/default projection may legitimately omit failure facts that its cons
 
 Gather closes only when every authoritative Expansion member is terminal. It has no Summon terminal disposition and no producer output policy.
 
-When a Gather projection is authoritatively committed, its named semantic output slots are resolved. Ordinary outgoing value bindings from those slots are therefore satisfied and may participate in downstream fan-in. Gather cannot choose among successors; any judgment or conditional branching happens in an ordinary Summon consuming the Gather outputs.
+When a Gather projection is authoritatively recorded, its named semantic output slots are resolved. Ordinary outgoing value bindings from those slots are therefore satisfied and may participate in downstream fan-in. Gather cannot choose among successors; any judgment or conditional branching happens in an ordinary Summon consuming the Gather outputs.
 
 This is not a second branching mechanism:
 
@@ -186,7 +186,7 @@ Summon producer
         -> Summon output policy chooses outgoing edges
 
 Gather producer
-    projection committed
+    projection recorded
         -> declared Gather value bindings become available
         -> no policy, no alternative routing
 ```

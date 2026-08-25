@@ -212,7 +212,7 @@ A harder case is copying a project containing an unfinished graph instance and t
 
 GIWRI must not resolve such split execution with last-writer-wins semantics.
 
-The persisted identity model must detect that two continuation histories descend from the same unresolved instance state. `ExecutionContinuation` ancestry provides the required structure: independent resumes from one committed frontier create sibling continuations that survive merge.
+The persisted identity model must detect that two continuation histories descend from the same unresolved instance state. `ExecutionContinuation` ancestry provides the required structure: independent resumes from one recorded frontier create sibling continuations that survive merge.
 
 The invariant is:
 

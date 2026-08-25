@@ -179,7 +179,7 @@ impl Binding {
 pub enum SlotKind {
     File,
     Tree,
-    /// A single JSON array, committed as a canonical collection value.
+    /// A single JSON array, recorded as a canonical collection value.
     Collection,
 }
 
@@ -260,7 +260,7 @@ impl GatherSlot {
 /// Which durable source class supplies an input's immutable value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputSource {
-    /// `from`: the producer's committed `ActivationResolution` output.
+    /// `from`: the producer's recorded `ActivationResolution` output.
     Resolution(SlotRef),
     /// `evidence-from`: the retained candidate slot evidence of the
     /// triggering Waking.
@@ -471,7 +471,7 @@ impl Summon {
 }
 
 /// The mapped-item binding declared on an expansion site, wiring each
-/// committed occurrence's value into the template's view.
+/// recorded occurrence's value into the template's view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemBinding {
     pub target: ViewPath,
@@ -488,7 +488,7 @@ impl ItemBinding {
     }
 }
 
-/// A mapped-expansion site over a committed finite collection.
+/// A mapped-expansion site over a preserved finite collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expansion {
     pub template: Name,

@@ -168,7 +168,7 @@ fn lore_code(kind: &LoreErrorKind) -> &'static str {
         LoreErrorKind::UnknownParentRevision(_) => "unknown_parent_revision",
         LoreErrorKind::MissingRevisionRecord(_) => "missing_revision_record",
         LoreErrorKind::IdenticalContent => "identical_content",
-        LoreErrorKind::UncommittableDocument(_) => "uncommittable_document",
+        LoreErrorKind::UnidentifiableDocument(_) => "unidentifiable_document",
     }
 }
 
@@ -631,7 +631,7 @@ mod tests {
         let malformed_name = giwri_definition::Name::new("").unwrap_err();
         let malformed_path = giwri_core::LogicalPath::new("/absolute").unwrap_err();
         let malformed_note = giwri_lore::ProvenanceNote::new("").unwrap_err();
-        let uncommittable = DocumentIdentity::compute("not a document").unwrap_err();
+        let unidentifiable = DocumentIdentity::compute("not a document").unwrap_err();
 
         let cases: &[(LoreErrorKind, &str)] = &[
             (
@@ -702,8 +702,8 @@ mod tests {
             ),
             (LoreErrorKind::IdenticalContent, "identical_content"),
             (
-                LoreErrorKind::UncommittableDocument(uncommittable),
-                "uncommittable_document",
+                LoreErrorKind::UnidentifiableDocument(unidentifiable),
+                "unidentifiable_document",
             ),
         ];
         for (kind, expected) in cases {
