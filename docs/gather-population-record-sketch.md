@@ -33,7 +33,7 @@ because one producer happened to spell an implicit choice differently.
 
 ## Anchor 2: the V1 population's identity is the total enumeration, nulls included
 
-> **Every authoritative member appears exactly once. A resolution or evidence entry that did not participate is an explicit JSON `null`, never an omitted key.**
+> **Every authoritative member appears exactly once. A resolution or candidate-evidence entry that did not participate is an explicit JSON `null`, never an omitted key.**
 
 Projection and narrowing decide only which data receives named handles for further
 processing in the Ritual. They never change the canonical population content ID. A
@@ -71,7 +71,10 @@ which `ExpansionInstance` at which authored site produced/observed that value.
       "disposition": "execution_failed",
       "resolution": { "log": null, "result": null },
       "evidence": { "log": "tree:blake3:9c31…", "result": null },
-      "disposition_detail": { "code": "nonzero_exit" }
+      "disposition_detail": {
+        "code": "nonzero_exit",
+        "terminal_evidence": { "exit_code": 2 }
+      }
     },
     {
       "key": "gamma",
@@ -98,11 +101,17 @@ Field by field:
   The duplicate-key question is **settled, not open**: declared mapped keys are unique
   within committed membership and duplicates fail the expansion before mapped children
   become eligible. Keys are optional, so ordering for unkeyed populations remains
-  **OPEN**; ordinal is one candidate but must not become accidental durable identity.
+  **OPEN**. A strong candidate is to canonicalize the population as a multiset of semantic
+  member records — sorting by canonical semantic member bytes while preserving duplicate
+  multiplicity — rather than importing source ordinal merely to obtain an order. This is
+  valid only if collection order is not itself part of the mapped semantic item; M4 must
+  settle that boundary explicitly.
 - **`key`** — mapped key when declared; explicit `null` otherwise.
 - **`ordinal`** — **OPEN.** Ordinal is settled as ordering/display metadata and explicitly
-  not the sole durable identity; what it means across retries and revenance, and whether
-  it belongs in the semantic record rather than only provenance, remains undecided.
+  not the sole durable identity. The current sketch shows it to keep the question visible,
+  but the preferred direction is that ordinary source/scheduler ordinal remains provenance
+  unless a workflow deliberately makes ordering semantic. If M4 excludes it from the
+  semantic population, it must also disappear from the canonical member bytes above.
 - **`item`** — the mapped semantic collection member that drove this occurrence. The total
   population must retain enough semantic item information for downstream analysis to
   identify what was actually evaluated, including when no successful output exists.
@@ -110,21 +119,26 @@ Field by field:
   structured value versus another immutable semantic value.
 - **`disposition`** — the frozen closed vocabulary: `resolved`, `execution_failed`,
   `contract_failed`, `abandoned`, `skipped`. `pending` cannot appear: Gather closes only
-  when every member is terminal.
+  when every member is terminal. The semantic population carries the terminal class, not
+  the wall-clock timestamp at which the authoritative disposition record was observed.
 - **`resolution`** — one entry per slot declared by the mapped Summon template, containing
   the member's `ActivationResolution` value or `null` when that slot did not participate
   in an `ActivationResolution`. `resolution`, rather than the generic name `slot`, keeps
   successful semantic output distinct from retained failed-attempt evidence.
-- **`evidence`** — one retained-evidence entry per declared template slot, immutable
-  semantic value reference or `null`. A non-null content reference is semantic population
-  data and may be projected into downstream computation; the `Waking`/`WakingResult`
-  observation identity that produced it remains provenance. **OPEN:** exact reference
-  encoding. Retention/reclaim may change physical residency but must never rewrite this
-  logical reference or the population content identity.
+- **`evidence`** — one retained **candidate-slot evidence** entry per declared template
+  slot, immutable semantic value reference or `null`. A non-null content reference is
+  semantic population data and may be projected into downstream computation; the
+  `Waking`/`WakingResult` observation identity that produced it remains provenance.
+  **OPEN:** exact reference encoding. Retention/reclaim may change physical residency but
+  must never rewrite this logical reference or the population content identity.
 - **`disposition_detail`** — typed registered terminal-detail facts, `null` on `resolved`.
   The neutral name avoids treating `skipped` or `abandoned` as necessarily a "failure".
-  **OPEN:** the registered detail sub-classes and whether a detail object also contains
-  semantic evidence references beyond the exhaustive `evidence` map.
+  Terminal/detail evidence such as process status, contract-validation facts, or structured
+  abandonment reason belongs here when it is part of the closed typed detail vocabulary;
+  it is distinct from the declared-slot candidate values in `evidence`. The same semantic
+  content reference should not be serialized redundantly in both places merely because it
+  helped classify the terminal outcome. **OPEN:** exact registered detail subclasses and
+  exact terminal-evidence encoding.
 
 ## Source linkage belongs to provenance, not population content
 
@@ -133,12 +147,12 @@ settled semantics treat incidental run identities — `ExpansionInstanceId`,
 `MappedOccurrenceId`, `ActivationId`, `WakingId` — as provenance by default so they do not
 contaminate exact reuse.
 
-The strongest current proposal is therefore that `GatherPopulation` contains **neither**
-the runtime `ExpansionInstanceId` **nor** the authored expansion-site name. Two separate
-sites or visits that produce the same canonical semantic population should converge to the
-same population content identity.
+`GatherPopulation` therefore contains **neither** the runtime `ExpansionInstanceId` **nor**
+the authored expansion-site name. Two separate sites or visits that produce the same
+canonical semantic population are allowed to converge to the same population content
+identity.
 
-The UUIDv7 provenance manifest carries the observation-specific relationship instead:
+The UUIDv7 provenance manifest carries source linkage and observation identity instead:
 
 ```text
 ExpansionInstance / authored site
@@ -148,11 +162,39 @@ ExpansionInstance / authored site
 GatherPopulation digest
 ```
 
-The manifest also carries occurrence/Activation/Waking identities and cross-references the
-same semantic item/output/evidence values. The semantic record remains exactly
-reconstructable from the manifest while source identity stays outside the content value.
-This pure-content split is now the preferred design; M4 still freezes the exact manifest
-cross-reference fields.
+The reference is intentionally one-way in semantic payload. The provenance manifest
+authoritatively references the `GatherPopulation` content identity; the pure-content
+`GatherPopulation` does not contain a provenance-manifest UUID. Reverse navigation from a
+population digest to one or more manifests is a derived index/query, not a field whose
+presence could destroy convergence when several observations share the same population.
+
+The manifest also identifies mapped occurrences, Activations, Wakings/results, timing and
+origin facts, and the authoritative semantic item/output/evidence records used to derive
+the population. Source linkage is a structural/provenance reference, not itself an
+"observation identity"; the runtime UUIDs are observation identities.
+
+A conformance reconstruction starts from a provenance manifest **plus the authoritative
+record closure it references**. That closure must deterministically reproduce byte-identical
+canonical `GatherPopulation` content. The manifest need not duplicate every semantic value
+reference in its own fields merely to make this check possible.
+
+The association commits atomically after all referenced semantic content is durable. If an
+identical `GatherPopulation` already exists, a later observation reuses that content value
+and commits a new manifest→population association rather than manufacturing a second copy
+or forcing the population to point back at the new manifest.
+
+## Observation facts excluded from ordinary population content
+
+Wall-clock timestamps, `ExpansionInstanceId`, occurrence/Activation/Waking identities,
+executor identity, and other observation-local facts stay in provenance by default. In
+particular, the authoritative terminal-disposition record may carry a timestamp while the
+corresponding `GatherPopulation` member carries only the semantic disposition and typed
+semantic detail. Otherwise identical populations observed at different times would fail to
+converge.
+
+A workflow may deliberately project provenance when observation identity or timing itself
+is experimental input. That explicit projection then correctly changes downstream semantic
+identity; these facts are never ambient population context.
 
 ## How values are referenced
 
@@ -173,7 +215,8 @@ requirements — is a **derived view** over the total record, not a different po
 Because projection is narrowing, the minimal default may legitimately omit failed members'
 additional facts even though those members remain present in the authoritative population
 record. A consumer that cares about failure membership, counts, dispositions, mapped
-items, ordering, or retained evidence must bind a projection carrying those facts.
+items, ordering, retained evidence, or terminal-detail evidence must bind a projection
+carrying those facts.
 
 A projection is its own canonical value under its own digest domain and therefore has
 whatever value identity its projected content has; the population record ID remains the
@@ -190,17 +233,20 @@ reserved but unused — no encoder exists. Freezing at M4 adds the encoder, not 
 
 ## Checklist: decisions M4 freezing must make
 
-1. Confirm the pure-content linkage rule: neither authored expansion-site name nor
-   `ExpansionInstanceId` belongs in `GatherPopulation`; the provenance manifest owns both
-   source linkage and observation identity.
-2. Member ordering for unkeyed expansions.
+1. Exact manifest→population association fields and derived reverse-index representation;
+   `GatherPopulation` itself contains no source/provenance identity.
+2. Member ordering for unkeyed expansions, including whether canonical semantic-multiset
+   ordering is valid or collection order must sometimes be explicitly semantic.
 3. Whether `ordinal` belongs in the semantic record at all, and its meaning across retries
-   and revenance.
+   and revenance; preferred default is provenance-only unless deliberately semantic.
 4. Exact canonical representation/reference for the mapped `item`.
-5. The retained-evidence semantic-reference encoding, with identity independent of
-   physical retention/residency.
-6. The registered `disposition_detail` sub-classes and whether detail records contain
-   evidence references in addition to the exhaustive evidence map.
+5. The retained candidate-slot-evidence semantic-reference encoding, with identity
+   independent of physical retention/residency.
+6. The registered `disposition_detail` subclasses and exact typed terminal-evidence
+   encoding, without redundant duplication of candidate-slot evidence.
 7. The exact default- and richer-projection record shapes and their digest domains.
 8. Whether `cardinality` or other derivable aggregates are serialized or canonically
    derived.
+9. Conformance fixture details proving manifest + referenced authoritative record closure
+   reconstructs byte-identical population content while excluding observation timestamps
+   and runtime identities.
