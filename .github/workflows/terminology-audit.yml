@@ -15,13 +15,17 @@ jobs:
         with:
           ref: feat/m1-revision-store
           fetch-depth: 0
+      - name: Install Rust toolchain
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Apply preserve/record migration
         shell: bash
         run: |
           set -euo pipefail
-          # Rust identifiers can contain the old term inside snake_case or
-          # CamelCase tokens, where prose word-boundary replacement does not
-          # see it. Migrate those identifier forms first.
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -41,8 +45,6 @@ jobs:
               path.write_text(text)
           PY
           python3 scripts/migrate-preserve-record.py
-          # The public store operation names the object it records; direct
-          # internal/test calls must follow the same API rename.
           python3 - <<'PY'
           from pathlib import Path
           path = Path('crates/giwri-lore/src/lore_store.rs')
