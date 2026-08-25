@@ -29,7 +29,7 @@ Every decision below is marked:
   decision; this document chooses, and the choice is open to reviewer
   reversal. Every **[Proposed]** decision that a reviewer could reasonably
   decide differently is also listed under
-  [Open before freeze](#open-before-freeze).
+  [Settled decisions](#settled-decisions-formerly-open-before-freeze).
 - **[Settled]** — a decision that was open in an earlier draft and has since
   been accepted by project review; the date of acceptance is recorded with the
   marker. A settled decision is no longer open to drive-by reversal and changes
@@ -88,7 +88,7 @@ bytes (`document_normalization.rs`, `tree.rs`). It is not the authored
 version participates in population identity, because the population is a
 runtime semantic value rather than an authored document.
 
-**[Proposed]** The constant is a **population-record-family constant**, not the
+**[Settled 2026-08-25]** The constant is a **population-record-family constant**, not the
 `CANONICAL_RECORD_SCHEMA` of the definition-normalization records. The
 precedent is `tree.rs`, whose `TREE_RECORD_SCHEMA` is its own constant at the
 same value `1`. Record families must be able to move layout versions
@@ -105,7 +105,7 @@ zero-cardinality population is a valid complete population
 (`persistence-schema-freeze-requirements.md` §15) and must have exactly one
 representation.
 
-**[Proposed]** No derivable aggregate is serialized. There is no `cardinality`
+**[Settled 2026-08-25]** No derivable aggregate is serialized. There is no `cardinality`
 member and no disposition-count member. Cardinality is the length of `member`;
 disposition counts are obtained by counting. Serializing a derivable aggregate
 would create a second representation of one fact and admit byte sequences whose
@@ -142,10 +142,10 @@ expansion membership, and duplicates fail the expansion before mapped children
 become eligible, so `key` is either absent from the whole population or a
 distinct string on every member of it.
 
-**[Proposed]** The key is the JSON string found at the item member named by the
-expansion site's `key` declaration, carried verbatim. A non-string value at
-that member is a membership-commit validation failure, not a value coerced to a
-string at encoding time.
+**[Settled 2026-08-25]** The key is the JSON string found at the item member
+named by the expansion site's `key` declaration, carried verbatim. A non-string
+value at that member is a membership-commit validation failure, not a value
+coerced to a string at encoding time.
 
 #### `item`
 
@@ -233,10 +233,10 @@ or divergent immutable values that require explicit workflow reconciliation
 [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
 readiness criterion 25 — conflicts are rejected before Waking, never merged).
 It is a `contract_failed` class because no physical attempt ran and the
-failure belongs to the declared contract, not to execution. **[Proposed]** Its
-evidence shape names the first conflicting declared target scope; a reviewer
-may prefer richer evidence (for example both contributing producers), which
-would need settling before this code is emitted, though not before the freeze.
+failure belongs to the declared contract, not to execution. **[Settled
+2026-08-25]** Its evidence lists every conflicting binding (source and target),
+because there is no stable ordering rule for choosing one side without
+reporting both.
 
 **[Derived]** `terminal_evidence` must not restate a declared-slot candidate
 value that already appears in `evidence`, merely because that value informed
@@ -281,8 +281,8 @@ principle across layers; here the argument is narrower, following from what
 **[Derived]** Object member order everywhere is RFC 8785's rule and is not
 restated per object.
 
-**[Proposed]** The `member` array is ordered by the **canonical JSON bytes of
-the whole member object**, compared bytewise ascending. Byte-identical members
+**[Settled 2026-08-25]** The `member` array is ordered by the **canonical JSON
+bytes of the whole member object**, compared bytewise ascending. Byte-identical members
 are retained with their multiplicity; only their relative order is
 indistinguishable, and it cannot affect the encoding.
 
@@ -296,10 +296,10 @@ One rule covers keyed and unkeyed populations alike. The alternative considered
 was a key-major order for keyed populations and member-bytes order otherwise;
 that is two rules with a discriminator, and it buys only human legibility of
 the array order, which carries no meaning. See
-[Open before freeze](#open-before-freeze).
+[Settled decisions](#settled-decisions-formerly-open-before-freeze).
 
-**[Proposed]** Array order is a canonicalization discipline and is **not**
-semantic. No ordinal, scheduler order, or source collection index appears in
+**[Settled 2026-08-25]** Array order is a canonicalization discipline and is
+**not** semantic. No ordinal, scheduler order, or source collection index appears in
 the record, so a downstream consumer cannot recover source order from the
 population and must not attempt to infer it from array position. A workflow for
 which collection order is genuinely semantic represents that order **inside the
@@ -608,21 +608,17 @@ should not read any of it into the encoding:
   — is unchanged. Richer projection syntax remains a future `giwri_schema`
   version.
 
-## Open before freeze
+## Settled decisions (formerly "Open before freeze")
 
-Each item names what is unsettled and the resolution this document recommends.
-The two originally blocking items (1 and 2) were settled by project review on
-2026-08-25 and are retained below, renumbered as **S1**/**S2**, so earlier
-references stay traceable; the encoding is now implementable. Items 3–8 remain
-open confirm-or-object decisions.
+All items have been settled by project review. The original numbering is
+preserved as **S1**–**S8** so earlier references stay traceable.
 
 - **S1. The `disposition_detail` code registry — settled 2026-08-25.** The V1
   registry is frozen as the closed table in
   [`disposition_detail`](#disposition_detail), which is the recommended small
   registry plus `contract_failed`/`input_conflicted` for the pre-Waking
-  conflicting-input-binding case. One sub-decision stays **[Proposed]** there:
-  the exact `input_conflicted` evidence shape, which must settle before that
-  code is first emitted.
+  conflicting-input-binding case. The `input_conflicted` evidence shape lists
+  every conflicting binding (source and target), settled the same date.
 - **S2. Which crate owns the encoder — settled 2026-08-25.** The workspace
   commits to exactly one JCS encoder (`CanonicalJson` in `giwri-definition`),
   and the population encoder lives in its own dedicated crate depending on
@@ -630,14 +626,6 @@ open confirm-or-object decisions.
   `canonical_json.rs` into `giwri-core` for narrower responsibilities and less
   coupling. See
   [Encoding contract inherited from requirement 6](#encoding-contract-inherited-from-requirement-6).
-3. **Member array sort rule.** This document pins whole-member canonical bytes,
-   one rule for keyed and unkeyed populations alike. The alternative is
-   key-major order when a key is declared, falling back to member bytes
-   otherwise; it makes the array human-legible and keeps a member's position
-   stable when only its disposition changes. *Recommended:* keep the single
-   rule. Array order carries no meaning, so legibility does not justify a
-   discriminated second rule, and the single rule is the existing
-   `canonical_set` code path minus deduplication.
 - **S3. Non-duplication between `resolution` and `evidence` — settled
   2026-08-25.** `resolution` and `evidence` are a partition of per-slot values
   by outcome status; a slot is never non-`null` in both. This follows from the
@@ -645,29 +633,27 @@ open confirm-or-object decisions.
   *not* become authoritative outputs, reinforced by the settled non-duplication
   rule between candidate evidence and terminal detail. See
   [`resolution` and `evidence`](#resolution-and-evidence).
-5. **Derivable aggregates.** This document pins that none are serialized. A
-   reviewer who wants `cardinality` in the bytes for readability or for cheap
-   index-side counting should say so now, since adding it later is a layout
-   version. *Recommended:* keep them out; counts belong to projections.
-6. **Mapped key value type.** This document requires the item member named by
-   `key` to hold a JSON string, validated at membership commit. The authored
-   surface does not state the type. *Recommended:* confirm the string
-   requirement rather than admitting numbers, which would otherwise need a
-   canonical string spelling and reintroduce the number-formatting question
-   into identity.
-7. **Ordinal exclusion and order-sensitive workflows.** This document excludes
-   ordinal entirely and directs order-sensitive workflows to carry the index
-   inside the mapped item. That closes the Milestone 4 question in the
-   direction the settled documents prefer, but it means an authored workflow
-   that forgot to index its items cannot recover order from the population at
-   all. *Recommended:* accept, and treat "collection order is semantic" as
-   something an author states in the data rather than something the engine
-   infers. If a reviewer disagrees, the alternative must be a *declared*
-   per-expansion-site opt-in, not an always-present ordinal member — an
-   always-present ordinal would make every reordering of an input collection
-   produce a different population identity.
-8. **`schema` constant location.** This document proposes a
-   population-record-family constant at `1`, following `TREE_RECORD_SCHEMA`
-   rather than sharing `CANONICAL_RECORD_SCHEMA`. *Recommended:* confirm; it is
-   a naming decision with a coupling consequence, and the tree precedent
-   already answers it.
+- **S4. Member array sort rule — settled 2026-08-25.** Whole-member canonical
+  bytes, one rule for keyed and unkeyed populations alike. Array order carries
+  no meaning, so legibility does not justify a discriminated second rule, and
+  the single rule is the existing `canonical_set` code path minus
+  deduplication.
+- **S5. Derivable aggregates — settled 2026-08-25.** None are serialized.
+  Cardinality is the length of `member`; disposition counts are obtained by
+  counting. Counts belong to projections, not to population content.
+- **S6. Mapped key value type — settled 2026-08-25.** The item member named by
+  `key` must hold a JSON string, validated at membership commit. Admitting
+  numbers would require a canonical number-to-string coercion rule and
+  reintroduce the number-formatting question into identity.
+- **S7. Ordinal exclusion and order-sensitive workflows — settled
+  2026-08-25.** Ordinal is excluded entirely. Order-sensitive workflows carry
+  the index inside the mapped item — "collection order is semantic" is
+  something an author states in the data, not something the engine infers. An
+  always-present ordinal would make every input-collection reorder produce a
+  different population identity, violating convergence. The alternative of a
+  declared per-expansion-site opt-in is deferred to `DEFERRED.md` for when a
+  concrete use case arises.
+- **S8. `schema` constant location — settled 2026-08-25.** A
+  population-record-family constant at `1`, following `TREE_RECORD_SCHEMA`
+  rather than sharing `CANONICAL_RECORD_SCHEMA`. Record families must be able
+  to move layout versions independently.
