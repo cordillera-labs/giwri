@@ -306,7 +306,7 @@ The first schema must be able to represent at least:
 - mapped occurrence identity scoped to the expansion instance and distinct from content equality, key, and ordinal;
 - mapped content/value identity or binding;
 - optional mapped key, with uniqueness validated within the committed expansion membership when keying is declared;
-- order/ordinal metadata without making ordinal the sole durable identity;
+- order/ordinal metadata without making ordinal the sole durable identity (whether ordinal belongs in the semantic record versus only in provenance is an open M4 freezing decision; see `gather-population-record-sketch.md`);
 - the occurrence-to-current-Activation relation;
 - current mapped Activations independently resolved by ordinary exact-reuse/substitution policy, including partial fan-out reuse;
 - a new expansion instance, new occurrence identities, and new mapped Activations on recurrence/revenance even if the same immutable collection value is consumed again;
@@ -351,10 +351,11 @@ Gather consumption follows a **projection-defined envelope** model:
 
 The persisted representation is **two records with an explicit cross-reference**:
 
-- A `GatherPopulation` semantic record: a canonical immutable value with content-derived identity under a gather-population digest domain, carrying the semantic population facts (membership, keys, ordinal metadata, value binding digests, terminal dispositions, resolved output digests). Built-in projections are canonical values derived from this record.
-- A provenance manifest: an ordinary UUIDv7-identified observation referencing the expansion instance, member occurrence identities, child Activations, Wakings, and retained evidence.
-- The two commit together as one transactional unit and reference each other explicitly. Observation identities appear only in the manifest and never contaminate the semantic record or any projection unless a workflow deliberately binds provenance as evidence.
+- A `GatherPopulation` semantic record: a canonical immutable value with content-derived identity under a gather-population digest domain, carrying the semantic population facts — membership, keys, ordinal metadata, value binding digests, terminal dispositions, resolved output digests, and, when retained, the immutable retained-evidence content reference itself (explicit `null` when no evidence was retained). Built-in projections are canonical values derived from this record. The record is pure content: it carries no authored expansion-site name and no runtime observation identity (`ExpansionInstanceId`, `MappedOccurrenceId`, `ActivationId`, `WakingId`); content-identical populations from distinct sites or visits converge to the same population identity.
+- A provenance manifest: an ordinary UUIDv7-identified observation referencing the expansion instance and authored site, member occurrence identities, child Activations, and the identity of the `Waking`/`WakingResult` that produced each retained-evidence content reference. The manifest owns source linkage and the observation provenance of retained evidence; it does not own the evidence content reference itself, which lives in the semantic record.
+- The two commit together as one transactional unit and reference each other explicitly. Observation identities — expansion-site name, `ExpansionInstanceId`, and producing-attempt identity — appear only in the manifest and never contaminate the semantic record or any projection unless a workflow deliberately binds provenance as evidence.
 - A conformance fixture must demonstrate that the committed `GatherPopulation` record is exactly reproducible from the provenance manifest, so committed interpretation can never silently diverge from retained observation.
+- The exact field layout of both records, ordinal's placement, and remaining encoding choices are open M4 freezing decisions drafted non-normatively in `gather-population-record-sketch.md`.
 
 ## 16. Edge, output-policy, and fan-in records — activation model settled
 
