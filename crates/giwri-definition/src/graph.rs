@@ -795,8 +795,10 @@ struct DeclaredScope {
     path: ViewPath,
     kind: BindingKind,
     location: String,
-    /// Whether this scope is an input target rather than a binding, so that
-    /// two overlapping input targets are diagnosed as the overlap they are.
+    /// Whether this scope is an immutable input projection rather than a
+    /// declaration of local binding authority. Input/input overlap is a
+    /// runtime coherence question because the exact immutable values are not
+    /// known during static graph validation.
     is_input: bool,
 }
 
@@ -865,18 +867,12 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
     };
 
     if earlier.is_input && later.is_input {
-        // One value reaching one node twice is not a convergence, and it is
-        // not this diagnostic either: two entries binding the same value at
-        // the same node are already rejected as a duplicate entry, whichever
-        // way each spelled that node. Whatever reaches here binds two
-        // different values into one node.
-        return Err(GraphError::new(
-            later.location.clone(),
-            GraphErrorKind::OverlappingInputTargets {
-                first: earlier.path.clone(),
-                second: later.path.clone(),
-            },
-        ));
+        // Distinct immutable inputs are allowed to overlap. Their declared
+        // read authority is statically compatible; whether their exact values
+        // describe one coherent execution view is decided during Activation
+        // input resolution. Exact duplicate authored bindings were rejected
+        // earlier by `check_duplicate_inputs`.
+        return Ok(());
     }
 
     let (broad, narrow) = match overlap {
@@ -1724,32 +1720,34 @@ mod tests {
     }
 
     #[test]
-    fn two_inputs_may_not_claim_overlapping_targets() {
-        let overlap = error(&beside_pair(concat!(
-            "[ritual.summon.c]\n",
-            "command = [\"true\"]\n",
-            "input = [\n",
-            "  { from = \"a.out\", target = \"/in/\", access = \"read\" },\n",
-            "  { from = \"b.out\", target = \"/in/nested\", access = \"read\" },\n",
-            "]\n"
-        )));
-        assert_eq!(overlap.location(), "ritual.summon.c.input[1].target");
-        assert_eq!(
-            overlap.kind(),
-            &GraphErrorKind::OverlappingInputTargets {
-                first: ViewPath::new("/in/").unwrap(),
-                second: ViewPath::new("/in/nested").unwrap(),
-            }
-        );
+    fn overlapping_input_targets_are_runtime_coherence_assertions() {
+        for inputs in [
+            concat!(
+                "  { from = \"a.out\", target = \"/in/\", access = \"read\" },\n",
+                "  { from = \"b.out\", target = \"/in/nested\", access = \"read\" },\n"
+            ),
+            concat!(
+                "  { from = \"a.out\", target = \"/same\", access = \"read\" },\n",
+                "  { from = \"b.out\", target = \"/same/\", access = \"read\" },\n"
+            ),
+        ] {
+            assert!(
+                validate(&beside_pair(&format!(
+                    "[ritual.summon.c]\ncommand = [\"true\"]\ninput = [\n{inputs}]\n"
+                )))
+                .is_ok(),
+                "static validation cannot know whether the exact immutable projections agree"
+            );
+        }
     }
 
     /// Two entries binding one value into one node are one binding written
     /// twice, whichever way each was spelled: `/in` and `/in/` name one node,
-    /// so the pair is a repetition rather than a contradiction. Two
-    /// *different* values meeting at one node are the overlap they look
-    /// like.
+    /// so the pair remains an authored repetition. Distinct source facts at
+    /// one node are legal declarations whose runtime values may converge or
+    /// terminalize the Activation as `input_conflicted`.
     #[test]
-    fn one_value_reaching_one_node_twice_is_a_repetition_and_two_values_are_an_overlap() {
+    fn duplicate_inputs_are_rejected_but_distinct_sources_may_assert_one_node() {
         let twice = |first: &str, second: &str| {
             beside_pair(&format!(
                 "[ritual.summon.c]\ncommand = [\"true\"]\ninput = [\n\
@@ -1772,16 +1770,13 @@ mod tests {
             "both spellings name one node, so this is one entry written twice"
         );
 
-        assert_eq!(
-            kind(&twice(
+        assert!(
+            validate(&twice(
                 "from = \"a.out\", target = \"/in\", access = \"read\"",
                 "evidence-from = \"a.out\", target = \"/in\", access = \"read\"",
-            )),
-            GraphErrorKind::OverlappingInputTargets {
-                first: ViewPath::new("/in").unwrap(),
-                second: ViewPath::new("/in").unwrap(),
-            },
-            "the two source classes may resolve to different values"
+            ))
+            .is_ok(),
+            "different source classes can only be compared after their immutable values resolve"
         );
     }
 
