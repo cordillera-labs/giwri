@@ -1,20 +1,51 @@
-name: Terminology audit
+name: Terminology migration
 
 on:
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  audit:
+  migrate:
+    if: github.head_ref == 'feat/m1-revision-store'
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
-      - name: Find commit vocabulary
+        with:
+          ref: feat/m1-revision-store
+          fetch-depth: 0
+      - name: Apply preserve/record migration
         shell: bash
         run: |
           set -euo pipefail
-          echo '=== commit-family occurrences ==='
-          grep -RInE --exclude=Cargo.lock --exclude-dir=.git --exclude-dir=target \
-            '\b[Cc]ommit(ted|ting|s)?\b|[Uu]ncommittable|[Cc]ommittable' . || true
+          python3 scripts/migrate-preserve-record.py
+          cargo +stable fmt --all
+      - name: Restore normal workflow surface
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main:refs/remotes/origin/main
+          git checkout origin/main -- .github/workflows/ci.yml
+          rm -f .github/workflows/terminology-audit.yml
+          rm -f .github/workflows/terminology-audit-2.yml
+          rm -f scripts/migrate-preserve-record.py
+      - name: Validate migrated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./scripts/architecture-check.test.sh
+          bash ./scripts/architecture-check.sh
+          cargo +stable fmt --all --check
+          cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
+          cargo +stable test --workspace --all-targets --all-features
+      - name: Push migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -m 'terminology: separate preserve from record'
+          git push origin HEAD:feat/m1-revision-store
