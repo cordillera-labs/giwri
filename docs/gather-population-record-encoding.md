@@ -30,6 +30,10 @@ Every decision below is marked:
   reversal. Every **[Proposed]** decision that a reviewer could reasonably
   decide differently is also listed under
   [Open before freeze](#open-before-freeze).
+- **[Settled]** — a decision that was open in an earlier draft and has since
+  been accepted by project review; the date of acceptance is recorded with the
+  marker. A settled decision is no longer open to drive-by reversal and changes
+  only the way any other frozen decision changes.
 
 Nothing in this document is a silent invention: an unmarked statement is
 descriptive prose about a marked decision.
@@ -42,6 +46,17 @@ key-derivation mode under the reserved `gather-population` domain. The
 implemented encoder is `crates/giwri-definition/src/canonical_json.rs`; the
 domain and its context string already exist in
 `crates/giwri-core/src/digest.rs` and require no addition.
+
+**[Settled 2026-08-25]** The workspace has exactly one JCS encoder, ever: the
+`CanonicalJson` implementation above. No crate may introduce a second RFC 8785
+implementation, in whole or in part, for any record family — identity bytes
+that drift between two encoders are undetectable until they disagree. The
+population-record encoder is implemented in its own dedicated crate that
+depends on both `giwri-core` (digest domains, identity types) and
+`giwri-definition` (`CanonicalJson`), rather than moving `canonical_json.rs`
+into `giwri-core`: the separate crate keeps each existing crate's
+responsibility narrow and couples the population encoding to exactly the two
+things it actually needs.
 
 Consequences that this document does not restate individually:
 
@@ -189,10 +204,39 @@ members:
 | `terminal_evidence` | object or `null` | the code's typed evidence, `null` when the code carries none |
 
 **[Derived]** Detail codes are registered and versioned with the schema, never
-free text. **[Open]** The registry's contents — the admissible codes per
-disposition class and each code's typed evidence shape — are not settled by any
-current document and are listed under
-[Open before freeze](#open-before-freeze).
+free text.
+
+**[Settled 2026-08-25]** The V1 registry is frozen as the following closed
+table. Every code names a condition the settled documents already describe;
+none is a new engine behaviour. Widening the registry with a new code is not a
+layout change (see [Versioning and evolution](#versioning-and-evolution));
+changing a listed code's evidence shape is.
+
+| Disposition | Code | `terminal_evidence` |
+| --- | --- | --- |
+| `execution_failed` | `nonzero_exit` | `{"exit_code": <integer>}` |
+| `execution_failed` | `signalled` | `{"signal": <integer>}` |
+| `execution_failed` | `timeout` | `null` |
+| `execution_failed` | `spawn_failed` | `null` |
+| `contract_failed` | `slot_missing` | `{"slot": <declared slot name>}` |
+| `contract_failed` | `slot_kind_mismatch` | `{"slot": <declared slot name>}` |
+| `contract_failed` | `slot_adapter_failed` | `{"slot": <declared slot name>}` |
+| `contract_failed` | `input_conflicted` | `{"target": <logical path string>}` |
+| `abandoned` | `ambiguous_retry_unsafe` | `null` |
+| `abandoned` | `retry_limit_exhausted` | `null` |
+| `skipped` | `upstream_not_activated` | `null` |
+
+`input_conflicted` is the pre-Waking case where the member's declared input
+contract cannot be satisfied: assembled bindings present conflicting overlaps
+or divergent immutable values that require explicit workflow reconciliation
+([`roadmap.md`](roadmap.md) Milestone 2 fan-in,
+[`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
+readiness criterion 25 — conflicts are rejected before Waking, never merged).
+It is a `contract_failed` class because no physical attempt ran and the
+failure belongs to the declared contract, not to execution. **[Proposed]** Its
+evidence shape names the first conflicting declared target scope; a reviewer
+may prefer richer evidence (for example both contributing producers), which
+would need settling before this code is emitted, though not before the freeze.
 
 **[Derived]** `terminal_evidence` must not restate a declared-slot candidate
 value that already appears in `evidence`, merely because that value informed
@@ -561,29 +605,25 @@ should not read any of it into the encoding:
 ## Open before freeze
 
 Each item names what is unsettled and the resolution this document recommends.
-Items 1 and 2 are blocking: the encoding cannot be implemented without them.
+The two originally blocking items (1 and 2) were settled by project review on
+2026-08-25 and are retained below, renumbered as **S1**/**S2**, so earlier
+references stay traceable; the encoding is now implementable. Items 3–8 remain
+open confirm-or-object decisions.
 
-1. **The `disposition_detail` code registry.** Blocking. No settled document
-   enumerates the registered codes or their `terminal_evidence` shapes; this
-   document fixes only the envelope. *Recommended:* freeze a deliberately small
-   V1 registry alongside this encoding — `execution_failed` carrying
-   `nonzero_exit` (`{"exit_code": <integer>}`), `signalled`
-   (`{"signal": <integer>}`), `timeout` (`null`), and `spawn_failed` (`null`);
-   `contract_failed` carrying `slot_missing`, `slot_kind_mismatch`, and
-   `slot_adapter_failed`, each `{"slot": <declared slot name>}`; `abandoned`
-   carrying `ambiguous_retry_unsafe` and `retry_limit_exhausted` (`null`);
-   `skipped` carrying `upstream_not_activated` (`null`). Widening the registry
-   later is not a layout change. Every code above appears in the settled
-   documents as a described condition; none is a new engine behaviour.
-2. **Which crate owns the encoder.** Blocking. `giwri-core` holds
-   `DigestDomain` and the `tree.rs` precedent but has no general JSON value
-   model, and `tree.rs` avoids needing one by emitting a closed shape directly.
-   That technique does not work here, because `item` is an arbitrary canonical
-   JSON value. *Recommended:* the population encoder lives with `CanonicalJson`
-   rather than duplicating a JCS encoder, and whether that means moving
-   `canonical_json.rs` into `giwri-core` or placing the encoder in the crate
-   that already depends on both is an ordinary layering decision for the
-   implementer, not a semantic one.
+- **S1. The `disposition_detail` code registry — settled 2026-08-25.** The V1
+  registry is frozen as the closed table in
+  [`disposition_detail`](#disposition_detail), which is the recommended small
+  registry plus `contract_failed`/`input_conflicted` for the pre-Waking
+  conflicting-input-binding case. One sub-decision stays **[Proposed]** there:
+  the exact `input_conflicted` evidence shape, which must settle before that
+  code is first emitted.
+- **S2. Which crate owns the encoder — settled 2026-08-25.** The workspace
+  commits to exactly one JCS encoder (`CanonicalJson` in `giwri-definition`),
+  and the population encoder lives in its own dedicated crate depending on
+  both `giwri-core` and `giwri-definition` — chosen over moving
+  `canonical_json.rs` into `giwri-core` for narrower responsibilities and less
+  coupling. See
+  [Encoding contract inherited from requirement 6](#encoding-contract-inherited-from-requirement-6).
 3. **Member array sort rule.** This document pins whole-member canonical bytes,
    one rule for keyed and unkeyed populations alike. The alternative is
    key-major order when a key is declared, falling back to member bytes
