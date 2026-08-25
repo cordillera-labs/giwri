@@ -183,6 +183,22 @@ mod tests {
     }
 
     #[test]
+    fn an_unsatisfiable_routing_error_surfaces_through_the_cli_loader() {
+        let file = write_fixture(concat!(
+            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "[ritual.summon.a]\ncommand = [\"true\"]\n",
+            "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
+            "policy.contract_failed = [\"b\"]\n",
+            "[ritual.summon.b]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"a.out\", target = \"/in\", access = \"read\" }]\n"
+        ));
+        let error = load(file.path()).unwrap_err();
+        assert_eq!(layer(&error), "graph");
+        assert_eq!(error.location(), "ritual.summon.b.input[0].from");
+        assert!(error.to_string().contains("contract_failed"));
+    }
+
+    #[test]
     fn an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error() {
         let file = write_fixture(concat!(
             "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
