@@ -67,6 +67,8 @@ A retained candidate file/tree/collection can be a fact an authored Gather proje
 
 The identity of the `Waking`/`WakingResult` that produced that candidate belongs to the provenance manifest. This distinction keeps failure-evaluation workflows expressible without contaminating ordinary population identity with incidental execution UUIDs.
 
+This refines the earlier shorthand in `persistence-schema-freeze-requirements.md` §15: the provenance manifest owns the **observation provenance** of retained evidence, but the immutable retained-evidence **content reference** is part of the semantic population when present, because ordinary Gather projections must be able to expose it without consulting hidden scheduler state.
+
 Retention/residency administration must not rewrite population meaning. Once the authoritative population references an immutable retained-evidence value, later Archive/Evict/Reclaim state may change where or whether payload bytes remain physically resident, but not the logical content reference or the already-committed population identity. Physical unavailability is storage state, not retroactive semantic absence.
 
 ## Semantic values are handles, not workflow-visible CAS addresses
