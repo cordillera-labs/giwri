@@ -256,7 +256,9 @@ Scratch is also fresh and writable, but its content is never harvested into auth
 
 ## 8. `edit` semantics
 
-For an exact file:
+An `edit` path names one node in the execution view and grants private writable authority over that node together with everything beneath it. A trailing slash is authoring punctuation only: `/app/src` and `/app/src/` declare the same scope.
+
+If the named node is a file, it has no descendants. For example:
 
 ```text
 edit /app/src/foo.rs
@@ -264,13 +266,13 @@ edit /app/src/foo.rs
 
 GIWRI materializes a private writable file initially equal to the declared immutable input. If retained, resulting content is a new immutable descendant; the parent is never overwritten.
 
-For a directory:
+If the named node is a directory/tree, the same node-and-descendants rule recursively grants authority over its contents. For example:
 
 ```text
-edit /app/src/
+edit /app/src
 ```
 
-`edit` grants authority over the directory contents recursively. The Waking may:
+permits the Waking to:
 
 - read existing descendants;
 - modify existing descendants;
@@ -283,11 +285,13 @@ Editing a directory's contents does not automatically grant authority to delete 
 Thus:
 
 ```text
-read /app/
-edit /app/src/
+read /app
+edit /app/src
 ```
 
-allows a coding agent to modify existing source and create new source anywhere under `/app/src/`, while the rest of `/app/` remains immutable.
+allows a coding agent to modify existing source and create new source anywhere under `/app/src`, while the rest of `/app` remains immutable.
+
+Whether a named node is a file or directory/tree is a fact about the resolved execution-view content and applicable semantic contract, not a fact encoded by a trailing slash.
 
 ---
 
@@ -319,17 +323,17 @@ If a temporary-looking path may need to survive as success output or failure evi
 
 ---
 
-## 11. Directory scope is recursive; globs are separate selectors
+## 11. Path scope is node-recursive; globs are separate selectors
 
-Directory bindings recursively govern descendants:
+A binding path names one node and recursively governs everything beneath that node:
 
 ```text
-edit /app/src/
+edit /app/src
 ```
 
-means the entire `/app/src/` subtree. No wildcard is required.
+means `/app/src` together with its entire descendant subtree. If `/app/src` is a file, there are simply no descendants. No wildcard is required, and appending a trailing slash does not widen, narrow, or otherwise change the scope.
 
-Globs, if introduced, are separate selectors with explicitly defined matching rules. V1 does not require writable glob scopes; exact-file and recursive-directory scopes avoid ambiguity about whether a pattern such as `*.rs` permits creation of a previously nonexistent matching file.
+Globs, if introduced, are separate selectors with explicitly defined matching rules. V1 does not require writable glob scopes; node-and-descendant scopes avoid ambiguity about whether a pattern such as `*.rs` permits creation of a previously nonexistent matching file.
 
 > **Writable glob semantics are deferred until a concrete workflow requirement justifies them.**
 
@@ -344,6 +348,8 @@ Instead:
 1. a more-specific path scope may refine a less-specific scope;
 2. the refinement must be semantically coherent;
 3. contradictory equal scopes or incoherent ancestry are validation errors.
+
+Path equality ignores a trailing slash. `/app/src` and `/app/src/` therefore name one equal scope for refinement and contradiction checks.
 
 Useful valid refinements include:
 
@@ -469,7 +475,7 @@ The complete rules, including standalone Capture, immutable-value graph routing,
 2. simple physical object-store adapter(s);
 3. ordinary local materialization cache;
 4. reflink-if-available, ordinary-copy fallback;
-5. exact-file and recursive-directory scopes;
+5. slash-insensitive node-and-descendant path scopes;
 6. binding overlap validation;
 7. terminal harvesting and immutable commit;
 8. resolved immutable-value dataflow between Activations;
@@ -506,7 +512,7 @@ At minimum, implementation conformance should prove:
 7. `read /app/` plus `edit /app/src/` permits creation under `/app/src/` and rejects writes elsewhere;
 8. `output` begins fresh even when a broader read contains content at the same path;
 9. scratch is never harvested, including on failure with maximal failure-evidence retention;
-10. invalid overlaps are rejected deterministically;
+10. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
 11. physical storage/materialization backend changes do not alter semantic execution identity;
 12. Commit and Publish remain distinguishable in persisted history and `--why` output;
 13. Publish cannot obtain workflow-authoritative CAS access merely through filesystem aliasing.
