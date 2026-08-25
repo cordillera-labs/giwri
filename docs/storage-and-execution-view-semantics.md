@@ -291,6 +291,17 @@ edit /app/src
 
 allows a coding agent to modify existing source and create new source anywhere under `/app/src`, while the rest of `/app` remains immutable.
 
+The exact-whole-input form is equally valid:
+
+```text
+read /app
+edit /app
+```
+
+Here the immutable `read` projection supplies the initial tree and the equal-scope `edit` declaration grants private writable authority over that same tree. Their effective execution-view scope is one editable `/app`: `read + edit = edit`. This is intentionally useful for coding agents and other adaptive programs whose touched files, newly created files, or refactoring boundary cannot be known before execution. Narrow edit scopes are a least-authority and envelope-shaping authoring convention, not a correctness requirement.
+
+At the algebra level, the read authority is dominated by the edit authority once both refer to the same inherited state. Future linting or an algebraic Ritual simplifier may report that reducibility as an authoring hint, but such a diagnostic must not treat the breadth of the edit grant itself as redundant or erroneous.
+
 Whether a named node is a file or directory/tree is a fact about the resolved execution-view content and applicable semantic contract, not a fact encoded by a trailing slash.
 
 ---
@@ -347,7 +358,7 @@ Instead:
 
 1. a more-specific path scope may refine a less-specific scope;
 2. the refinement must be semantically coherent;
-3. contradictory equal scopes or incoherent ancestry are validation errors.
+3. equal scopes compose only where the binding algebra defines a coherent join; incompatible equal scopes and incoherent ancestry are validation errors.
 
 Path equality ignores a trailing slash. `/app/src` and `/app/src/` therefore name one equal scope for refinement and contradiction checks.
 
@@ -371,14 +382,23 @@ The following are invalid because `edit` requires inherited state that a fresh a
 | `output` | `edit` | invalid |
 | `scratch` | `edit` | invalid |
 
-Equal-scope contradictions are invalid:
+At equal scope, `read` and `edit` have one defined algebraic composition:
+
+```text
+read /app/src
+edit /app/src
+```
+
+is valid and produces one effective editable scope initialized from the inherited immutable content. This is not a priority rule and does not discard either semantic role: the read/input side identifies the inherited base while the edit side grants private mutation authority. The same rule applies when the read is implied by an `input` target or mapped-item binding.
+
+Other incompatible equal-scope combinations remain invalid. For example:
 
 ```text
 edit   /app/src/
 output /app/src/
 ```
 
-GIWRI rejects the definition rather than guessing intent.
+is rejected rather than guessing whether the author wanted inherited state or a fresh namespace. Exact duplicate local authority declarations may likewise be diagnosed as redundant rather than treated as a precedence mechanism. Multiple immutable input projections that target one equal scope are governed separately by input-coherence semantics: they are legal declarations when their resolved values agree and yield `input_conflicted` when they do not.
 
 Required examples:
 
@@ -510,11 +530,12 @@ At minimum, implementation conformance should prove:
 5. materialization failure prevents user execution from starting with incomplete declared inputs;
 6. reflink and ordinary-copy materialization produce equivalent process-visible content;
 7. `read /app/` plus `edit /app/src/` permits creation under `/app/src/` and rejects writes elsewhere;
-8. `output` begins fresh even when a broader read contains content at the same path;
-9. scratch is never harvested, including on failure with maximal failure-evidence retention;
-10. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
-11. physical storage/materialization backend changes do not alter semantic execution identity;
-12. Commit and Publish remain distinguishable in persisted history and `--why` output;
-13. Publish cannot obtain workflow-authoritative CAS access merely through filesystem aliasing.
+8. equal-scope `read /app/` plus `edit /app/` materializes the inherited tree as one private writable scope and permits creation anywhere beneath it;
+9. `output` begins fresh even when a broader read contains content at the same path;
+10. scratch is never harvested, including on failure with maximal failure-evidence retention;
+11. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
+12. physical storage/materialization backend changes do not alter semantic execution identity;
+13. Commit and Publish remain distinguishable in persisted history and `--why` output;
+14. Publish cannot obtain workflow-authoritative CAS access merely through filesystem aliasing.
 
 The broader dataflow/Capture/Publish conformance cases live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
