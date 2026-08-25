@@ -1,0 +1,624 @@
+# Gather population record encoding
+
+> **DRAFT FREEZE — submitted for human review, not yet accepted.**
+> This document proposes the exact canonical runtime `GatherPopulation` record
+> encoding. Once accepted it is normative and changing any decision in it
+> requires a new digest derivation context, never a silent reuse of
+> `giwri:v1:gather-population`. It must be accepted before Milestone 4 persists
+> any population bytes. It supersedes the earlier non-normative sketch.
+
+The semantics this encoding serves are settled elsewhere and are not reopened
+here: the ontology is in
+[`gather-projection-and-materialization-semantics.md`](gather-projection-and-materialization-semantics.md),
+the control commitments are in
+[`control-execution-semantics.md`](control-execution-semantics.md), the authored
+surface is in [`authored-surface-schema.md`](authored-surface-schema.md), and
+the persistence obligations are
+[`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
+§6 and §15. This document adds no semantics. It fixes bytes for semantics
+already decided, precisely enough that two independent implementations produce
+byte-identical records and therefore the same content identity.
+
+## Marking convention
+
+Every decision below is marked:
+
+- **[Derived]** — the decision follows from a settled document or from the
+  implemented encoder conventions, and is stated here rather than chosen here.
+- **[Proposed]** — the settled documents constrain but do not determine the
+  decision; this document chooses, and the choice is open to reviewer
+  reversal. Every **[Proposed]** decision that a reviewer could reasonably
+  decide differently is also listed under
+  [Open before freeze](#open-before-freeze).
+
+Nothing in this document is a silent invention: an unmarked statement is
+descriptive prose about a marked decision.
+
+## Encoding contract inherited from requirement 6
+
+**[Derived]** A `GatherPopulation` is a structured canonical semantic value. It
+encodes as RFC 8785 canonical JSON (JCS) and is digested with BLAKE3 in
+key-derivation mode under the reserved `gather-population` domain. The
+implemented encoder is `crates/giwri-definition/src/canonical_json.rs`; the
+domain and its context string already exist in
+`crates/giwri-core/src/digest.rs` and require no addition.
+
+Consequences that this document does not restate individually:
+
+- object members are ordered by member name compared as UTF-16 code units;
+- strings use RFC 8785 minimal escaping;
+- numbers use the RFC 8785 (ECMAScript) number-to-string algorithm;
+- non-finite numbers cannot occur, because no value in this record is a
+  non-integer number;
+- duplicate member names are impossible;
+- there is no insignificant whitespace anywhere in the encoded bytes.
+
+## The record
+
+### Root object
+
+**[Derived]** The root object has exactly two members. Both are always present.
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `member` | array of member objects | the exhaustive authoritative membership |
+| `schema` | integer | the record layout version, `1` |
+
+**[Derived]** `schema` is the record-layout marker, following the convention
+that every canonical record carries its layout version *inside* the digested
+bytes (`document_normalization.rs`, `tree.rs`). It is not the authored
+`giwri_schema` and not any per-domain surface version: no authored surface
+version participates in population identity, because the population is a
+runtime semantic value rather than an authored document.
+
+**[Proposed]** The constant is a **population-record-family constant**, not the
+`CANONICAL_RECORD_SCHEMA` of the definition-normalization records. The
+precedent is `tree.rs`, whose `TREE_RECORD_SCHEMA` is its own constant at the
+same value `1`. Record families must be able to move layout versions
+independently; sharing one constant would renumber every population record
+whenever a definition record's layout changed.
+
+**[Proposed]** `member` is always present, including for a zero-cardinality
+population, which encodes as `{"member":[],"schema":1}`. This deliberately
+diverges from the definition-normalization rule that empty collections are
+absent. That rule exists so that an author's omission stays distinguishable
+from an author's explicit empty list; here there is no author and no omission,
+and the exhaustive enumeration is the whole content of the record. A
+zero-cardinality population is a valid complete population
+(`persistence-schema-freeze-requirements.md` §15) and must have exactly one
+representation.
+
+**[Proposed]** No derivable aggregate is serialized. There is no `cardinality`
+member and no disposition-count member. Cardinality is the length of `member`;
+disposition counts are obtained by counting. Serializing a derivable aggregate
+would create a second representation of one fact and admit byte sequences whose
+aggregate contradicts their enumeration; the record would then need a validity
+rule that the encoding itself could otherwise guarantee. Consumers that want
+counts bind a projection carrying them, which is where
+`persistence-schema-freeze-requirements.md` §15 already places counts.
+
+### Member object
+
+**[Derived]** Every authoritative member appears exactly once. Every member
+object carries **all six** members below, always, with an explicit JSON `null`
+where a value does not exist. Nothing is elided for compactness, so a member's
+encoding never depends on its disposition — the same rule `tree.rs` states for
+tree entries.
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `disposition` | string | terminal disposition class, closed vocabulary |
+| `disposition_detail` | object or `null` | registered typed terminal detail |
+| `evidence` | object | retained candidate value per declared template slot |
+| `item` | any canonical JSON value | the mapped semantic collection element |
+| `key` | string or `null` | the declared mapped key |
+| `resolution` | object | `ActivationResolution` value per declared template slot |
+
+Encoded member order is therefore always `disposition`,
+`disposition_detail`, `evidence`, `item`, `key`, `resolution`.
+
+#### `key`
+
+**[Derived]** The mapped key when the expansion site declares `key`, and JSON
+`null` when it does not. Declared mapped keys are unique within a committed
+expansion membership, and duplicates fail the expansion before mapped children
+become eligible, so `key` is either absent from the whole population or a
+distinct string on every member of it.
+
+**[Proposed]** The key is the JSON string found at the item member named by the
+expansion site's `key` declaration, carried verbatim. A non-string value at
+that member is a membership-commit validation failure, not a value coerced to a
+string at encoding time.
+
+#### `item`
+
+**[Derived]** The mapped semantic collection element that drove this member's
+Activation. The total population must retain enough semantic item information
+to identify what was evaluated even when no successful output exists.
+
+**[Proposed]** The item is **inlined as its canonical JSON value**, not
+referenced by digest. This follows from the frozen domain list rather than from
+preference: a collection element is not itself a value of any reserved digest
+domain. `collection-value` identifies a whole committed collection, and no
+element domain exists; referencing an element by digest would therefore require
+adding a digest domain, which is a larger change than this freeze may make.
+Inlining is also exact — the element already exists as canonical JSON inside
+the JCS-encoded collection value, so its canonical sub-encoding is reproducible
+without re-canonicalization ambiguity.
+
+#### `disposition`
+
+**[Derived]** Exactly one of the frozen closed vocabulary:
+
+```text
+resolved
+execution_failed
+contract_failed
+abandoned
+skipped
+```
+
+This is the vocabulary named by `control-execution-semantics.md` and
+`persistence-schema-freeze-requirements.md` §15, spelled exactly as the
+authored `policy` classes spell it in
+[`authored-surface-schema.md`](authored-surface-schema.md). No sixth class may
+be introduced by this encoding.
+
+**[Derived]** `pending` cannot appear. `pending` is the absence of a
+disposition record, never a disposition value, and a Gather closes only when
+every authoritative member is terminal.
+
+**[Derived]** The member carries the terminal class only. The wall-clock
+timestamp at which the authoritative disposition record was observed stays in
+provenance.
+
+#### `disposition_detail`
+
+**[Derived]** JSON `null` when `disposition` is `resolved`. An object otherwise:
+every non-`resolved` disposition carries a structured detail record with a
+registered detail code and typed terminal evidence where applicable.
+
+**[Proposed]** The detail envelope is fixed as exactly two always-present
+members:
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `code` | string | the registered detail code |
+| `terminal_evidence` | object or `null` | the code's typed evidence, `null` when the code carries none |
+
+**[Derived]** Detail codes are registered and versioned with the schema, never
+free text. **[Open]** The registry's contents — the admissible codes per
+disposition class and each code's typed evidence shape — are not settled by any
+current document and are listed under
+[Open before freeze](#open-before-freeze).
+
+**[Derived]** `terminal_evidence` must not restate a declared-slot candidate
+value that already appears in `evidence`, merely because that value informed
+the classification. Candidate-slot evidence and terminal-detail evidence are
+distinct layers.
+
+#### `resolution` and `evidence`
+
+**[Derived]** Both are objects keyed by **declared template slot name**, and
+both are **exhaustive** over the slot set declared by the mapped Summon
+template in the pinned normalized definition. Every declared slot name is
+present in both objects on every member. A slot with no value is JSON `null`,
+never an omitted key. A template declaring no slots yields `{}` for both.
+
+- `resolution` carries the member's `ActivationResolution` value for that slot,
+  or `null` when that slot did not participate in an `ActivationResolution`.
+- `evidence` carries the retained candidate-slot value for that slot, or `null`
+  when no retained candidate value exists.
+
+**[Derived]** Because the slot set comes from the pinned normalized definition
+rather than from what each member happened to produce, both objects have
+identical member names on every member of a population, and two implementations
+cannot disagree about which keys exist.
+
+**[Proposed]** A slot is never non-`null` in both objects for the same member.
+The value that became the `ActivationResolution` is reported as the resolution;
+`evidence` reports retained candidate values that did **not** become
+authoritative outputs. In particular, a `resolved` member has `null` at every
+`evidence` slot. This extends the settled non-duplication rule between
+candidate evidence and terminal detail to the adjacent case, for the same
+reason: one immutable value should have one place in the record, so a consumer
+never has to decide which of two copies is authoritative.
+
+## Ordering
+
+**[Derived]** Object member order everywhere is RFC 8785's rule and is not
+restated per object.
+
+**[Proposed]** The `member` array is ordered by the **canonical JSON bytes of
+the whole member object**, compared bytewise ascending. Byte-identical members
+are retained with their multiplicity; only their relative order is
+indistinguishable, and it cannot affect the encoding.
+
+This is exactly the existing `canonical_set` discipline in
+`document_normalization.rs` with deduplication removed, because duplicate
+membership is legal and semantically meaningful (`persistence-schema-freeze-requirements.md`
+§15: mapped occurrence identity is distinct from content equality, and
+duplicate values are valid).
+
+One rule covers keyed and unkeyed populations alike. The alternative considered
+was a key-major order for keyed populations and member-bytes order otherwise;
+that is two rules with a discriminator, and it buys only human legibility of
+the array order, which carries no meaning. See
+[Open before freeze](#open-before-freeze).
+
+**[Proposed]** Array order is a canonicalization discipline and is **not**
+semantic. No ordinal, scheduler order, or source collection index appears in
+the record, so a downstream consumer cannot recover source order from the
+population and must not attempt to infer it from array position. A workflow for
+which collection order is genuinely semantic represents that order **inside the
+mapped item** — an item member carrying its own index — which is authorable
+today and makes the ordering fact explicit, projectable, and correctly
+reuse-affecting.
+
+This resolves the ordinal question that
+[`gather-projection-and-materialization-semantics.md`](gather-projection-and-materialization-semantics.md)
+left to Milestone 4 in the direction that document names as preferred: ordinary
+source/scheduler ordinal is provenance-only and does not enter semantic
+population content.
+
+## How values are referenced
+
+**[Derived]** Engine-known immutable semantic values are referenced by
+`ContentDigest`, rendered as the canonical string form
+`<domain>:<algorithm>:<hex>` — for example
+`file-content:b3:296091c5…`. The algorithm token is `b3` and the digest is
+exactly 64 lowercase hexadecimal characters, per `ContentDigest`'s implemented
+rendering and parsing in `crates/giwri-core/src/digest.rs`. (The earlier sketch
+wrote `blake3:` in its illustrations; that spelling does not parse.)
+
+**[Derived]** The legal digest domain for a slot value follows the slot's
+declared kind in [`authored-surface-schema.md`](authored-surface-schema.md):
+
+| Declared slot kind | Legal digest domain |
+| --- | --- |
+| `file` | `file-content` |
+| `tree` | `tree` |
+| `collection` | `collection-value` |
+
+**[Proposed]** A value whose rendered domain does not match its slot's declared
+kind is a malformed record, not a record with a surprising value. Encoders must
+refuse it and readers must reject it.
+
+**[Derived]** A digest in this record is engine-side durable history and does
+not weaken the rule that workflow code never dereferences CAS identities. That
+rule governs the workflow-facing materialization boundary, where a consumer
+binds a projected Gather output through ordinary `input` and GIWRI materializes
+it into that consumer's private execution view.
+
+**[Derived]** Retention and residency administration never rewrite these
+references. Archive, Evict, or Reclaim may change where or whether payload bytes
+remain physically resident; the logical content reference and the already
+committed population identity do not change. Physical unavailability is storage
+state, not retroactive semantic absence.
+
+## Numbers
+
+**[Derived]** Number representation defers entirely to RFC 8785 and the
+`exact_integer` discipline: an integer outside ±(2^53 − 1) has no exact IEEE-754
+double representation and is refused at construction rather than silently
+rounded.
+
+**[Proposed]** Every number this record can contain is an integer and must be
+constructed through the exact-integer path. The only numbers the pinned layout
+admits are `schema` and whatever integers a registered `terminal_evidence`
+shape declares (for example a process exit code). Non-integer numbers may
+appear inside `item`, because an item is an arbitrary canonical JSON value
+carried verbatim from a committed collection; such values were already refused
+at collection-commit time if non-finite, so no additional rule is required
+here.
+
+## Identity
+
+**[Derived]** The population's content identity is
+
+```text
+ContentDigest::compute(DigestDomain::GatherPopulation, canonical_bytes)
+```
+
+which is BLAKE3 in key-derivation mode under the context
+`giwri:v1:gather-population`, over the exact JCS bytes of the root object with
+no trailing newline and no framing.
+
+**[Derived]** Equal canonical content converges to one identity. Two distinct
+expansion sites, or two visits to one site, that produce the same canonical
+population converge intentionally. A digest match is ordinary convergence; a
+digest collision between different canonical values is an integrity failure and
+must never silently collapse them.
+
+## What the record deliberately does not carry
+
+**[Derived]** The following are provenance by default and are excluded from
+population content. Their presence would prevent semantically identical
+populations from converging.
+
+- runtime observation identities: `ExpansionInstanceId`, `MappedOccurrenceId`,
+  `ActivationId`, `WakingId`, `WakingResult` identity, `ExecutionContinuation`
+  identity;
+- the authored expansion-site name and the Ritual/GraphInstance it ran under;
+- the provenance manifest's UUIDv7 — the association is one-way,
+  `manifest -> GatherPopulation`, and reverse lookup is a derived index;
+- wall-clock timestamps, durations, and any chronology fact;
+- executor identity (`ExecutorInstanceId`), actor/origin identity, scheduler
+  order, retry counts, attempt counts;
+- ordinal or source collection index (see [Ordering](#ordering));
+- physical placement: `StorageObjectId`, residency, replication, or archive
+  state.
+
+**[Derived]** A workflow may deliberately project observation identity, source
+linkage, or timing when those are themselves experimental input. That explicit
+projection correctly changes downstream semantic identity. These facts are
+never ambient population context.
+
+## Expansion sites are not cross-wired, and not by embedded site identity
+
+The record carries no expansion-site identity, and this is a settled
+requirement rather than an omission
+(`persistence-schema-freeze-requirements.md` §15;
+`gather-projection-and-materialization-semantics.md`, "Semantic population and
+provenance are different identity layers"). Cross-wiring between sites is
+prevented structurally, at three points, none of which needs site identity
+inside the digested bytes:
+
+1. **Authoring.** A Gather names the Expansion population it projects, not
+   merely the reusable template Summon. The same template used by several
+   expansion sites yields several Expansions and several Gathers, each
+   observing exactly one authoritative membership.
+2. **Observation.** A projection is computed from one `ExpansionInstance`'s
+   terminal membership. The provenance manifest records which instance at which
+   authored site was observed and authoritatively references the resulting
+   population content identity.
+3. **Consumption.** A downstream Summon binds a named Gather output through
+   ordinary `input`. It never addresses a population by digest, so it cannot
+   reach a population that its declared producer did not project.
+
+Two sites whose populations are byte-identical converging to one content
+identity is therefore the intended behaviour, not a cross-wiring hazard: the
+value is the same value, and which observations produced it remains fully
+recoverable from the manifests that reference it.
+
+## Versioning and evolution
+
+**[Derived]** Changing any decision in this document changes the canonical
+encoding of the domain and therefore requires a **new digest derivation
+context**, never a silent reuse of `giwri:v1:gather-population`. The `v1`
+component of a context string versions that domain's canonicalization contract.
+
+**[Proposed]** A second population record layout is introduced append-only, by
+the same posture the `giwri_schema` discussion takes for authored surfaces:
+
+- the new layout is written under a new derivation context — `giwri:v2:gather-population`
+  — and a new `DigestDomain` variant with a distinct domain token, so a v1 and a
+  v2 record can never collide into one identity and a stored v1 digest string
+  remains parseable and verifiable forever;
+- the v1 encoder is retained, not edited. Old records remain interpretable and
+  re-verifiable, per readiness criterion 11;
+- the `schema` member inside the new layout's bytes is `2`. It is redundant with
+  the domain token by construction and is retained anyway, so a record is
+  self-describing when read without its digest;
+- no record is rewritten and no digest is migrated. A population committed under
+  v1 keeps its v1 identity; only populations observed after the change encode
+  under v2;
+- a reader that encounters a `schema` value it does not implement refuses the
+  record. It does not ignore unknown members, because every member of this
+  layout participates in identity and skipping one would silently accept a
+  record it cannot verify.
+
+**[Proposed]** Adding a member, removing a member, changing the member array's
+sort rule, changing a slot map's exhaustiveness, adding a disposition class, or
+changing the digest rendering are all layout changes in this sense. Adding a
+**detail code** to the registered `disposition_detail` registry is not, provided
+the envelope is unchanged; the registry is versioned with the schema and a
+record naming an unregistered code is malformed under the layout that reads it.
+
+## Worked example
+
+A three-member keyed population from an expansion site declaring
+`key = "scenario_id"`, whose template Summon declares two slots, `log`
+(`kind = "file"`) and `result` (`kind = "collection"`). One member resolved, one
+failed execution with a retained log, one was skipped because its upstream did
+not activate.
+
+The digests below are well-formed placeholders standing in for real content
+identities; the population digest at the end is computed over the exact bytes
+shown.
+
+Pretty-printed for reading only — the pretty form is not canonical and is never
+digested:
+
+```json
+{
+  "member": [
+    {
+      "disposition": "execution_failed",
+      "disposition_detail": {
+        "code": "nonzero_exit",
+        "terminal_evidence": { "exit_code": 2 }
+      },
+      "evidence": {
+        "log": "file-content:b3:40cd7d7369b3051d5699ec9e2cfdf28bb145cdd0a616e392aad9e0731120df18",
+        "result": null
+      },
+      "item": { "input": "b.json", "scenario_id": "beta" },
+      "key": "beta",
+      "resolution": { "log": null, "result": null }
+    },
+    {
+      "disposition": "resolved",
+      "disposition_detail": null,
+      "evidence": { "log": null, "result": null },
+      "item": { "input": "a.json", "scenario_id": "alpha" },
+      "key": "alpha",
+      "resolution": {
+        "log": "file-content:b3:296091c52ac7c4c7ae61bd9fba4d1077e3221ebf213b4d97c91fb63bdb50d4eb",
+        "result": "collection-value:b3:2d3e0258b960288a3b6fb835d417345c38ca86dd2b8e71caca43f862f949bd22"
+      }
+    },
+    {
+      "disposition": "skipped",
+      "disposition_detail": {
+        "code": "upstream_not_activated",
+        "terminal_evidence": null
+      },
+      "evidence": { "log": null, "result": null },
+      "item": { "input": "c.json", "scenario_id": "gamma" },
+      "key": "gamma",
+      "resolution": { "log": null, "result": null }
+    }
+  ],
+  "schema": 1
+}
+```
+
+The member array is ordered by whole-member canonical bytes, so the encoded
+order is `beta`, `alpha`, `gamma` — `"execution_failed"` sorts before
+`"resolved"` sorts before `"skipped"` at the first differing byte. The order is
+deliberately not the key order, which demonstrates that array position carries
+no addressing meaning.
+
+The canonical bytes — 954 bytes, one line, no whitespace, no trailing newline —
+are exactly:
+
+```text
+{"member":[{"disposition":"execution_failed","disposition_detail":{"code":"nonzero_exit","terminal_evidence":{"exit_code":2}},"evidence":{"log":"file-content:b3:40cd7d7369b3051d5699ec9e2cfdf28bb145cdd0a616e392aad9e0731120df18","result":null},"item":{"input":"b.json","scenario_id":"beta"},"key":"beta","resolution":{"log":null,"result":null}},{"disposition":"resolved","disposition_detail":null,"evidence":{"log":null,"result":null},"item":{"input":"a.json","scenario_id":"alpha"},"key":"alpha","resolution":{"log":"file-content:b3:296091c52ac7c4c7ae61bd9fba4d1077e3221ebf213b4d97c91fb63bdb50d4eb","result":"collection-value:b3:2d3e0258b960288a3b6fb835d417345c38ca86dd2b8e71caca43f862f949bd22"}},{"disposition":"skipped","disposition_detail":{"code":"upstream_not_activated","terminal_evidence":null},"evidence":{"log":null,"result":null},"item":{"input":"c.json","scenario_id":"gamma"},"key":"gamma","resolution":{"log":null,"result":null}}],"schema":1}
+```
+
+Digesting those bytes under `giwri:v1:gather-population` gives:
+
+```text
+gather-population:b3:13d5c36b46287ae741557dcdc1299af8d4638846e27aad561cd432c9f010da8c
+```
+
+The zero-cardinality population is the second fixture. Its canonical bytes are
+24 bytes:
+
+```text
+{"member":[],"schema":1}
+```
+
+```text
+gather-population:b3:fc8cf510146cc92def48a54fcdf7dfbb2314c235e7a299d06e81610a8b1dd849
+```
+
+Both digests were computed with an independent BLAKE3 implementation validated
+against the published BLAKE3 hash, keyed-hash, and derive-key test vectors, so
+they are a genuine cross-check of the engine encoder rather than a restatement
+of it. The implementation must reproduce both exactly.
+
+## Conformance obligations this freeze adds
+
+Freezing this encoding adds three fixtures to the mapped-expansion/gather
+conformance set already required by
+[`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
+readiness criterion 23:
+
+1. both worked examples above reproduce byte-for-byte and digest-for-digest;
+2. two populations differing only in observation facts — timestamps, runtime
+   UUIDs, executor identity, source site — produce identical bytes, and two
+   differing only in member array construction order also produce identical
+   bytes;
+3. the population is reproduced byte-identically from a provenance manifest
+   plus the authoritative record closure it references, with no manifest field
+   duplicating a semantic value reference merely to make that possible.
+
+## What this freeze does not decide
+
+This document fixes bytes. It decides none of the following, and a reviewer
+should not read any of it into the encoding:
+
+- **No join or acceptance policy.** Whether a population is acceptable — all
+  resolved, a threshold, top-k, a quality gate — is ordinary downstream Summon
+  computation. Gather remains a projection declaration with no acceptance
+  semantics, no winner selection, and no control-flow role.
+- **No CAS-facing query API.** Reverse lookup from a population digest to the
+  manifests that observed it is a derived index whose shape and interface are
+  out of scope. Nothing here grants workflow code the ability to address a
+  population by digest.
+- **No fault-engine semantics.** Fault overlays, injection points, and
+  conformance for them are governed by
+  [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md)
+  and are untouched.
+- **No projection record shapes.** The default projection (resolved member
+  values plus declared mapped keys) and richer projections are their own
+  canonical values under their own digest domains. Their layouts remain open
+  and are a separate freeze.
+- **No provenance manifest layout.** The manifest's fields, its association
+  record, and the reverse index remain open.
+- **No physical storage decisions.** Table decomposition, residency, and
+  archive behaviour are governed by requirements 5 and 14 and by
+  [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
+- **No authored surface change.** The V0.0.1 Gather surface —
+  `expansion`, `member-slot`, and a single `slots.population` collection output
+  — is unchanged. Richer projection syntax remains a future `giwri_schema`
+  version.
+
+## Open before freeze
+
+Each item names what is unsettled and the resolution this document recommends.
+Items 1 and 2 are blocking: the encoding cannot be implemented without them.
+
+1. **The `disposition_detail` code registry.** Blocking. No settled document
+   enumerates the registered codes or their `terminal_evidence` shapes; this
+   document fixes only the envelope. *Recommended:* freeze a deliberately small
+   V1 registry alongside this encoding — `execution_failed` carrying
+   `nonzero_exit` (`{"exit_code": <integer>}`), `signalled`
+   (`{"signal": <integer>}`), `timeout` (`null`), and `spawn_failed` (`null`);
+   `contract_failed` carrying `slot_missing`, `slot_kind_mismatch`, and
+   `slot_adapter_failed`, each `{"slot": <declared slot name>}`; `abandoned`
+   carrying `ambiguous_retry_unsafe` and `retry_limit_exhausted` (`null`);
+   `skipped` carrying `upstream_not_activated` (`null`). Widening the registry
+   later is not a layout change. Every code above appears in the settled
+   documents as a described condition; none is a new engine behaviour.
+2. **Which crate owns the encoder.** Blocking. `giwri-core` holds
+   `DigestDomain` and the `tree.rs` precedent but has no general JSON value
+   model, and `tree.rs` avoids needing one by emitting a closed shape directly.
+   That technique does not work here, because `item` is an arbitrary canonical
+   JSON value. *Recommended:* the population encoder lives with `CanonicalJson`
+   rather than duplicating a JCS encoder, and whether that means moving
+   `canonical_json.rs` into `giwri-core` or placing the encoder in the crate
+   that already depends on both is an ordinary layering decision for the
+   implementer, not a semantic one.
+3. **Member array sort rule.** This document pins whole-member canonical bytes,
+   one rule for keyed and unkeyed populations alike. The alternative is
+   key-major order when a key is declared, falling back to member bytes
+   otherwise; it makes the array human-legible and keeps a member's position
+   stable when only its disposition changes. *Recommended:* keep the single
+   rule. Array order carries no meaning, so legibility does not justify a
+   discriminated second rule, and the single rule is the existing
+   `canonical_set` code path minus deduplication.
+4. **Non-duplication between `resolution` and `evidence`.** This document
+   pins that a slot is never non-`null` in both. The settled non-duplication
+   rule is stated only for candidate evidence versus terminal detail, so this
+   extends it by analogy. *Recommended:* confirm. The alternative — `evidence`
+   restating the resolving attempt's candidates — makes every `resolved` member
+   carry each value twice and forces a consumer to know they are the same value.
+5. **Derivable aggregates.** This document pins that none are serialized. A
+   reviewer who wants `cardinality` in the bytes for readability or for cheap
+   index-side counting should say so now, since adding it later is a layout
+   version. *Recommended:* keep them out; counts belong to projections.
+6. **Mapped key value type.** This document requires the item member named by
+   `key` to hold a JSON string, validated at membership commit. The authored
+   surface does not state the type. *Recommended:* confirm the string
+   requirement rather than admitting numbers, which would otherwise need a
+   canonical string spelling and reintroduce the number-formatting question
+   into identity.
+7. **Ordinal exclusion and order-sensitive workflows.** This document excludes
+   ordinal entirely and directs order-sensitive workflows to carry the index
+   inside the mapped item. That closes the Milestone 4 question in the
+   direction the settled documents prefer, but it means an authored workflow
+   that forgot to index its items cannot recover order from the population at
+   all. *Recommended:* accept, and treat "collection order is semantic" as
+   something an author states in the data rather than something the engine
+   infers. If a reviewer disagrees, the alternative must be a *declared*
+   per-expansion-site opt-in, not an always-present ordinal member — an
+   always-present ordinal would make every reordering of an input collection
+   produce a different population identity.
+8. **`schema` constant location.** This document proposes a
+   population-record-family constant at `1`, following `TREE_RECORD_SCHEMA`
+   rather than sharing `CANONICAL_RECORD_SCHEMA`. *Recommended:* confirm; it is
+   a naming decision with a coupling consequence, and the tree precedent
+   already answers it.

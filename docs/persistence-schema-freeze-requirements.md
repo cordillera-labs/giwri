@@ -305,7 +305,7 @@ An Embalm operation must prove required qualifying remote copies before local ev
 
 ## 15. Mapped expansion/gather record shape — persistence decisions settled
 
-The fan-out control semantics were settled first. The semantic persistence boundaries below are also settled; the exact `GatherPopulation`/manifest field encoding and the explicitly named M4 choices remain open as recorded in `gather-population-record-sketch.md`.
+The fan-out control semantics were settled first. The semantic persistence boundaries below are also settled; the exact `GatherPopulation`/manifest field encoding and the explicitly named M4 choices remain open, with a draft freeze awaiting review in [`gather-population-record-encoding.md`](gather-population-record-encoding.md).
 
 The first schema must be able to represent at least:
 
@@ -369,7 +369,7 @@ The persisted representation is **a pure-content semantic value plus an authorit
 - The manifest→population association commits atomically after all referenced semantic content satisfies the local durability contract. If the same `GatherPopulation` already exists, a later observation reuses that semantic value and commits a new manifest→population association rather than creating a distinct population merely to attach new provenance.
 - Source linkage and observation identities are different roles. The authored expansion-site reference is structural/source provenance; `ExpansionInstanceId`, occurrence/Activation/Waking identities, and similar UUIDs are observation identities. Both remain outside semantic population content unless deliberately projected.
 - A conformance fixture must demonstrate that the committed `GatherPopulation` is exactly reproducible from the **provenance manifest plus the authoritative record closure it references**. The manifest payload itself need not duplicate every semantic item/output/evidence reference merely to make reconstruction possible.
-- The exact field layout, unkeyed member canonical ordering, ordinal placement, mapped-item encoding, candidate-evidence encoding, typed terminal-evidence encoding, projection-record shapes, and redundant aggregate encoding are open M4 decisions drafted non-normatively in `gather-population-record-sketch.md`.
+- The exact field layout, unkeyed member canonical ordering, ordinal placement, mapped-item encoding, candidate-evidence encoding, typed terminal-evidence encoding, projection-record shapes, and redundant aggregate encoding are open M4 decisions; the population record's share of them is drafted for review in [`gather-population-record-encoding.md`](gather-population-record-encoding.md).
 
 A strong candidate for unkeyed populations is canonical semantic-multiset ordering: sort by canonical semantic member bytes while preserving duplicate multiplicity, rather than importing source ordinal solely to obtain deterministic encoding. M4 must reject that choice where collection order itself is a semantic property of the mapped item; ordering becomes downstream semantic input only when deliberately represented/projected.
 
