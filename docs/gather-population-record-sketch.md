@@ -11,29 +11,33 @@ control commitments are in `control-execution-semantics.md`; the persistence obl
 are `persistence-schema-freeze-requirements.md` §6 and §15. This document adds no
 semantics — it proposes bytes for semantics already settled elsewhere.
 
-## Anchor 1: the two-layer identity rule
+## Anchor 1: authored omission and semantic canonicalization are different questions
 
-> **Authored-document records preserve omission. Canonical engine-semantic records are total.**
+> **Authored-document records preserve omission. Canonical engine-semantic records have one canonical representation for each resolved semantic value.**
 
 A normalized *document* record identifies the authoring. An author writing out an
 explicit default is a real revision difference, so `document_normalization.rs` leaves an
 omitted field absent and does not fill defaults.
 
-A canonical *engine semantic* record that gets hashed — the elaborated graph today, this
-population record tomorrow — is **total**: no absent fields, every default resolved and
-stated, every unavailability explicit. Annotating a previously-implicit default therefore
-never moves a semantic content identifier. Content identifiers are computed from
-canonically encoded, semantically relevant data; totality is what makes "semantically
-relevant" a property of the record rather than of the author's typing.
+A canonical *engine semantic* record instead resolves every semantic choice before it is
+hashed. Semantically meaningful unavailability must therefore have one explicit canonical
+representation. For the population member envelope, that means every authoritative member
+is present and every declared resolution/evidence slot is present with either its value or
+JSON `null`.
+
+This does **not** mean every canonical record must literally serialize every derivable or
+empty field. A schema may canonically omit an empty collection or derive a redundant
+aggregate if that omission itself is the one defined representation. The requirement is
+that semantically equivalent resolved values cannot acquire different content identities
+because one producer happened to spell an implicit choice differently.
 
 ## Anchor 2: the V1 population's identity is the total enumeration, nulls included
 
-> **Every authoritative member appears exactly once. A slot value or evidence entry that
-> did not participate is an explicit JSON `null`, never an omitted key.**
+> **Every authoritative member appears exactly once. A resolution or evidence entry that did not participate is an explicit JSON `null`, never an omitted key.**
 
 Projection and narrowing decide only which data receives named handles for further
 processing in the Ritual. They never change the canonical population content ID. A
-zero-cardinality expansion is a valid complete population and produces a valid total
+zero-cardinality expansion is a valid complete population and produces a valid population
 record with an empty member list.
 
 ## Record sketch, version 1
@@ -42,23 +46,42 @@ Canonical encoding follows the settled contract: RFC 8785 (JCS) bytes, BLAKE3 un
 per-domain context of the form `giwri:v1:<kebab>`, and the record-encoding marker
 `"schema": 1` inside the digested bytes so the layout version travels with the content.
 
+The sketch intentionally contains **no expansion-site or runtime-instance identity**. The
+semantic population is proposed as a pure content value; the provenance manifest says
+which `ExpansionInstance` at which authored site produced/observed that value.
+
 ```json
 {
   "schema": 1,
-  "expansion_site": "runs",
   "cardinality": 3,
   "member": [
-    { "key": "alpha", "ordinal": 0, "disposition": "resolved",
-      "slot": { "log": null, "result": "file-content:blake3:1f0a…" },
-      "evidence": { "log": null, "result": null }, "failure": null },
-    { "key": "beta", "ordinal": 1, "disposition": "execution_failed",
-      "slot": { "log": null, "result": null },
-      "evidence": { "log": "tree:blake3:9c31…", "result": null },
-      "failure": { "code": "nonzero_exit" } },
-    { "key": "gamma", "ordinal": 2, "disposition": "skipped",
-      "slot": { "log": null, "result": null },
+    {
+      "key": "alpha",
+      "ordinal": 0,
+      "item": { "scenario_id": "alpha", "input": "a.json" },
+      "disposition": "resolved",
+      "resolution": { "log": null, "result": "file-content:blake3:1f0a…" },
       "evidence": { "log": null, "result": null },
-      "failure": { "code": "upstream_not_activated" } }
+      "disposition_detail": null
+    },
+    {
+      "key": "beta",
+      "ordinal": 1,
+      "item": { "scenario_id": "beta", "input": "b.json" },
+      "disposition": "execution_failed",
+      "resolution": { "log": null, "result": null },
+      "evidence": { "log": "tree:blake3:9c31…", "result": null },
+      "disposition_detail": { "code": "nonzero_exit" }
+    },
+    {
+      "key": "gamma",
+      "ordinal": 2,
+      "item": { "scenario_id": "gamma", "input": "c.json" },
+      "disposition": "skipped",
+      "resolution": { "log": null, "result": null },
+      "evidence": { "log": null, "result": null },
+      "disposition_detail": { "code": "upstream_not_activated" }
+    }
   ]
 }
 ```
@@ -67,46 +90,69 @@ Field by field:
 
 - **`schema`** — the record-encoding marker, per the existing convention. Not the
   authored surface version.
-- **`expansion_site`** — **OPEN.** How the record links to its expansion site is
-  undecided; the example shows the stable authored site name.
-- **`cardinality`** — exact authoritative membership count, stated even though it is
-  derivable, because a total record states its facts rather than implying them.
-- **`member`** — one entry per authoritative member, deterministically ordered. **Proposed:**
-  sorted by the canonical bytes of the mapped key, matching the `canonical_set` rule
-  already used for every other canonical list. The duplicate-key question is **settled,
-  not open**: `control-execution-semantics.md` requires a declared mapped key to be unique
-  within committed membership, and duplicates fail the expansion before any mapped child
-  becomes eligible. But keys are *optional*, so key-ordering is undefined for unkeyed
-  expansions — **OPEN**, and the likely fallback is ordinal.
+- **`cardinality`** — exact authoritative membership count. **OPEN:** whether this and
+  other derivable aggregates are serialized or derived; canonical semantic totality does
+  not by itself require redundant fields to be stored.
+- **`member`** — one entry per authoritative member, deterministically ordered.
+  **Proposed:** when a mapped key is declared, sort by the canonical bytes of that key.
+  The duplicate-key question is **settled, not open**: declared mapped keys are unique
+  within committed membership and duplicates fail the expansion before mapped children
+  become eligible. Keys are optional, so ordering for unkeyed populations remains
+  **OPEN**; ordinal is one candidate but must not become accidental durable identity.
 - **`key`** — mapped key when declared; explicit `null` otherwise.
 - **`ordinal`** — **OPEN.** Ordinal is settled as ordering/display metadata and explicitly
-  not the sole durable identity; what it *means* across retries and revenance, and whether
-  a semantic record may carry it at all without importing scheduler facts, is undecided.
+  not the sole durable identity; what it means across retries and revenance, and whether
+  it belongs in the semantic record rather than only provenance, remains undecided.
+- **`item`** — the mapped semantic collection member that drove this occurrence. The total
+  population must retain enough semantic item information for downstream analysis to
+  identify what was actually evaluated, including when no successful output exists.
+  **OPEN:** exact canonical representation/reference when the collection item itself is a
+  structured value versus another immutable semantic value.
 - **`disposition`** — the frozen closed vocabulary: `resolved`, `execution_failed`,
-  `contract_failed`, `abandoned`, `skipped`. `pending` cannot appear: gather closes only
+  `contract_failed`, `abandoned`, `skipped`. `pending` cannot appear: Gather closes only
   when every member is terminal.
-- **`slot`** — one entry per slot declared by the mapped Summon template, value or `null`
-  when that slot did not participate in an `ActivationResolution` for this member.
-- **`evidence`** — one retained-evidence entry per declared slot, reference or `null`.
-  **OPEN:** the evidence reference encoding, which interacts with retention/residency —
-  a retained-evidence reference must not encode physical placement, and a record whose
-  identity depended on whether evidence was still resident would be unstable.
-- **`failure`** — the closed failure-detail facts; `null` on `resolved`. **OPEN:** the
-  registered detail sub-classes for skipped/failed members, and whether the detail record
-  carries evidence references or only codes.
+- **`resolution`** — one entry per slot declared by the mapped Summon template, containing
+  the member's `ActivationResolution` value or `null` when that slot did not participate
+  in an `ActivationResolution`. `resolution`, rather than the generic name `slot`, keeps
+  successful semantic output distinct from retained failed-attempt evidence.
+- **`evidence`** — one retained-evidence entry per declared template slot, immutable
+  semantic value reference or `null`. A non-null content reference is semantic population
+  data and may be projected into downstream computation; the `Waking`/`WakingResult`
+  observation identity that produced it remains provenance. **OPEN:** exact reference
+  encoding. Retention/reclaim may change physical residency but must never rewrite this
+  logical reference or the population content identity.
+- **`disposition_detail`** — typed registered terminal-detail facts, `null` on `resolved`.
+  The neutral name avoids treating `skipped` or `abandoned` as necessarily a "failure".
+  **OPEN:** the registered detail sub-classes and whether a detail object also contains
+  semantic evidence references beyond the exhaustive `evidence` map.
 
-### Expansion-site linkage is the sharpest open tension
+## Source linkage belongs to provenance, not population content
 
 Every causal visit to a declared expansion site creates a new `ExpansionInstance`, and the
-settled semantics treat incidental run identities — `ExpansionInstanceId`, `OccurrenceId`,
-`ActivationId` — as provenance by default, precisely so they do not contaminate reuse.
-Naming the `ExpansionInstanceId` in the semantic record would make two identical
-populations produced by two visits non-convergent, defeating the deduplication the
-content-derived identity exists to provide. Naming only the structural site keeps
-convergence but leaves the record unable to say *which* visit it describes — a job the
-UUIDv7 provenance manifest already holds, and the two commit as one transactional unit
-with explicit cross-references. The sketch therefore leans structural, but the decision
-is **OPEN** until M4.
+settled semantics treat incidental run identities — `ExpansionInstanceId`,
+`MappedOccurrenceId`, `ActivationId`, `WakingId` — as provenance by default so they do not
+contaminate exact reuse.
+
+The strongest current proposal is therefore that `GatherPopulation` contains **neither**
+the runtime `ExpansionInstanceId` **nor** the authored expansion-site name. Two separate
+sites or visits that produce the same canonical semantic population should converge to the
+same population content identity.
+
+The UUIDv7 provenance manifest carries the observation-specific relationship instead:
+
+```text
+ExpansionInstance / authored site
+        |
+        | provenance manifest
+        v
+GatherPopulation digest
+```
+
+The manifest also carries occurrence/Activation/Waking identities and cross-references the
+same semantic item/output/evidence values. The semantic record remains exactly
+reconstructable from the manifest while source identity stays outside the content value.
+This pure-content split is now the preferred design; M4 still freezes the exact manifest
+cross-reference fields.
 
 ## How values are referenced
 
@@ -123,12 +169,16 @@ execution view are different questions, and only the second is forbidden.
 ## Projection identity
 
 The default projection — resolved member values plus declared mapped keys, per the freeze
-requirements — is a **derived view** over the total record, not a different population. A
-projection is its own canonical value under its own digest domain and therefore has
+requirements — is a **derived view** over the total record, not a different population.
+Because projection is narrowing, the minimal default may legitimately omit failed members'
+additional facts even though those members remain present in the authoritative population
+record. A consumer that cares about failure membership, counts, dispositions, mapped
+items, ordering, or retained evidence must bind a projection carrying those facts.
+
+A projection is its own canonical value under its own digest domain and therefore has
 whatever value identity its projected content has; the population record ID remains the
-total one. Reuse envelopes bind projection-derived values, so a consumer that needs
-counts, dispositions, or ordering must bind a projection carrying them. The exact
-projection-record shape is **OPEN**.
+total one. Reuse envelopes bind projection-derived values — no downstream code may inspect
+unbound population facts out-of-band. The exact projection-record shape is **OPEN**.
 
 ## Digest domain
 
@@ -140,15 +190,17 @@ reserved but unused — no encoder exists. Freezing at M4 adds the encoder, not 
 
 ## Checklist: decisions M4 freezing must make
 
-1. Expansion-site linkage: structural site reference versus `ExpansionInstanceId`
-   observation identity.
-2. Member ordering for unkeyed expansions (canonical-key sort has no input).
-3. Whether `ordinal` belongs in a semantic record at all, and its meaning across retries
+1. Confirm the pure-content linkage rule: neither authored expansion-site name nor
+   `ExpansionInstanceId` belongs in `GatherPopulation`; the provenance manifest owns both
+   source linkage and observation identity.
+2. Member ordering for unkeyed expansions.
+3. Whether `ordinal` belongs in the semantic record at all, and its meaning across retries
    and revenance.
-4. The retained-evidence reference encoding, and its interaction with
-   retention/residency so that identity never depends on physical placement.
-5. The registered failure-detail sub-classes for skipped and failed members, and whether
-   detail records carry evidence references.
-6. The exact default-projection record shape and its digest domain.
-7. Whether `cardinality` and any other derivable aggregate are stated or omitted — the
-   totality anchor argues stated; economy argues derived.
+4. Exact canonical representation/reference for the mapped `item`.
+5. The retained-evidence semantic-reference encoding, with identity independent of
+   physical retention/residency.
+6. The registered `disposition_detail` sub-classes and whether detail records contain
+   evidence references in addition to the exhaustive evidence map.
+7. The exact default- and richer-projection record shapes and their digest domains.
+8. Whether `cardinality` or other derivable aggregates are serialized or canonically
+   derived.
