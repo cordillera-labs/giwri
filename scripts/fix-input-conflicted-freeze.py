@@ -67,10 +67,12 @@ input-conflict fact referenced by provenance.
 **[Derived]** Because the slot set comes from the pinned normalized definition""",
     ),
     (
-        """every declared slot is present in both maps, and the value occupies exactly one of them. The settled
+        """every declared slot is
+present in both maps, and the value occupies exactly one of them. The settled
 non-duplication rule between candidate evidence and terminal detail""",
-        """every declared slot is present in both maps, and any value that exists occupies exactly one of them; both may be
-`null` when no resolution or candidate value exists. The settled
+        """every declared slot is
+present in both maps, and any value that exists occupies exactly one of them;
+both may be `null` when no resolution or candidate value exists. The settled
 non-duplication rule between candidate evidence and terminal detail""",
     ),
     (
