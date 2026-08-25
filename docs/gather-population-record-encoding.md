@@ -171,6 +171,7 @@ without re-canonicalization ambiguity.
 resolved
 execution_failed
 contract_failed
+input_conflicted
 abandoned
 skipped
 ```
@@ -178,7 +179,7 @@ skipped
 This is the vocabulary named by `control-execution-semantics.md` and
 `persistence-schema-freeze-requirements.md` §15, spelled exactly as the
 authored `policy` classes spell it in
-[`authored-surface-schema.md`](authored-surface-schema.md). No sixth class may
+[`authored-surface-schema.md`](authored-surface-schema.md). No seventh class may
 be introduced by this encoding.
 
 **[Derived]** `pending` cannot appear. `pending` is the absence of a
@@ -221,7 +222,7 @@ changing a listed code's evidence shape is.
 | `contract_failed` | `slot_missing` | `{"slot": <declared slot name>}` |
 | `contract_failed` | `slot_kind_mismatch` | `{"slot": <declared slot name>}` |
 | `contract_failed` | `slot_adapter_failed` | `{"slot": <declared slot name>}` |
-| `contract_failed` | `input_conflicted` | `{"bindings": [{"from": <input source reference>, "target": <declared target path>}, …]}` |
+| `input_conflicted` | `input_conflicted` | `{"bindings": [{"from": <input source reference>, "target": <declared target path>}, …]}` |
 | `abandoned` | `ambiguous_retry_unsafe` | `null` |
 | `abandoned` | `retry_limit_exhausted` | `null` |
 | `skipped` | `upstream_not_activated` | `null` |
@@ -232,11 +233,14 @@ or divergent immutable values that require explicit workflow reconciliation
 ([`roadmap.md`](roadmap.md) Milestone 2 fan-in,
 [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
 readiness criterion 25 — conflicts are rejected before Waking, never merged).
-It is a `contract_failed` class because no physical attempt ran and the
-failure belongs to the declared contract, not to execution. **[Settled
-2026-08-25]** Its evidence lists every conflicting binding (source and target),
-because there is no stable ordering rule for choosing one side without
-reporting both.
+It is the dedicated top-level `input_conflicted` class, not
+`contract_failed`: the conflict is discovered while constructing the
+Activation input view, before any Waking exists and therefore before any
+process or result contract can fail. Encoding it as `contract_failed` would
+collapse a pre-Waking Activation-terminal fact into a Waking-derived failure
+class and contradict the settled lifecycle. **[Settled 2026-08-25]** Its
+evidence lists every conflicting binding (source and target), because there is
+no stable ordering rule for choosing one side without reporting both.
 
 **[Derived]** `terminal_evidence` must not restate a declared-slot candidate
 value that already appears in `evidence`, merely because that value informed
@@ -256,6 +260,12 @@ never an omitted key. A template declaring no slots yields `{}` for both.
 - `evidence` carries the retained candidate-slot value for that slot, or `null`
   when no retained candidate value exists.
 
+**[Derived]** For an `input_conflicted` member, every declared slot is `null`
+in both maps. No `ActivationResolution` exists, and no Waking ran that could
+produce candidate-slot evidence. The conflict's semantic detail belongs in
+`disposition_detail`; its observation linkage belongs to the authoritative
+input-conflict fact referenced by provenance.
+
 **[Derived]** Because the slot set comes from the pinned normalized definition
 rather than from what each member happened to produce, both objects have
 identical member names on every member of a population, and two implementations
@@ -270,7 +280,8 @@ authoritative outputs. In particular, a `resolved` member has `null` at every
 `evidence` slot. The partition is exhaustive and non-overlapping by the same
 settled definition that makes the slot set itself exhaustive
 (`gather-projection-and-materialization-semantics.md`): every declared slot is
-present in both maps, and the value occupies exactly one of them. The settled
+present in both maps, and any value that exists occupies exactly one of them;
+both may be `null` when no resolution or candidate value exists. The settled
 non-duplication rule between candidate evidence and terminal detail
 (`persistence-schema-freeze-requirements.md` §15) reinforces the same
 principle across layers; here the argument is narrower, following from what
@@ -563,7 +574,7 @@ of it. The implementation must reproduce both exactly.
 
 ## Conformance obligations this freeze adds
 
-Freezing this encoding adds three fixtures to the mapped-expansion/gather
+Freezing this encoding adds four fixtures to the mapped-expansion/gather
 conformance set already required by
 [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
 readiness criterion 23:
@@ -575,7 +586,11 @@ readiness criterion 23:
    bytes;
 3. the population is reproduced byte-identically from a provenance manifest
    plus the authoritative record closure it references, with no manifest field
-   duplicating a semantic value reference merely to make that possible.
+   duplicating a semantic value reference merely to make that possible;
+4. an `input_conflicted` mapped member encodes with top-level disposition
+   `input_conflicted`, its registered conflict detail, and `null` in every
+   `resolution` and `evidence` slot; reconstruction requires no `Waking` or
+   `WakingResult` because neither exists for this pre-Waking terminal state.
 
 ## What this freeze does not decide
 
@@ -616,8 +631,8 @@ preserved as **S1**–**S8** so earlier references stay traceable.
 - **S1. The `disposition_detail` code registry — settled 2026-08-25.** The V1
   registry is frozen as the closed table in
   [`disposition_detail`](#disposition_detail), which is the recommended small
-  registry plus `contract_failed`/`input_conflicted` for the pre-Waking
-  conflicting-input-binding case. The `input_conflicted` evidence shape lists
+  registry plus the dedicated top-level `input_conflicted` disposition/detail
+  for the pre-Waking conflicting-input-binding case. The `input_conflicted` evidence shape lists
   every conflicting binding (source and target), settled the same date.
 - **S2. Which crate owns the encoder — settled 2026-08-25.** The workspace
   records to exactly one JCS encoder (`CanonicalJson` in `giwri-definition`),
