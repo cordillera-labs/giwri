@@ -19,7 +19,39 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Rust identifiers can contain the old term inside snake_case or
+          # CamelCase tokens, where prose word-boundary replacement does not
+          # see it. Migrate those identifier forms first.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          for path in Path('crates').rglob('*.rs'):
+              text = path.read_text()
+              text = text.replace('RitualCommitPayload', 'RitualRecordPayload')
+              text = text.replace('commit_payload', 'record_payload')
+              text = text.replace('commit_summary_line', 'record_summary_line')
+              text = text.replace('run_commit', 'run_record')
+              text = text.replace('UncommittableDocument', 'UnidentifiableDocument')
+              text = text.replace('uncommittable_document', 'unidentifiable_document')
+              text = text.replace('uncommittable', 'unidentifiable')
+              text = text.replace('commit_', 'record_')
+              text = text.replace('_commit', '_record')
+              text = re.sub(r'Commit(?=[A-Z])', 'Record', text)
+              path.write_text(text)
+          PY
           python3 scripts/migrate-preserve-record.py
+          # The public store operation names the object it records; direct
+          # internal/test calls must follow the same API rename.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('crates/giwri-lore/src/lore_store.rs')
+          text = path.read_text()
+          text = text.replace('.record(', '.record_revision(')
+          text = text.replace('LoreStore::record]', 'LoreStore::record_revision]')
+          text = text.replace('LoreStore::record`', 'LoreStore::record_revision`')
+          path.write_text(text)
+          PY
           cargo +stable fmt --all
       - name: Restore normal workflow surface
         shell: bash
