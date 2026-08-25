@@ -16,7 +16,5 @@ jobs:
         run: |
           set -euo pipefail
           echo '=== commit-family occurrences ==='
-          rg -n -i '\bcommit(ted|ting|s)?\b|uncommittable|committable' \
-            --glob '!Cargo.lock' \
-            --glob '!.git/**' \
-            . || true
+          grep -RInE --exclude=Cargo.lock --exclude-dir=.git --exclude-dir=target \
+            '\b[Cc]ommit(ted|ting|s)?\b|[Uu]ncommittable|[Cc]ommittable' . || true
