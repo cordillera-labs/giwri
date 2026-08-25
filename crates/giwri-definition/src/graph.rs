@@ -118,9 +118,7 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
             // The structural validator has already rejected expansion sites,
             // undeclared producers, and evidence from non-Summons, so every
             // remaining producer has one effective Summon policy.
-            let policy = graph
-                .policy(producer)
-                .expect("a structurally valid Summon input has an effective producer policy");
+            let policy = &graph.policies()[producer];
             let routed: Vec<Disposition> = Disposition::ALL
                 .into_iter()
                 .filter(|disposition| policy.successors(*disposition).contains(consumer))
