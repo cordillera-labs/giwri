@@ -47,12 +47,29 @@ jobs:
           python3 scripts/migrate-preserve-record.py
           python3 - <<'PY'
           from pathlib import Path
-          path = Path('crates/giwri-lore/src/lore_store.rs')
-          text = path.read_text()
+
+          lore_path = Path('crates/giwri-lore/src/lore_store.rs')
+          text = lore_path.read_text()
           text = text.replace('.record(', '.record_revision(')
           text = text.replace('LoreStore::record]', 'LoreStore::record_revision]')
           text = text.replace('LoreStore::record`', 'LoreStore::record_revision`')
-          path.write_text(text)
+          lore_path.write_text(text)
+
+          cli_path = Path('crates/giwri-cli/src/ritual_command.rs')
+          text = cli_path.read_text()
+          marker = 'let record = record_payload(&record);'
+          start = text.find(marker)
+          if start < 0:
+              raise SystemExit('serialization-test record payload marker not found')
+          end = text.find('let snapshot = snapshot_payload(&record);', start)
+          if end < 0:
+              raise SystemExit('serialization-test snapshot marker not found')
+          segment = text[start:end]
+          segment = segment.replace(marker, 'let recorded_payload = record_payload(&record);', 1)
+          segment = segment.replace('&record).unwrap()', '&recorded_payload).unwrap()')
+          segment = segment.replace('assert_eq!(round_tripped, record);', 'assert_eq!(round_tripped, recorded_payload);')
+          text = text[:start] + segment + text[end:]
+          cli_path.write_text(text)
           PY
           cargo +stable fmt --all
       - name: Restore normal workflow surface
