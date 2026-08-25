@@ -361,7 +361,7 @@ pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
         return format!("'{}' has no predecessors to leave it skipped", answer.name);
     }
     let mut lines = vec![format!(
-        "'{}' is skipped unless every predecessor activates it:",
+        "'{}' is skipped unless every predecessor satisfies its dependency:",
         answer.name
     )];
     for predecessor in &answer.predecessors {
