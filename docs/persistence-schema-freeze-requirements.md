@@ -20,7 +20,7 @@ The following are established constraints rather than storage-format questions:
 - content digests are BLAKE3 under per-identity-class domain separation; structured canonical values encode as RFC 8785 canonical JSON, raw byte payloads and exact authored definition text digest as raw bytes, and directory state uses versioned Merkle tree records;
 - terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
 - gather reuse envelopes are projection-defined, with a minimal default projection of resolved member values plus declared mapped keys;
-- gather persists a semantic `GatherPopulation` canonical record and a UUIDv7-identified provenance manifest as one transactional unit, with the semantic record exactly reproducible from the manifest;
+- gather persists a semantic `GatherPopulation` canonical value and a UUIDv7-identified provenance manifest as one authoritative manifest→population association; the manifest references the population, and the population is byte-for-byte reproducible from the manifest plus the authoritative record closure it references;
 - **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
 - `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
 - logical CAS, physical object storage, authoritative history storage, and process materialization are separate roles;
@@ -33,7 +33,7 @@ The following are established constraints rather than storage-format questions:
 - a committed Waking without a `WakingResult` is potentially executed and must never be treated as definitely never-started;
 - `WakingResult` is the terminal physical-attempt fact and absorbs process outcome, validation, classification, retained evidence, and harvested output references needed for ordinary recovery;
 - referenced immutable content becomes durable before authoritative records are allowed to reference it; unreachable objects left by interrupted insertion do not imply committed semantic results;
-- when one terminal Waking determines the final semantic fate of its Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction; retryable results may leave the Activation unresolved;
+- when one terminal Waking determines the final semantic fate of the Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction; retryable results may leave the Activation unresolved;
 - crash consistency is local ordering, while independently resumed sibling continuations are preserved and reconciled later rather than prevented with distributed locking;
 - `ambiguous_retry` governs only a committed Waking with no authoritative `WakingResult`; known Waking outcomes continue to use ordinary retry policy;
 - `ambiguous_retry` is a closed Summon-level `safe` / `unsafe` policy, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared; an explicit declaration overrides the default;
@@ -67,8 +67,8 @@ The following are established constraints rather than storage-format questions:
 - mapped occurrence identity is distinct from content equality, optional mapped key, and ordinal position; duplicate values are valid while declared mapped keys must be unique within an expansion membership;
 - each mapped occurrence creates an ordinary current Activation whose retry/revenance/reuse behavior follows the ordinary Activation/Waking model, including partial fan-out exact substitution;
 - nested declared expansion composes recursively through ordinary expansion and Activation machinery rather than introducing a nested-specific runtime model;
-- V1 gather is a population barrier over authoritative membership and terminal member dispositions; terminality is factual while acceptance is policy;
-- built-in gather conveniences must be reproducible from engine-exposed population facts by an ordinary Summon rather than depending on hidden scheduler meaning;
+- V1 gather is a population barrier over authoritative membership and terminal member dispositions; terminality is factual while acceptability is ordinary workflow computation;
+- built-in population conveniences must be reproducible from Gather-exposed semantic values by an ordinary Summon rather than depending on hidden scheduler meaning;
 - gather never implicitly merges divergent immutable state; reconciliation, aggregation, or selection remains explicit computation.
 
 Normative sources include:
@@ -295,7 +295,7 @@ An Embalm operation must prove required qualifying remote copies before local ev
 
 ## 15. Mapped expansion/gather record shape — persistence decisions settled
 
-The fan-out control semantics were settled first; the remaining persistence-shape decisions are now also settled and recorded at the end of this section.
+The fan-out control semantics were settled first. The semantic persistence boundaries below are also settled; the exact `GatherPopulation`/manifest field encoding and the explicitly named M4 choices remain open as recorded in `gather-population-record-sketch.md`.
 
 The first schema must be able to represent at least:
 
@@ -306,35 +306,35 @@ The first schema must be able to represent at least:
 - mapped occurrence identity scoped to the expansion instance and distinct from content equality, key, and ordinal;
 - mapped content/value identity or binding;
 - optional mapped key, with uniqueness validated within the committed expansion membership when keying is declared;
-- order/ordinal metadata without making ordinal the sole durable identity (whether ordinal belongs in the semantic record versus only in provenance is an open M4 freezing decision; see `gather-population-record-sketch.md`);
+- order/ordinal metadata without making ordinal the sole durable identity; whether ordinal is part of semantic population content versus provenance-only metadata is an open M4 freezing decision;
 - the occurrence-to-current-Activation relation;
 - current mapped Activations independently resolved by ordinary exact-reuse/substitution policy, including partial fan-out reuse;
 - a new expansion instance, new occurrence identities, and new mapped Activations on recurrence/revenance even if the same immutable collection value is consumed again;
 - recursive causal ancestry for nested declared expansions without a nested-specific identity or scheduler model;
 - a raw factual terminal-population representation over the exact authoritative membership, including members with and without `ActivationResolution`s;
-- per-member terminal disposition, resolved immutable outputs where available, and references to structured failure/contract/abandonment evidence where applicable;
+- per-member terminal disposition and typed semantic terminal detail, resolved immutable outputs where available, exhaustive nullable declared-slot candidate-evidence references, and the mapped semantic item;
 - zero-cardinality as a valid complete population;
-- enough separation between full current-run provenance and ordinary semantic population data that incidental observation identity does not contaminate reuse unless explicitly exposed as semantic input;
-- a representation from which built-in gather acceptance/projection conveniences can be reproduced by an ordinary Summon without hidden scheduler facts;
+- enough separation between full current-run provenance and ordinary semantic population data that incidental observation identity, source linkage, timestamps, and executor/scheduler facts do not contaminate reuse unless explicitly exposed as semantic input;
+- a representation from which supplied population helpers can be reproduced by an ordinary Summon without hidden scheduler facts;
 - explicit downstream reconciliation/aggregation/selection rather than implicit merging of divergent member state.
 
-V1 gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is policy: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic may be expressed as reproducible convenience policy or ordinary downstream computation.
+V1 Gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is ordinary downstream computation: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic is expressed through Gather projections and ordinary Summons rather than Gather policy.
 
 Canonical encodings and digest domains follow the settled contract in requirement 6, and record/type names come from the canonical semantics documents (`ExpansionInstance`, `MappedOccurrence`, `ActivationResolution`, and companions) rather than being invented at persistence time.
 
-The three remaining persistence-shape decisions are settled as follows. None of them reopens the fan-out behavior.
+The following semantic persistence decisions are settled. They do not reopen the fan-out behavior; exact record spelling remains subject to the M4 checklist.
 
 ### Terminal-disposition vocabulary and transition encoding
 
 Terminal disposition is a **closed top-level enum with a typed detail layer**:
 
 - The frozen top-level vocabulary is exactly the classes named by the canonical control semantics: `resolved`, `execution_failed`, `contract_failed`, `abandoned`, `skipped`.
-- Every non-`resolved` disposition carries a structured detail record — a registered detail code plus references to retained structured failure/contract/abandonment evidence. New failure detail lands in the detail layer without changing the top-level vocabulary; adding a top-level class is a schema version change.
+- Every non-`resolved` disposition carries a structured detail record with a registered detail code and typed terminal-detail evidence where applicable. Process outcome, contract-validation facts, and structured abandonment/skip reasons belong to this detail layer. Declared-slot candidate evidence is a separate exhaustive semantic map and must not be redundantly copied into terminal detail merely because it informed classification.
 - Detail codes are registered, not free text; the registry is versioned with the schema.
 
 Transition encoding is **terminal-fact only**:
 
-- A disposition record is the durable fact that a member reached a terminal class, with its timestamp per requirement 2.
+- A durable disposition/history record is the authoritative fact that a member reached a terminal class and may carry its timestamp per requirement 2. The corresponding semantic `GatherPopulation` member carries the terminal class and semantic typed detail but **not** the wall-clock observation timestamp; timestamps remain provenance unless a workflow explicitly projects them as experimental input.
 - `pending` is the absence of a disposition record, never a disposition value.
 - Intermediate lifecycle (staging, authorized/incomplete attempt, retryable terminal attempt) is represented by the ordinary Waking/`WakingResult`/Activation facts defined in requirement 10; there is no separate per-member or per-Waking state-machine transition log.
 
@@ -342,20 +342,24 @@ Transition encoding is **terminal-fact only**:
 
 Gather consumption follows a **projection-defined envelope** model:
 
-- Each built-in gather projection is its own canonical value (JCS-encoded under its own digest domain), reproducible from the raw population facts by an ordinary Summon.
+- Each supplied Gather projection is its own canonical value (JCS-encoded under its own digest domain), reproducible from the semantic population by an ordinary Summon.
 - The reuse envelope of a downstream consumer is defined by exactly the projection(s) it binds — no more, no less.
-- The **default projection is minimal**: resolved member value bindings plus the mapped key when declared. Ordinals, per-member dispositions, cardinality, failure counts, and observation identities are not in the default projection.
-- A workflow that consumes population facts beyond the default (counts, dispositions, ordering) must bind a projection that contains them — for example a population-stats projection — and thereby correctly invalidates when those facts change. Consuming population facts out-of-band without binding them is a dataflow violation, not a reuse bug.
+- The **default projection is minimal**: resolved member value bindings plus the mapped key when declared. Ordinals, per-member dispositions/details, cardinality, failure counts, candidate evidence, timestamps, and observation identities are not in the default projection.
+- A workflow that consumes population facts beyond the default (counts, dispositions/details, mapped items, ordering, retained candidate evidence) must bind a projection that contains them — for example a population-stats or failure-evidence projection — and thereby correctly invalidates when those facts change. Consuming population facts out-of-band without binding them is a dataflow violation, not a reuse bug.
 
 ### Semantic population versus full provenance representation
 
-The persisted representation is **two records with an explicit cross-reference**:
+The persisted representation is **a pure-content semantic value plus an authoritative manifest→population association**:
 
-- A `GatherPopulation` semantic record: a canonical immutable value with content-derived identity under a gather-population digest domain, carrying the semantic population facts — membership, keys, ordinal metadata, value binding digests, terminal dispositions, resolved output digests, and, when retained, the immutable retained-evidence content reference itself (explicit `null` when no evidence was retained). Built-in projections are canonical values derived from this record. The record is pure content: it carries no authored expansion-site name and no runtime observation identity (`ExpansionInstanceId`, `MappedOccurrenceId`, `ActivationId`, `WakingId`); content-identical populations from distinct sites or visits converge to the same population identity.
-- A provenance manifest: an ordinary UUIDv7-identified observation referencing the expansion instance and authored site, member occurrence identities, child Activations, and the identity of the `Waking`/`WakingResult` that produced each retained-evidence content reference. The manifest owns source linkage and the observation provenance of retained evidence; it does not own the evidence content reference itself, which lives in the semantic record.
-- The two commit together as one transactional unit and reference each other explicitly. Observation identities — expansion-site name, `ExpansionInstanceId`, and producing-attempt identity — appear only in the manifest and never contaminate the semantic record or any projection unless a workflow deliberately binds provenance as evidence.
-- A conformance fixture must demonstrate that the committed `GatherPopulation` record is exactly reproducible from the provenance manifest, so committed interpretation can never silently diverge from retained observation.
-- The exact field layout of both records, ordinal's placement, and remaining encoding choices are open M4 freezing decisions drafted non-normatively in `gather-population-record-sketch.md`.
+- A `GatherPopulation` semantic record is a canonical immutable value with content-derived identity under the gather-population digest domain. It carries the semantic population facts: exhaustive membership; mapped semantic items; mapped keys when declared; terminal dispositions and typed semantic terminal detail; resolved output/value bindings; exhaustive nullable declared-slot candidate-evidence content references; and ordinal/order information only if M4 determines that information is part of semantic population content. It carries no authored expansion-site name, runtime observation identity (`ExpansionInstanceId`, `MappedOccurrenceId`, `ActivationId`, `WakingId`), wall-clock timestamp, executor identity, or scheduler-local fact. Content-identical populations from distinct sites or visits intentionally converge to the same population identity.
+- A provenance manifest is an ordinary UUIDv7-identified observation. It records source/structural linkage to the authored expansion site, the `ExpansionInstance`, member occurrence identities, child Activations, relevant Wakings/`WakingResult`s, timing/origin/executor facts, and enough authoritative references to reconstruct the semantic population. The manifest authoritatively references the `GatherPopulation` content identity.
+- The semantic payload reference is **one-way**: `manifest -> GatherPopulation`. `GatherPopulation` never embeds a provenance-manifest UUID. Reverse lookup from one population value to the zero-or-more manifests that observed it is a derived index/query, so later observations cannot perturb an already-converged semantic content identity.
+- The manifest→population association commits atomically after all referenced semantic content satisfies the local durability contract. If the same `GatherPopulation` already exists, a later observation reuses that semantic value and commits a new manifest→population association rather than creating a distinct population merely to attach new provenance.
+- Source linkage and observation identities are different roles. The authored expansion-site reference is structural/source provenance; `ExpansionInstanceId`, occurrence/Activation/Waking identities, and similar UUIDs are observation identities. Both remain outside semantic population content unless deliberately projected.
+- A conformance fixture must demonstrate that the committed `GatherPopulation` is exactly reproducible from the **provenance manifest plus the authoritative record closure it references**. The manifest payload itself need not duplicate every semantic item/output/evidence reference merely to make reconstruction possible.
+- The exact field layout, unkeyed member canonical ordering, ordinal placement, mapped-item encoding, candidate-evidence encoding, typed terminal-evidence encoding, projection-record shapes, and redundant aggregate encoding are open M4 decisions drafted non-normatively in `gather-population-record-sketch.md`.
+
+A strong candidate for unkeyed populations is canonical semantic-multiset ordering: sort by canonical semantic member bytes while preserving duplicate multiplicity, rather than importing source ordinal solely to obtain deterministic encoding. M4 must reject that choice where collection order itself is a semantic property of the mapped item; ordering becomes downstream semantic input only when deliberately represented/projected.
 
 ## 16. Edge, output-policy, and fan-in records — activation model settled
 
@@ -443,7 +447,7 @@ The first durable schema should be treated as frozen only when conformance fixtu
 20. an ambiguous Waking follows the effective `ambiguous_retry` contract, including safe-by-default private execution and unsafe-by-default external-effect authority, without inventing a generic per-operation idempotency model;
 21. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
 22. workflow Wakings cannot obtain selection/lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
-23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values, policy reproduction from raw population facts, and nested declared expansion using the same generic machinery;
+23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values, reproduction of population helpers from projected semantic facts, nested declared expansion using the same generic machinery, convergence of content-identical populations observed at distinct sites/visits, one-way manifest→population association with derived reverse lookup, byte-identical population reconstruction from manifest plus referenced authoritative record closure, and exclusion of timestamps/runtime observation IDs from ordinary population identity;
 24. crash-injection across Waking authorization, process execution, content insertion, result commit, Activation terminal commit, and downstream eligibility reconstructs only states justified by committed facts, never infers success from stray CAS bytes, and never blindly retries a potentially effectful incomplete Waking;
 25. multi-predecessor fan-in assembles only declared compatible bindings, rejects conflicting overlaps before Waking, and never turns two divergent tree values into a recursively merged tree without explicit workflow computation.
 
