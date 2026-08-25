@@ -64,11 +64,12 @@ mod error_code;
 mod execute;
 mod identity_payload;
 mod inspect_command;
+mod ritual_command;
 mod validate_command;
 mod why_command;
 
 pub use capture_warning_report::{capture_warnings, warning_line};
-pub use cli::{Cli, Command, WhyQuestion};
+pub use cli::{Cli, Command, RitualCommand, WhyQuestion};
 pub use cli_error::{CliError, CliErrorKind, GiwriError};
 pub use document_loading::{FileArgs, Loaded, load, load_project};
 pub use execute::{execute, run};
@@ -76,6 +77,10 @@ pub use identity_payload::{IdentityPayload, identity_payload};
 pub use inspect_command::{
     BindingPayload, EdgePayload, ExpansionPayload, GatherPayload, InspectPayload, RelationPayload,
     SlotPayload, SummonPayload, inspect_payload, render_table,
+};
+pub use ritual_command::{
+    DivergencePayload, RevisionIdentityPayload, RitualCommitPayload, RitualImportPayload,
+    RitualSnapshotPayload, RitualStatusPayload, RitualTrackPayload, run as run_ritual,
 };
 pub use validate_command::{ValidatePayload, summary_line, validate_payload};
 pub use why_command::{
