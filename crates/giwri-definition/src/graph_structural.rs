@@ -1888,7 +1888,7 @@ mod tests {
         ] {
             assert!(
                 validate(&bindings(ancestor, descendant)).is_ok(),
-                "an output ancestor hosting an output descendant is a settled refinement"
+                "a create ancestor hosting a create descendant is a settled refinement"
             );
         }
 
@@ -1998,7 +1998,7 @@ mod tests {
     #[test]
     fn a_fresh_namespace_may_not_host_an_edit_that_needs_inherited_content() {
         for (ancestor, broad) in [
-            ("output", BindingKind::Create),
+            ("create", BindingKind::Create),
             ("scratch", BindingKind::Scratch),
         ] {
             let rejected = error(&beside_pair(&format!(

@@ -470,7 +470,7 @@ mod tests {
                     narrow_path: ViewPath::new("/app/src/cli/").unwrap(),
                 },
                 concat!(
-                    "edit '/app/src/cli/' cannot refine output '/app/src/', ",
+                    "edit '/app/src/cli/' cannot refine create '/app/src/', ",
                     "which replaces the inherited content beneath it"
                 ),
             ),

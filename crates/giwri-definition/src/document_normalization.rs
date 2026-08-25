@@ -625,7 +625,7 @@ mod tests {
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
                 r#""name":"r","ritual_schema":"0.0.1","schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
-                r#""binding":[{"kind":"output","path":"/dist/"}],"#,
+                r#""binding":[{"kind":"create","path":"/dist/"}],"#,
                 r#""command":["make","build"],"#,
                 r#""input":[{"access":"read","evidence-from":"only.workspace","target":"/evidence/"},"#,
                 r#"{"access":"read","from":"project.capture","target":"/config/"}],"#,
@@ -668,7 +668,7 @@ mod tests {
         assert!(record.contains(r#""after":["alpha","beta"]"#), "{record}");
         assert!(
             record.contains(
-                r#""binding":[{"kind":"output","path":"/b"},{"kind":"read","path":"/a"}]"#
+                r#""binding":[{"kind":"create","path":"/b"},{"kind":"read","path":"/a"}]"#
             ),
             "records sort by their own canonical bytes: {record}"
         );

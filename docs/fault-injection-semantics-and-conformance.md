@@ -136,7 +136,7 @@ The canonical envelope must therefore cover all semantically effective execution
 - effective non-secret environment values that are part of the declared execution contract;
 - exact semantic input/content identities;
 - filesystem bindings and their logical paths;
-- binding modes such as `read`, `edit`, `output`, `scratch`, and `effect` where they affect the sandbox;
+- binding modes such as `read`, `edit`, `create`, `scratch`, and `effect` where they affect the sandbox;
 - filesystem visibility/access scopes;
 - mapped-item bindings;
 - output target definitions;

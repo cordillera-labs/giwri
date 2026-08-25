@@ -24,7 +24,7 @@ The following are established constraints rather than storage-format questions:
 - **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
 - `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
 - logical CAS, physical object storage, authoritative history storage, and process materialization are separate roles;
-- directory binding scope recurses by definition; `edit`, `output`, and `scratch` have distinct origin/lifecycle semantics;
+- directory binding scope recurses by definition; `edit`, `create`, and `scratch` have distinct origin/lifecycle semantics;
 - **data flows through the graph by immutable value reference, never by mutable pathname or “latest result”;**
 - before reuse planning/execution, every causally reached Activation either obtains a reconstructable immutable resolved input set or terminalizes with a reconstructable pre-Waking input-conflict fact;
 - overlapping immutable input projections compose only when they describe one coherent execution view; coherent overlap performs no merge and contradictory overlap yields `input_conflicted`;

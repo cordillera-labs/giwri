@@ -250,6 +250,8 @@ The binding algebra is not merely a permission table.
 
 `create` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `create` begins from a fresh namespace.
 
+`create` describes execution-view origin and persistence eligibility; it does **not** mean “this path is a semantic output.” Named semantic outputs are declared by the Summon result contract/slots. An `edit` scope can therefore be exposed as an output without also declaring `create` at that scope.
+
 Scratch is also fresh and writable, but its content is never harvested into authoritative artifact/failure-evidence state.
 
 ---
@@ -306,7 +308,7 @@ Whether a named node is a file or directory/tree is a fact about the resolved ex
 
 ---
 
-## 9. `output` semantics
+## 9. `create` semantics
 
 > **`edit` begins from existing immutable state. `create` begins from a fresh namespace.**
 
@@ -318,7 +320,7 @@ create /app/build/
 
 presents `/app/build/` as fresh private writable state. Existing content at that logical path from a broader read binding is not inherited into the create scope.
 
-An output directory may be populated and rewritten during the Waking. At terminal harvest, retained state becomes new immutable logical content according to persistence policy.
+A `create` scope may be populated and rewritten during the Waking. At terminal harvest, retained state becomes new immutable logical content according to persistence policy.
 
 ---
 
@@ -352,7 +354,7 @@ Globs, if introduced, are separate selectors with explicitly defined matching ru
 
 ## 12. Path scopes compose by specificity, not arbitrary mode priority
 
-Filesystem views are composed from path scopes. GIWRI does not define a global priority such as `scratch > output > edit > read`.
+Filesystem views are composed from path scopes. GIWRI does not define a global priority such as `scratch > create > edit > read`.
 
 Instead:
 
@@ -372,7 +374,7 @@ Useful valid refinements include:
 | `edit` | `read` | narrower immutable subpath |
 | `edit` | `create` | fresh create namespace inside editable tree |
 | `edit` | `scratch` | disposable subspace inside editable tree |
-| `create` | `scratch` | disposable subspace excluded from output harvest |
+| `create` | `scratch` | disposable subspace excluded from the enclosing create harvest |
 | `scratch` | `create` | persistence-eligible product inside disposable working state |
 
 The following are invalid because `edit` requires inherited state that a fresh ancestor removed:

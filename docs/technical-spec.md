@@ -105,7 +105,7 @@ The filesystem binding algebra is defined by both origin and lifecycle:
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
 | `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
 
-`output` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `create` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
+`create` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `create` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
 
 ### Filesystem path scopes
 
@@ -128,7 +128,7 @@ edit   /app/src/
 create /app/src/cli/
 ```
 
-means `/app/` is inherited immutable state, `/app/src/` is a private editable descendant, and `/app/src/cli/` is a fresh output namespace that hides any inherited content at that narrower path.
+means `/app/` is inherited immutable state, `/app/src/` is a private editable descendant, and `/app/src/cli/` is a fresh create namespace that hides any inherited content at that narrower path.
 
 The reverse composition is invalid:
 
@@ -138,7 +138,7 @@ edit   /app/src/cli/
 create /app/src/
 ```
 
-because the broader output scope intentionally removes inherited `/app/src/` state, so the narrower `edit` cannot simultaneously depend on inherited content beneath it.
+because the broader create scope intentionally removes inherited `/app/src/` state, so the narrower `edit` cannot simultaneously depend on inherited content beneath it.
 
 Equal-scope contradictions are validation errors rather than priority rules. Writable glob semantics are deferred; exact-file scopes and recursive-directory scopes are sufficient for the initial implementation.
 
@@ -308,7 +308,7 @@ terminal outcome is classified
         |
 persistence policy is evaluated
         |
-eligible edit/output state is harvested
+eligible edit/create state is harvested
         |
 immutable content is stored
         |
@@ -605,7 +605,7 @@ Minimal V1 is the release after Milestone 4 in [`roadmap.md`](roadmap.md). It pr
 - immutable-value dataflow with reconstructable Activation input resolution;
 - `WakingResult` and `ActivationResolution` as separate execution/result roles;
 - exact reuse that resolves current Activations without conflating content deduplication with execution substitution;
-- resolved `read/edit/output/scratch/effect` execution-view semantics;
+- resolved `read/edit/create/scratch/effect` execution-view semantics;
 - exact-file and recursive-directory binding scopes with deterministic overlap validation;
 - private execution views;
 - storage-system-agnostic logical CAS/Merkle identity;
