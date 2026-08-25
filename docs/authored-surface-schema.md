@@ -141,7 +141,7 @@ For an arbitrary shell Summon, V1 obtains slot values through a simple filesyste
 slots.<name> = { path = "<view path>", kind = "file" | "tree" | "collection" }
 ```
 
-Here `path` and `kind` describe **how the shell result is observed and validated**. They do not make `(snapshot, path)` the identity of the slot or require every producer to manufacture slot values through a filesystem path forever.
+Here `path` and `kind` describe **how the shell result is observed and validated**. They do not make `(snapshot, path)` the identity of the slot value or require every producer to manufacture slot values through a filesystem path forever.
 
 The distinction keeps four roles separate even when they share the same underlying CAS nodes:
 
@@ -190,7 +190,7 @@ This gives the surface the useful property we want without overloading names:
 
 There is no authored edge list. The declared edge set of the elaborated graph is derived from three authored sources:
 
-1. **Consumer `input` entries** — `from = "<producer>.<slot>"` derives a value-carrying edge. The entry *is* the consumer-side binding: `target` and `access` are facts about the consumer's view and appear nowhere else.
+1. **Consumer `input` entries** — `from = "<producer>.<slot>"` or `evidence-from = "<producer>.<slot>"` derives a value-carrying edge. The entry *is* the consumer-side binding: `target` and `access` are facts about the consumer's view and appear nowhere else. For a Summon producer, that edge must be activatable by the producer's effective policy on at least one disposition compatible with the input source class.
 2. **Producer `policy` entries** — successors named in a disposition class that declare no `input`/`after` from this producer derive a no-value-binding edge (the order-only case).
 3. **Consumer `after` entries** — `after = ["<producer>"]` derives a no-value-binding edge for pure ordering under the producer's default policy.
 
@@ -210,6 +210,8 @@ policy.skipped          = ["audit-log"]
 
 Policy maps the closed disposition vocabulary to sets of **successor Summon names** (not edge identifiers). Omitted entirely, the settled default applies: all derived successors activate on `resolved`, none otherwise. An explicitly empty class activates nothing. Envelope predicates remain reserved and are not authorable in V1.
 
+For a value-carrying Summon edge, policy routing and the consumer's input source must be statically compatible. An ordinary `from` binding may be routed only on `resolved`; an `evidence-from` binding may be routed only on `execution_failed` or `contract_failed`. If the effective policy never activates an input-derived edge at all, or activates it on any disposition that cannot supply its declared source class, the Ritual is rejected during static graph validation rather than left to dead-end at runtime. Order-only edges have no value-source availability requirement.
+
 ## Fan-in
 
 Nothing is authored for fan-in. A consumer with multiple derived incoming edges is an AND-join under the settled rules: each activated incoming value binds at its declared target; incompatible overlaps or different values at one target are a typed input-resolution conflict surfaced before any Waking. There is no join-mode field; reconciliation of divergent values is an ordinary downstream Summon.
@@ -218,7 +220,7 @@ Mapped Expansion/Gather population handling is separate from this edge fan-in ru
 
 ## Evidence inputs
 
-An `input` entry may bind **retained evidence** instead of an `ActivationResolution` output:
+An `input` entry may bind **retained failure evidence** instead of an `ActivationResolution` output:
 
 ```toml
 [ritual.summon.diagnose]
@@ -228,12 +230,24 @@ input = [
 ]
 ```
 
-- `from` resolves the named slot against the producer's committed `ActivationResolution` and therefore requires a resolved producer.
-- `evidence-from` resolves the same definition-local slot name against the **retained candidate slot evidence of the triggering Waking** — the terminal attempt whose disposition activated the edge into this consumer. It is the ordinary V1 mechanism for a failure successor to request an output candidate observed from that specific attempt rather than searching historical evidence by recency.
-- Evidence availability is factual and persistence-dependent. If the triggering Waking did not produce a valid candidate for that slot, or policy did not retain the required value, the evidence binding cannot resolve. A contract failure caused by a missing `report` slot therefore cannot magically supply `report` as evidence, while another successfully observed `workspace` slot from the same failed Waking may be available.
+The V1 source classes have a closed disposition-availability rule for Summon-produced inputs:
+
+| input source | producer dispositions that may activate the edge |
+| --- | --- |
+| `from` | `resolved` |
+| `evidence-from` | `execution_failed`, `contract_failed` |
+
+- `from` resolves the named slot against the producer's committed `ActivationResolution`. Successful semantic dataflow always goes through that resolution, including when exact substitution produced it without a Waking.
+- `evidence-from` resolves the same definition-local slot name against the **retained candidate slot evidence of the triggering failed Waking** — the terminal physical attempt whose `execution_failed` or `contract_failed` disposition activated the edge into this consumer. It is the V1 failure-recovery mechanism for requesting an output candidate observed from that specific failed attempt rather than searching historical evidence by recency.
+- `evidence-from` is deliberately **invalid on `resolved`**, even when that particular resolution happened to come from a physical Waking. A resolved producer already has an authoritative `ActivationResolution`, and permitting successful consumers to reach back into the incidental Waking would make graph satisfiability depend on whether execution or exact substitution happened to satisfy the Activation.
+- `input_conflicted` cannot supply either source class from the conflicted Activation: it has no `ActivationResolution` and no Waking. `skipped` likewise has neither. `abandoned` is not a V1 evidence-producing failure disposition; recovery that needs retained physical-attempt evidence routes from `execution_failed` or `contract_failed`.
+- Static validation considers the producer's **effective** policy, including the default policy. An input-derived Summon edge must be activated by at least one disposition, and every disposition that can activate that edge must be compatible with every value binding carried by it. Thus a `from` edge routed on both `resolved` and `contract_failed` is invalid, as is an `evidence-from` edge routed on both `contract_failed` and `resolved`.
+- Evidence availability after a statically valid failure route is still factual and persistence-dependent. If the triggering failed Waking did not produce a valid candidate for that slot, or policy did not retain the required value, the evidence binding cannot resolve. A contract failure caused by a missing `report` slot therefore cannot magically supply `report` as evidence, while another successfully observed `workspace` slot from the same failed Waking may be available.
 - Once resolved, ordinary and evidence inputs are identical to the consumer and to the reuse envelope — an exact immutable semantic value bound at a target — but the durable resolved-input record preserves which source class supplied it.
 
-This preserves the frozen rule that retained evidence becomes visible to fresh execution only through explicit binding and never as ambient CAS context.
+`project.capture` and Gather outputs are not Summon-terminal-disposition sources: the former is instance-initial immutable state and the latter becomes available when the Gather projection commits. Their ordinary `from` bindings therefore do not use the Summon disposition matrix above.
+
+This preserves the frozen rule that retained evidence becomes visible to fresh execution only through explicit failure-recovery binding and never as ambient CAS context.
 
 ## Initial project state
 
