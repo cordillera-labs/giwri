@@ -1,13 +1,13 @@
 //! End-to-end tests for symlink handling in tracked-path resolution.
 //!
 //! These run the real `giwri` binary against a real filesystem with real
-//! symlinks, pinning the behavior that the unit tests in ritual_command.rs
+//! symlinks, pinning the behavior that the unit tests in `ritual_command.rs`
 //! exercise through the library entry point.
 
 #[cfg(unix)]
 mod unix {
+    use assert_cmd::Command;
     use std::fs;
-    use std::process::Command;
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
@@ -16,22 +16,14 @@ mod unix {
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
 
-    fn giwri_bin() -> std::path::PathBuf {
-        let mut path = std::env::current_exe().unwrap();
-        // test binary is in target/debug/deps/; the giwri binary is in target/debug/
-        path.pop();
-        if path.ends_with("deps") {
-            path.pop();
-        }
-        path.push("giwri");
-        path
+    fn giwri() -> Command {
+        Command::cargo_bin("giwri").unwrap()
     }
 
-    fn write_file(dir: &std::path::Path, relative: &str, text: &str) -> std::path::PathBuf {
+    fn write_file(dir: &std::path::Path, relative: &str, text: &str) {
         let full = dir.join(relative);
         fs::create_dir_all(full.parent().unwrap()).unwrap();
         fs::write(&full, text).unwrap();
-        full
     }
 
     #[test]
@@ -45,7 +37,7 @@ mod unix {
         let file_via_link = link.join("ci.toml");
 
         // Track through the symlinked root.
-        let output = Command::new(giwri_bin())
+        let track = giwri()
             .args([
                 "--json",
                 "--project",
@@ -56,16 +48,10 @@ mod unix {
                 "--name",
                 "ci",
             ])
-            .output()
+            .ok()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "track failed: {}",
-            String::from_utf8_lossy(&output.stderr),
-        );
-
         let value: serde_json::Value =
-            serde_json::from_slice(&output.stdout).unwrap();
+            serde_json::from_slice(&track.stdout).unwrap();
         assert_eq!(
             value["payload"]["tracked_path"], "ci.toml",
             "tracked path must be project-relative, not absolute or link-relative"
@@ -73,7 +59,7 @@ mod unix {
 
         // Status via the real (non-symlinked) path against the symlinked root.
         let real_file = real_project.path().join("ci.toml");
-        let status = Command::new(giwri_bin())
+        let status = giwri()
             .args([
                 "--json",
                 "--project",
@@ -82,14 +68,8 @@ mod unix {
                 "status",
                 real_file.to_str().unwrap(),
             ])
-            .output()
+            .ok()
             .unwrap();
-        assert!(
-            status.status.success(),
-            "status failed: {}",
-            String::from_utf8_lossy(&status.stderr),
-        );
-
         let status_value: serde_json::Value =
             serde_json::from_slice(&status.stdout).unwrap();
         assert_eq!(
@@ -120,7 +100,7 @@ mod unix {
         // goes to elsewhere's parent, which is outside the project.
         let spelled = project.path().join("sub/../ci.toml");
 
-        let output = Command::new(giwri_bin())
+        let output = giwri()
             .args([
                 "--json",
                 "--project",
@@ -131,13 +111,10 @@ mod unix {
                 "--name",
                 "ci",
             ])
-            .output()
-            .unwrap();
-
-        assert!(
-            !output.status.success(),
-            "track should fail when the resolved path is outside the project"
-        );
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
 
         let value: serde_json::Value =
             serde_json::from_slice(&output.stdout).unwrap();

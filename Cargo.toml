@@ -21,6 +21,7 @@ repository = "https://github.com/cordillera-labs/giwri"
 authors = ["Cordillera Labs"]
 
 [workspace.dependencies]
+assert_cmd = "2"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
