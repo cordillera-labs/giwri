@@ -188,9 +188,7 @@ mod tests {
     }
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
-        let text = format!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\n{body}"
-        );
+        let text = format!("giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\n{body}");
         let ritual = RitualDocument::parse(&text)
             .expect("fixture must parse before graph validation")
             .ritual;
@@ -204,11 +202,13 @@ mod tests {
                 "[ritual.summon.a]\n",
                 "command = [\"true\"]\n",
                 "slots.out = {{ path = \"/out\", kind = \"file\" }}\n",
-                "{policy}\n",
+                "{}\n",
                 "[ritual.summon.b]\n",
                 "command = [\"true\"]\n",
-                "input = [{{ {source} = \"a.out\", target = \"/in\", access = \"read\" }}]\n"
-            )
+                "input = [{{ {} = \"a.out\", target = \"/in\", access = \"read\" }}]\n"
+            ),
+            policy,
+            source
         )
     }
 
@@ -216,11 +216,8 @@ mod tests {
     fn resolution_inputs_are_only_available_on_resolved() {
         assert!(validate(&routed_input("from", "policy.resolved = [\"b\"]")).is_ok());
 
-        let rejected = validate(&routed_input(
-            "from",
-            "policy.contract_failed = [\"b\"]",
-        ))
-        .unwrap_err();
+        let rejected =
+            validate(&routed_input("from", "policy.contract_failed = [\"b\"]")).unwrap_err();
         assert_eq!(rejected.location(), "ritual.summon.b.input[0].from");
         assert_eq!(
             rejected.kind(),
