@@ -71,13 +71,10 @@ pub enum GraphErrorKind {
     ChantCircle(Vec<Name>),
     /// Two input entries claim overlapping targets in one view.
     OverlappingInputTargets { first: ViewPath, second: ViewPath },
-    /// Two declarations contradict each other at one node of the view.
+    /// Two declarations of one node of the view contradict each other. The
+    /// node is the whole of the comparison: a trailing slash is inert, so
+    /// `/x` and `/x/` reach this the same way two identical spellings do.
     ContradictoryScopes { path: ViewPath, declared_at: String },
-    /// A file scope names exactly one file, so nothing may sit beneath it.
-    FileScopeContainsDescendant {
-        file: ViewPath,
-        descendant: ViewPath,
-    },
     /// A narrower scope cannot refine the broader one it sits inside.
     IncoherentRefinement {
         broad: BindingKind,
@@ -187,10 +184,6 @@ impl fmt::Display for GraphErrorKind {
             Self::ContradictoryScopes { path, declared_at } => write!(
                 f,
                 "'{path}' is already declared at {declared_at}; equal scopes are contradictions rather than priorities"
-            ),
-            Self::FileScopeContainsDescendant { file, descendant } => write!(
-                f,
-                "'{descendant}' sits beneath '{file}', which names exactly one file rather than a directory"
             ),
             Self::IncoherentRefinement {
                 broad,
@@ -412,16 +405,6 @@ mod tests {
                 concat!(
                     "'/app/src/' is already declared at ritual.summon.build.binding[0].path; ",
                     "equal scopes are contradictions rather than priorities"
-                ),
-            ),
-            (
-                GraphErrorKind::FileScopeContainsDescendant {
-                    file: ViewPath::new("/results/report.json").unwrap(),
-                    descendant: ViewPath::new("/results/report.json/rows/").unwrap(),
-                },
-                concat!(
-                    "'/results/report.json/rows/' sits beneath '/results/report.json', ",
-                    "which names exactly one file rather than a directory"
                 ),
             ),
             (

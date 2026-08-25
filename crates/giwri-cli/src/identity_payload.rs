@@ -52,7 +52,7 @@ mod tests {
     #[test]
     fn identity_payload_renders_present_and_absent_digests() {
         let (identity, document) = DocumentIdentity::compute(MINIMAL).unwrap();
-        let graph = ValidatedRitual::validate(&document.ritual).unwrap();
+        let graph = ValidatedRitual::validate(document.ritual).unwrap();
 
         let payload = identity_payload(&identity, &graph);
         assert!(payload.definition_text.starts_with("definition-text:b3:"));

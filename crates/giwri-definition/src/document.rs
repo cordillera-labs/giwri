@@ -252,144 +252,13 @@ impl RitualDocument {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::name::{Name, SlotRef};
     use crate::ritual::{
         AccessMode, BindingKind, Disposition, GatherSlot, InputSource, ReusePolicy, SlotKind,
     };
-    use crate::scope::PathScope;
-
-    /// The worked example of `docs/authored-surface-schema.md`, verbatim.
-    pub(crate) const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.0.1"
-
-[ritual]
-name = "ci-pipeline"
-entries = ["fetch-sources"]
-
-[ritual.summon.fetch-sources]
-command = ["scripts/fetch-sources.sh"]
-runtime = { capabilities = ["network"], timeout = "5m" }
-binding = [
-  { kind = "read",   path = "/config/sources.lock" },
-  { kind = "effect", path = "/external/sources-registry" },
-  { kind = "output", path = "/workspace/" },
-]
-input = [
-  { from = "project.capture", target = "/config/", access = "read" },
-]
-slots.sources = { path = "/workspace/", kind = "tree" }
-
-[ritual.summon.build]
-command = ["make", "build"]
-reuse   = "exact"
-input = [
-  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
-]
-binding = [
-  { kind = "edit",    path = "/workspace/generated/" },
-  { kind = "output",  path = "/dist/" },
-  { kind = "scratch", path = "/scratch/" },
-]
-slots.artifacts = { path = "/dist/", kind = "tree" }
-
-[ritual.summon.unit-tests]
-command = ["make", "test"]
-input = [
-  { from = "build.artifacts", target = "/dist/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/results/report.json" },
-  { kind = "output", path = "/test-workspace/" },
-]
-slots.test-report = { path = "/results/report.json", kind = "file" }
-slots.workspace   = { path = "/test-workspace/", kind = "tree" }
-policy.resolved         = ["report", "audit-log"]
-policy.contract_failed  = ["diagnose", "audit-log"]
-policy.execution_failed = ["audit-log"]
-policy.abandoned        = ["audit-log"]
-policy.skipped          = ["audit-log"]
-
-[ritual.summon.lint]
-command = ["make", "lint"]
-input = [
-  { from = "build.artifacts", target = "/dist/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/results/lint.json" },
-]
-slots.lint-report = { path = "/results/lint.json", kind = "file" }
-
-[ritual.summon.diagnose]
-command = ["scripts/diagnose.sh"]
-input = [
-  { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/diagnosis.json" },
-]
-slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
-
-[ritual.summon.audit-log]
-command = ["scripts/append-audit.sh"]
-binding = [
-  { kind = "effect", path = "/var/log/giwri/audit.ndjson" },
-]
-
-[ritual.summon.list-scenarios]
-command = ["scripts/list-scenarios.sh"]
-input = [
-  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/manifest.json" },
-]
-slots.scenarios = { path = "/manifest.json", kind = "collection" }
-
-[ritual.summon.run-scenario]
-command = ["scripts/run-scenario.sh", "/scenario.json"]
-binding = [
-  { kind = "output", path = "/result.json" },
-]
-slots.result = { path = "/result.json", kind = "file" }
-
-[ritual.expansion.scenario-runs]
-template   = "run-scenario"
-collection = "list-scenarios.scenarios"
-key        = "scenario_id"
-item       = { target = "/scenario.json", access = "read" }
-
-[ritual.gather.scenario-results]
-expansion   = "scenario-runs"
-member-slot = "result"
-slots.population = { kind = "collection" }
-
-[ritual.summon.report]
-command = ["scripts/report.sh"]
-input = [
-  { from = "unit-tests.test-report",      target = "/inputs/tests.json", access = "read" },
-  { from = "lint.lint-report",            target = "/inputs/lint.json",  access = "read" },
-  { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/report.html" },
-]
-slots.report = { path = "/report.html", kind = "file" }
-
-[fault_overlay]
-root_seed  = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
-derivation = "giwri-fault-prng-v1"
-
-[[fault_overlay.rule]]
-target      = "unit-tests"
-family      = "process-kill"
-probability = 0.05
-
-[metadata]
-study     = "ci-pipeline-reliability"
-condition = "baseline"
-tags      = ["ci", "demo"]
-"#;
+    use crate::worked_example::WORKED_EXAMPLE;
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
@@ -456,20 +325,20 @@ tags      = ["ci", "demo"]
                 .collect::<Vec<_>>(),
             vec![BindingKind::Read, BindingKind::Effect, BindingKind::Output]
         );
-        assert_eq!(fetch.bindings[0].path.scope(), PathScope::File);
-        assert_eq!(
-            fetch.bindings[2].path.scope(),
-            PathScope::RecursiveDirectory
-        );
+        assert_eq!(fetch.bindings[0].path.as_node(), "/config/sources.lock");
+        assert_eq!(fetch.bindings[2].path.to_authored(), "/workspace/");
         assert_eq!(
             fetch.inputs[0].source,
             InputSource::Resolution(SlotRef::parse("project.capture").unwrap()),
             "the reserved project producer is referenceable but not declarable"
         );
-        assert_eq!(fetch.inputs[0].target.as_str(), "/config/");
+        assert_eq!(fetch.inputs[0].target.to_authored(), "/config/");
         assert_eq!(fetch.inputs[0].access, AccessMode::Read);
         assert_eq!(fetch.slots[&name("sources")].kind, SlotKind::Tree);
-        assert_eq!(fetch.slots[&name("sources")].path.as_str(), "/workspace/");
+        assert_eq!(
+            fetch.slots[&name("sources")].path.to_authored(),
+            "/workspace/"
+        );
         assert!(
             fetch.policy.is_none(),
             "omitted policy is not an empty policy"
@@ -527,7 +396,7 @@ tags      = ["ci", "demo"]
         assert_eq!(expansion.template, name("run-scenario"));
         assert_eq!(expansion.collection.to_string(), "list-scenarios.scenarios");
         assert_eq!(expansion.key, name("scenario_id"));
-        assert_eq!(expansion.item.target.as_str(), "/scenario.json");
+        assert_eq!(expansion.item.target.to_authored(), "/scenario.json");
         assert_eq!(expansion.item.access, AccessMode::Read);
 
         let gather = &ritual.gathers[&name("scenario-results")];

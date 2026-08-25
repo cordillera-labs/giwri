@@ -1,10 +1,16 @@
-//! The worked example of `docs/authored-surface-schema.md`, verbatim, shared
-//! by this crate's tests so every command is exercised against one real
-//! Ritual document rather than a family of ad hoc fragments.
+//! The worked example of `docs/authored-surface-schema.md`, verbatim.
+//!
+//! One document, authored once, exercised everywhere: parsing, identity,
+//! graph validation, elaboration, planning, and every CLI command are all
+//! tested against the same real Ritual rather than against a family of ad hoc
+//! fragments that could each drift from the documented surface on their own.
+//! The fidelity test below is what makes that claim checkable: the constant is
+//! the documented block byte for byte, and an edit to either that is not made
+//! to both fails here.
 
-#![cfg(test)]
-
-pub(crate) const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.0.1"
+/// The worked example of the `docs/authored-surface-schema.md` "Worked
+/// example" section, byte for byte.
+pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.0.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -133,3 +139,20 @@ study     = "ci-pipeline-reliability"
 condition = "baseline"
 tags      = ["ci", "demo"]
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one place the fixture and the documented surface are compared: the
+    /// constant must appear in the surface document byte for byte, so neither
+    /// can be edited alone.
+    #[test]
+    fn the_constant_is_the_documented_block_byte_for_byte() {
+        const SURFACE: &str = include_str!("../../../docs/authored-surface-schema.md");
+        assert!(
+            SURFACE.contains(WORKED_EXAMPLE),
+            "the worked example no longer matches docs/authored-surface-schema.md"
+        );
+    }
+}

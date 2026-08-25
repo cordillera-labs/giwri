@@ -93,7 +93,6 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::ChantCircle(_) => "chant_circle",
         GraphErrorKind::OverlappingInputTargets { .. } => "overlapping_input_targets",
         GraphErrorKind::ContradictoryScopes { .. } => "contradictory_scopes",
-        GraphErrorKind::FileScopeContainsDescendant { .. } => "file_scope_contains_descendant",
         GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
     }
 }
@@ -372,13 +371,6 @@ mod tests {
                     declared_at: String::new(),
                 },
                 "contradictory_scopes",
-            ),
-            (
-                GraphErrorKind::FileScopeContainsDescendant {
-                    file: giwri_definition::ViewPath::new("/a").unwrap(),
-                    descendant: giwri_definition::ViewPath::new("/a/b").unwrap(),
-                },
-                "file_scope_contains_descendant",
             ),
             (
                 GraphErrorKind::IncoherentRefinement {

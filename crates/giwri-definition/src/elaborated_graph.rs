@@ -33,6 +33,11 @@
 //!   produce a derived ordering edge, and that edge is already carried by the
 //!   record's edge list, so repeating it would be redundant rather than
 //!   additional semantic content.
+//! - **Canonical node paths.** Every path is stated as the node it names, with
+//!   the inert trailing slash an author may have written dropped. `/dist` and
+//!   `/dist/` are two authorings of one elaborated graph; only the
+//!   *normalized* record, which digests the authored document, distinguishes
+//!   how the author spelled it.
 //! - **Expansion sites and gathers** carry exactly their normalized record
 //!   ([`expansion_record`], [`gather_record`]): neither has a settled default
 //!   to resolve.
@@ -70,8 +75,9 @@
 
 use crate::canonical_json::CanonicalJson;
 use crate::document_normalization::{
-    binding_record, canonical_set, expansion_record, gather_record, input_record, member, names,
-    push_keyed_constructs, push_unless_empty, runtime_record, schema_marker, summon_slot_record,
+    PathSpelling, binding_record, canonical_set, expansion_record, gather_record, input_record,
+    member, names, push_keyed_constructs, push_unless_empty, runtime_record, schema_marker,
+    summon_slot_record,
 };
 use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
@@ -108,12 +114,9 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(summons),
     ));
 
-    push_keyed_constructs(
-        &mut members,
-        "expansion",
-        &ritual.expansions,
-        expansion_record,
-    );
+    push_keyed_constructs(&mut members, "expansion", &ritual.expansions, |expansion| {
+        expansion_record(expansion, PathSpelling::Node)
+    });
     push_keyed_constructs(&mut members, "gather", &ritual.gathers, gather_record);
 
     let edges = graph.edges().iter().map(elaborated_edge_record).collect();
@@ -153,13 +156,26 @@ fn elaborated_summon_record(summon: &Summon, policy: &EffectivePolicy) -> Canoni
     let runtime = summon.runtime.as_ref().unwrap_or(&default_runtime);
     members.push(member("runtime", runtime_record(runtime)));
 
-    let inputs = summon.inputs.iter().map(input_record).collect();
+    // The elaborated record is the resolved graph's identity, so every path is
+    // stated as the node it names: `/dist` and `/dist/` are one elaborated
+    // graph, and only the normalized record distinguishes them.
+    let inputs = summon
+        .inputs
+        .iter()
+        .map(|input| input_record(input, PathSpelling::Node))
+        .collect();
     push_unless_empty(&mut members, "input", canonical_set(inputs));
 
-    let bindings = summon.bindings.iter().map(binding_record).collect();
+    let bindings = summon
+        .bindings
+        .iter()
+        .map(|binding| binding_record(binding, PathSpelling::Node))
+        .collect();
     push_unless_empty(&mut members, "binding", canonical_set(bindings));
 
-    push_keyed_constructs(&mut members, "slots", &summon.slots, summon_slot_record);
+    push_keyed_constructs(&mut members, "slots", &summon.slots, |slot| {
+        summon_slot_record(slot, PathSpelling::Node)
+    });
 
     members.push(member("policy", elaborated_policy_record(policy)));
 
@@ -200,7 +216,7 @@ fn elaborated_binding_record(binding: &EdgeBinding) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member("slot", CanonicalJson::string(binding.slot.as_str())),
         member("source", CanonicalJson::string(binding.source.keyword())),
-        member("target", CanonicalJson::string(binding.target.as_str())),
+        member("target", CanonicalJson::string(binding.target.as_node())),
         member("access", CanonicalJson::string(binding.access.keyword())),
     ])
 }
@@ -227,7 +243,7 @@ mod tests {
 
     fn graph(text: &str) -> ValidatedRitual {
         let document = RitualDocument::parse(text).expect("fixture must parse");
-        ValidatedRitual::validate(&document.ritual).expect("fixture must validate")
+        ValidatedRitual::validate(document.ritual).expect("fixture must validate")
     }
 
     fn rendered(graph: &ValidatedRitual) -> String {
@@ -319,6 +335,49 @@ mod tests {
         );
     }
 
+    /// The two-layer split applied to a spelling rather than to a default: a
+    /// path written with and without its inert trailing slash is one
+    /// elaborated graph and two authored documents.
+    #[test]
+    fn two_spellings_of_one_node_elaborate_identically_and_normalize_apart() {
+        use crate::document_identity::DocumentIdentity;
+
+        let text = |slot: &str, target: &str| {
+            format!(
+                "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n\
+                 [ritual.summon.a]\ncommand = [\"true\"]\n\
+                 slots.tree = {{ path = \"{slot}\", kind = \"tree\" }}\n\
+                 [ritual.summon.b]\ncommand = [\"true\"]\n\
+                 input = [{{ from = \"a.tree\", target = \"{target}\", access = \"read\" }}]\n"
+            )
+        };
+        let slashed = text("/dist/", "/in/");
+        let bare = text("/dist", "/in");
+
+        let record = rendered(&graph(&bare));
+        assert_eq!(
+            rendered(&graph(&slashed)),
+            record,
+            "the elaborated record states the node, however the author spelled it"
+        );
+        assert!(
+            record.contains(r#""target":"/in""#),
+            "and states it as the node it names: {record}"
+        );
+        assert!(
+            record.contains(r#""path":"/dist""#),
+            "the slot adapter states it the same way: {record}"
+        );
+
+        let (slashed_identity, _) = DocumentIdentity::compute(&slashed).unwrap();
+        let (bare_identity, _) = DocumentIdentity::compute(&bare).unwrap();
+        assert_ne!(
+            slashed_identity.normalized_definition(),
+            bare_identity.normalized_definition(),
+            "the normalized record still preserves which spelling was authored"
+        );
+    }
+
     #[test]
     fn a_minimal_ritual_records_resolved_defaults_rather_than_absence() {
         let text = concat!(
@@ -382,7 +441,7 @@ mod tests {
 
     #[test]
     fn the_worked_example_records_expansion_and_gather_wiring() {
-        let record = rendered(&graph(crate::document::tests::WORKED_EXAMPLE));
+        let record = rendered(&graph(crate::worked_example::WORKED_EXAMPLE));
         assert!(
             record.contains(r#""expansion":{"scenario-runs""#),
             "{record}"

@@ -87,6 +87,7 @@ use crate::name::Name;
 use crate::ritual::{
     Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, Runtime, Summon, SummonSlot,
 };
+use crate::scope::ViewPath;
 use std::fmt;
 
 /// The canonical record layout version, carried inside every record's digested
@@ -172,12 +173,9 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
         ),
     ];
     push_keyed_constructs(&mut members, "summon", &ritual.summons, summon_record);
-    push_keyed_constructs(
-        &mut members,
-        "expansion",
-        &ritual.expansions,
-        expansion_record,
-    );
+    push_keyed_constructs(&mut members, "expansion", &ritual.expansions, |expansion| {
+        expansion_record(expansion, PathSpelling::Authored)
+    });
     push_keyed_constructs(&mut members, "gather", &ritual.gathers, gather_record);
     CanonicalJson::object_of_distinct_members(members)
 }
@@ -317,13 +315,25 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
         members.push(member("runtime", runtime_record(runtime)));
     }
 
-    let inputs = summon.inputs.iter().map(input_record).collect();
+    // The normalized record is the authored document's identity, so every path
+    // is stated exactly as the author spelled it.
+    let inputs = summon
+        .inputs
+        .iter()
+        .map(|input| input_record(input, PathSpelling::Authored))
+        .collect();
     push_unless_empty(&mut members, "input", canonical_set(inputs));
 
-    let bindings = summon.bindings.iter().map(binding_record).collect();
+    let bindings = summon
+        .bindings
+        .iter()
+        .map(|binding| binding_record(binding, PathSpelling::Authored))
+        .collect();
     push_unless_empty(&mut members, "binding", canonical_set(bindings));
 
-    push_keyed_constructs(&mut members, "slots", &summon.slots, summon_slot_record);
+    push_keyed_constructs(&mut members, "slots", &summon.slots, |slot| {
+        summon_slot_record(slot, PathSpelling::Authored)
+    });
 
     if let Some(policy) = &summon.policy {
         members.push(member("policy", policy_record(policy)));
@@ -347,29 +357,51 @@ pub(crate) fn runtime_record(runtime: &Runtime) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(members)
 }
 
-pub(crate) fn input_record(input: &InputEntry) -> CanonicalJson {
+/// Which spelling of an authored path a record states.
+///
+/// The two identity layers answer this differently over the same parsed value,
+/// which is the whole of the two-layer split as far as paths are concerned:
+/// the normalized record digests the authored document, so it preserves what
+/// was written, while the elaborated record digests the resolved graph, so it
+/// states the node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathSpelling {
+    Authored,
+    Node,
+}
+
+impl PathSpelling {
+    fn of(self, path: &ViewPath) -> String {
+        match self {
+            Self::Authored => path.to_authored(),
+            Self::Node => path.as_node().to_owned(),
+        }
+    }
+}
+
+pub(crate) fn input_record(input: &InputEntry, spelling: PathSpelling) -> CanonicalJson {
     let (source_key, reference) = match &input.source {
         InputSource::Resolution(reference) => ("from", reference),
         InputSource::Evidence(reference) => ("evidence-from", reference),
     };
     CanonicalJson::object_of_distinct_members(vec![
         member(source_key, CanonicalJson::string(reference.to_string())),
-        member("target", CanonicalJson::string(input.target.as_str())),
+        member("target", CanonicalJson::string(spelling.of(&input.target))),
         member("access", CanonicalJson::string(input.access.keyword())),
     ])
 }
 
-pub(crate) fn summon_slot_record(slot: &SummonSlot) -> CanonicalJson {
+pub(crate) fn summon_slot_record(slot: &SummonSlot, spelling: PathSpelling) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
-        member("path", CanonicalJson::string(slot.path.as_str())),
-        member("kind", CanonicalJson::string(slot.kind.to_string())),
+        member("path", CanonicalJson::string(spelling.of(&slot.path))),
+        member("kind", CanonicalJson::string(slot.kind.keyword())),
     ])
 }
 
-pub(crate) fn binding_record(binding: &Binding) -> CanonicalJson {
+pub(crate) fn binding_record(binding: &Binding, spelling: PathSpelling) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
-        member("kind", CanonicalJson::string(binding.kind.to_string())),
-        member("path", CanonicalJson::string(binding.path.as_str())),
+        member("kind", CanonicalJson::string(binding.kind.keyword())),
+        member("path", CanonicalJson::string(spelling.of(&binding.path))),
     ])
 }
 
@@ -389,7 +421,7 @@ fn policy_record(policy: &OutputPolicy) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(classes)
 }
 
-pub(crate) fn expansion_record(expansion: &Expansion) -> CanonicalJson {
+pub(crate) fn expansion_record(expansion: &Expansion, spelling: PathSpelling) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member(
             "template",
@@ -405,7 +437,7 @@ pub(crate) fn expansion_record(expansion: &Expansion) -> CanonicalJson {
             CanonicalJson::object_of_distinct_members(vec![
                 member(
                     "target",
-                    CanonicalJson::string(expansion.item.target.as_str()),
+                    CanonicalJson::string(spelling.of(&expansion.item.target)),
                 ),
                 member(
                     "access",
@@ -425,7 +457,7 @@ pub(crate) fn gather_record(gather: &Gather) -> CanonicalJson {
                 name.as_str(),
                 CanonicalJson::object_of_distinct_members(vec![member(
                     "kind",
-                    CanonicalJson::string(slot.kind.to_string()),
+                    CanonicalJson::string(slot.kind.keyword()),
                 )]),
             )
         })

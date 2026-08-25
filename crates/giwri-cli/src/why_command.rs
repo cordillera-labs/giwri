@@ -11,7 +11,9 @@
 //! re-derives graph semantics.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{Disposition, Name, RelationKind, StaticPlan, ValidatedRitual};
+use giwri_definition::{
+    Disposition, Name, ProducerKind, RelationKind, StaticPlan, ValidatedRitual,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -53,9 +55,9 @@ pub struct WhySummon {
 pub struct PredecessorRouting {
     pub producer: String,
     /// Whether `producer` is a Summon with terminal dispositions at all;
-    /// `false` for a gather, the only non-Summon producer a derived edge has.
-    /// A gather closes when its projection commits and routes on no
-    /// disposition.
+    /// `false` for a gather, the only non-Summon producer a derived edge has
+    /// — see [`ProducerKind`], which is the fact this flag renders. A gather
+    /// closes when its projection commits and routes on no disposition.
     pub has_dispositions: bool,
     pub activates_on: Vec<String>,
     pub does_not_activate_on: Vec<String>,
@@ -189,7 +191,7 @@ pub fn explain_edge(
         .map(|binding| WhyBinding {
             slot: binding.slot.to_string(),
             source: binding.source.keyword().to_owned(),
-            target: binding.target.as_str().to_owned(),
+            target: binding.target.as_node().to_owned(),
         })
         .collect();
 
@@ -309,6 +311,51 @@ fn expansion_activations(graph: &ValidatedRitual, template: &Name) -> Vec<Expans
         .collect()
 }
 
+/// How one direct predecessor of `consumer` routes to it.
+///
+/// Called only for a producer taken from the derived edge set, which is why
+/// both lookups resolve: an edge's producer is a declared Summon or a declared
+/// gather — never an expansion site, which declares no slots and carries its
+/// connectivity as a structural relation — and every declared Summon has an
+/// effective policy.
+fn predecessor_routing(
+    graph: &ValidatedRitual,
+    producer: &Name,
+    consumer: &Name,
+) -> PredecessorRouting {
+    let kind = graph
+        .producer_kind(producer)
+        .expect("a derived edge's producer is a declared Summon or gather");
+    match kind {
+        ProducerKind::Summon => {
+            let policy = graph
+                .policy(producer)
+                .expect("every declared Summon has an effective policy");
+            let mut activates_on = Vec::new();
+            let mut does_not_activate_on = Vec::new();
+            for disposition in Disposition::ALL {
+                if policy.successors(disposition).contains(consumer) {
+                    activates_on.push(disposition.key().to_owned());
+                } else {
+                    does_not_activate_on.push(disposition.key().to_owned());
+                }
+            }
+            PredecessorRouting {
+                producer: producer.to_string(),
+                has_dispositions: true,
+                activates_on,
+                does_not_activate_on,
+            }
+        }
+        ProducerKind::Gather => PredecessorRouting {
+            producer: producer.to_string(),
+            has_dispositions: false,
+            activates_on: Vec::new(),
+            does_not_activate_on: Vec::new(),
+        },
+    }
+}
+
 /// Answers `why skipped-if <name>`: which upstream dispositions of each
 /// direct predecessor would leave `name` unresolved, or — for an expansion
 /// template, which has no predecessor to route on — the expansion site its
@@ -331,31 +378,7 @@ pub fn explain_skipped_if(graph: &ValidatedRitual, name: &str) -> Result<WhySkip
 
     let predecessors = predecessors
         .into_iter()
-        .map(|producer| match graph.policy(&producer) {
-            Some(policy) => {
-                let mut activates_on = Vec::new();
-                let mut does_not_activate_on = Vec::new();
-                for disposition in Disposition::ALL {
-                    if policy.successors(disposition).contains(&summon_name) {
-                        activates_on.push(disposition.key().to_owned());
-                    } else {
-                        does_not_activate_on.push(disposition.key().to_owned());
-                    }
-                }
-                PredecessorRouting {
-                    producer: producer.to_string(),
-                    has_dispositions: true,
-                    activates_on,
-                    does_not_activate_on,
-                }
-            }
-            None => PredecessorRouting {
-                producer: producer.to_string(),
-                has_dispositions: false,
-                activates_on: Vec::new(),
-                does_not_activate_on: Vec::new(),
-            },
-        })
+        .map(|producer| predecessor_routing(graph, &producer, &summon_name))
         .collect();
 
     Ok(WhySkippedIf {
@@ -453,7 +476,7 @@ pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
 mod tests {
     use super::*;
     use crate::document_loading::load;
-    use crate::worked_example::WORKED_EXAMPLE;
+    use giwri_definition::WORKED_EXAMPLE;
     use std::io::Write as _;
 
     fn graph_and_plan(text: &str) -> (ValidatedRitual, StaticPlan) {

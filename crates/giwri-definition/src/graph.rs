@@ -13,9 +13,27 @@
 use crate::graph_error::{GraphError, GraphErrorKind};
 use crate::name::{Name, RESERVED_PROJECT_SLOT, SlotRef};
 use crate::path_overlap::{Containment, containment, refines};
-use crate::ritual::{AccessMode, BindingKind, Disposition, InputSource, Ritual, SlotKind, Summon};
+use crate::ritual::{
+    AccessMode, BindingKind, Disposition, InputEntry, InputSource, Ritual, SlotKind, Summon,
+};
 use crate::scope::ViewPath;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Which declared construct stands at the producer end of a derived edge.
+///
+/// There is no `Expansion` variant because an expansion site is wiring rather
+/// than a value producer: it declares no slots, `resolve_input` rejects any
+/// reference to one, and its connectivity is carried by
+/// [`StructuralRelation`] instead — so no expansion site ever appears at the
+/// producer end of a [`DerivedEdge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProducerKind {
+    /// A Summon: it reaches a terminal disposition and routes activation.
+    Summon,
+    /// A gather: its projection commits, with no terminal disposition to
+    /// route on.
+    Gather,
+}
 
 /// Which durable source class supplies one edge binding's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -150,36 +168,36 @@ impl ValidatedRitual {
     /// Returns [`GraphError`] locating the authored key that carries the first
     /// unresolvable reference, repeated input entry, illegal activation root,
     /// chant circle, unreachable Summon, or incoherent declared scope.
-    pub fn validate(ritual: &Ritual) -> Result<Self, GraphError> {
-        resolve_input_references(ritual)?;
-        check_duplicate_inputs(ritual)?;
-        resolve_expansions(ritual)?;
+    pub fn validate(ritual: Ritual) -> Result<Self, GraphError> {
+        resolve_input_references(&ritual)?;
+        check_duplicate_inputs(&ritual)?;
+        resolve_expansions(&ritual)?;
         let templates: BTreeSet<Name> = ritual
             .expansions
             .values()
             .map(|expansion| expansion.template.clone())
             .collect();
-        resolve_gathers(ritual)?;
-        resolve_routing(ritual, &templates)?;
+        resolve_gathers(&ritual)?;
+        resolve_routing(&ritual, &templates)?;
 
-        let edges = derive_edges(ritual);
-        let relations = structural_relations(ritual);
+        let edges = derive_edges(&ritual);
+        let relations = structural_relations(&ritual);
         let entries: BTreeSet<Name> = ritual.entries.iter().cloned().collect();
-        check_activation_roots(ritual, &entries, &templates, &edges)?;
+        check_activation_roots(&ritual, &entries, &templates, &edges)?;
 
         // Reachability precedes cycle detection: a region no entry can reach
         // is diagnosed as unreachable whether or not it also cycles, and the
         // chant-circle diagnostic is reserved for a cycle that an activated
         // graph would actually walk into.
         let adjacency = adjacency(&edges, &relations);
-        check_reachability(ritual, &entries, &templates, &adjacency)?;
-        check_chant_circles(ritual, &adjacency)?;
-        check_declared_scopes(ritual)?;
+        check_reachability(&ritual, &entries, &templates, &adjacency)?;
+        check_chant_circles(&ritual, &adjacency)?;
+        check_declared_scopes(&ritual)?;
 
         Ok(Self {
             summons: ritual.summons.keys().cloned().collect(),
-            policies: effective_policies(ritual, &edges),
-            ritual: ritual.clone(),
+            policies: effective_policies(&ritual, &edges),
+            ritual,
             entries,
             templates,
             edges,
@@ -191,6 +209,22 @@ impl ValidatedRitual {
     #[must_use]
     pub const fn ritual(&self) -> &Ritual {
         &self.ritual
+    }
+
+    /// Which declared construct `producer` is, for the two that can stand at
+    /// the producer end of a derived edge.
+    ///
+    /// `None` for an expansion site — wiring rather than a value producer —
+    /// and for a name this Ritual never declares.
+    #[must_use]
+    pub fn producer_kind(&self, producer: &Name) -> Option<ProducerKind> {
+        if self.ritual.summons.contains_key(producer) {
+            return Some(ProducerKind::Summon);
+        }
+        if self.ritual.gathers.contains_key(producer) {
+            return Some(ProducerKind::Gather);
+        }
+        None
     }
 
     /// Every declared Summon, lexicographic by name.
@@ -276,12 +310,17 @@ fn resolve_input_references(ritual: &Ritual) -> Result<(), GraphError> {
 /// Rejecting the authored repetition keeps the derived structure and the
 /// hashed structure the same structure. Distinct entries binding one value
 /// from different producers are ordinary fan-in and stay legal.
+///
+/// Repetition is judged on the canonical node each target names rather than on
+/// its authored spelling, because the node is what the entry means: `/in` and
+/// `/in/` are one target written twice, and the elaborated record carries the
+/// binding once whichever way each was spelled.
 fn check_duplicate_inputs(ritual: &Ritual) -> Result<(), GraphError> {
     for (name, summon) in &ritual.summons {
         for (index, input) in summon.inputs.iter().enumerate() {
             let Some(first) = summon.inputs[..index]
                 .iter()
-                .position(|earlier| earlier == input)
+                .position(|earlier| binds_the_same(earlier, input))
             else {
                 continue;
             };
@@ -294,6 +333,14 @@ fn check_duplicate_inputs(ritual: &Ritual) -> Result<(), GraphError> {
         }
     }
     Ok(())
+}
+
+/// Whether two authored input entries state one binding: the same value, at
+/// the same node, under the same access.
+fn binds_the_same(left: &InputEntry, right: &InputEntry) -> bool {
+    left.source == right.source
+        && left.target.as_node() == right.target.as_node()
+        && left.access == right.access
 }
 
 /// Resolves one input source against the declared producers.
@@ -748,11 +795,9 @@ struct DeclaredScope {
     path: ViewPath,
     kind: BindingKind,
     location: String,
-    /// The bound value when this scope is an input target rather than a
-    /// binding, so that two overlapping input targets are diagnosed as the
-    /// overlap they are, and so that one value reaching one node twice is
-    /// diagnosed as the file-versus-directory contradiction it actually is.
-    value: Option<InputSource>,
+    /// Whether this scope is an input target rather than a binding, so that
+    /// two overlapping input targets are diagnosed as the overlap they are.
+    is_input: bool,
 }
 
 /// Every scope one Summon composes: its input targets, whose `read` binding is
@@ -767,7 +812,7 @@ fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
             path: input.target.clone(),
             kind: BindingKind::Read,
             location: format!("ritual.summon.{name}.input[{index}].target"),
-            value: Some(input.source.clone()),
+            is_input: true,
         });
     }
     for (index, binding) in summon.bindings.iter().enumerate() {
@@ -778,7 +823,7 @@ fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
             path: binding.path.clone(),
             kind: binding.kind,
             location: format!("ritual.summon.{name}.binding[{index}].path"),
-            value: None,
+            is_input: false,
         });
     }
     scopes
@@ -797,7 +842,7 @@ fn check_declared_scopes(ritual: &Ritual) -> Result<(), GraphError> {
             path: expansion.item.target.clone(),
             kind: BindingKind::Read,
             location: format!("ritual.expansion.{name}.item.target"),
-            value: None,
+            is_input: false,
         });
         check_scope_composition(&scopes)?;
     }
@@ -819,24 +864,12 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
         return Ok(());
     };
 
-    if let (Some(first), Some(second)) = (&earlier.value, &later.value) {
-        if overlap == Containment::Equal && first == second {
-            // One value reaching one node twice is not a convergence: two
-            // entries binding the same value at the same target are already
-            // rejected as a duplicate entry, and containment is settled over
-            // the scope-stripped path body, so the only way a pair gets this
-            // far is `/in` beside `/in/` — one declaration calling that node a
-            // file and the other calling it a directory. That is exactly the
-            // contradiction the binding form is rejected for, and it is
-            // rejected identically here.
-            return Err(GraphError::new(
-                later.location.clone(),
-                GraphErrorKind::ContradictoryScopes {
-                    path: later.path.clone(),
-                    declared_at: earlier.location.clone(),
-                },
-            ));
-        }
+    if earlier.is_input && later.is_input {
+        // One value reaching one node twice is not a convergence, and it is
+        // not this diagnostic either: two entries binding the same value at
+        // the same node are already rejected as a duplicate entry, whichever
+        // way each spelled that node. Whatever reaches here binds two
+        // different values into one node.
         return Err(GraphError::new(
             later.location.clone(),
             GraphErrorKind::OverlappingInputTargets {
@@ -859,15 +892,6 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
         Containment::Contains => (earlier, later),
         Containment::ContainedBy => (later, earlier),
     };
-    if !broad.path.scope().is_recursive() {
-        return Err(GraphError::new(
-            later.location.clone(),
-            GraphErrorKind::FileScopeContainsDescendant {
-                file: broad.path.clone(),
-                descendant: narrow.path.clone(),
-            },
-        ));
-    }
     if refines(broad.kind, narrow.kind) {
         return Ok(());
     }
@@ -931,6 +955,7 @@ fn effective_policy(summon: &Summon, derived: &BTreeSet<Name>) -> EffectivePolic
 mod tests {
     use super::*;
     use crate::document::RitualDocument;
+    use crate::worked_example::WORKED_EXAMPLE;
 
     /// A producer whose slot a consumer wires from. Both Summons declare a
     /// slot so that fixtures may wire from either side.
@@ -983,124 +1008,6 @@ mod tests {
         "slots.population = { kind = \"collection\" }\n"
     );
 
-    /// The `[ritual]` domain of the worked example of
-    /// `docs/authored-surface-schema.md`, verbatim.
-    const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.0.1"
-
-[ritual]
-name = "ci-pipeline"
-entries = ["fetch-sources"]
-
-[ritual.summon.fetch-sources]
-command = ["scripts/fetch-sources.sh"]
-runtime = { capabilities = ["network"], timeout = "5m" }
-binding = [
-  { kind = "read",   path = "/config/sources.lock" },
-  { kind = "effect", path = "/external/sources-registry" },
-  { kind = "output", path = "/workspace/" },
-]
-input = [
-  { from = "project.capture", target = "/config/", access = "read" },
-]
-slots.sources = { path = "/workspace/", kind = "tree" }
-
-[ritual.summon.build]
-command = ["make", "build"]
-reuse   = "exact"
-input = [
-  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
-]
-binding = [
-  { kind = "edit",    path = "/workspace/generated/" },
-  { kind = "output",  path = "/dist/" },
-  { kind = "scratch", path = "/scratch/" },
-]
-slots.artifacts = { path = "/dist/", kind = "tree" }
-
-[ritual.summon.unit-tests]
-command = ["make", "test"]
-input = [
-  { from = "build.artifacts", target = "/dist/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/results/report.json" },
-  { kind = "output", path = "/test-workspace/" },
-]
-slots.test-report = { path = "/results/report.json", kind = "file" }
-slots.workspace   = { path = "/test-workspace/", kind = "tree" }
-policy.resolved         = ["report", "audit-log"]
-policy.contract_failed  = ["diagnose", "audit-log"]
-policy.execution_failed = ["audit-log"]
-policy.abandoned        = ["audit-log"]
-policy.skipped          = ["audit-log"]
-
-[ritual.summon.lint]
-command = ["make", "lint"]
-input = [
-  { from = "build.artifacts", target = "/dist/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/results/lint.json" },
-]
-slots.lint-report = { path = "/results/lint.json", kind = "file" }
-
-[ritual.summon.diagnose]
-command = ["scripts/diagnose.sh"]
-input = [
-  { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/diagnosis.json" },
-]
-slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
-
-[ritual.summon.audit-log]
-command = ["scripts/append-audit.sh"]
-binding = [
-  { kind = "effect", path = "/var/log/giwri/audit.ndjson" },
-]
-
-[ritual.summon.list-scenarios]
-command = ["scripts/list-scenarios.sh"]
-input = [
-  { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/manifest.json" },
-]
-slots.scenarios = { path = "/manifest.json", kind = "collection" }
-
-[ritual.summon.run-scenario]
-command = ["scripts/run-scenario.sh", "/scenario.json"]
-binding = [
-  { kind = "output", path = "/result.json" },
-]
-slots.result = { path = "/result.json", kind = "file" }
-
-[ritual.expansion.scenario-runs]
-template   = "run-scenario"
-collection = "list-scenarios.scenarios"
-key        = "scenario_id"
-item       = { target = "/scenario.json", access = "read" }
-
-[ritual.gather.scenario-results]
-expansion   = "scenario-runs"
-member-slot = "result"
-slots.population = { kind = "collection" }
-
-[ritual.summon.report]
-command = ["scripts/report.sh"]
-input = [
-  { from = "unit-tests.test-report",      target = "/inputs/tests.json", access = "read" },
-  { from = "lint.lint-report",            target = "/inputs/lint.json",  access = "read" },
-  { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
-]
-binding = [
-  { kind = "output", path = "/report.html" },
-]
-slots.report = { path = "/report.html", kind = "file" }
-"#;
-
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
     }
@@ -1113,7 +1020,7 @@ slots.report = { path = "/report.html", kind = "file" }
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!("giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\n{body}");
-        ValidatedRitual::validate(&document(&text))
+        ValidatedRitual::validate(document(&text))
     }
 
     fn error(body: &str) -> GraphError {
@@ -1183,7 +1090,7 @@ slots.report = { path = "/report.html", kind = "file" }
 
     #[test]
     fn the_worked_example_of_the_surface_document_validates() {
-        let graph = ValidatedRitual::validate(&document(WORKED_EXAMPLE)).unwrap();
+        let graph = ValidatedRitual::validate(document(WORKED_EXAMPLE)).unwrap();
 
         assert_eq!(
             graph.summons(),
@@ -1268,7 +1175,7 @@ slots.report = { path = "/report.html", kind = "file" }
 
     #[test]
     fn a_failure_successor_binds_the_triggering_wakings_evidence() {
-        let graph = ValidatedRitual::validate(&document(WORKED_EXAMPLE)).unwrap();
+        let graph = ValidatedRitual::validate(document(WORKED_EXAMPLE)).unwrap();
         let evidence = graph
             .edges()
             .iter()
@@ -1309,6 +1216,58 @@ slots.report = { path = "/report.html", kind = "file" }
             ))),
             GraphErrorKind::UndeclaredSlot(SlotRef::parse("a.missing").unwrap())
         );
+    }
+
+    /// The trailing slash is inert: a target spelled either way names one
+    /// node, and the graph derived from it is the same graph.
+    #[test]
+    fn an_input_target_names_one_node_however_it_is_spelled() {
+        let bound = |target: &str| {
+            beside_pair(&format!(
+                "[ritual.summon.c]\ncommand = [\"true\"]\n\
+                 input = [{{ from = \"a.out\", target = \"{target}\", access = \"read\" }}]\n"
+            ))
+        };
+        let binding_of = |body: &str| {
+            validate(body)
+                .unwrap()
+                .edges()
+                .iter()
+                .find(|edge| edge.consumer == name("c"))
+                .unwrap()
+                .bindings[0]
+                .clone()
+        };
+
+        let slashed = binding_of(&bound("/in/"));
+        let unslashed = binding_of(&bound("/in"));
+        assert_eq!(slashed.target.as_node(), unslashed.target.as_node());
+        assert_eq!(
+            slashed.target.to_authored(),
+            "/in/",
+            "the authored spelling survives for the normalized record"
+        );
+    }
+
+    /// Only two constructs can stand at the producer end of a derived edge,
+    /// and an expansion site is neither of them.
+    #[test]
+    fn a_derived_edges_producer_is_a_summon_or_a_gather() {
+        let graph = validate(EXPANSION).unwrap();
+        assert_eq!(
+            graph.producer_kind(&name("list")),
+            Some(ProducerKind::Summon)
+        );
+        assert_eq!(
+            graph.producer_kind(&name("results")),
+            Some(ProducerKind::Gather)
+        );
+        assert_eq!(
+            graph.producer_kind(&name("runs")),
+            None,
+            "an expansion site is wiring rather than a value producer"
+        );
+        assert_eq!(graph.producer_kind(&name("absent")), None);
     }
 
     #[test]
@@ -1784,32 +1743,39 @@ slots.report = { path = "/report.html", kind = "file" }
         );
     }
 
+    /// Two entries binding one value into one node are one binding written
+    /// twice, whichever way each was spelled: `/in` and `/in/` name one node,
+    /// so the pair is a repetition rather than a contradiction. Two
+    /// *different* values meeting at one node are the overlap they look
+    /// like.
     #[test]
-    fn one_value_reaching_one_node_twice_is_a_contradiction_and_two_values_are_an_overlap() {
-        let twice = |second: &str| {
+    fn one_value_reaching_one_node_twice_is_a_repetition_and_two_values_are_an_overlap() {
+        let twice = |first: &str, second: &str| {
             beside_pair(&format!(
                 "[ritual.summon.c]\ncommand = [\"true\"]\ninput = [\n\
-                   {{ from = \"a.out\", target = \"/in\", access = \"read\" }},\n\
+                   {{ {first} }},\n\
                    {{ {second} }},\n\
                  ]\n"
             ))
         };
 
-        let same_source = error(&twice(
+        let respelled = error(&twice(
+            "from = \"a.out\", target = \"/in\", access = \"read\"",
             "from = \"a.out\", target = \"/in/\", access = \"read\"",
         ));
-        assert_eq!(same_source.location(), "ritual.summon.c.input[1].target");
+        assert_eq!(respelled.location(), "ritual.summon.c.input[1]");
         assert_eq!(
-            same_source.kind(),
-            &GraphErrorKind::ContradictoryScopes {
-                path: ViewPath::new("/in/").unwrap(),
-                declared_at: "ritual.summon.c.input[0].target".to_owned(),
+            respelled.kind(),
+            &GraphErrorKind::DuplicateInputEntry {
+                declared_at: "ritual.summon.c.input[0]".to_owned(),
             },
-            "one node is a file or a directory, whichever construct declares it"
+            "both spellings name one node, so this is one entry written twice"
         );
+
         assert_eq!(
             kind(&twice(
-                "evidence-from = \"a.out\", target = \"/in\", access = \"read\""
+                "from = \"a.out\", target = \"/in\", access = \"read\"",
+                "evidence-from = \"a.out\", target = \"/in\", access = \"read\"",
             )),
             GraphErrorKind::OverlappingInputTargets {
                 first: ViewPath::new("/in").unwrap(),
@@ -1896,69 +1862,63 @@ slots.report = { path = "/report.html", kind = "file" }
         );
     }
 
+    /// The old file-versus-directory rejection is gone with the distinction
+    /// that produced it: `/x` beside `/x/y` is now an ordinary ancestor and
+    /// descendant, settled by the refinement table like any other pair.
     #[test]
-    fn a_file_scope_may_not_also_be_the_directory_holding_a_declared_descendant() {
-        let claimed = error(&beside_pair(concat!(
-            "[ritual.summon.c]\n",
-            "command = [\"true\"]\n",
-            "after = [\"a\"]\n",
-            "binding = [\n",
-            "  { kind = \"output\", path = \"/x\" },\n",
-            "  { kind = \"output\", path = \"/x/y\" },\n",
-            "]\n"
-        )));
-        assert_eq!(claimed.location(), "ritual.summon.c.binding[1].path");
-        assert_eq!(
-            claimed.kind(),
-            &GraphErrorKind::FileScopeContainsDescendant {
-                file: ViewPath::new("/x").unwrap(),
-                descendant: ViewPath::new("/x/y").unwrap(),
-            }
-        );
+    fn a_scope_holds_its_declared_descendants_whichever_way_it_is_spelled() {
+        let bindings = |first: &str, second: &str| {
+            beside_pair(&format!(
+                "[ritual.summon.c]\ncommand = [\"true\"]\nafter = [\"a\"]\nbinding = [\n\
+                   {{ {first} }},\n\
+                   {{ {second} }},\n\
+                 ]\n"
+            ))
+        };
 
+        for (ancestor, descendant) in [
+            (
+                "kind = \"output\", path = \"/x\"",
+                "kind = \"output\", path = \"/x/y\"",
+            ),
+            (
+                "kind = \"output\", path = \"/x/\"",
+                "kind = \"output\", path = \"/x/y\"",
+            ),
+            (
+                "kind = \"output\", path = \"/x/y\"",
+                "kind = \"output\", path = \"/x\"",
+            ),
+        ] {
+            assert!(
+                validate(&bindings(ancestor, descendant)).is_ok(),
+                "an output ancestor hosting an output descendant is a settled refinement"
+            );
+        }
+
+        let rejected = error(&bindings(
+            "kind = \"output\", path = \"/x\"",
+            "kind = \"edit\", path = \"/x/y\"",
+        ));
+        assert_eq!(rejected.location(), "ritual.summon.c.binding[1].path");
         assert_eq!(
-            kind(&beside_pair(concat!(
-                "[ritual.summon.c]\n",
-                "command = [\"true\"]\n",
-                "after = [\"a\"]\n",
-                "binding = [\n",
-                "  { kind = \"output\", path = \"/x/y\" },\n",
-                "  { kind = \"output\", path = \"/x\" },\n",
-                "]\n"
-            ))),
-            GraphErrorKind::FileScopeContainsDescendant {
-                file: ViewPath::new("/x").unwrap(),
-                descendant: ViewPath::new("/x/y").unwrap(),
+            rejected.kind(),
+            &GraphErrorKind::IncoherentRefinement {
+                broad: BindingKind::Output,
+                broad_path: ViewPath::new("/x").unwrap(),
+                narrow: BindingKind::Edit,
+                narrow_path: ViewPath::new("/x/y").unwrap(),
             },
-            "the file scope is the ancestor whichever side declares it first"
+            "the refinement table still governs the pair, unslashed ancestor and all"
         );
 
         assert!(
-            validate(&beside_pair(concat!(
-                "[ritual.summon.c]\n",
-                "command = [\"true\"]\n",
-                "after = [\"a\"]\n",
-                "binding = [\n",
-                "  { kind = \"output\", path = \"/x\" },\n",
-                "  { kind = \"output\", path = \"/xy\" },\n",
-                "]\n"
-            )))
+            validate(&bindings(
+                "kind = \"output\", path = \"/x\"",
+                "kind = \"output\", path = \"/xy\"",
+            ))
             .is_ok(),
-            "containment is settled on segment boundaries, so '/xy' is a disjoint file"
-        );
-
-        assert!(
-            validate(&beside_pair(concat!(
-                "[ritual.summon.c]\n",
-                "command = [\"true\"]\n",
-                "after = [\"a\"]\n",
-                "binding = [\n",
-                "  { kind = \"output\", path = \"/x/\" },\n",
-                "  { kind = \"output\", path = \"/x/y\" },\n",
-                "]\n"
-            )))
-            .is_ok(),
-            "a recursive directory still hosts the descendants the refinement table permits"
+            "containment is settled on segment boundaries, so '/xy' is a disjoint node"
         );
     }
 

@@ -29,8 +29,8 @@ name = "example-service"        # human label; not a GIWRI identity
 
 [capture]
 include = [
-    "src/",                     # trailing slash: recursive directory scope
-    "Cargo.toml",               # no trailing slash: exact file
+    "src/",                     # a node and everything beneath it
+    "Cargo.toml",               # same rule; nothing is beneath a file
 ]
 exclude = [
     "target/",
@@ -38,7 +38,7 @@ exclude = [
 ]
 ```
 
-Capture patterns use the **binding path-scope algebra** — exact file or recursive directory, refined by the narrower scope — not a glob or gitignore pattern language. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
+Capture patterns use the **binding path-scope algebra** — a named node and everything beneath it, refined by the narrower scope — not a glob pattern language. A gitignore-style trailing slash is accepted and is *insignificant*: `src` and `src/` are the same entry, because whether a node is a file or a directory is a fact about captured project state rather than about how the entry was punctuated. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
 
 Capture is **preservation-first**. Omitting `[capture]`, or declaring it without `include`, captures the whole mutable project root except the engine-reserved paths. An explicit `include = []` is an intentionally empty Capture, distinct from omission. `exclude` entries refine whichever effective boundary applies. A narrowing that is valid but has no effect — an `exclude` against an explicitly empty capture, one that refines no `include`, or one that swallows an `include` whole — is a loud warning, not a rejection.
 
@@ -123,9 +123,11 @@ slots.artifacts = { path = "/dist/", kind = "tree" }
 - **`command`** — argv array. Shell interpretation only when explicitly spelled (`["sh", "-c", ...]`).
 - **`reuse`** — reuse policy; `"never"` when omitted, per the settled conservative default.
 - **`runtime`** — the runtime/capability contract. The V1 vocabulary is deliberately minimal (`capabilities` string list, `timeout`); the full capability/resource vocabulary is open and additive.
-- **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `output` / `scratch` / `effect`); `path` uses the trailing-slash scope convention: a trailing slash is the recursive directory scope, and anything else names exactly one file. A file-scoped path may therefore not also be the directory holding another declared path of the same view — one node cannot be both — and that claim is a validation error rather than a silently disjoint pair. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
+- **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `output` / `scratch` / `effect`); `path` **names one node**, and the scope it declares is that node together with everything beneath it — for a node that is a file, that is just the file, because nothing is beneath it. A trailing slash is accepted and insignificant, so `/dist` and `/dist/` are the same declaration. Two bindings that name one node contradict each other and are a validation error; a binding beneath another is an ordinary refinement, permitted or rejected by the settled refinement table for that pair of kinds. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
 - **`slots`** — the named semantic outputs of the Summon's result contract (below).
-- **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice. Each entry is stated once: two byte-identical entries in one `input` list are a validation error, because the repetition would derive one binding twice while the elaborated graph carries it once.
+- **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice. `target` names one node under the same rule as `binding`, and the trailing slash is equally insignificant there: whether the bound value is a file, a tree, or a collection is settled by the **declared kind of the slot it binds**, never by the punctuation of the target. Each entry is stated once: two entries in one `input` list that bind the same value at the same node under the same access are a validation error, because the repetition would derive one binding twice while the elaborated graph carries it once — and, the slash being insignificant, `/in` and `/in/` are the same node for that comparison.
+
+Path spelling is layered, like every other authored-versus-elaborated difference: the **normalized** document record digests the path exactly as authored, because that record is the authored document's identity, while the **elaborated** graph states the node with any trailing slash dropped. Two documents differing only in a trailing slash therefore have different normalized identities and byte-identical elaborated graphs.
 
 ## Slots
 

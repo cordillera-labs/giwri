@@ -48,7 +48,7 @@ mod tests {
     use crate::document_loading::load;
     use std::io::Write as _;
 
-    use crate::worked_example::WORKED_EXAMPLE;
+    use giwri_definition::WORKED_EXAMPLE;
 
     fn loaded(text: &str) -> Loaded {
         let mut file = tempfile::NamedTempFile::new().unwrap();

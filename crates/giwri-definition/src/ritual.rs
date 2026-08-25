@@ -119,30 +119,41 @@ pub enum BindingKind {
     Effect,
 }
 
-impl Keyword for BindingKind {
-    const EXPECTED: &'static str = "\"read\", \"edit\", \"output\", \"scratch\", \"effect\"";
+impl BindingKind {
+    /// Every declarable binding kind, in the order the vocabulary is stated.
+    const ALL: [Self; 5] = [
+        Self::Read,
+        Self::Edit,
+        Self::Output,
+        Self::Scratch,
+        Self::Effect,
+    ];
 
-    fn from_keyword(value: &str) -> Option<Self> {
-        match value {
-            "read" => Some(Self::Read),
-            "edit" => Some(Self::Edit),
-            "output" => Some(Self::Output),
-            "scratch" => Some(Self::Scratch),
-            "effect" => Some(Self::Effect),
-            _ => None,
-        }
-    }
-}
-
-impl fmt::Display for BindingKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+    /// The authored `kind` keyword this binding is written as, and the
+    /// spelling every canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
             Self::Read => "read",
             Self::Edit => "edit",
             Self::Output => "output",
             Self::Scratch => "scratch",
             Self::Effect => "effect",
-        })
+        }
+    }
+}
+
+impl Keyword for BindingKind {
+    const EXPECTED: &'static str = "\"read\", \"edit\", \"output\", \"scratch\", \"effect\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.keyword() == value)
+    }
+}
+
+impl fmt::Display for BindingKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
     }
 }
 
@@ -172,33 +183,42 @@ pub enum SlotKind {
     Collection,
 }
 
+impl SlotKind {
+    /// Every declarable slot kind, in the order the vocabulary is stated.
+    const ALL: [Self; 3] = [Self::File, Self::Tree, Self::Collection];
+
+    /// The authored `kind` keyword this slot is written as, and the spelling
+    /// every canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Tree => "tree",
+            Self::Collection => "collection",
+        }
+    }
+}
+
 impl Keyword for SlotKind {
     const EXPECTED: &'static str = "\"file\", \"tree\", \"collection\"";
 
     fn from_keyword(value: &str) -> Option<Self> {
-        match value {
-            "file" => Some(Self::File),
-            "tree" => Some(Self::Tree),
-            "collection" => Some(Self::Collection),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|kind| kind.keyword() == value)
     }
 }
 
 impl fmt::Display for SlotKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::File => "file",
-            Self::Tree => "tree",
-            Self::Collection => "collection",
-        })
+        f.write_str(self.keyword())
     }
 }
 
 /// A named semantic output of a Summon's result contract.
 ///
 /// `path` and `kind` describe how the shell result is observed; they are not
-/// the identity of the slot value.
+/// the identity of the slot value. `kind` is where the file-or-directory truth
+/// about the named node lives, which is why nothing about it is read out of
+/// the spelling of `path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummonSlot {
     pub path: ViewPath,

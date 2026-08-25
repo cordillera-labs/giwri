@@ -218,7 +218,7 @@ pub(crate) fn parse_document(location: &'static str, text: &str) -> Result<toml:
 mod tests {
     use super::*;
     use crate::name::{NameError, SlotRefError};
-    use crate::scope::{CapturePatternError, PathScope, ViewPathError};
+    use crate::scope::{CapturePatternError, ViewPathError};
 
     #[derive(Debug, PartialEq)]
     enum Mood {
@@ -375,8 +375,8 @@ mod tests {
                 .unwrap()
                 .view_path()
                 .unwrap()
-                .scope(),
-            PathScope::RecursiveDirectory
+                .as_node(),
+            "/dist"
         );
         assert_eq!(
             reader

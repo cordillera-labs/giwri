@@ -168,9 +168,9 @@ fn digest_of(domain: DigestDomain, record: &CanonicalJson) -> ContentDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::tests::WORKED_EXAMPLE;
     use crate::fault_overlay::{FaultOverlay, FaultRule};
     use crate::name::Name;
+    use crate::worked_example::WORKED_EXAMPLE;
 
     fn identity(text: &str) -> DocumentIdentity {
         DocumentIdentity::compute(text).unwrap().0

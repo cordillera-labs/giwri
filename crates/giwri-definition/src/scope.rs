@@ -1,9 +1,24 @@
-//! The authored path-scope algebra shared by bindings, input targets, slot
-//! adapters, and Capture configuration.
+//! The authored path scopes shared by bindings, input targets, slot adapters,
+//! and Capture configuration.
 //!
-//! Authored paths are not a glob or gitignore pattern language. A trailing
-//! slash means the recursive directory scope rooted at that path; anything
-//! else names one exact file. The two concrete types differ only in the
+//! An authored path names one **node**, and its scope is that node together
+//! with everything beneath it — for a node that turns out to be a file, that
+//! is just the file, because nothing is beneath it. There is no second scope
+//! form to choose between, so the trailing slash carries no meaning: `src` and
+//! `src/` name the same node. It is accepted because authors trained on
+//! gitignore will write it, and it is *semantically inert*.
+//!
+//! Whether a node is a file or a directory is never encoded in its spelling.
+//! Where a value is involved it follows from the declared slot kind, and for a
+//! view binding it follows from the captured tree the view is materialized
+//! from — facts about content, settled where content is settled, rather than
+//! punctuation the author has to keep in agreement with them.
+//!
+//! Both types therefore carry two spellings of one path, which is the settled
+//! two-layer split made concrete: the authored spelling, digested verbatim by
+//! the normalized document record because that record *is* the authored
+//! document's identity, and the canonical node form, used by every semantic
+//! comparison and by the elaborated graph. The two types differ only in the
 //! coordinate system they address: [`ViewPath`] addresses the absolute
 //! execution view presented to a Waking, while [`CapturePattern`] addresses
 //! project-relative content and therefore reuses the core [`LogicalPath`]
@@ -16,28 +31,9 @@ use std::fmt;
 /// configuration therefore may not mention.
 pub const ENGINE_RESERVED_CAPTURE_SEGMENTS: [&str; 2] = [".giwri", ".git"];
 
-/// Whether an authored path names one file or a recursive directory scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PathScope {
-    /// No trailing slash: exactly one file.
-    File,
-    /// Trailing slash: the directory and everything beneath it.
-    RecursiveDirectory,
-}
-
-impl PathScope {
-    #[must_use]
-    pub const fn is_recursive(self) -> bool {
-        matches!(self, Self::RecursiveDirectory)
-    }
-}
-
-fn split_scope(value: &str) -> (&str, PathScope) {
-    value
-        .strip_suffix('/')
-        .map_or((value, PathScope::File), |body| {
-            (body, PathScope::RecursiveDirectory)
-        })
+/// The path body without the inert trailing slash an author may have written.
+fn node_body(value: &str) -> &str {
+    value.strip_suffix('/').unwrap_or(value)
 }
 
 /// Error returned when an authored execution-view path has no single portable
@@ -71,15 +67,32 @@ impl fmt::Display for ViewPathError {
 
 impl std::error::Error for ViewPathError {}
 
-/// An absolute path in a Summon's declared execution view, carrying its scope.
+/// An absolute path naming one node of a Summon's declared execution view.
+///
+/// Two spellings of one path are recoverable, and which one a caller wants is
+/// always a question of which identity layer it is speaking for:
+/// [`Self::to_authored`] is what the author wrote, and is what the normalized
+/// document record digests; [`Self::as_node`] is the canonical node, without
+/// the inert trailing slash, and is what every semantic comparison and the
+/// elaborated graph use. They differ by exactly one character, so only the
+/// node and the author's punctuation are stored.
+///
+/// Equality is over both, so a value can always be rendered back as it was
+/// authored; code asking whether two declarations address the same node asks
+/// [`crate::path_overlap::containment`], which compares nodes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewPath {
-    canonical: String,
-    scope: PathScope,
+    node: String,
+    /// Whether the author wrote the inert trailing slash. Never set for the
+    /// root, whose node spelling already is its separator.
+    slashed: bool,
 }
 
 impl ViewPath {
     /// Creates an execution-view path from its authored text.
+    ///
+    /// A trailing slash is accepted and preserved, and names the same node as
+    /// the same path without it.
     ///
     /// # Errors
     ///
@@ -94,25 +107,28 @@ impl ViewPath {
         if value.is_empty() {
             return Err(ViewPathError::Empty);
         }
-        let Some(rest) = value.strip_prefix('/') else {
-            return Err(ViewPathError::Relative);
-        };
+        // Separator style is diagnosed before absoluteness: a Windows-style
+        // path is not a relative path that happens to lack a leading slash,
+        // and telling its author to prepend '/' would send them to a path that
+        // still cannot mean anything here.
         if value.contains('\\') {
             return Err(ViewPathError::Backslash);
         }
+        let Some(rest) = value.strip_prefix('/') else {
+            return Err(ViewPathError::Relative);
+        };
         if value.chars().any(char::is_control) {
             return Err(ViewPathError::ControlCharacter);
         }
         if rest.is_empty() {
             return Ok(Self {
-                canonical: "/".to_owned(),
-                scope: PathScope::RecursiveDirectory,
+                node: "/".to_owned(),
+                slashed: false,
             });
         }
 
-        let (body, scope) = split_scope(rest);
         let mut segments = Vec::new();
-        for segment in body.split('/') {
+        for segment in node_body(rest).split('/') {
             match segment {
                 "" => return Err(ViewPathError::EmptySegment),
                 "." => return Err(ViewPathError::CurrentDirectorySegment),
@@ -121,29 +137,31 @@ impl ViewPath {
             }
         }
 
-        let suffix = if scope.is_recursive() { "/" } else { "" };
         Ok(Self {
-            canonical: format!("/{}{suffix}", segments.join("/")),
-            scope,
+            node: format!("/{}", segments.join("/")),
+            slashed: rest.ends_with('/'),
         })
     }
 
-    /// The canonical authored text, including the trailing slash of a
-    /// recursive directory scope.
+    /// The path exactly as authored, trailing slash and all.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.canonical
+    pub fn to_authored(&self) -> String {
+        self.to_string()
     }
 
+    /// The canonical node this path names, without the inert trailing slash.
     #[must_use]
-    pub const fn scope(&self) -> PathScope {
-        self.scope
+    pub fn as_node(&self) -> &str {
+        &self.node
     }
 }
 
 impl fmt::Display for ViewPath {
+    /// Renders the authored spelling, so a diagnostic quotes the line the
+    /// author has open rather than a respelling of it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.canonical)
+        let suffix = if self.slashed { "/" } else { "" };
+        write!(f, "{}{suffix}", self.node)
     }
 }
 
@@ -170,15 +188,25 @@ impl fmt::Display for CapturePatternError {
 
 impl std::error::Error for CapturePatternError {}
 
-/// A project-relative Capture boundary entry with its scope.
+/// A project-relative Capture boundary entry naming one node.
+///
+/// The same two spellings [`ViewPath`] carries, for the same reason:
+/// [`Self::to_authored`] is what the author wrote, and [`Self::path`] is the
+/// canonical node.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CapturePattern {
     path: LogicalPath,
-    scope: PathScope,
+    /// Whether the author wrote the inert trailing slash.
+    slashed: bool,
 }
 
 impl CapturePattern {
     /// Creates a Capture boundary entry from its authored text.
+    ///
+    /// A trailing slash is accepted and preserved, and names the same node as
+    /// the same path without it: include and exclude entries read like the
+    /// gitignore lines authors are used to writing, without the trailing
+    /// slash meaning anything different here.
     ///
     /// # Errors
     ///
@@ -193,8 +221,7 @@ impl CapturePattern {
         if value.is_empty() {
             return Err(CapturePatternError::Empty);
         }
-        let (body, scope) = split_scope(value);
-        let path = LogicalPath::new(body).map_err(CapturePatternError::Path)?;
+        let path = LogicalPath::new(node_body(value)).map_err(CapturePatternError::Path)?;
 
         let first = path.as_str().split('/').next().unwrap_or_default();
         for reserved in ENGINE_RESERVED_CAPTURE_SEGMENTS {
@@ -202,24 +229,30 @@ impl CapturePattern {
                 return Err(CapturePatternError::EngineReserved(reserved));
             }
         }
-        Ok(Self { path, scope })
+        Ok(Self {
+            path,
+            slashed: value.ends_with('/'),
+        })
     }
 
-    /// The canonical project-relative path, without any trailing slash.
+    /// The canonical project-relative node, without any trailing slash.
     #[must_use]
     pub const fn path(&self) -> &LogicalPath {
         &self.path
     }
 
+    /// The entry exactly as authored, trailing slash and all.
     #[must_use]
-    pub const fn scope(&self) -> PathScope {
-        self.scope
+    pub fn to_authored(&self) -> String {
+        self.to_string()
     }
 }
 
 impl fmt::Display for CapturePattern {
+    /// Renders the authored spelling, so a warning quotes the entry the author
+    /// wrote.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let suffix = if self.scope.is_recursive() { "/" } else { "" };
+        let suffix = if self.slashed { "/" } else { "" };
         write!(f, "{}{suffix}", self.path)
     }
 }
@@ -228,21 +261,32 @@ impl fmt::Display for CapturePattern {
 mod tests {
     use super::*;
 
+    /// The trailing slash is preserved for the authoring layer and dropped
+    /// for the semantic one; it never selects between two kinds of scope.
     #[test]
-    fn view_paths_carry_the_trailing_slash_scope() {
-        let file = ViewPath::new("/results/report.json").unwrap();
-        assert_eq!(file.as_str(), "/results/report.json");
-        assert_eq!(file.scope(), PathScope::File);
-        assert!(!file.scope().is_recursive());
+    fn view_paths_keep_the_authored_spelling_and_canonicalize_the_node() {
+        let plain = ViewPath::new("/results/report.json").unwrap();
+        assert_eq!(plain.to_authored(), "/results/report.json");
+        assert_eq!(plain.as_node(), "/results/report.json");
 
-        let directory = ViewPath::new("/workspace/generated/").unwrap();
-        assert_eq!(directory.to_string(), "/workspace/generated/");
-        assert_eq!(directory.scope(), PathScope::RecursiveDirectory);
-        assert!(directory.scope().is_recursive());
+        let slashed = ViewPath::new("/workspace/generated/").unwrap();
+        assert_eq!(slashed.to_string(), "/workspace/generated/");
+        assert_eq!(slashed.as_node(), "/workspace/generated");
+
+        let unslashed = ViewPath::new("/workspace/generated").unwrap();
+        assert_eq!(
+            unslashed.as_node(),
+            slashed.as_node(),
+            "both spellings name one node"
+        );
+        assert_ne!(
+            unslashed, slashed,
+            "while the authored spelling still tells them apart for the normalized record"
+        );
 
         let root = ViewPath::new("/").unwrap();
-        assert_eq!(root.as_str(), "/");
-        assert_eq!(root.scope(), PathScope::RecursiveDirectory);
+        assert_eq!(root.to_authored(), "/");
+        assert_eq!(root.as_node(), "/");
     }
 
     #[test]
@@ -250,6 +294,12 @@ mod tests {
         assert_eq!(ViewPath::new(""), Err(ViewPathError::Empty));
         assert_eq!(ViewPath::new("workspace/"), Err(ViewPathError::Relative));
         assert_eq!(ViewPath::new(r"/a\b"), Err(ViewPathError::Backslash));
+        assert_eq!(
+            ViewPath::new(r"workspace\generated"),
+            Err(ViewPathError::Backslash),
+            "a Windows-style path is diagnosed by its separators, not sent to add a leading '/'"
+        );
+        assert_eq!(ViewPath::new(r"C:\dist"), Err(ViewPathError::Backslash));
         assert_eq!(
             ViewPath::new("/a\u{0000}b"),
             Err(ViewPathError::ControlCharacter)
@@ -299,14 +349,21 @@ mod tests {
     }
 
     #[test]
-    fn capture_patterns_are_relative_scoped_paths() {
-        let directory = CapturePattern::new("src/").unwrap();
-        assert_eq!(directory.path().as_str(), "src");
-        assert_eq!(directory.scope(), PathScope::RecursiveDirectory);
-        assert_eq!(directory.to_string(), "src/");
+    fn capture_patterns_are_relative_nodes_written_either_way() {
+        let slashed = CapturePattern::new("src/").unwrap();
+        assert_eq!(slashed.path().as_str(), "src");
+        assert_eq!(slashed.to_authored(), "src/");
+        assert_eq!(slashed.to_string(), "src/");
+
+        let unslashed = CapturePattern::new("src").unwrap();
+        assert_eq!(
+            unslashed.path(),
+            slashed.path(),
+            "a gitignore-style trailing slash names the same node"
+        );
+        assert_eq!(unslashed.to_string(), "src");
 
         let file = CapturePattern::new("Cargo.toml").unwrap();
-        assert_eq!(file.scope(), PathScope::File);
         assert_eq!(file.to_string(), "Cargo.toml");
 
         let nested = CapturePattern::new("src/generated/").unwrap();

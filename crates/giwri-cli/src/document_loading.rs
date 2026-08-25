@@ -6,9 +6,7 @@
 //! only adds what it reports on top of an already-[`Loaded`] document.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{
-    DocumentIdentity, ProjectConfig, RitualDocument, StaticPlan, ValidatedRitual,
-};
+use giwri_definition::{DocumentIdentity, ProjectConfig, StaticPlan, ValidatedRitual};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +14,6 @@ use std::path::{Path, PathBuf};
 /// resolved into the derived facts every command reports on.
 #[derive(Debug)]
 pub struct Loaded {
-    pub document: RitualDocument,
     pub graph: ValidatedRitual,
     pub identity: DocumentIdentity,
     pub plan: StaticPlan,
@@ -37,10 +34,9 @@ pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
         )
     })?;
     let (identity, document) = DocumentIdentity::compute(&text)?;
-    let graph = ValidatedRitual::validate(&document.ritual)?;
+    let graph = ValidatedRitual::validate(document.ritual)?;
     let plan = StaticPlan::compute(&graph);
     Ok(Loaded {
-        document,
         graph,
         identity,
         plan,

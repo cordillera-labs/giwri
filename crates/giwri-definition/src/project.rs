@@ -1,9 +1,11 @@
 //! `giwri.toml`: tracked project configuration.
 //!
 //! This file is the single authority for Capture boundaries and never
-//! contains Ritual definitions. Its include/exclude entries are the binding
-//! path-scope algebra — exact file or recursive directory, refined by the
-//! narrower scope — not a glob or gitignore pattern language.
+//! contains Ritual definitions. Its include/exclude entries are the same node
+//! scopes bindings use — one named node and everything beneath it, refined by
+//! the narrower scope — not a glob pattern language. A gitignore-style
+//! trailing slash is accepted and means nothing extra: `src` and `src/` are
+//! one entry.
 //!
 //! Capture is preservation-first. If the author omits `[capture]`, or declares
 //! `[capture]` without `include`, the effective boundary is the whole mutable
@@ -285,7 +287,7 @@ mod tests {
     use super::*;
     use crate::document::SCHEMA_VERSION;
     use crate::error::DefinitionErrorKind;
-    use crate::scope::{CapturePatternError, PathScope};
+    use crate::scope::CapturePatternError;
     use giwri_core::LogicalPathError;
 
     /// The `giwri.toml` example of `docs/authored-surface-schema.md`.
@@ -296,8 +298,8 @@ name = "example-service"        # human label; not a GIWRI identity
 
 [capture]
 include = [
-    "src/",                     # trailing slash: recursive directory scope
-    "Cargo.toml",               # no trailing slash: exact file
+    "src/",                     # a node and everything beneath it
+    "Cargo.toml",               # same rule; nothing is beneath a file
 ]
 exclude = [
     "target/",
@@ -327,8 +329,8 @@ exclude = [
             }
         );
         let include = config.capture.include.as_ref().unwrap();
-        assert_eq!(include[0].scope(), PathScope::RecursiveDirectory);
-        assert_eq!(include[1].scope(), PathScope::File);
+        assert_eq!(include[0].path().as_str(), "src");
+        assert_eq!(include[1].path().as_str(), "Cargo.toml");
 
         let copy = config.clone();
         assert_eq!(copy, config);

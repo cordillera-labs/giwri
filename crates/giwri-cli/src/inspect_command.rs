@@ -114,7 +114,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .map(|(slot_name, slot)| SlotPayload {
                     name: slot_name.to_string(),
                     kind: slot_kind(slot.kind),
-                    path: Some(slot.path.as_str().to_owned()),
+                    path: Some(slot.path.as_node().to_owned()),
                 })
                 .collect();
             SummonPayload {
@@ -141,7 +141,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .map(|binding| BindingPayload {
                     slot: binding.slot.to_string(),
                     source: binding.source.keyword().to_owned(),
-                    target: binding.target.as_str().to_owned(),
+                    target: binding.target.as_node().to_owned(),
                     access: binding.access.keyword().to_owned(),
                 })
                 .collect(),
@@ -167,7 +167,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
             template: expansion.template.to_string(),
             collection: expansion.collection.to_string(),
             key: expansion.key.to_string(),
-            item_target: expansion.item.target.as_str().to_owned(),
+            item_target: expansion.item.target.as_node().to_owned(),
         })
         .collect();
 
@@ -307,7 +307,7 @@ pub fn render_table(payload: &InspectPayload) -> String {
 mod tests {
     use super::*;
     use crate::document_loading::load;
-    use crate::worked_example::WORKED_EXAMPLE;
+    use giwri_definition::WORKED_EXAMPLE;
     use std::io::Write as _;
 
     fn loaded(text: &str) -> Loaded {
@@ -329,7 +329,11 @@ mod tests {
         assert!(fetch.is_entry);
         assert_eq!(fetch.rank, 0);
         assert_eq!(fetch.slots.len(), 1);
-        assert_eq!(fetch.slots[0].path.as_deref(), Some("/workspace/"));
+        assert_eq!(
+            fetch.slots[0].path.as_deref(),
+            Some("/workspace"),
+            "the report states the node a path names, as the elaborated graph does"
+        );
 
         let run_scenario = payload
             .plan

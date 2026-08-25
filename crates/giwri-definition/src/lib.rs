@@ -33,6 +33,7 @@ mod reader;
 mod ritual;
 mod scope;
 mod static_plan;
+mod worked_example;
 
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
 pub use document::{
@@ -47,8 +48,8 @@ pub use elaborated_graph::{elaborated_graph_digest, elaborated_graph_record};
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
 pub use graph::{
-    DerivedEdge, EdgeBinding, EffectivePolicy, RelationKind, StructuralRelation, ValidatedRitual,
-    ValueSource,
+    DerivedEdge, EdgeBinding, EffectivePolicy, ProducerKind, RelationKind, StructuralRelation,
+    ValidatedRitual, ValueSource,
 };
 pub use graph_error::{GraphError, GraphErrorKind};
 pub use name::{
@@ -62,7 +63,7 @@ pub use ritual::{
     SummonSlot,
 };
 pub use scope::{
-    CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, PathScope, ViewPath,
-    ViewPathError,
+    CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,
 };
 pub use static_plan::StaticPlan;
+pub use worked_example::WORKED_EXAMPLE;

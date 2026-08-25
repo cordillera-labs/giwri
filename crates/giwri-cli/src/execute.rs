@@ -261,7 +261,7 @@ fn run_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worked_example::WORKED_EXAMPLE;
+    use giwri_definition::WORKED_EXAMPLE;
 
     fn fixture(text: &str) -> tempfile::NamedTempFile {
         let mut file = tempfile::NamedTempFile::new().unwrap();

@@ -66,7 +66,6 @@ mod identity_payload;
 mod inspect_command;
 mod validate_command;
 mod why_command;
-mod worked_example;
 
 pub use capture_warning_report::{capture_warnings, warning_line};
 pub use cli::{Cli, Command, WhyQuestion};

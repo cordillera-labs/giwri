@@ -141,8 +141,8 @@ impl StaticPlan {
 mod tests {
     use super::*;
     use crate::document::RitualDocument;
-    use crate::document::tests::WORKED_EXAMPLE;
     use crate::graph::ValidatedRitual;
+    use crate::worked_example::WORKED_EXAMPLE;
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
@@ -150,7 +150,7 @@ mod tests {
 
     fn plan(text: &str) -> StaticPlan {
         let document = RitualDocument::parse(text).expect("fixture must parse");
-        let graph = ValidatedRitual::validate(&document.ritual).expect("fixture must validate");
+        let graph = ValidatedRitual::validate(document.ritual).expect("fixture must validate");
         StaticPlan::compute(&graph)
     }
 

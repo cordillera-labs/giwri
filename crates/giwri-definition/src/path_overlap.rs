@@ -1,11 +1,16 @@
 //! How two declared path scopes of one execution view relate, and which
 //! refinements the settled scope algebra permits.
 //!
+//! Every scope is one node and everything beneath it, so the relation between
+//! two of them is pure segment-prefix containment over the nodes they name —
+//! there is no file-versus-directory case to weigh, and the trailing slash an
+//! author may have written is not consulted.
+//!
 //! Views compose by specificity rather than by a global mode priority: a
 //! more-specific scope may refine a less-specific one when their origin and
-//! lifecycle semantics stay coherent, contradictory equal scopes are invalid,
-//! and a writable-from-fresh ancestor cannot host an `edit` descendant that
-//! depends on inherited content the ancestor removed.
+//! lifecycle semantics stay coherent, two declarations of one node are
+//! contradictory, and a writable-from-fresh ancestor cannot host an `edit`
+//! descendant that depends on inherited content the ancestor removed.
 
 use crate::ritual::BindingKind;
 use crate::scope::{CapturePattern, ViewPath};
@@ -21,26 +26,17 @@ pub enum Containment {
     ContainedBy,
 }
 
-/// The path body without its scope-marking trailing slash, so that a file and
-/// a directory declaration of the same path are recognized as one node.
-fn body(path: &ViewPath) -> &str {
-    let text = path.as_str();
-    text.strip_suffix('/').unwrap_or(text)
-}
-
 /// Whether `outer` sits strictly above `inner`, on a segment boundary.
 ///
-/// The declared scope of `outer` is deliberately not consulted: a file scope
-/// that sits above another declared path is an overlap rather than a disjoint
-/// pair, because the same node would have to be both one exact file and the
-/// directory holding that descendant. The scope algebra rejects that; leaving
-/// it out of the overlap relation would silently accept it instead.
+/// The root is the one node whose canonical spelling is its own separator, so
+/// its prefix is the empty string rather than `/`.
 fn contains(outer: &str, inner: &str) -> bool {
+    let outer = outer.strip_suffix('/').unwrap_or(outer);
     inner.starts_with(&format!("{outer}/"))
 }
 
-/// The one containment relation, over the scope-stripped path bodies of
-/// whichever coordinate system the caller addresses.
+/// The one containment relation, over the canonical nodes of whichever
+/// coordinate system the caller addresses.
 fn related(first: &str, second: &str) -> Option<Containment> {
     if first == second {
         return Some(Containment::Equal);
@@ -57,7 +53,7 @@ fn related(first: &str, second: &str) -> Option<Containment> {
 /// Reports how two declared scopes overlap, or `None` when they are disjoint.
 #[must_use]
 pub fn containment(first: &ViewPath, second: &ViewPath) -> Option<Containment> {
-    related(body(first), body(second))
+    related(first.as_node(), second.as_node())
 }
 
 /// Reports how two Capture boundary entries overlap, or `None` when they are
@@ -113,11 +109,11 @@ mod tests {
     }
 
     #[test]
-    fn a_file_scope_sitting_above_another_path_still_overlaps_it() {
+    fn an_unslashed_scope_contains_its_descendants_exactly_as_a_slashed_one_does() {
         assert_eq!(
             containment(&path("/app"), &path("/app/src")),
             Some(Containment::Contains),
-            "the same node cannot be both one exact file and a directory"
+            "the trailing slash is not what makes a scope hold descendants"
         );
         assert_eq!(
             containment(&path("/app/src"), &path("/app")),
@@ -137,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_node_is_equal_whichever_scope_marker_is_authored() {
+    fn the_same_node_is_equal_whichever_way_it_is_spelled() {
         assert_eq!(
             containment(&path("/app/"), &path("/app/")),
             Some(Containment::Equal)
@@ -145,7 +141,7 @@ mod tests {
         assert_eq!(
             containment(&path("/app"), &path("/app/")),
             Some(Containment::Equal),
-            "one node cannot be both a file and a directory"
+            "the trailing slash is inert, so both spellings name one node"
         );
     }
 
@@ -166,7 +162,7 @@ mod tests {
         assert_eq!(
             capture_containment(&pattern("src/"), &pattern("src")),
             Some(Containment::Equal),
-            "the trailing slash marks scope, not a different node"
+            "the trailing slash is inert here too"
         );
         assert_eq!(
             capture_containment(&pattern("src/"), &pattern("srcery/")),
