@@ -225,29 +225,35 @@ GIWRI remains semantically opaque to domain meanings such as candidate, evaluato
 
 ## Edge activation policy and fan-in resolution — settled for V1
 
-### One edge kind
+### One derived dependency representation
 
-Declared edges are **one kind**: a directed edge from a producer Summon to a consumer Summon, carrying an **optional value binding** (a producer output slot bound to a consumer target path and access mode). "Artifact-derived" and "order-only" describe whether a value binding is present, not distinct edge classes with distinct gating, hashing, or diagnostic machinery. All declared edges participate identically in cycle detection and in the canonical elaborated-graph identity, with the value binding and activation policy part of the hashed structure.
+A consumer-side dependency is represented by one derived producer→consumer relation, optionally carrying one or more value bindings into the consumer's declared targets. “Artifact-derived” and “order-only” describe whether a value binding is present; they are not separate edge classes with separate cycle, hashing, or diagnostic machinery.
 
-### Producer output policy activates edges
+The producer's **source mechanism** still matters. A Summon-produced dependency is disposition-routed by that Summon's effective output policy. A Gather-produced dependency carries an ordinary Gather slot value and becomes available when the Gather projection commits; Gather has no terminal disposition and no output policy. `project.capture` is instance-initial immutable state rather than a runtime producer edge at all.
 
-Edge activation is a **producer-side declared output policy**, not a property of the edge or a consumer-side gating rule. When an Activation reaches a terminal disposition, its Summon's declared policy maps the closed disposition vocabulary (`resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `abandoned` / `skipped`, with typed detail classes as applicable) to the set of outgoing edges activated next: none (a declared halt or a dead-end leaf), one, or several (ordinary fan-out, including parallel dead-end branches such as an audit/logging spur).
+The shared derived-relation representation therefore does **not** imply one universal readiness rule. It means graph identity and downstream dependency accounting do not invent parallel edge type systems merely because different producer kinds establish availability differently.
 
-The **default policy** is: activate all outgoing edges on `resolved`, activate none otherwise.
+### Summon output policy activates Summon-produced edges
 
-A workflow-stopping outcome is a policy that activates nothing and declares a terminal graph state; always-continue is a policy that activates its edges on every semantically valid disposition class; conditional branching switches disposition classes to different edge sets. These are all the same mechanism.
+For a Summon producer, edge activation is a **producer-side declared output policy**, not a property of the edge or a consumer-side gating rule. When an Activation reaches a terminal disposition, its Summon's declared policy maps the closed disposition vocabulary (`resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `abandoned` / `skipped`, with typed detail classes as applicable) to the set of outgoing Summon-produced edges activated next: none (a declared halt or a dead-end leaf), one, or several (ordinary fan-out, including parallel dead-end branches such as an audit/logging spur).
+
+The **default Summon policy** is: activate all outgoing Summon-produced edges on `resolved`, activate none otherwise.
+
+A workflow-stopping outcome is a policy that activates nothing and declares a terminal graph state; always-continue is a policy that activates its Summon-produced edges on every semantically valid disposition class; conditional branching switches disposition classes to different edge sets. These are all the same mechanism.
 
 **Envelope predicates are reserved, not V1.** The durable policy record shape must reserve switching on declared keys/values of a typed result envelope, with predicates that are deterministic, declared in the pinned definition, and evaluated only against committed resolution values — never against retained Waking evidence. The predicate language itself is deliberately deferred with the rest of rich conditional control; V1 policies switch on disposition classes only.
 
-A consumer whose incoming edge is not activated receives the ordinary `skipped` disposition through its own policy, so non-activation propagates by the same mechanism rather than a separate rule.
+A consumer whose Summon-produced incoming edge is not activated receives the ordinary `skipped` disposition through its own policy, so non-activation propagates by the same mechanism rather than a separate rule.
 
 `input_conflicted` is a pre-Waking terminal disposition. Therefore a recovery edge activated by `input_conflicted` cannot obtain an ordinary `from` value or `evidence-from` value from the conflicted Activation itself: there is neither an `ActivationResolution` nor a triggering Waking. Recovery successors consume the conflicting operands through explicit bindings from their original producers (or, in a future schema, an explicitly declared engine-projected conflict value). An order-only policy edge from the conflicted Activation is sufficient to carry the control dependency.
 
-### Fan-in is an AND-join over ordinary declared bindings
+Gather does not participate in this disposition-routing machinery. Once its authoritative population is terminal and the declared projection commits, its output slots are available to every declared consumer binding from that Gather. Gather cannot selectively activate one consumer and suppress another; any acceptance, branching, or winner-selection logic belongs in an ordinary downstream Summon.
 
-A consumer with multiple incoming edges becomes eligible when **every** incoming edge has been decided and activated (AND-join). Any incoming edge decided as not-activated makes the consumer `skipped` under the default policy.
+### Fan-in is an AND-join over ordinary declared dependencies
 
-Multiple activated incoming value bindings are assembled using the same target-path and materialization rules as any other Activation input. Fan-in does not introduce a second state-combination algebra.
+A consumer with multiple incoming dependencies becomes eligible when **every** incoming dependency has been decided according to its producer mechanism. A Summon-produced dependency is decided by the predecessor Activation's effective policy; a Gather-produced value dependency is decided when the Gather projection commits and its declared slot becomes available. Any Summon-produced incoming edge decided as not activated makes the consumer `skipped` under the default V1 AND-join rule.
+
+Multiple available incoming value bindings are assembled using the same target-path and materialization rules as any other Activation input regardless of whether their values came from Summon resolutions, retained failure evidence, Gather projections, or instance-initial project state. Fan-in does not introduce a second state-combination algebra.
 
 Each immutable input binding contributes a deterministic **materialization projection** into the consumer's private execution view at its declared target. Those projections compose when one process-visible view can satisfy all of them simultaneously:
 
