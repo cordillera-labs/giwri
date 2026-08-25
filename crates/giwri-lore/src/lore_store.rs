@@ -1,0 +1,1872 @@
+//! The authoritative definition-revision store.
+//!
+//! The store keeps three kinds of durable thing beneath the engine-private
+//! root, and exactly one of them is mutable:
+//!
+//! ```text
+//! .giwri/lore/revisions/<revision-uuid>.json   immutable authoring events
+//! .giwri/lore/rituals/<lineage-uuid>.json      the head pointer, per Ritual
+//! .giwri/lore/snapshots/<definition-text-hex>  the exact authored bytes
+//! ```
+//!
+//! Revision records are immutable and identified by observation identity, so
+//! writing one that is already stored is an idempotent no-op and writing
+//! different bytes under an identity the store already knows is corruption,
+//! never an update. The head pointer moves only through a compare-and-set
+//! against the revision the caller expected to find, so two authors working
+//! from one parent produce sibling revisions instead of overwriting each
+//! other.
+//!
+//! Snapshots are content-addressed under the `definition-text` digest of the
+//! whole root document, because an unbound or apocryphal revision has to
+//! preserve the definition itself and not merely a digest of it: execution may
+//! proceed with unbound lineage; it should not proceed without preserving the
+//! definition.
+
+use crate::divergence::{Divergence, RitualStatus};
+use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
+use crate::revision_records::{
+    BindingStatus, DefinitionRevisionRecord, ProvenanceNote, RegisteredRitual, RevisionOrigin,
+};
+use crate::store_files::{
+    REVISIONS_DIRECTORY, RITUALS_DIRECTORY, SNAPSHOTS_DIRECTORY, StoreFiles, giwri_root_of, joined,
+};
+use giwri_core::{ContentDigest, DefinitionRevisionId, LogicalPath, WorkflowLineageId};
+use giwri_definition::{DocumentIdentity, Name};
+use std::path::Path;
+
+/// Whether a commit of byte-identical content is an authoring event or a
+/// mistake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdenticalContentPolicy {
+    /// Refuse: nothing changed, and an unnoticed re-commit is usually an
+    /// accident.
+    Refuse,
+    /// Record the authoring event anyway. Deliberate, and legal.
+    Record,
+}
+
+/// What an import should do with a provenance-incomplete definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportPlan {
+    /// Preserve the exact revision and mark it apocryphal: valid, possibly
+    /// executable, of uncertain origin, and attached to no established
+    /// lineage.
+    PreserveApocryphal,
+    /// Establish the definition as the root of a new local lineage, tracked at
+    /// this path under this name.
+    EstablishNewRoot {
+        tracked_path: LogicalPath,
+        name: Name,
+    },
+}
+
+/// A tracked Ritual and the root revision that established it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RitualRegistration {
+    pub ritual: RegisteredRitual,
+    pub root_revision: DefinitionRevisionRecord,
+}
+
+/// What an import did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportOutcome {
+    /// The exact content identity recovered a revision the store already
+    /// holds. Nothing was written: copy/paste transport does not make a known
+    /// definition a new historical fact.
+    OriginRecovered(Box<DefinitionRevisionRecord>),
+    /// A new local lineage was established with this definition at its root.
+    RootEstablished(Box<RitualRegistration>),
+    /// The exact revision was preserved and marked apocryphal.
+    ApocryphalPreserved(Box<DefinitionRevisionRecord>),
+}
+
+/// The definition-revision store rooted at one project's engine-private
+/// subtree.
+#[derive(Debug)]
+pub struct LoreStore {
+    files: StoreFiles,
+}
+
+impl LoreStore {
+    /// Creates the store layout beneath an engine-private root, or adopts the
+    /// layout already there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UnwritableStore`] when a store directory
+    /// cannot be created.
+    pub fn initialize(giwri_root: &Path) -> LoreResult<Self> {
+        let files = StoreFiles::new(giwri_root);
+        files.create_directories()?;
+        Ok(Self { files })
+    }
+
+    /// Opens the store beneath an engine-private root that already has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::StoreNotInitialized`] when no store has been
+    /// created there.
+    pub fn open(giwri_root: &Path) -> LoreResult<Self> {
+        let files = StoreFiles::new(giwri_root);
+        if files.is_initialized() {
+            Ok(Self { files })
+        } else {
+            Err(LoreError::new(
+                giwri_root.display().to_string(),
+                LoreErrorKind::StoreNotInitialized,
+            ))
+        }
+    }
+
+    /// Creates the store in the engine-private subtree of a project root.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::initialize`].
+    pub fn initialize_project(project_root: &Path) -> LoreResult<Self> {
+        Self::initialize(&giwri_root_of(project_root))
+    }
+
+    /// Opens the store in the engine-private subtree of a project root.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`].
+    pub fn open_project(project_root: &Path) -> LoreResult<Self> {
+        Self::open(&giwri_root_of(project_root))
+    }
+
+    /// Registers a tracked Ritual and records its root revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UncommittableDocument`] when `text` is not a
+    /// Ritual root document, [`LoreErrorKind::RitualAlreadyTracked`] when the
+    /// path is already registered, and any store read or write rejection.
+    pub fn track(
+        &self,
+        tracked_path: &LogicalPath,
+        name: &Name,
+        text: &str,
+    ) -> LoreResult<RitualRegistration> {
+        let identity = identity_of(tracked_path.as_str(), text)?;
+        self.establish_root(
+            tracked_path,
+            name,
+            text,
+            &identity,
+            RevisionOrigin::Registered,
+        )
+    }
+
+    /// Reports what the store knows about the working definition at
+    /// `tracked_path`.
+    ///
+    /// A registered path reports its head and the two-level divergence of the
+    /// working text against it. An unregistered path reports whether the exact
+    /// authored bytes recover a revision the store already holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UncommittableDocument`] when `text` is not a
+    /// Ritual root document — an unparseable file has no identity to compare —
+    /// and any store read rejection.
+    pub fn status(&self, tracked_path: &LogicalPath, text: &str) -> LoreResult<RitualStatus> {
+        let identity = identity_of(tracked_path.as_str(), text)?;
+        match self.registered_ritual(tracked_path)? {
+            Some(ritual) => {
+                let head = self.revision(ritual.head)?;
+                let divergence = Divergence::between(&head, &identity);
+                Ok(RitualStatus::Tracked {
+                    ritual,
+                    head: Box::new(head),
+                    divergence,
+                })
+            }
+            None => Ok(RitualStatus::Untracked {
+                recovered_origin: self
+                    .revision_with_exact_content(identity.definition_text())?
+                    .map(Box::new),
+                definition_text: identity.definition_text(),
+            }),
+        }
+    }
+
+    /// Records a new revision of a tracked Ritual against the exact revision
+    /// the caller expected to find at its head, and moves the head to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::RitualNotTracked`] for an unregistered path,
+    /// [`LoreErrorKind::ExpectedHeadMismatch`] when the head is not the
+    /// expected revision — nothing is written, and the caller may create a
+    /// sibling against the head it now sees — [`LoreErrorKind::IdenticalContent`]
+    /// when the working text is byte-identical to the head under
+    /// [`IdenticalContentPolicy::Refuse`], [`LoreErrorKind::UncommittableDocument`]
+    /// when `text` is not a document, and any store rejection.
+    pub fn commit(
+        &self,
+        tracked_path: &LogicalPath,
+        text: &str,
+        expected_head: DefinitionRevisionId,
+        identical: IdenticalContentPolicy,
+    ) -> LoreResult<DefinitionRevisionRecord> {
+        let ritual = self.require_registered(tracked_path)?;
+        if ritual.head != expected_head {
+            return Err(LoreError::new(
+                ritual_relative(ritual.lineage),
+                LoreErrorKind::ExpectedHeadMismatch {
+                    expected: expected_head,
+                    found: ritual.head,
+                },
+            ));
+        }
+        let head = self.revision(ritual.head)?;
+        let identity = identity_of(tracked_path.as_str(), text)?;
+        if identity.definition_text() == head.definition_text
+            && identical == IdenticalContentPolicy::Refuse
+        {
+            return Err(LoreError::new(
+                tracked_path.as_str().to_owned(),
+                LoreErrorKind::IdenticalContent,
+            ));
+        }
+
+        let record = revision_record(
+            ritual.lineage,
+            vec![expected_head],
+            BindingStatus::Bound,
+            RevisionOrigin::Authored,
+            &identity,
+            None,
+        );
+        self.preserve(&record, text)?;
+        self.write_ritual(&RegisteredRitual {
+            head: record.revision,
+            ..ritual
+        })?;
+        Ok(record)
+    }
+
+    /// Preserves the exact working definition of a tracked Ritual as an
+    /// **unbound** revision.
+    ///
+    /// The revision records the lineage it was taken against without claiming
+    /// any parent as trusted, and the head does not move. A raw edit to a
+    /// tracked definition is not "no history"; it is history whose attachment
+    /// has not been reconciled yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::RitualNotTracked`] for an unregistered path,
+    /// [`LoreErrorKind::UncommittableDocument`] when `text` is not a document,
+    /// and any store rejection.
+    pub fn snapshot_unbound(
+        &self,
+        tracked_path: &LogicalPath,
+        text: &str,
+        note: Option<&ProvenanceNote>,
+    ) -> LoreResult<DefinitionRevisionRecord> {
+        let ritual = self.require_registered(tracked_path)?;
+        let identity = identity_of(tracked_path.as_str(), text)?;
+        let record = revision_record(
+            ritual.lineage,
+            Vec::new(),
+            BindingStatus::Unbound,
+            RevisionOrigin::UnboundSnapshot,
+            &identity,
+            note,
+        );
+        self.preserve(&record, text)?;
+        Ok(record)
+    }
+
+    /// Takes in a definition that arrived without locally verifiable history.
+    ///
+    /// Exact content identity is consulted first, whatever the plan: a
+    /// definition the store already holds recovers its known origin rather
+    /// than becoming a second historical fact, because transport is not
+    /// provenance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UncommittableDocument`] when `text` is not a
+    /// document, [`LoreErrorKind::RitualAlreadyTracked`] when a new root would
+    /// claim an already-registered path, and any store rejection.
+    pub fn import(
+        &self,
+        text: &str,
+        plan: &ImportPlan,
+        note: Option<&ProvenanceNote>,
+    ) -> LoreResult<ImportOutcome> {
+        let identity = identity_of(IMPORT_LOCATION, text)?;
+        let recovered = self.revision_with_exact_content(identity.definition_text())?;
+        match plan {
+            ImportPlan::PreserveApocryphal => {
+                self.preserve_apocryphal(text, &identity, note, recovered)
+            }
+            ImportPlan::EstablishNewRoot { tracked_path, name } => {
+                let origin = recovered.map_or(RevisionOrigin::ApocryphalImport, |record| {
+                    RevisionOrigin::Recovered(record.revision)
+                });
+                self.establish_root(tracked_path, name, text, &identity, origin)
+                    .map(|registration| ImportOutcome::RootEstablished(Box::new(registration)))
+            }
+        }
+    }
+
+    /// Takes in a revision record copied from elsewhere, together with the
+    /// definition it names.
+    ///
+    /// Copied records reconverge by identity: absorbing a record the store
+    /// already holds is a no-op, and absorbing different bytes under an
+    /// identity it already holds is corruption.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::SnapshotDigestMismatch`] when `text` is not the
+    /// definition the record names, [`LoreErrorKind::UnknownParentRevision`]
+    /// when a parent is not in the store,
+    /// [`LoreErrorKind::ConflictingRevisionRecord`] when the identity already
+    /// names different bytes, and any store rejection.
+    pub fn absorb_revision(&self, record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
+        if !record.definition_text.verifies(text.as_bytes()) {
+            return Err(LoreError::new(
+                snapshot_relative(record.definition_text),
+                LoreErrorKind::SnapshotDigestMismatch,
+            ));
+        }
+        for parent in &record.parents {
+            if self.revision_if_present(*parent)?.is_none() {
+                return Err(LoreError::new(
+                    revision_relative(record.revision),
+                    LoreErrorKind::UnknownParentRevision(*parent),
+                ));
+            }
+        }
+        self.preserve(record, text)
+    }
+
+    /// The record of one revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::MissingRevisionRecord`] when the store holds no
+    /// such revision, and any record rejection.
+    pub fn revision(&self, revision: DefinitionRevisionId) -> LoreResult<DefinitionRevisionRecord> {
+        self.revision_if_present(revision)?.ok_or_else(|| {
+            LoreError::new(
+                revision_relative(revision),
+                LoreErrorKind::MissingRevisionRecord(revision),
+            )
+        })
+    }
+
+    /// Every revision the store holds, in observation-identity order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UnexpectedStoreEntry`] for a file the layout
+    /// does not define, and any store or record rejection.
+    pub fn revisions(&self) -> LoreResult<Vec<DefinitionRevisionRecord>> {
+        let mut records = Vec::new();
+        for name in self.files.entry_names(REVISIONS_DIRECTORY)? {
+            let revision = revision_id_of_entry(REVISIONS_DIRECTORY, &name)?;
+            records.push(self.revision(revision)?);
+        }
+        Ok(records)
+    }
+
+    /// The earliest revision whose exact authored bytes are these, if the
+    /// store holds one.
+    ///
+    /// This is the whole of the store's correspondence machinery, and
+    /// deliberately so: exact content identity recovers a known origin, and
+    /// nothing weaker than exact identity ever binds lineage.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::revisions`].
+    pub fn revision_with_exact_content(
+        &self,
+        definition_text: ContentDigest,
+    ) -> LoreResult<Option<DefinitionRevisionRecord>> {
+        Ok(self
+            .revisions()?
+            .into_iter()
+            .find(|record| record.definition_text == definition_text))
+    }
+
+    /// The exact authored bytes preserved under a snapshot digest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::MissingSnapshotPayload`] when the payload is
+    /// absent and [`LoreErrorKind::SnapshotDigestMismatch`] when the stored
+    /// bytes are not the bytes the digest names.
+    pub fn snapshot(&self, definition_text: ContentDigest) -> LoreResult<Vec<u8>> {
+        let relative = snapshot_relative(definition_text);
+        let bytes = self.files.read(&relative)?.ok_or_else(|| {
+            LoreError::new(relative.clone(), LoreErrorKind::MissingSnapshotPayload)
+        })?;
+        if definition_text.verifies(&bytes) {
+            Ok(bytes)
+        } else {
+            Err(LoreError::new(
+                relative,
+                LoreErrorKind::SnapshotDigestMismatch,
+            ))
+        }
+    }
+
+    /// The registration tracking `tracked_path`, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::registered_rituals`].
+    pub fn registered_ritual(
+        &self,
+        tracked_path: &LogicalPath,
+    ) -> LoreResult<Option<RegisteredRitual>> {
+        Ok(self
+            .registered_rituals()?
+            .into_iter()
+            .find(|ritual| &ritual.tracked_path == tracked_path))
+    }
+
+    /// Every tracked Ritual in the project, in tracked-path order.
+    ///
+    /// A project may track any number of Rituals. Registrations are keyed by
+    /// lineage identity, which never changes, and looked up by tracked path,
+    /// which is the handle an author actually has; the store enforces that one
+    /// path is tracked at most once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UnexpectedStoreEntry`] for a file the layout
+    /// does not define, and any store or record rejection.
+    pub fn registered_rituals(&self) -> LoreResult<Vec<RegisteredRitual>> {
+        let mut rituals = Vec::new();
+        for name in self.files.entry_names(RITUALS_DIRECTORY)? {
+            let lineage = lineage_id_of_entry(RITUALS_DIRECTORY, &name)?;
+            let relative = ritual_relative(lineage);
+            let bytes = self.files.read_listed(&relative)?;
+            rituals.push(RegisteredRitual::decode(&relative, &bytes)?);
+        }
+        rituals.sort_by(|left, right| left.tracked_path.cmp(&right.tracked_path));
+        Ok(rituals)
+    }
+
+    /// Reports a recovered origin, or preserves the exact revision and marks
+    /// it apocryphal.
+    fn preserve_apocryphal(
+        &self,
+        text: &str,
+        identity: &DocumentIdentity,
+        note: Option<&ProvenanceNote>,
+        recovered: Option<DefinitionRevisionRecord>,
+    ) -> LoreResult<ImportOutcome> {
+        if let Some(record) = recovered {
+            return Ok(ImportOutcome::OriginRecovered(Box::new(record)));
+        }
+        let record = revision_record(
+            WorkflowLineageId::generate(),
+            Vec::new(),
+            BindingStatus::Unbound,
+            RevisionOrigin::ApocryphalImport,
+            identity,
+            note,
+        );
+        self.preserve(&record, text)?;
+        Ok(ImportOutcome::ApocryphalPreserved(Box::new(record)))
+    }
+
+    fn establish_root(
+        &self,
+        tracked_path: &LogicalPath,
+        name: &Name,
+        text: &str,
+        identity: &DocumentIdentity,
+        origin: RevisionOrigin,
+    ) -> LoreResult<RitualRegistration> {
+        if self.registered_ritual(tracked_path)?.is_some() {
+            return Err(LoreError::new(
+                tracked_path.as_str().to_owned(),
+                LoreErrorKind::RitualAlreadyTracked(tracked_path.as_str().to_owned()),
+            ));
+        }
+        let lineage = WorkflowLineageId::generate();
+        let root_revision = revision_record(
+            lineage,
+            Vec::new(),
+            BindingStatus::Bound,
+            origin,
+            identity,
+            None,
+        );
+        let ritual = RegisteredRitual {
+            lineage,
+            name: name.clone(),
+            tracked_path: tracked_path.clone(),
+            head: root_revision.revision,
+        };
+        self.preserve(&root_revision, text)?;
+        self.write_ritual(&ritual)?;
+        Ok(RitualRegistration {
+            ritual,
+            root_revision,
+        })
+    }
+
+    fn require_registered(&self, tracked_path: &LogicalPath) -> LoreResult<RegisteredRitual> {
+        self.registered_ritual(tracked_path)?.ok_or_else(|| {
+            LoreError::new(
+                tracked_path.as_str().to_owned(),
+                LoreErrorKind::RitualNotTracked(tracked_path.as_str().to_owned()),
+            )
+        })
+    }
+
+    fn revision_if_present(
+        &self,
+        revision: DefinitionRevisionId,
+    ) -> LoreResult<Option<DefinitionRevisionRecord>> {
+        let relative = revision_relative(revision);
+        match self.files.read(&relative)? {
+            None => Ok(None),
+            Some(bytes) => DefinitionRevisionRecord::decode(&relative, &bytes).map(Some),
+        }
+    }
+
+    /// Preserves the definition and the immutable record that names it, in
+    /// that order: a record never points at bytes the store does not have.
+    fn preserve(&self, record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
+        self.write_snapshot(record.definition_text, text)?;
+        self.write_revision(record)
+    }
+
+    fn write_snapshot(&self, definition_text: ContentDigest, text: &str) -> LoreResult<()> {
+        let relative = snapshot_relative(definition_text);
+        match self.files.read(&relative)? {
+            Some(preserved) if preserved == text.as_bytes() => Ok(()),
+            Some(_) => Err(LoreError::new(
+                relative,
+                LoreErrorKind::SnapshotDigestMismatch,
+            )),
+            None => self.files.write(&relative, text.as_bytes()),
+        }
+    }
+
+    fn write_revision(&self, record: &DefinitionRevisionRecord) -> LoreResult<()> {
+        let relative = revision_relative(record.revision);
+        let bytes = record.encode();
+        match self.files.read(&relative)? {
+            Some(stored) if stored == bytes => Ok(()),
+            Some(_) => Err(LoreError::new(
+                relative,
+                LoreErrorKind::ConflictingRevisionRecord,
+            )),
+            None => self.files.write(&relative, &bytes),
+        }
+    }
+
+    fn write_ritual(&self, ritual: &RegisteredRitual) -> LoreResult<()> {
+        let relative = ritual_relative(ritual.lineage);
+        let bytes = ritual.encode();
+        self.files.write(&relative, &bytes)
+    }
+}
+
+/// The location a rejection of an imported text is reported at: an import has
+/// no tracked path to name.
+const IMPORT_LOCATION: &str = "import";
+
+fn revision_record(
+    lineage: WorkflowLineageId,
+    parents: Vec<DefinitionRevisionId>,
+    binding: BindingStatus,
+    origin: RevisionOrigin,
+    identity: &DocumentIdentity,
+    note: Option<&ProvenanceNote>,
+) -> DefinitionRevisionRecord {
+    DefinitionRevisionRecord {
+        revision: DefinitionRevisionId::generate(),
+        lineage,
+        parents,
+        binding,
+        origin,
+        definition_text: identity.definition_text(),
+        normalized_definition: identity.normalized_definition(),
+        normalized_fault_overlay: identity.normalized_fault_overlay(),
+        normalized_run_metadata: identity.normalized_run_metadata(),
+        definition_schema_version: giwri_definition::SCHEMA_VERSION.to_owned(),
+        provenance_note: note.cloned(),
+    }
+}
+
+fn identity_of(location: &str, text: &str) -> LoreResult<DocumentIdentity> {
+    DocumentIdentity::compute(text)
+        .map(|(identity, _)| identity)
+        .map_err(|error| {
+            LoreError::new(
+                location.to_owned(),
+                LoreErrorKind::UncommittableDocument(error),
+            )
+        })
+}
+
+fn revision_relative(revision: DefinitionRevisionId) -> String {
+    joined(REVISIONS_DIRECTORY, &format!("{revision}.json"))
+}
+
+fn ritual_relative(lineage: WorkflowLineageId) -> String {
+    joined(RITUALS_DIRECTORY, &format!("{lineage}.json"))
+}
+
+fn snapshot_relative(definition_text: ContentDigest) -> String {
+    joined(SNAPSHOTS_DIRECTORY, &digest_hex(definition_text))
+}
+
+/// The bare hex of a digest: a snapshot is addressed by its content alone, and
+/// the directory it sits in already names its domain.
+fn digest_hex(digest: ContentDigest) -> String {
+    const HEX: [char; 16] = [
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+    ];
+    let mut rendered = String::with_capacity(64);
+    for byte in digest.bytes() {
+        rendered.push(HEX[usize::from(byte >> 4)]);
+        rendered.push(HEX[usize::from(byte & 0x0f)]);
+    }
+    rendered
+}
+
+fn unexpected_entry(directory: &str, name: &str) -> LoreError {
+    LoreError::new(
+        joined(directory, name),
+        LoreErrorKind::UnexpectedStoreEntry(name.to_owned()),
+    )
+}
+
+fn record_stem<'a>(directory: &str, name: &'a str) -> LoreResult<&'a str> {
+    name.strip_suffix(".json")
+        .ok_or_else(|| unexpected_entry(directory, name))
+}
+
+fn revision_id_of_entry(directory: &str, name: &str) -> LoreResult<DefinitionRevisionId> {
+    record_stem(directory, name)?
+        .parse()
+        .map_err(|_| unexpected_entry(directory, name))
+}
+
+fn lineage_id_of_entry(directory: &str, name: &str) -> LoreResult<WorkflowLineageId> {
+    record_stem(directory, name)?
+        .parse()
+        .map_err(|_| unexpected_entry(directory, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::divergence::DivergedDomain;
+    use crate::store_files::ENGINE_STATE_DIRECTORY;
+    use std::fs;
+    use std::path::PathBuf;
+    use tempfile::TempDir;
+
+    const BASE: &str = concat!(
+        "giwri_schema = \"0.0.1\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
+        "[ritual.summon.only]\ncommand = [\"make\"]\n",
+    );
+
+    /// An identity rejection to compare a kind against: the text is not a
+    /// document, so it has no identity at all.
+    fn uncommittable_document() -> giwri_definition::IdentityError {
+        DocumentIdentity::compute("not a document").expect_err("has no identity")
+    }
+
+    /// Compares a rejection's kind without depending on a payload the
+    /// operating system chose, so the assertion still names the exact kind it
+    /// expects.
+    #[track_caller]
+    fn assert_kind(error: &LoreError, expected: &LoreErrorKind) {
+        assert_eq!(
+            std::mem::discriminant(error.kind()),
+            std::mem::discriminant(expected)
+        );
+    }
+
+    struct Fixture {
+        root: TempDir,
+        store: LoreStore,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = TempDir::new().expect("a temporary directory");
+            let store = LoreStore::initialize_project(root.path()).expect("initializes");
+            Self { root, store }
+        }
+
+        fn file(&self, relative: &str) -> PathBuf {
+            self.root.path().join(ENGINE_STATE_DIRECTORY).join(relative)
+        }
+
+        fn track(&self, path: &LogicalPath, text: &str) -> RitualRegistration {
+            self.store
+                .track(path, &name("ci"), text)
+                .expect("tracks the document")
+        }
+    }
+
+    fn path(value: &str) -> LogicalPath {
+        LogicalPath::new(value).expect("a portable path")
+    }
+
+    fn name(value: &str) -> Name {
+        Name::new(value).expect("an authored name")
+    }
+
+    fn note(value: &str) -> ProvenanceNote {
+        ProvenanceNote::new(value).expect("a preservable note")
+    }
+
+    fn commented() -> String {
+        format!("# the pipeline everything else waits on\n{BASE}")
+    }
+
+    fn edited() -> String {
+        BASE.replace("[\"make\"]", "[\"make\", \"release\"]")
+    }
+
+    #[test]
+    fn a_store_must_be_initialized_before_it_can_be_opened() {
+        let root = TempDir::new().expect("a temporary directory");
+        let giwri_root = root.path().join(ENGINE_STATE_DIRECTORY);
+
+        let error = LoreStore::open_project(root.path()).expect_err("nothing is there yet");
+        assert_eq!(error.location(), giwri_root.display().to_string());
+        assert_eq!(error.kind(), &LoreErrorKind::StoreNotInitialized);
+
+        LoreStore::initialize(&giwri_root).expect("initializes");
+        let store = LoreStore::open(&giwri_root).expect("opens what was initialized");
+        assert!(store.registered_rituals().expect("lists").is_empty());
+        assert!(format!("{store:?}").contains("LoreStore"));
+        LoreStore::open_project(root.path()).expect("opens by project root too");
+    }
+
+    #[test]
+    fn tracking_registers_a_ritual_and_records_its_root_revision() {
+        let fixture = Fixture::new();
+        let tracked = path("rituals/ci.toml");
+
+        let registration = fixture.track(&tracked, giwri_definition::WORKED_EXAMPLE);
+        let root = &registration.root_revision;
+
+        assert_eq!(registration.ritual.head, root.revision);
+        assert_eq!(registration.ritual.tracked_path, tracked);
+        assert_eq!(registration.ritual.name, name("ci"));
+        assert_eq!(root.lineage, registration.ritual.lineage);
+        assert_eq!(root.parents, Vec::new());
+        assert_eq!(root.binding, BindingStatus::Bound);
+        assert_eq!(root.origin, RevisionOrigin::Registered);
+        assert_eq!(
+            root.definition_schema_version,
+            giwri_definition::SCHEMA_VERSION
+        );
+        assert!(root.normalized_fault_overlay.is_some());
+        assert!(root.normalized_run_metadata.is_some());
+        assert_eq!(root.provenance_note, None);
+
+        assert_eq!(
+            fixture.store.revision(root.revision).expect("reads back"),
+            *root
+        );
+        assert_eq!(
+            fixture
+                .store
+                .snapshot(root.definition_text)
+                .expect("the definition is preserved"),
+            giwri_definition::WORKED_EXAMPLE.as_bytes()
+        );
+        assert_eq!(
+            fixture.store.registered_ritual(&tracked).expect("looks up"),
+            Some(registration.ritual.clone())
+        );
+    }
+
+    #[test]
+    fn a_snapshot_is_addressed_by_the_bare_hex_of_its_digest() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let digest = registration.root_revision.definition_text;
+        let hex = digest_hex(digest);
+
+        assert_eq!(hex.len(), 64);
+        assert!(digest.to_string().ends_with(&hex));
+        assert!(fixture.file(&joined(SNAPSHOTS_DIRECTORY, &hex)).is_file());
+    }
+
+    #[test]
+    fn one_path_is_tracked_at_most_once() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        fixture.track(&tracked, BASE);
+
+        let error = fixture
+            .store
+            .track(&tracked, &name("ci"), &edited())
+            .expect_err("the path is taken");
+        assert_eq!(error.location(), "ci.toml");
+        assert_eq!(
+            error.kind(),
+            &LoreErrorKind::RitualAlreadyTracked("ci.toml".to_owned())
+        );
+        assert_eq!(fixture.store.revisions().expect("lists").len(), 1);
+    }
+
+    #[test]
+    fn a_project_may_track_any_number_of_rituals() {
+        let fixture = Fixture::new();
+        let second = fixture.track(&path("rituals/z.toml"), BASE);
+        let first = fixture.track(&path("rituals/a.toml"), &edited());
+
+        assert_eq!(
+            fixture.store.registered_rituals().expect("lists"),
+            vec![first.ritual.clone(), second.ritual.clone()]
+        );
+        assert_ne!(first.ritual.lineage, second.ritual.lineage);
+        assert_eq!(
+            fixture
+                .store
+                .registered_ritual(&path("rituals/absent.toml"))
+                .expect("looks up"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_tracked_document_reports_two_level_divergence_against_its_head() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+
+        for (text, expected) in [
+            (BASE.to_owned(), Divergence::Clean),
+            (commented(), Divergence::TextuallyDiverged),
+            (
+                edited(),
+                Divergence::SemanticallyDiverged(vec![DivergedDomain::Ritual]),
+            ),
+        ] {
+            assert_eq!(
+                fixture.store.status(&tracked, &text).expect("reports"),
+                RitualStatus::Tracked {
+                    ritual: registration.ritual.clone(),
+                    head: Box::new(registration.root_revision.clone()),
+                    divergence: expected,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn an_untracked_document_recovers_a_known_origin_by_exact_content() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let elsewhere = path("copied/ci.toml");
+
+        let recognized = fixture.store.status(&elsewhere, BASE).expect("reports");
+        assert_eq!(
+            recognized,
+            RitualStatus::Untracked {
+                recovered_origin: Some(Box::new(registration.root_revision.clone())),
+                definition_text: registration.root_revision.definition_text,
+            }
+        );
+
+        let unknown = ContentDigest::compute(
+            giwri_core::DigestDomain::DefinitionText,
+            edited().as_bytes(),
+        );
+        assert_ne!(unknown, registration.root_revision.definition_text);
+        assert_eq!(
+            fixture
+                .store
+                .status(&elsewhere, &edited())
+                .expect("reports"),
+            RitualStatus::Untracked {
+                recovered_origin: None,
+                definition_text: unknown,
+            }
+        );
+    }
+
+    #[test]
+    fn a_document_with_no_identity_cannot_be_reported_on_or_recorded() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+
+        for error in [
+            fixture
+                .store
+                .status(&tracked, "not a document")
+                .expect_err("no identity"),
+            fixture
+                .store
+                .commit(
+                    &tracked,
+                    "not a document",
+                    registration.ritual.head,
+                    IdenticalContentPolicy::Refuse,
+                )
+                .expect_err("no identity"),
+            fixture
+                .store
+                .snapshot_unbound(&tracked, "not a document", None)
+                .expect_err("no identity"),
+        ] {
+            assert_eq!(error.location(), "ci.toml");
+            assert_kind(
+                &error,
+                &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+            );
+        }
+
+        let imported = fixture
+            .store
+            .import("not a document", &ImportPlan::PreserveApocryphal, None)
+            .expect_err("no identity");
+        assert_eq!(imported.location(), "import");
+        assert_kind(
+            &imported,
+            &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+        );
+    }
+
+    #[test]
+    fn committing_records_an_authoring_event_and_moves_the_head() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+
+        let record = fixture
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("commits");
+
+        assert_eq!(record.parents, vec![registration.ritual.head]);
+        assert_eq!(record.binding, BindingStatus::Bound);
+        assert_eq!(record.origin, RevisionOrigin::Authored);
+        assert_eq!(record.lineage, registration.ritual.lineage);
+        assert_ne!(record.revision, registration.ritual.head);
+        assert_eq!(
+            fixture
+                .store
+                .registered_ritual(&tracked)
+                .expect("looks up")
+                .expect("is tracked")
+                .head,
+            record.revision
+        );
+        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
+        assert_eq!(
+            fixture.store.status(&tracked, &edited()).expect("reports"),
+            RitualStatus::Tracked {
+                ritual: RegisteredRitual {
+                    head: record.revision,
+                    ..registration.ritual
+                },
+                head: Box::new(record.clone()),
+                divergence: Divergence::Clean,
+            }
+        );
+    }
+
+    #[test]
+    fn a_stale_expected_head_is_refused_and_changes_nothing() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let stale = registration.ritual.head;
+        let winner = fixture
+            .store
+            .commit(&tracked, &edited(), stale, IdenticalContentPolicy::Refuse)
+            .expect("the first author commits");
+
+        let error = fixture
+            .store
+            .commit(
+                &tracked,
+                &commented(),
+                stale,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect_err("the second author is working from a stale head");
+
+        assert_eq!(
+            error.location(),
+            ritual_relative(registration.ritual.lineage)
+        );
+        assert_eq!(
+            error.kind(),
+            &LoreErrorKind::ExpectedHeadMismatch {
+                expected: stale,
+                found: winner.revision,
+            }
+        );
+        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
+        assert_eq!(
+            fixture
+                .store
+                .registered_ritual(&tracked)
+                .expect("looks up")
+                .expect("is tracked")
+                .head,
+            winner.revision
+        );
+
+        let sibling = fixture
+            .store
+            .commit(
+                &tracked,
+                &commented(),
+                winner.revision,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("the second author creates a sibling against the head it now sees");
+        assert_eq!(sibling.parents, vec![winner.revision]);
+    }
+
+    #[test]
+    fn an_identical_commit_must_be_deliberate() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+
+        let error = fixture
+            .store
+            .commit(
+                &tracked,
+                BASE,
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect_err("nothing changed");
+        assert_eq!(error.location(), "ci.toml");
+        assert_eq!(error.kind(), &LoreErrorKind::IdenticalContent);
+        assert_eq!(fixture.store.revisions().expect("lists").len(), 1);
+
+        let deliberate = fixture
+            .store
+            .commit(
+                &tracked,
+                BASE,
+                registration.ritual.head,
+                IdenticalContentPolicy::Record,
+            )
+            .expect("an authoring event for identical content is legal when explicit");
+        assert_eq!(
+            deliberate.definition_text,
+            registration.root_revision.definition_text
+        );
+        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
+    }
+
+    #[test]
+    fn an_unregistered_path_has_nothing_to_commit_or_snapshot_against() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+
+        for error in [
+            fixture
+                .store
+                .commit(
+                    &tracked,
+                    BASE,
+                    DefinitionRevisionId::generate(),
+                    IdenticalContentPolicy::Refuse,
+                )
+                .expect_err("nothing is tracked here"),
+            fixture
+                .store
+                .snapshot_unbound(&tracked, BASE, None)
+                .expect_err("nothing is tracked here"),
+        ] {
+            assert_eq!(error.location(), "ci.toml");
+            assert_eq!(
+                error.kind(),
+                &LoreErrorKind::RitualNotTracked("ci.toml".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_raw_edit_can_be_preserved_as_an_unbound_revision_without_moving_the_head() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+
+        let preserved = fixture
+            .store
+            .snapshot_unbound(&tracked, &edited(), Some(&note("raw edit, unreconciled")))
+            .expect("preserves the exact definition");
+
+        assert_eq!(preserved.binding, BindingStatus::Unbound);
+        assert_eq!(preserved.origin, RevisionOrigin::UnboundSnapshot);
+        assert_eq!(preserved.parents, Vec::new());
+        assert_eq!(preserved.lineage, registration.ritual.lineage);
+        assert_eq!(
+            preserved.provenance_note,
+            Some(note("raw edit, unreconciled"))
+        );
+        assert_eq!(
+            fixture
+                .store
+                .registered_ritual(&tracked)
+                .expect("looks up")
+                .expect("is tracked")
+                .head,
+            registration.ritual.head,
+            "the head does not move"
+        );
+        assert_eq!(
+            fixture
+                .store
+                .snapshot(preserved.definition_text)
+                .expect("the definition itself is preserved"),
+            edited().as_bytes()
+        );
+    }
+
+    #[test]
+    fn an_unknown_definition_is_preserved_as_an_apocryphal_unbound_revision() {
+        let fixture = Fixture::new();
+
+        let outcome = fixture
+            .store
+            .import(
+                BASE,
+                &ImportPlan::PreserveApocryphal,
+                Some(&note("pasted from another organization")),
+            )
+            .expect("imports");
+
+        let stored = fixture.store.revisions().expect("lists");
+        let record = stored.first().expect("one revision was preserved");
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            outcome,
+            ImportOutcome::ApocryphalPreserved(Box::new(record.clone()))
+        );
+        assert_eq!(record.binding, BindingStatus::Unbound);
+        assert_eq!(record.origin, RevisionOrigin::ApocryphalImport);
+        assert!(record.parents.is_empty());
+        assert_eq!(
+            record.provenance_note,
+            Some(note("pasted from another organization"))
+        );
+        assert!(
+            fixture
+                .store
+                .registered_rituals()
+                .expect("lists")
+                .is_empty(),
+            "an apocryphal import registers no tracked Ritual"
+        );
+        assert_eq!(
+            fixture
+                .store
+                .snapshot(record.definition_text)
+                .expect("preserved"),
+            BASE.as_bytes()
+        );
+    }
+
+    #[test]
+    fn transport_never_turns_a_known_definition_into_a_new_historical_fact() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+
+        let outcome = fixture
+            .store
+            .import(BASE, &ImportPlan::PreserveApocryphal, None)
+            .expect("imports");
+
+        assert_eq!(
+            outcome,
+            ImportOutcome::OriginRecovered(Box::new(registration.root_revision))
+        );
+        assert_eq!(fixture.store.revisions().expect("lists").len(), 1);
+    }
+
+    #[test]
+    fn an_import_may_establish_a_new_local_lineage_root() {
+        let fixture = Fixture::new();
+        let tracked = path("imported/ci.toml");
+
+        let outcome = fixture
+            .store
+            .import(
+                BASE,
+                &ImportPlan::EstablishNewRoot {
+                    tracked_path: tracked.clone(),
+                    name: name("imported-ci"),
+                },
+                None,
+            )
+            .expect("imports");
+
+        let ritual = fixture
+            .store
+            .registered_ritual(&tracked)
+            .expect("looks up")
+            .expect("the import registered it");
+        let root_revision = fixture.store.revision(ritual.head).expect("reads the root");
+        assert_eq!(
+            outcome,
+            ImportOutcome::RootEstablished(Box::new(RitualRegistration {
+                ritual: ritual.clone(),
+                root_revision: root_revision.clone(),
+            }))
+        );
+        assert_eq!(root_revision.origin, RevisionOrigin::ApocryphalImport);
+        assert_eq!(root_revision.binding, BindingStatus::Bound);
+        assert_eq!(ritual.name, name("imported-ci"));
+    }
+
+    #[test]
+    fn a_root_established_from_recognized_content_records_the_origin_it_recovered() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+
+        let outcome = fixture
+            .store
+            .import(
+                BASE,
+                &ImportPlan::EstablishNewRoot {
+                    tracked_path: path("second/ci.toml"),
+                    name: name("second-ci"),
+                },
+                None,
+            )
+            .expect("imports");
+
+        let ritual = fixture
+            .store
+            .registered_ritual(&path("second/ci.toml"))
+            .expect("looks up")
+            .expect("the import registered it");
+        let root_revision = fixture.store.revision(ritual.head).expect("reads the root");
+        assert_eq!(
+            outcome,
+            ImportOutcome::RootEstablished(Box::new(RitualRegistration {
+                ritual: ritual.clone(),
+                root_revision: root_revision.clone(),
+            }))
+        );
+        assert_eq!(
+            root_revision.origin,
+            RevisionOrigin::Recovered(registration.root_revision.revision)
+        );
+        assert_ne!(
+            ritual.lineage, registration.ritual.lineage,
+            "a recovered origin is evidence, not an attachment to the lineage"
+        );
+    }
+
+    #[test]
+    fn a_new_root_cannot_claim_an_already_tracked_path() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        fixture.track(&tracked, BASE);
+
+        let error = fixture
+            .store
+            .import(
+                &edited(),
+                &ImportPlan::EstablishNewRoot {
+                    tracked_path: tracked,
+                    name: name("ci"),
+                },
+                None,
+            )
+            .expect_err("the path is taken");
+
+        assert_eq!(
+            error.kind(),
+            &LoreErrorKind::RitualAlreadyTracked("ci.toml".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_copied_record_merges_idempotently_by_identity() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let copy = registration.root_revision.clone();
+        let child = fixture
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("commits");
+
+        fixture
+            .store
+            .absorb_revision(&copy, BASE)
+            .expect("absorbing a record the store already holds changes nothing");
+        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
+
+        let elsewhere = Fixture::new();
+        elsewhere
+            .store
+            .absorb_revision(&copy, BASE)
+            .expect("a copied record carries its own identity");
+        elsewhere
+            .store
+            .absorb_revision(&child, &edited())
+            .expect("its child follows, with its parent already known");
+        assert_eq!(
+            elsewhere.store.revision(copy.revision).expect("reads"),
+            copy
+        );
+        assert_eq!(
+            elsewhere.store.revision(child.revision).expect("reads"),
+            child
+        );
+    }
+
+    #[test]
+    fn different_bytes_under_a_known_identity_are_store_corruption() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let forged = DefinitionRevisionRecord {
+            provenance_note: Some(note("not what was recorded")),
+            ..registration.root_revision.clone()
+        };
+
+        let error = fixture
+            .store
+            .absorb_revision(&forged, BASE)
+            .expect_err("a revision identity names one record forever");
+
+        assert_eq!(
+            error.location(),
+            revision_relative(registration.root_revision.revision)
+        );
+        assert_eq!(error.kind(), &LoreErrorKind::ConflictingRevisionRecord);
+    }
+
+    #[test]
+    fn a_copied_record_must_arrive_with_the_definition_it_names() {
+        let fixture = Fixture::new();
+        let registration = Fixture::new().track(&path("ci.toml"), BASE);
+        let record = registration.root_revision;
+
+        let error = fixture
+            .store
+            .absorb_revision(&record, &edited())
+            .expect_err("that is not the definition this record names");
+        assert_eq!(error.location(), snapshot_relative(record.definition_text));
+        assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
+    }
+
+    #[test]
+    fn a_copied_record_may_not_claim_a_parent_the_store_never_saw() {
+        let fixture = Fixture::new();
+        let orphan = DefinitionRevisionRecord {
+            parents: vec![DefinitionRevisionId::generate()],
+            ..Fixture::new().track(&path("ci.toml"), BASE).root_revision
+        };
+
+        let error = fixture
+            .store
+            .absorb_revision(&orphan, BASE)
+            .expect_err("the parent is unknown here");
+
+        assert_eq!(error.location(), revision_relative(orphan.revision));
+        assert_eq!(
+            error.kind(),
+            &LoreErrorKind::UnknownParentRevision(orphan.parents[0])
+        );
+    }
+
+    #[test]
+    fn an_unknown_revision_and_an_unpreserved_definition_are_named_exactly() {
+        let fixture = Fixture::new();
+        let revision = DefinitionRevisionId::generate();
+        let digest =
+            ContentDigest::compute(giwri_core::DigestDomain::DefinitionText, b"never preserved");
+
+        let missing = fixture.store.revision(revision).expect_err("not here");
+        assert_eq!(missing.location(), revision_relative(revision));
+        assert_eq!(
+            missing.kind(),
+            &LoreErrorKind::MissingRevisionRecord(revision)
+        );
+
+        let absent = fixture.store.snapshot(digest).expect_err("not here");
+        assert_eq!(absent.location(), snapshot_relative(digest));
+        assert_eq!(absent.kind(), &LoreErrorKind::MissingSnapshotPayload);
+    }
+
+    #[test]
+    fn a_snapshot_that_does_not_verify_is_an_integrity_failure() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let relative = snapshot_relative(registration.root_revision.definition_text);
+        fs::write(fixture.file(&relative), b"something else entirely").expect("corrupts it");
+
+        let reading = fixture
+            .store
+            .snapshot(registration.root_revision.definition_text)
+            .expect_err("the bytes are not what the digest names");
+        assert_eq!(reading.location(), relative);
+        assert_eq!(reading.kind(), &LoreErrorKind::SnapshotDigestMismatch);
+
+        let preserving = fixture
+            .store
+            .snapshot_unbound(&tracked, BASE, None)
+            .expect_err("the store will not preserve over a corrupted payload");
+        assert_eq!(preserving.location(), relative);
+        assert_eq!(preserving.kind(), &LoreErrorKind::SnapshotDigestMismatch);
+    }
+
+    #[test]
+    fn a_garbled_record_file_is_rejected_where_it_is_read() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let relative = revision_relative(registration.root_revision.revision);
+        fs::write(fixture.file(&relative), br#"{"revision":"#).expect("truncates it");
+
+        let error = fixture
+            .store
+            .revision(registration.root_revision.revision)
+            .expect_err("a truncated record is not a record");
+        assert_eq!(error.location(), relative);
+        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
+    }
+
+    #[test]
+    fn a_garbled_registration_file_is_rejected_where_it_is_read() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let relative = ritual_relative(registration.ritual.lineage);
+        fs::write(fixture.file(&relative), b"nonsense").expect("garbles it");
+
+        let error = fixture
+            .store
+            .registered_rituals()
+            .expect_err("a garbled registration is not a registration");
+        assert_eq!(error.location(), relative);
+        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
+    }
+
+    #[test]
+    fn a_registration_that_cannot_be_read_is_a_located_store_error() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let relative = ritual_relative(registration.ritual.lineage);
+        fs::remove_file(fixture.file(&relative)).expect("removes the record");
+        fs::create_dir(fixture.file(&relative)).expect("puts a directory in its place");
+
+        let error = fixture
+            .store
+            .registered_rituals()
+            .expect_err("a directory is not a registration");
+        assert_eq!(error.location(), relative);
+        assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
+    }
+
+    #[test]
+    fn the_store_layout_admits_no_entries_it_does_not_define() {
+        let fixture = Fixture::new();
+        fixture.track(&path("ci.toml"), BASE);
+
+        for (directory, name) in [
+            (REVISIONS_DIRECTORY, "notes.txt"),
+            (REVISIONS_DIRECTORY, "not-a-uuid.json"),
+            (RITUALS_DIRECTORY, "notes.txt"),
+            (RITUALS_DIRECTORY, "not-a-uuid.json"),
+        ] {
+            let relative = joined(directory, name);
+            fs::write(fixture.file(&relative), b"{}").expect("writes a stray file");
+
+            let error = if directory == REVISIONS_DIRECTORY {
+                fixture.store.revisions().expect_err("the layout is closed")
+            } else {
+                fixture
+                    .store
+                    .registered_rituals()
+                    .expect_err("the layout is closed")
+            };
+            assert_eq!(error.location(), relative);
+            assert_eq!(
+                error.kind(),
+                &LoreErrorKind::UnexpectedStoreEntry(name.to_owned())
+            );
+            fs::remove_file(fixture.file(&relative)).expect("removes the stray file");
+        }
+    }
+
+    #[test]
+    fn an_engine_root_that_is_not_a_directory_cannot_hold_a_store() {
+        let root = TempDir::new().expect("a temporary directory");
+        fs::write(root.path().join(ENGINE_STATE_DIRECTORY), b"not a directory")
+            .expect("a file in the way");
+
+        let error =
+            LoreStore::initialize_project(root.path()).expect_err("nothing can be created there");
+        assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
+    }
+
+    #[test]
+    fn tracking_refuses_a_text_that_is_not_a_document() {
+        let fixture = Fixture::new();
+
+        let error = fixture
+            .store
+            .track(&path("ci.toml"), &name("ci"), "not a document")
+            .expect_err("there is no identity to register");
+
+        assert_eq!(error.location(), "ci.toml");
+        assert_kind(
+            &error,
+            &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+        );
+    }
+
+    #[test]
+    fn a_stray_registration_entry_is_reported_wherever_registrations_are_read() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let stray = joined(RITUALS_DIRECTORY, "notes.txt");
+        fs::write(fixture.file(&stray), b"{}").expect("writes a stray file");
+
+        for error in [
+            fixture
+                .store
+                .status(&tracked, BASE)
+                .expect_err("the registrations cannot be read"),
+            fixture
+                .store
+                .commit(
+                    &tracked,
+                    &edited(),
+                    registration.ritual.head,
+                    IdenticalContentPolicy::Refuse,
+                )
+                .expect_err("the registrations cannot be read"),
+            fixture
+                .store
+                .track(&path("second.toml"), &name("second"), BASE)
+                .expect_err("the registrations cannot be read"),
+            fixture
+                .store
+                .registered_ritual(&tracked)
+                .expect_err("the registrations cannot be read"),
+            fixture
+                .store
+                .snapshot_unbound(&tracked, &edited(), None)
+                .expect_err("the registrations cannot be read"),
+        ] {
+            assert_eq!(error.location(), stray);
+            assert_eq!(
+                error.kind(),
+                &LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
+            );
+        }
+
+        fs::remove_file(fixture.file(&stray)).expect("removes the stray file");
+        fs::remove_dir_all(fixture.file(RITUALS_DIRECTORY)).expect("removes the directory");
+        let error = fixture
+            .store
+            .registered_rituals()
+            .expect_err("there is no directory to list");
+        assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
+    }
+
+    #[test]
+    fn a_stray_revision_entry_is_reported_wherever_revisions_are_read() {
+        let fixture = Fixture::new();
+        fixture.track(&path("ci.toml"), BASE);
+        let stray = joined(REVISIONS_DIRECTORY, "notes.txt");
+        fs::write(fixture.file(&stray), b"{}").expect("writes a stray file");
+        let digest = ContentDigest::compute(
+            giwri_core::DigestDomain::DefinitionText,
+            edited().as_bytes(),
+        );
+
+        for error in [
+            fixture
+                .store
+                .status(&path("elsewhere.toml"), &edited())
+                .expect_err("the revisions cannot be read"),
+            fixture
+                .store
+                .import(&edited(), &ImportPlan::PreserveApocryphal, None)
+                .expect_err("the revisions cannot be read"),
+            fixture
+                .store
+                .revision_with_exact_content(digest)
+                .expect_err("the revisions cannot be read"),
+        ] {
+            assert_eq!(error.location(), stray);
+            assert_eq!(
+                error.kind(),
+                &LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
+            );
+        }
+
+        fs::remove_file(fixture.file(&stray)).expect("removes the stray file");
+        fs::remove_dir_all(fixture.file(REVISIONS_DIRECTORY)).expect("removes the directory");
+        let error = fixture
+            .store
+            .revisions()
+            .expect_err("there is no directory to list");
+        assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
+    }
+
+    #[test]
+    fn a_garbled_revision_is_reported_while_the_revisions_are_walked() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let relative = revision_relative(registration.root_revision.revision);
+        fs::write(fixture.file(&relative), b"nonsense").expect("garbles it");
+
+        let error = fixture.store.revisions().expect_err("that is not a record");
+        assert_eq!(error.location(), relative);
+        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
+    }
+
+    #[test]
+    fn a_head_whose_record_is_gone_is_reported_where_the_head_is_read() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let relative = revision_relative(registration.ritual.head);
+        fs::remove_file(fixture.file(&relative)).expect("removes the head record");
+
+        for error in [
+            fixture
+                .store
+                .status(&tracked, BASE)
+                .expect_err("the head is gone"),
+            fixture
+                .store
+                .commit(
+                    &tracked,
+                    &edited(),
+                    registration.ritual.head,
+                    IdenticalContentPolicy::Refuse,
+                )
+                .expect_err("the head is gone"),
+        ] {
+            assert_eq!(error.location(), relative);
+            assert_eq!(
+                error.kind(),
+                &LoreErrorKind::MissingRevisionRecord(registration.ritual.head)
+            );
+        }
+    }
+
+    #[test]
+    fn no_write_preserves_a_definition_over_a_corrupted_snapshot() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let digest = ContentDigest::compute(
+            giwri_core::DigestDomain::DefinitionText,
+            edited().as_bytes(),
+        );
+        let relative = snapshot_relative(digest);
+        fs::write(fixture.file(&relative), b"something else entirely").expect("corrupts it");
+
+        let error = fixture
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect_err("the preserved bytes are not the bytes the digest names");
+        assert_eq!(error.location(), relative);
+        assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
+
+        let elsewhere = Fixture::new();
+        fs::write(
+            elsewhere.file(&snapshot_relative(
+                registration.root_revision.definition_text,
+            )),
+            b"something else entirely",
+        )
+        .expect("corrupts it");
+        for error in [
+            elsewhere
+                .store
+                .track(&tracked, &name("ci"), BASE)
+                .expect_err("the preserved bytes are not the bytes the digest names"),
+            elsewhere
+                .store
+                .import(BASE, &ImportPlan::PreserveApocryphal, None)
+                .expect_err("the preserved bytes are not the bytes the digest names"),
+        ] {
+            assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
+        }
+    }
+
+    #[test]
+    fn a_snapshot_path_that_cannot_be_read_is_reported_reading_and_writing() {
+        let fixture = Fixture::new();
+        let digest =
+            ContentDigest::compute(giwri_core::DigestDomain::DefinitionText, BASE.as_bytes());
+        let relative = snapshot_relative(digest);
+        fs::create_dir(fixture.file(&relative)).expect("a directory in the way");
+
+        let reading = fixture
+            .store
+            .snapshot(digest)
+            .expect_err("a directory is not a snapshot");
+        assert_eq!(reading.location(), relative);
+        assert_kind(&reading, &LoreErrorKind::UnreadableStore(String::new()));
+
+        let writing = fixture
+            .store
+            .track(&path("ci.toml"), &name("ci"), BASE)
+            .expect_err("a directory is not a snapshot");
+        assert_eq!(writing.location(), relative);
+        assert_kind(&writing, &LoreErrorKind::UnreadableStore(String::new()));
+    }
+
+    #[test]
+    fn a_revision_path_that_cannot_be_read_is_reported_where_it_is_absorbed() {
+        let fixture = Fixture::new();
+        let record = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
+        let relative = revision_relative(record.revision);
+        fs::create_dir(fixture.file(&relative)).expect("a directory in the way");
+
+        for error in [
+            fixture
+                .store
+                .absorb_revision(&record, BASE)
+                .expect_err("a directory is not a record"),
+            fixture
+                .store
+                .revision(record.revision)
+                .expect_err("a directory is not a record"),
+        ] {
+            assert_eq!(error.location(), relative);
+            assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
+        }
+    }
+
+    #[test]
+    fn a_garbled_parent_record_is_reported_where_the_parent_is_checked() {
+        let source = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = source.track(&tracked, BASE);
+        let child = source
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("commits");
+
+        let fixture = Fixture::new();
+        let relative = revision_relative(registration.root_revision.revision);
+        fs::write(fixture.file(&relative), b"nonsense").expect("garbles the parent");
+
+        let error = fixture
+            .store
+            .absorb_revision(&child, &edited())
+            .expect_err("the parent is not a record");
+        assert_eq!(error.location(), relative);
+        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
+    }
+
+    /// The head pointer and a new registration are both written by renaming a
+    /// staged file into the registrations directory, which a directory the
+    /// process cannot write refuses.
+    #[cfg(unix)]
+    #[test]
+    fn a_registrations_directory_that_cannot_be_written_stops_the_head_from_moving() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let rituals = fixture.file(RITUALS_DIRECTORY);
+        fs::set_permissions(&rituals, fs::Permissions::from_mode(0o555))
+            .expect("makes the directory unwritable");
+
+        let moving = fixture.store.commit(
+            &tracked,
+            &edited(),
+            registration.ritual.head,
+            IdenticalContentPolicy::Refuse,
+        );
+        let establishing = fixture
+            .store
+            .track(&path("second.toml"), &name("second"), &commented());
+
+        fs::set_permissions(&rituals, fs::Permissions::from_mode(0o755))
+            .expect("restores the directory");
+
+        for error in [
+            moving.expect_err("the head cannot be written"),
+            establishing.expect_err("the registration cannot be written"),
+        ] {
+            assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
+        }
+    }
+
+    #[test]
+    fn the_public_surface_compares_clones_and_renders() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let plan = ImportPlan::PreserveApocryphal;
+        let outcome = ImportOutcome::OriginRecovered(Box::new(registration.root_revision.clone()));
+
+        assert_eq!(plan.clone(), plan);
+        assert_ne!(
+            plan,
+            ImportPlan::EstablishNewRoot {
+                tracked_path: path("ci.toml"),
+                name: name("ci"),
+            }
+        );
+        assert!(format!("{plan:?}").contains("PreserveApocryphal"));
+        assert_eq!(outcome.clone(), outcome);
+        assert!(format!("{outcome:?}").contains("OriginRecovered"));
+        assert_eq!(registration.clone(), registration);
+        assert!(format!("{registration:?}").contains("RitualRegistration"));
+        assert_eq!(
+            IdenticalContentPolicy::Refuse,
+            IdenticalContentPolicy::Refuse.clone()
+        );
+        assert_ne!(
+            IdenticalContentPolicy::Refuse,
+            IdenticalContentPolicy::Record
+        );
+        assert!(format!("{:?}", IdenticalContentPolicy::Record).contains("Record"));
+    }
+}

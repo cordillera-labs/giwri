@@ -266,6 +266,11 @@ version = "0.1.0"
 [[package]]
 name = "giwri-lore"
 version = "0.1.0"
+dependencies = [
+ "giwri-core",
+ "giwri-definition",
+ "tempfile",
+]
 
 [[package]]
 name = "giwri-protocol"
