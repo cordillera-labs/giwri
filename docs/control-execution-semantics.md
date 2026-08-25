@@ -267,16 +267,31 @@ This makes same-target or overlapping fan-in usable as a declarative agreement a
 
 ### Evidence inputs — settled for V1
 
-A declared input may bind **retained evidence** instead of a resolution value. The two source classes share one mechanism and differ only in what they resolve against:
+A declared input may bind **retained failure evidence** instead of a resolution value. The two source classes share ordinary input materialization once resolved, but they name deliberately different semantic authorities:
 
-- an ordinary input resolves a named slot against the producer's committed `ActivationResolution` and therefore requires a resolved producer;
-- an evidence input resolves the same slot vocabulary against the **retained evidence of the triggering Waking** — the terminal physical attempt whose disposition activated the edge into this consumer — and is the ordinary input mechanism for successors activated on failure dispositions that have such a Waking.
+- an ordinary `from` input resolves a named slot against the producer's committed `ActivationResolution` and is available only when that producer is `resolved`;
+- an `evidence-from` input resolves the same slot vocabulary against the **retained evidence of the triggering failed Waking** and is available in V1 only when that producer is `execution_failed` or `contract_failed`.
 
-A slot declaration therefore also tells the engine what to harvest into retained evidence, subject to persistence policy, even when the result contract as a whole failed. A representative case: an implementation Summon exposes its whole workspace as a tree slot; on `resolved` a review Summon consumes it as an ordinary input, and on `contract_failed` a diagnosis Summon consumes the same slot as an evidence input. Whole-view access is slot granularity, not a separate mechanism.
+The V1 availability matrix for Summon-produced value bindings is therefore closed:
 
-To the consumer and to the reuse envelope both classes are identical once resolved — an immutable value bound at a target path. In durable input-resolution evidence they remain explicitly distinct, preserving the law that retained evidence becomes visible to a fresh execution only through an explicit evidence/input binding and never as ambient context. The triggering-Waking rule makes evidence references deterministic: no evidence input ever selects among historical attempts by recency or search.
+```text
+from             -> resolved
+evidence-from    -> execution_failed | contract_failed
+```
 
-`input_conflicted` has no triggering Waking, so it cannot itself supply `evidence-from`. `skipped` likewise does not manufacture evidence merely because a policy edge was considered. Static routing validation should reject a value binding whose source class cannot exist on every disposition that can activate that producer→consumer edge rather than deferring a guaranteed-unsatisfiable binding to runtime.
+This is a semantic boundary, not merely a convenience rule. A successful producer's downstream dataflow must go through its `ActivationResolution`. `evidence-from` is therefore invalid on `resolved` even when that particular resolution happened to follow a physical Waking. Exact substitution makes the distinction load-bearing: a producer may be `resolved` with no Waking at all, and graph satisfiability must not change according to whether reuse or physical execution happened to satisfy the Activation.
+
+Likewise, `input_conflicted` has neither an `ActivationResolution` nor a triggering Waking, so it can supply neither source class from the conflicted Activation itself. `skipped` supplies neither. `abandoned` is not a V1 evidence-producing failure disposition; failure recovery that requires retained Waking evidence routes from `execution_failed` or `contract_failed`.
+
+A slot declaration tells the engine what candidate value may be observed and harvested into retained evidence, subject to persistence policy, even when the result contract as a whole failed. A representative case: an implementation Summon exposes its whole workspace as a tree slot; on `resolved` a review Summon consumes it with ordinary `from`, while on `contract_failed` a diagnosis Summon consumes the same slot with `evidence-from`. Whole-view access is slot granularity, not a separate mechanism.
+
+Evidence availability after a statically valid failure route remains factual. A failed Waking may not have produced a valid candidate for the requested slot, or retention policy may not have preserved it. That runtime absence is distinct from a statically impossible source class: validation establishes that the route *can* have the required kind of source, not that every failed process will have produced every candidate value.
+
+To the consumer and to the reuse envelope both source classes are identical once resolved — an immutable value bound at a target path. In durable input-resolution evidence they remain explicitly distinct, preserving the law that retained evidence becomes visible to a fresh execution only through an explicit failure-recovery binding and never as ambient context. The triggering-Waking rule makes evidence references deterministic: no evidence input ever selects among historical attempts by recency or search.
+
+Static routing validation is therefore a **possibility-safety** rule over the producer's effective policy. Every input-derived Summon edge must be activatable by at least one disposition, and **every** disposition that can activate that producer→consumer edge must be capable of supplying every value binding carried on it. A `from` edge routed on both `resolved` and `contract_failed` is invalid; an `evidence-from` edge routed on both `contract_failed` and `resolved` is likewise invalid. Guaranteed-unsatisfiable combinations are definition errors rather than runtime scheduler states.
+
+`project.capture` and Gather outputs are separate source mechanisms rather than Summon terminal-disposition outputs: `project.capture` is instance-initial immutable state, while a Gather slot becomes available when its authoritative projection commits. Ordinary `from` bindings from those sources do not use the Summon disposition matrix above.
 
 ### Entry declaration and selection — settled for V1
 
