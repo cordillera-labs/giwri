@@ -8,8 +8,10 @@
 //!
 //! Views compose by specificity rather than by a global mode priority: a
 //! more-specific scope may refine a less-specific one when their origin and
-//! lifecycle semantics stay coherent, two declarations of one node are
-//! contradictory, and a writable-from-fresh ancestor cannot host an `edit`
+//! lifecycle semantics stay coherent. Equal scopes compose only where the
+//! algebra defines a join: inherited `read` plus private writable `edit`
+//! becomes one effective `edit`; incompatible equal scopes remain
+//! contradictory. A writable-from-fresh ancestor cannot host an `edit`
 //! descendant that depends on inherited content the ancestor removed.
 
 use crate::ritual::BindingKind;
@@ -65,6 +67,22 @@ pub fn containment(first: &ViewPath, second: &ViewPath) -> Option<Containment> {
 #[must_use]
 pub fn capture_containment(first: &CapturePattern, second: &CapturePattern) -> Option<Containment> {
     related(first.path().as_str(), second.path().as_str())
+}
+
+/// The effective binding kind when two declarations name exactly one scope.
+///
+/// Equal-scope `read` plus `edit` is not precedence: the inherited content
+/// supplied by `read` and the private mutation authority supplied by `edit`
+/// describe one coherent editable execution-view scope. No other mixed-mode
+/// equal-scope join is defined in V1.
+#[must_use]
+pub const fn equal_scope_join(left: BindingKind, right: BindingKind) -> Option<BindingKind> {
+    match (left, right) {
+        (BindingKind::Read, BindingKind::Edit) | (BindingKind::Edit, BindingKind::Read) => {
+            Some(BindingKind::Edit)
+        }
+        _ => None,
+    }
 }
 
 /// Whether `narrow` may refine the broader scope it sits inside.
@@ -168,6 +186,26 @@ mod tests {
             capture_containment(&pattern("src/"), &pattern("srcery/")),
             None,
             "containment is settled on segment boundaries, not text prefixes"
+        );
+    }
+
+    #[test]
+    fn equal_read_and_edit_scopes_join_to_one_editable_scope() {
+        assert_eq!(
+            equal_scope_join(BindingKind::Read, BindingKind::Edit),
+            Some(BindingKind::Edit)
+        );
+        assert_eq!(
+            equal_scope_join(BindingKind::Edit, BindingKind::Read),
+            Some(BindingKind::Edit)
+        );
+        assert_eq!(
+            equal_scope_join(BindingKind::Edit, BindingKind::Output),
+            None
+        );
+        assert_eq!(
+            equal_scope_join(BindingKind::Read, BindingKind::Read),
+            None
         );
     }
 
