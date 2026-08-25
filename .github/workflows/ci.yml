@@ -6,9 +6,92 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
+  rename-binding:
+    name: rename-binding-output-to-create
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: feat/m1-static-graph
+          fetch-depth: 0
+      - name: Rename binding vocabulary
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path('.')
+
+          for path in root.rglob('*.rs'):
+              text = path.read_text()
+              old = text
+              text = text.replace('BindingKind::Output', 'BindingKind::Create')
+              text = text.replace('kind = "output"', 'kind = "create"')
+              text = text.replace('kind = \\"output\\"', 'kind = \\"create\\"')
+              if path.as_posix().endswith('crates/giwri-definition/src/ritual.rs'):
+                  text = text.replace('    Output,\n', '    Create,\n')
+                  text = text.replace('Self::Output', 'Self::Create')
+                  text = text.replace('"read", "edit", "output", "scratch", "effect"', '"read", "edit", "create", "scratch", "effect"')
+                  text = text.replace('(BindingKind::Create, "output")', '(BindingKind::Create, "create")')
+              if path.as_posix().endswith('crates/giwri-definition/src/path_overlap.rs'):
+                  text = text.replace('output', 'create')
+                  text = text.replace('Output', 'Create')
+              if text != old:
+                  path.write_text(text)
+
+          for path in root.rglob('*.md'):
+              text = path.read_text()
+              old = text
+              text = text.replace('kind = "output"', 'kind = "create"')
+              text = text.replace('`read` / `edit` / `output` / `scratch` / `effect`', '`read` / `edit` / `create` / `scratch` / `effect`')
+              text = re.sub(r'(?m)^(\s*)output(\s+/)', r'\1create\2', text)
+              text = text.replace('`output` begins', '`create` begins')
+              text = text.replace('`output` is not', '`create` is not')
+              text = text.replace('`output` ancestor', '`create` ancestor')
+              text = text.replace('`output` state', '`create` state')
+              text = text.replace('`output` path', '`create` path')
+              text = text.replace('`output` binding', '`create` binding')
+              text = text.replace('`edit`/`output`', '`edit`/`create`')
+              text = text.replace('`edit` and `output`', '`edit` and `create`')
+              text = text.replace('| `output` |', '| `create` |')
+              text = text.replace('| `read` | `output` |', '| `read` | `create` |')
+              text = text.replace('| `edit` | `output` |', '| `edit` | `create` |')
+              text = text.replace('| `output` | `edit` |', '| `create` | `edit` |')
+              text = text.replace('| `output` | `scratch` |', '| `create` | `scratch` |')
+              text = text.replace('| `scratch` | `output` |', '| `scratch` | `create` |')
+              if text != old:
+                  path.write_text(text)
+
+          p = Path('docs/storage-and-execution-view-semantics.md')
+          text = p.read_text()
+          for a, b in {
+              'output scope': 'create scope',
+              'output namespace': 'create namespace',
+              'fresh output namespace': 'fresh create namespace',
+              'fresh output that hides': 'fresh create scope that hides',
+              'fresh output removes': 'fresh create scope removes',
+          }.items():
+              text = text.replace(a, b)
+          p.write_text(text)
+          PY
+
+          cargo +stable fmt --all
+
+          echo '--- suspicious remaining binding-name references ---'
+          rg -n 'BindingKind::Output|kind\s*=\s*"output"|`output` (binding|begins|ancestor|path|state)|^\s*output\s+/' . || true
+
+          if git diff --quiet; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'refactor: rename output binding to create'
+          git push origin HEAD:feat/m1-static-graph
+
   quality:
     name: quality
     runs-on: [self-hosted, linux]
