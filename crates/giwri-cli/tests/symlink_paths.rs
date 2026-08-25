@@ -50,8 +50,7 @@ mod unix {
             ])
             .ok()
             .unwrap();
-        let value: serde_json::Value =
-            serde_json::from_slice(&track.stdout).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&track.stdout).unwrap();
         assert_eq!(
             value["payload"]["tracked_path"], "ci.toml",
             "tracked path must be project-relative, not absolute or link-relative"
@@ -70,8 +69,7 @@ mod unix {
             ])
             .ok()
             .unwrap();
-        let status_value: serde_json::Value =
-            serde_json::from_slice(&status.stdout).unwrap();
+        let status_value: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
         assert_eq!(
             status_value["payload"]["divergence"]["level"], "clean",
             "status via the real path must resolve to the same tracked document"
@@ -90,11 +88,7 @@ mod unix {
         write_file(target_parent, "ci.toml", BASE);
 
         // sub/ is a symlink to a directory outside the project.
-        std::os::unix::fs::symlink(
-            elsewhere.path(),
-            project.path().join("sub"),
-        )
-        .unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), project.path().join("sub")).unwrap();
 
         // sub/../ci.toml — the filesystem follows the symlink, then ..
         // goes to elsewhere's parent, which is outside the project.
@@ -116,8 +110,7 @@ mod unix {
             .get_output()
             .clone();
 
-        let value: serde_json::Value =
-            serde_json::from_slice(&output.stdout).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(
             value["error"]["code"], "path_outside_project",
             "a symlinked subdirectory's .. must resolve through the link target"
