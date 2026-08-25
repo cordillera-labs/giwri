@@ -22,7 +22,7 @@ runtime = { capabilities = ["network"], timeout = "5m" }
 binding = [
   { kind = "read",   path = "/config/sources.lock" },
   { kind = "effect", path = "/external/sources-registry" },
-  { kind = "output", path = "/workspace/" },
+  { kind = "create", path = "/workspace/" },
 ]
 input = [
   { from = "project.capture", target = "/config/", access = "read" },
@@ -37,7 +37,7 @@ input = [
 ]
 binding = [
   { kind = "edit",    path = "/workspace/generated/" },
-  { kind = "output",  path = "/dist/" },
+  { kind = "create",  path = "/dist/" },
   { kind = "scratch", path = "/scratch/" },
 ]
 slots.artifacts = { path = "/dist/", kind = "tree" }
@@ -48,8 +48,8 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/results/report.json" },
-  { kind = "output", path = "/test-workspace/" },
+  { kind = "create", path = "/results/report.json" },
+  { kind = "create", path = "/test-workspace/" },
 ]
 slots.test-report = { path = "/results/report.json", kind = "file" }
 slots.workspace   = { path = "/test-workspace/", kind = "tree" }
@@ -65,7 +65,7 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/results/lint.json" },
+  { kind = "create", path = "/results/lint.json" },
 ]
 slots.lint-report = { path = "/results/lint.json", kind = "file" }
 
@@ -75,7 +75,7 @@ input = [
   { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/diagnosis.json" },
+  { kind = "create", path = "/diagnosis.json" },
 ]
 slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
 
@@ -91,14 +91,14 @@ input = [
   { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/manifest.json" },
+  { kind = "create", path = "/manifest.json" },
 ]
 slots.scenarios = { path = "/manifest.json", kind = "collection" }
 
 [ritual.summon.run-scenario]
 command = ["scripts/run-scenario.sh", "/scenario.json"]
 binding = [
-  { kind = "output", path = "/result.json" },
+  { kind = "create", path = "/result.json" },
 ]
 slots.result = { path = "/result.json", kind = "file" }
 
@@ -121,7 +121,7 @@ input = [
   { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/report.html" },
+  { kind = "create", path = "/report.html" },
 ]
 slots.report = { path = "/report.html", kind = "file" }
 

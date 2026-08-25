@@ -187,7 +187,7 @@ mod tests {
         "[ritual.summon.build]\n",
         "command = [\"make\", \"build\"]\n",
         "binding = [\n",
-        "  { kind = \"output\", path = \"/dist/\" },\n",
+        "  { kind = \"create\", path = \"/dist/\" },\n",
         "]\n",
         "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
         "\n",
@@ -220,7 +220,7 @@ mod tests {
         "slots.artifacts = { kind = \"tree\", path = \"/dist/\" }\n",
         "\n",
         "[[ritual.summon.build.binding]]\n",
-        "kind = \"output\"\n",
+        "kind = \"create\"\n",
         "path = \"/dist/\"\n"
     );
 

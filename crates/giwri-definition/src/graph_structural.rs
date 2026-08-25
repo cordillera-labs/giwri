@@ -976,7 +976,7 @@ mod tests {
         "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
         "[ritual.summon.run]\n",
         "command = [\"true\"]\n",
-        "binding = [{ kind = \"output\", path = \"/result.json\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/result.json\" }]\n",
         "slots.result = { path = \"/result.json\", kind = \"file\" }\n"
     );
 
@@ -989,7 +989,7 @@ mod tests {
         "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
         "[ritual.summon.run]\n",
         "command = [\"true\"]\n",
-        "binding = [{ kind = \"output\", path = \"/result.json\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/result.json\" }]\n",
         "slots.result = { path = \"/result.json\", kind = \"file\" }\n",
         "[ritual.summon.report]\n",
         "command = [\"true\"]\n",
@@ -1476,7 +1476,7 @@ mod tests {
             "slots.full = { path = \"/full.json\", kind = \"collection\" }\n",
             "[ritual.summon.run]\n",
             "command = [\"true\"]\n",
-            "binding = [{ kind = \"output\", path = \"/result.json\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/result.json\" }]\n",
             "slots.result = { path = \"/result.json\", kind = \"file\" }\n",
             "[ritual.summon.report]\n",
             "command = [\"true\"]\n",
@@ -1874,16 +1874,16 @@ mod tests {
 
         for (ancestor, descendant) in [
             (
-                "kind = \"output\", path = \"/x\"",
-                "kind = \"output\", path = \"/x/y\"",
+                "kind = \"create\", path = \"/x\"",
+                "kind = \"create\", path = \"/x/y\"",
             ),
             (
-                "kind = \"output\", path = \"/x/\"",
-                "kind = \"output\", path = \"/x/y\"",
+                "kind = \"create\", path = \"/x/\"",
+                "kind = \"create\", path = \"/x/y\"",
             ),
             (
-                "kind = \"output\", path = \"/x/y\"",
-                "kind = \"output\", path = \"/x\"",
+                "kind = \"create\", path = \"/x/y\"",
+                "kind = \"create\", path = \"/x\"",
             ),
         ] {
             assert!(
@@ -1893,14 +1893,14 @@ mod tests {
         }
 
         let rejected = error(&bindings(
-            "kind = \"output\", path = \"/x\"",
+            "kind = \"create\", path = \"/x\"",
             "kind = \"edit\", path = \"/x/y\"",
         ));
         assert_eq!(rejected.location(), "ritual.summon.c.binding[1].path");
         assert_eq!(
             rejected.kind(),
             &GraphErrorKind::IncoherentRefinement {
-                broad: BindingKind::Output,
+                broad: BindingKind::Create,
                 broad_path: ViewPath::new("/x").unwrap(),
                 narrow: BindingKind::Edit,
                 narrow_path: ViewPath::new("/x/y").unwrap(),
@@ -1910,8 +1910,8 @@ mod tests {
 
         assert!(
             validate(&bindings(
-                "kind = \"output\", path = \"/x\"",
-                "kind = \"output\", path = \"/xy\"",
+                "kind = \"create\", path = \"/x\"",
+                "kind = \"create\", path = \"/xy\"",
             ))
             .is_ok(),
             "containment is settled on segment boundaries, so '/xy' is a disjoint node"
@@ -1926,7 +1926,7 @@ mod tests {
             "after = [\"a\"]\n",
             "binding = [\n",
             "  { kind = \"edit\", path = \"/app/src/\" },\n",
-            "  { kind = \"output\", path = \"/app/src/\" },\n",
+            "  { kind = \"create\", path = \"/app/src/\" },\n",
             "]\n"
         )));
         assert_eq!(contradiction.location(), "ritual.summon.c.binding[1].path");
@@ -1998,7 +1998,7 @@ mod tests {
     #[test]
     fn a_fresh_namespace_may_not_host_an_edit_that_needs_inherited_content() {
         for (ancestor, broad) in [
-            ("output", BindingKind::Output),
+            ("output", BindingKind::Create),
             ("scratch", BindingKind::Scratch),
         ] {
             let rejected = error(&beside_pair(&format!(
@@ -2027,7 +2027,7 @@ mod tests {
                 "input = [{ from = \"a.out\", target = \"/app/\", access = \"read\" }]\n",
                 "binding = [\n",
                 "  { kind = \"edit\", path = \"/app/src/\" },\n",
-                "  { kind = \"output\", path = \"/app/src/cli/\" },\n",
+                "  { kind = \"create\", path = \"/app/src/cli/\" },\n",
                 "  { kind = \"effect\", path = \"/app/src/registry\" },\n",
                 "]\n"
             )))
@@ -2044,13 +2044,13 @@ mod tests {
             "after = [\"a\"]\n",
             "binding = [\n",
             "  { kind = \"edit\", path = \"/app/src/cli/\" },\n",
-            "  { kind = \"output\", path = \"/app/src/\" },\n",
+            "  { kind = \"create\", path = \"/app/src/\" },\n",
             "]\n"
         )));
         assert_eq!(
             rejected.kind(),
             &GraphErrorKind::IncoherentRefinement {
-                broad: BindingKind::Output,
+                broad: BindingKind::Create,
                 broad_path: ViewPath::new("/app/src/").unwrap(),
                 narrow: BindingKind::Edit,
                 narrow_path: ViewPath::new("/app/src/cli/").unwrap(),

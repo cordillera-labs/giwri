@@ -114,7 +114,7 @@ impl Keyword for AccessMode {
 pub enum BindingKind {
     Read,
     Edit,
-    Output,
+    Create,
     Scratch,
     Effect,
 }
@@ -124,7 +124,7 @@ impl BindingKind {
     const ALL: [Self; 5] = [
         Self::Read,
         Self::Edit,
-        Self::Output,
+        Self::Create,
         Self::Scratch,
         Self::Effect,
     ];
@@ -136,7 +136,7 @@ impl BindingKind {
         match self {
             Self::Read => "read",
             Self::Edit => "edit",
-            Self::Output => "output",
+            Self::Create => "output",
             Self::Scratch => "scratch",
             Self::Effect => "effect",
         }
@@ -790,7 +790,7 @@ mod tests {
             "binding = [\n",
             "  { kind = \"read\",    path = \"/config/sources.lock\" },\n",
             "  { kind = \"edit\",    path = \"/workspace/generated/\" },\n",
-            "  { kind = \"output\",  path = \"/dist/\" },\n",
+            "  { kind = \"create\",  path = \"/dist/\" },\n",
             "  { kind = \"scratch\", path = \"/scratch/\" },\n",
             "  { kind = \"effect\",  path = \"/external/registry\" },\n",
             "]\n"
@@ -805,7 +805,7 @@ mod tests {
             vec![
                 BindingKind::Read,
                 BindingKind::Edit,
-                BindingKind::Output,
+                BindingKind::Create,
                 BindingKind::Scratch,
                 BindingKind::Effect,
             ]
@@ -1436,7 +1436,7 @@ mod tests {
         for (kind, spelling) in [
             (BindingKind::Read, "read"),
             (BindingKind::Edit, "edit"),
-            (BindingKind::Output, "output"),
+            (BindingKind::Create, "create"),
             (BindingKind::Scratch, "scratch"),
             (BindingKind::Effect, "effect"),
         ] {

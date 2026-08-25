@@ -399,7 +399,7 @@ mod tests {
             ),
             (
                 GraphErrorKind::IncoherentRefinement {
-                    broad: giwri_definition::BindingKind::Output,
+                    broad: giwri_definition::BindingKind::Create,
                     broad_path: giwri_definition::ViewPath::new("/a").unwrap(),
                     narrow: giwri_definition::BindingKind::Edit,
                     narrow_path: giwri_definition::ViewPath::new("/a/b").unwrap(),

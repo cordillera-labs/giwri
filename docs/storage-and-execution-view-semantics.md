@@ -192,7 +192,7 @@ For a portable implementation:
 
 - `read` content is materialized as ordinary content and made non-writable where the backend can enforce that reliably;
 - `edit` content is materialized as a private writable descendant of immutable input;
-- `output` begins as a fresh private writable namespace;
+- `create` begins as a fresh private writable namespace;
 - `scratch` begins as a fresh private writable disposable namespace;
 - `effect` is not ordinary CAS materialization and is governed by explicit effect semantics.
 
@@ -224,7 +224,7 @@ A declaration such as:
 ```text
 read    /app/
 edit    /app/src/foo.rs
-output  /app/out/
+create  /app/out/
 scratch /app/.tmp/
 ```
 
@@ -244,11 +244,11 @@ The binding algebra is not merely a permission table.
 |---|---|---|---|---|
 | `read` | existing immutable content | read-only | none | input only |
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
-| `output` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
+| `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
 | `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
 
-`output` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `output` begins from a fresh namespace.
+`create` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `create` begins from a fresh namespace.
 
 Scratch is also fresh and writable, but its content is never harvested into authoritative artifact/failure-evidence state.
 
@@ -308,15 +308,15 @@ Whether a named node is a file or directory/tree is a fact about the resolved ex
 
 ## 9. `output` semantics
 
-> **`edit` begins from existing immutable state. `output` begins from a fresh namespace.**
+> **`edit` begins from existing immutable state. `create` begins from a fresh namespace.**
 
 For example:
 
 ```text
-output /app/build/
+create /app/build/
 ```
 
-presents `/app/build/` as fresh private writable state. Existing content at that logical path from a broader read binding is not inherited into the output scope.
+presents `/app/build/` as fresh private writable state. Existing content at that logical path from a broader read binding is not inherited into the create scope.
 
 An output directory may be populated and rewritten during the Waking. At terminal harvest, retained state becomes new immutable logical content according to persistence policy.
 
@@ -367,19 +367,19 @@ Useful valid refinements include:
 | Broad | Narrow | Meaning |
 |---|---|---|
 | `read` | `edit` | private writable descendant of inherited content |
-| `read` | `output` | fresh persistence-eligible namespace replacing inherited content |
+| `read` | `create` | fresh persistence-eligible namespace replacing inherited content |
 | `read` | `scratch` | fresh disposable namespace replacing inherited content |
 | `edit` | `read` | narrower immutable subpath |
-| `edit` | `output` | fresh output namespace inside editable tree |
+| `edit` | `create` | fresh create namespace inside editable tree |
 | `edit` | `scratch` | disposable subspace inside editable tree |
-| `output` | `scratch` | disposable subspace excluded from output harvest |
-| `scratch` | `output` | persistence-eligible product inside disposable working state |
+| `create` | `scratch` | disposable subspace excluded from output harvest |
+| `scratch` | `create` | persistence-eligible product inside disposable working state |
 
 The following are invalid because `edit` requires inherited state that a fresh ancestor removed:
 
 | Broad | Narrow | Result |
 |---|---|---|
-| `output` | `edit` | invalid |
+| `create` | `edit` | invalid |
 | `scratch` | `edit` | invalid |
 
 At equal scope, `read` and `edit` have one defined algebraic composition:
@@ -395,7 +395,7 @@ Other incompatible equal-scope combinations remain invalid. For example:
 
 ```text
 edit   /app/src/
-output /app/src/
+create /app/src/
 ```
 
 is rejected rather than guessing whether the author wanted inherited state or a fresh namespace. Exact duplicate local authority declarations may likewise be diagnosed as redundant rather than treated as a precedence mechanism. Multiple immutable input projections that target one equal scope are governed separately by input-coherence semantics: they are legal declarations when their resolved values agree and yield `input_conflicted` when they do not.
@@ -405,22 +405,22 @@ Required examples:
 ```text
 read   /app/
 edit   /app/src/
-output /app/src/cli/
+create /app/src/cli/
 ```
 
-is valid: `/app/src/cli/` is fresh output that hides inherited content at that narrower path.
+is valid: `/app/src/cli/` is fresh create scope that hides inherited content at that narrower path.
 
 ```text
 read   /app/
 edit   /app/src/cli/
-output /app/src/
+create /app/src/
 ```
 
-is invalid: the broad fresh output removes the inherited base needed by the narrow edit.
+is invalid: the broad fresh create scope removes the inherited base needed by the narrow edit.
 
 ```text
 scratch /work/
-output  /work/final/
+create  /work/final/
 ```
 
 is valid: `/work/final/` is a durable product inside otherwise disposable working state.
@@ -447,7 +447,7 @@ immutable content stored
 authoritative immutable WakingResult committed
 ```
 
-Scratch never enters the harvest candidate set. `read` content is input and is not recommitted merely because it appeared in an execution view. `edit` and `output` may be retained differently for success, declared-negative, contract-failure, or execution-failure outcomes.
+Scratch never enters the harvest candidate set. `read` content is input and is not recommitted merely because it appeared in an execution view. `edit` and `create` may be retained differently for success, declared-negative, contract-failure, or execution-failure outcomes.
 
 > **Commit means durable preservation of selected terminal information, not successful execution.**
 
@@ -531,7 +531,7 @@ At minimum, implementation conformance should prove:
 6. reflink and ordinary-copy materialization produce equivalent process-visible content;
 7. `read /app/` plus `edit /app/src/` permits creation under `/app/src/` and rejects writes elsewhere;
 8. equal-scope `read /app/` plus `edit /app/` materializes the inherited tree as one private writable scope and permits creation anywhere beneath it;
-9. `output` begins fresh even when a broader read contains content at the same path;
+9. `create` begins fresh even when a broader read contains content at the same path;
 10. scratch is never harvested, including on failure with maximal failure-evidence retention;
 11. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
 12. physical storage/materialization backend changes do not alter semantic execution identity;

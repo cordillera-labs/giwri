@@ -88,14 +88,14 @@ pub const fn equal_scope_join(left: BindingKind, right: BindingKind) -> Option<B
 /// Whether `narrow` may refine the broader scope it sits inside.
 ///
 /// Only the two settled incoherent ancestries are rejected: `edit` begins from
-/// inherited content, and a `output` or `scratch` ancestor replaces exactly
+/// inherited content, and a `create` or `scratch` ancestor replaces exactly
 /// that inherited content with a fresh namespace.
 #[must_use]
 pub const fn refines(broad: BindingKind, narrow: BindingKind) -> bool {
     !matches!(
         (broad, narrow),
         (
-            BindingKind::Output | BindingKind::Scratch,
+            BindingKind::Create | BindingKind::Scratch,
             BindingKind::Edit
         )
     )
@@ -200,7 +200,7 @@ mod tests {
             Some(BindingKind::Edit)
         );
         assert_eq!(
-            equal_scope_join(BindingKind::Edit, BindingKind::Output),
+            equal_scope_join(BindingKind::Edit, BindingKind::Create),
             None
         );
         assert_eq!(equal_scope_join(BindingKind::Read, BindingKind::Read), None);
@@ -208,18 +208,18 @@ mod tests {
 
     #[test]
     fn only_an_edit_inside_a_fresh_namespace_is_an_incoherent_refinement() {
-        assert!(!refines(BindingKind::Output, BindingKind::Edit));
+        assert!(!refines(BindingKind::Create, BindingKind::Edit));
         assert!(!refines(BindingKind::Scratch, BindingKind::Edit));
 
         for (broad, narrow) in [
             (BindingKind::Read, BindingKind::Edit),
-            (BindingKind::Read, BindingKind::Output),
+            (BindingKind::Read, BindingKind::Create),
             (BindingKind::Read, BindingKind::Scratch),
             (BindingKind::Edit, BindingKind::Read),
-            (BindingKind::Edit, BindingKind::Output),
+            (BindingKind::Edit, BindingKind::Create),
             (BindingKind::Edit, BindingKind::Scratch),
-            (BindingKind::Output, BindingKind::Scratch),
-            (BindingKind::Scratch, BindingKind::Output),
+            (BindingKind::Create, BindingKind::Scratch),
+            (BindingKind::Scratch, BindingKind::Create),
             (BindingKind::Read, BindingKind::Read),
         ] {
             assert!(refines(broad, narrow), "{narrow} inside {broad} is settled");

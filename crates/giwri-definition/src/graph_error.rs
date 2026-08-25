@@ -464,7 +464,7 @@ mod tests {
             ),
             (
                 GraphErrorKind::IncoherentRefinement {
-                    broad: BindingKind::Output,
+                    broad: BindingKind::Create,
                     broad_path: ViewPath::new("/app/src/").unwrap(),
                     narrow: BindingKind::Edit,
                     narrow_path: ViewPath::new("/app/src/cli/").unwrap(),

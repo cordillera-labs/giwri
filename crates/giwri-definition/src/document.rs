@@ -323,7 +323,7 @@ mod tests {
                 .iter()
                 .map(|binding| binding.kind)
                 .collect::<Vec<_>>(),
-            vec![BindingKind::Read, BindingKind::Effect, BindingKind::Output]
+            vec![BindingKind::Read, BindingKind::Effect, BindingKind::Create]
         );
         assert_eq!(fetch.bindings[0].path.as_node(), "/config/sources.lock");
         assert_eq!(fetch.bindings[2].path.to_authored(), "/workspace/");
