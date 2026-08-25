@@ -207,8 +207,7 @@ mod tests {
                 "command = [\"true\"]\n",
                 "input = [{{ {} = \"a.out\", target = \"/in\", access = \"read\" }}]\n"
             ),
-            policy,
-            source
+            policy, source
         )
     }
 
