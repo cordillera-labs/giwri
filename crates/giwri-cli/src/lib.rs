@@ -37,22 +37,24 @@
 //! static analysis of a Ritual does not otherwise depend on it) and a global
 //! `--json`.
 //!
-//! A `--project` configuration whose Capture narrowing is valid but has no
+//! A `--project` configuration whose Capture boundary is valid but has no
 //! effect is reported without failing: [`capture_warnings`] names each inert
-//! exclude entry, human mode prints it as a `warning: <location>: <message>`
-//! line on stderr before the report, and `--json` carries it in the success
-//! envelope's `warnings` array. Warnings never change an exit code and never
-//! enter any digest.
+//! exclude entry and each include some exclude empties, human mode prints
+//! each as a `warning: <location>: <message>` line on stderr before the
+//! report, and `--json` carries them in the envelope's `warnings` array.
+//! Warnings never change an exit code and never enter any digest.
 //!
 //! On failure, every command exits nonzero and prints the located error
 //! message to stderr; `--json` instead prints a
 //! [`giwri_protocol::MachineErrorEnvelope`] to stdout, carrying the stable
-//! code from [`error_code::code`]. That `--json` envelope contract covers
-//! command *execution* errors only. A usage or argument-parse failure — an
-//! unknown subcommand, conflicting flags, or a non-UTF-8 argument the OS
-//! itself hands the process before parsing can even begin — is always an
-//! exit-2 diagnostic on stderr, `--json` or not, matching how `clap` reports
-//! its own usage errors.
+//! code from [`error_code::code`] and the same `warnings` array, so that a
+//! warning about the invocation is not lost when the command fails. That
+//! `--json` envelope contract covers command *execution* errors only. A usage
+//! or argument-parse failure — an unknown subcommand, the Ritual document
+//! named neither or both ways, or a non-UTF-8 argument the OS itself hands
+//! the process before parsing can even begin — is always an exit-2 diagnostic
+//! on stderr, `--json` or not, matching how `clap` reports its own usage
+//! errors.
 
 mod capture_warning_report;
 mod cli;
@@ -78,6 +80,7 @@ pub use inspect_command::{
 };
 pub use validate_command::{ValidatePayload, summary_line, validate_payload};
 pub use why_command::{
-    PredecessorRouting, WhyBinding, WhyEdge, WhySkippedIf, WhySummon, explain_edge,
-    explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
+    ExpansionActivation, PredecessorRouting, WhyBinding, WhyEdge, WhySkippedIf, WhySummon,
+    explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if,
+    render_summon,
 };

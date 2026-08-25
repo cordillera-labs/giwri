@@ -2,14 +2,16 @@
 //!
 //! Three questions are supported: why a derived edge exists
 //! ([`explain_edge`]), why a Summon is in the plan ([`explain_summon`]), and
-//! which upstream dispositions would leave a Summon skipped
-//! ([`explain_skipped_if`]). Every answer is derived from facts
+//! what would leave a Summon skipped ([`explain_skipped_if`]) — the upstream
+//! dispositions of each disposition-routed predecessor, or, for an expansion
+//! template, the expansion site its activation structurally depends on. Every
+//! answer is derived from facts
 //! [`giwri_definition::ValidatedRitual::validate`] and
 //! [`giwri_definition::StaticPlan::compute`] already settled; nothing here
 //! re-derives graph semantics.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_definition::{Disposition, Name, StaticPlan, ValidatedRitual};
+use giwri_definition::{Disposition, Name, RelationKind, StaticPlan, ValidatedRitual};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -59,11 +61,31 @@ pub struct PredecessorRouting {
     pub does_not_activate_on: Vec<String>,
 }
 
+/// One expansion site through which a template is activated, and the Summon
+/// whose collection slot that site consumes.
+///
+/// A template has no derived incoming edge at all — validation rejects one —
+/// so no disposition routing can explain why it would stay skipped. Its
+/// activation dependency is structural instead: the site produces no mapped
+/// activation when its collection producer fails to resolve, or when the
+/// collection it commits is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpansionActivation {
+    pub expansion_site: String,
+    pub collection_producer: String,
+}
+
 /// The answer to `why skipped-if <name>`.
+///
+/// `expansion_activations` is present only for an expansion template, and is
+/// omitted entirely otherwise, so every non-template answer keeps exactly the
+/// shape it had before structural activation was reported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhySkippedIf {
     pub name: String,
     pub predecessors: Vec<PredecessorRouting>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expansion_activations: Vec<ExpansionActivation>,
 }
 
 fn parse_declared_producer(graph: &ValidatedRitual, raw: &str) -> Result<Name, GiwriError> {
@@ -258,8 +280,39 @@ pub fn explain_summon(
     })
 }
 
+/// Every expansion site that activates `template`, paired with the collection
+/// producer that site depends on, read from the validated structural
+/// relations rather than re-derived from the definition.
+///
+/// A Summon that is not a template has none; nothing forbids two expansion
+/// sites naming one template, so this is a list.
+fn expansion_activations(graph: &ValidatedRitual, template: &Name) -> Vec<ExpansionActivation> {
+    graph
+        .relations()
+        .iter()
+        .filter(|relation| {
+            relation.kind == RelationKind::Template && &relation.consumer == template
+        })
+        .map(|relation| ExpansionActivation {
+            expansion_site: relation.producer.to_string(),
+            collection_producer: graph
+                .relations()
+                .iter()
+                .find(|candidate| {
+                    candidate.kind == RelationKind::Collection
+                        && candidate.consumer == relation.producer
+                })
+                .expect("every expansion site consumes exactly one declared collection slot")
+                .producer
+                .to_string(),
+        })
+        .collect()
+}
+
 /// Answers `why skipped-if <name>`: which upstream dispositions of each
-/// direct predecessor would leave `name` unresolved.
+/// direct predecessor would leave `name` unresolved, or — for an expansion
+/// template, which has no predecessor to route on — the expansion site its
+/// activation structurally depends on.
 ///
 /// # Errors
 ///
@@ -306,6 +359,7 @@ pub fn explain_skipped_if(graph: &ValidatedRitual, name: &str) -> Result<WhySkip
         .collect();
 
     Ok(WhySkippedIf {
+        expansion_activations: expansion_activations(graph, &summon_name),
         name: summon_name.to_string(),
         predecessors,
     })
@@ -357,6 +411,19 @@ pub fn render_summon(answer: &WhySummon) -> String {
 /// Renders the human-readable answer to `why skipped-if`.
 #[must_use]
 pub fn render_skipped_if(answer: &WhySkippedIf) -> String {
+    if !answer.expansion_activations.is_empty() {
+        return answer
+            .expansion_activations
+            .iter()
+            .map(|activation| {
+                format!(
+                    "'{}' is an expansion template: it is activated through expansion site '{}', which depends on collection producer '{}'",
+                    answer.name, activation.expansion_site, activation.collection_producer
+                )
+            })
+            .collect::<Vec<String>>()
+            .join("\n");
+    }
     if answer.predecessors.is_empty() {
         return format!("'{}' has no predecessors to leave it skipped", answer.name);
     }
@@ -579,6 +646,38 @@ mod tests {
         let (graph, _plan) = graph_and_plan(WORKED_EXAMPLE);
         let answer = explain_skipped_if(&graph, "fetch-sources").unwrap();
         assert!(answer.predecessors.is_empty());
+        assert!(answer.expansion_activations.is_empty());
+
+        let value = serde_json::to_value(&answer).unwrap();
+        assert!(
+            value.get("expansion_activations").is_none(),
+            "a non-template answer keeps the shape it had before"
+        );
+    }
+
+    #[test]
+    fn a_template_is_answered_by_the_expansion_site_that_activates_it() {
+        let (graph, _plan) = graph_and_plan(WORKED_EXAMPLE);
+        let answer = explain_skipped_if(&graph, "run-scenario").unwrap();
+        assert!(
+            answer.predecessors.is_empty(),
+            "a template has no derived incoming edge to route on"
+        );
+        assert_eq!(
+            answer.expansion_activations,
+            vec![ExpansionActivation {
+                expansion_site: "scenario-runs".to_owned(),
+                collection_producer: "list-scenarios".to_owned(),
+            }]
+        );
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(serde_json::from_str::<WhySkippedIf>(&json).unwrap(), answer);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value["expansion_activations"][0]["collection_producer"],
+            "list-scenarios"
+        );
     }
 
     #[test]
@@ -623,6 +722,19 @@ mod tests {
         assert_eq!(
             render_skipped_if(&entry_answer),
             "'fetch-sources' has no predecessors to leave it skipped"
+        );
+    }
+
+    #[test]
+    fn a_template_answer_renders_its_structural_activation_rather_than_a_predecessor_row() {
+        let (graph, _plan) = graph_and_plan(WORKED_EXAMPLE);
+        let answer = explain_skipped_if(&graph, "run-scenario").unwrap();
+        assert_eq!(
+            render_skipped_if(&answer),
+            concat!(
+                "'run-scenario' is an expansion template: it is activated through expansion ",
+                "site 'scenario-runs', which depends on collection producer 'list-scenarios'"
+            )
         );
     }
 }

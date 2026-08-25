@@ -52,6 +52,21 @@ pub enum Command {
     },
 }
 
+impl Command {
+    /// The Ritual document arguments this invocation carries, whichever
+    /// subcommand named them.
+    ///
+    /// Every subcommand takes the same one document the same two ways, so
+    /// resolving it is one step the caller takes once rather than a step each
+    /// command arm repeats.
+    #[must_use]
+    pub const fn file_args(&self) -> &FileArgs {
+        match self {
+            Self::Validate { file } | Self::Inspect { file } | Self::Why { file, .. } => file,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum WhyQuestion {
     /// Why a derived edge exists between two named producers.

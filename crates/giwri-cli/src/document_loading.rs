@@ -85,15 +85,20 @@ impl FileArgs {
     ///
     /// # Errors
     ///
-    /// Returns [`GiwriError`] when neither or both of the positional and
-    /// `--file` forms were given.
-    pub fn resolve(&self) -> Result<PathBuf, GiwriError> {
+    /// Returns [`CliError`] when neither or both of the positional and
+    /// `--file` forms were given. Naming neither or both is a *usage* error
+    /// rather than a command-execution error — nothing has been read yet —
+    /// so this is deliberately the CLI's own error type and never a
+    /// [`GiwriError`]: the caller reports it the way it reports a clap usage
+    /// error, on stderr with exit 2 whether or not `--json` was requested.
+    pub fn resolve(&self) -> Result<PathBuf, CliError> {
         match (&self.path, &self.file) {
-            (Some(_), Some(_)) => {
-                Err(CliError::new("file", CliErrorKind::ConflictingFileArguments).into())
-            }
+            (Some(_), Some(_)) => Err(CliError::new(
+                "file",
+                CliErrorKind::ConflictingFileArguments,
+            )),
             (Some(path), None) | (None, Some(path)) => Ok(path.clone()),
-            (None, None) => Err(CliError::new("file", CliErrorKind::MissingFileArgument).into()),
+            (None, None) => Err(CliError::new("file", CliErrorKind::MissingFileArgument)),
         }
     }
 }
@@ -223,7 +228,7 @@ mod tests {
         };
         assert_eq!(
             neither.resolve().unwrap_err(),
-            GiwriError::Cli(CliError::new("file", CliErrorKind::MissingFileArgument))
+            CliError::new("file", CliErrorKind::MissingFileArgument)
         );
 
         let both = FileArgs {
@@ -232,10 +237,7 @@ mod tests {
         };
         assert_eq!(
             both.resolve().unwrap_err(),
-            GiwriError::Cli(CliError::new(
-                "file",
-                CliErrorKind::ConflictingFileArguments
-            ))
+            CliError::new("file", CliErrorKind::ConflictingFileArguments)
         );
 
         let positional = FileArgs {

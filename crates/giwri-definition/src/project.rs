@@ -12,9 +12,10 @@
 //! the parsed model so elaboration can apply the safe whole-root default rather
 //! than collapsing omission into an empty selection.
 //!
-//! A narrowing that is algebraically valid but has no effect is a warning, not
-//! a rejection: [`Capture::useless_narrowing`] names each inert exclude entry
-//! loudly, and callers report it without failing the parse.
+//! A boundary entry that is algebraically valid but has no effect is a
+//! warning, not a rejection: [`Capture::useless_narrowing`] names each inert
+//! exclude entry and each include some exclude empties, and callers report
+//! them without failing the parse.
 
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::DefinitionError;
@@ -68,13 +69,26 @@ impl Capture {
         self.include.is_none()
     }
 
-    /// The exclude entries that are algebraically valid but narrow nothing.
+    /// The authored Capture entries that are algebraically valid but capture
+    /// or narrow nothing.
     ///
     /// This is a warning surface, never a rejection: each entry below is a
     /// well-formed scope the author plainly meant to have an effect, and
-    /// silently keeping an inert one is worse than saying so loudly. Under the
-    /// preservation-first whole-root default every valid exclude refines the
-    /// root, so an omitted `include` never produces a warning.
+    /// silently keeping an inert one is worse than saying so loudly.
+    ///
+    /// Two independent facts are reported, each located at the entry it is
+    /// about and each settled over *every* include:
+    ///
+    /// - an exclude that stands in no containment relation to any include
+    ///   narrows nothing (and neither does any exclude beside an explicit
+    ///   `include = []`). An exclude that refines *or* empties even one
+    ///   include has an effect and is never itself warned about.
+    /// - an include some exclude swallows entirely captures nothing, whether
+    ///   or not that same exclude usefully refines a different include.
+    ///
+    /// Under the preservation-first whole-root default every valid exclude
+    /// refines the root and there is no authored include to empty, so an
+    /// omitted `include` never produces a warning.
     #[must_use]
     pub fn useless_narrowing(&self) -> Vec<CaptureWarning> {
         let Some(include) = self.include.as_ref() else {
@@ -82,9 +96,22 @@ impl Capture {
         };
         let mut warnings = Vec::new();
         for (index, exclude) in self.exclude.iter().enumerate() {
-            let location = format!("capture.exclude[{index}]");
-            if let Some(kind) = narrowing_warning(include, exclude) {
-                warnings.push(CaptureWarning::new(location, kind));
+            if let Some(kind) = inert_exclude(include, exclude) {
+                warnings.push(CaptureWarning::new(
+                    format!("capture.exclude[{index}]"),
+                    kind,
+                ));
+            }
+        }
+        for (index, entry) in include.iter().enumerate() {
+            if let Some(exclude) = swallowing_exclude(&self.exclude, entry) {
+                warnings.push(CaptureWarning::new(
+                    format!("capture.include[{index}]"),
+                    CaptureWarningKind::IncludeEntirelyExcluded {
+                        include: entry.clone(),
+                        exclude: exclude.clone(),
+                    },
+                ));
             }
         }
         warnings
@@ -92,8 +119,9 @@ impl Capture {
 }
 
 /// Why one exclude entry narrows nothing against an explicit include set, or
-/// `None` when it properly refines one of those includes.
-fn narrowing_warning(
+/// `None` when it stands in some containment relation to at least one include
+/// and therefore has an effect on the boundary.
+fn inert_exclude(
     include: &[CapturePattern],
     exclude: &CapturePattern,
 ) -> Option<CaptureWarningKind> {
@@ -102,26 +130,30 @@ fn narrowing_warning(
             exclude.clone(),
         ));
     }
-    let mut refines_one = false;
-    for pattern in include {
-        match capture_containment(exclude, pattern) {
-            Some(Containment::Equal | Containment::Contains) => {
-                return Some(CaptureWarningKind::ExcludeSwallowsInclude {
-                    exclude: exclude.clone(),
-                    include: pattern.clone(),
-                });
-            }
-            Some(Containment::ContainedBy) => refines_one = true,
-            None => {}
-        }
-    }
-    if refines_one {
+    if include
+        .iter()
+        .any(|pattern| capture_containment(exclude, pattern).is_some())
+    {
         return None;
     }
     Some(CaptureWarningKind::ExcludeRefinesNoInclude(exclude.clone()))
 }
 
-/// What is uselessly narrow about one authored Capture exclude entry.
+/// The first exclude entry that empties `include` rather than refining it, or
+/// `None` when the include still captures something.
+fn swallowing_exclude<'a>(
+    exclude: &'a [CapturePattern],
+    include: &CapturePattern,
+) -> Option<&'a CapturePattern> {
+    exclude.iter().find(|entry| {
+        matches!(
+            capture_containment(entry, include),
+            Some(Containment::Equal | Containment::Contains)
+        )
+    })
+}
+
+/// What is uselessly narrow about one authored Capture entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureWarningKind {
     /// `include = []` is an intentionally empty Capture, so this exclude has
@@ -129,11 +161,11 @@ pub enum CaptureWarningKind {
     ExcludeRefinesEmptyCapture(CapturePattern),
     /// The exclude is disjoint from every explicit include.
     ExcludeRefinesNoInclude(CapturePattern),
-    /// The exclude equals or contains an include, emptying it rather than
-    /// refining it.
-    ExcludeSwallowsInclude {
-        exclude: CapturePattern,
+    /// An exclude equals or contains this include, emptying it rather than
+    /// refining it, so the include captures nothing.
+    IncludeEntirelyExcluded {
         include: CapturePattern,
+        exclude: CapturePattern,
     },
 }
 
@@ -148,16 +180,16 @@ impl fmt::Display for CaptureWarningKind {
                 f,
                 "exclude '{exclude}' refines no include pattern and narrows nothing"
             ),
-            Self::ExcludeSwallowsInclude { exclude, include } => write!(
+            Self::IncludeEntirelyExcluded { include, exclude } => write!(
                 f,
-                "exclude '{exclude}' swallows include '{include}' entirely, leaving that include capturing nothing"
+                "include '{include}' is entirely excluded by '{exclude}' and captures nothing"
             ),
         }
     }
 }
 
-/// A Capture boundary that is valid but narrows nothing, located at the
-/// authored exclude entry that has no effect.
+/// A Capture boundary entry that is valid but has no effect, located at the
+/// authored `exclude` or `include` entry it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureWarning {
     location: String,
@@ -173,8 +205,8 @@ impl CaptureWarning {
         }
     }
 
-    /// The authored key path that narrows nothing, such as
-    /// `capture.exclude[1]`.
+    /// The authored key path that has no effect, such as
+    /// `capture.exclude[1]` or `capture.include[0]`.
     #[must_use]
     pub fn location(&self) -> &str {
         &self.location
@@ -394,47 +426,81 @@ exclude = [
     }
 
     #[test]
-    fn an_exclude_that_empties_an_include_is_warned_about() {
+    fn an_include_some_exclude_empties_is_warned_about_at_its_own_index() {
         let swallowed = capture(Some(&["src/lib.rs"]), &["src/"]).useless_narrowing();
-        assert_eq!(swallowed.len(), 1);
         assert_eq!(
-            swallowed[0].kind(),
-            &CaptureWarningKind::ExcludeSwallowsInclude {
-                exclude: pattern("src/"),
-                include: pattern("src/lib.rs"),
-            }
+            swallowed,
+            vec![CaptureWarning::new(
+                "capture.include[0]",
+                CaptureWarningKind::IncludeEntirelyExcluded {
+                    include: pattern("src/lib.rs"),
+                    exclude: pattern("src/"),
+                }
+            )],
+            "the exclude has an effect; the include it empties is what has none"
         );
         assert_eq!(
             swallowed[0].to_string(),
             concat!(
-                "capture.exclude[0]: exclude 'src/' swallows include 'src/lib.rs' entirely, ",
-                "leaving that include capturing nothing"
+                "capture.include[0]: include 'src/lib.rs' is entirely excluded by 'src/' ",
+                "and captures nothing"
             )
         );
 
         let equal = capture(Some(&["src/"]), &["src/"]).useless_narrowing();
         assert_eq!(
             equal[0].kind(),
-            &CaptureWarningKind::ExcludeSwallowsInclude {
-                exclude: pattern("src/"),
+            &CaptureWarningKind::IncludeEntirelyExcluded {
                 include: pattern("src/"),
+                exclude: pattern("src/"),
             },
             "an exclude equal to an include empties it just as completely"
         );
 
-        let alongside = capture(Some(&["docs/", "src/lib.rs"]), &["src/"]).useless_narrowing();
+        let alongside =
+            capture(Some(&["docs/", "src/lib.rs"]), &["docs/keep.md", "src/"]).useless_narrowing();
         assert_eq!(
-            alongside[0].kind(),
-            &CaptureWarningKind::ExcludeSwallowsInclude {
-                exclude: pattern("src/"),
-                include: pattern("src/lib.rs"),
-            },
-            "a disjoint include is scanned past to reach the swallowed one"
+            alongside,
+            vec![CaptureWarning::new(
+                "capture.include[1]",
+                CaptureWarningKind::IncludeEntirelyExcluded {
+                    include: pattern("src/lib.rs"),
+                    exclude: pattern("src/"),
+                }
+            )],
+            "a surviving include is scanned past to reach the emptied one"
         );
 
         let clone = alongside[0].clone();
         assert_eq!(clone, alongside[0]);
-        assert!(format!("{clone:?}").contains("ExcludeSwallowsInclude"));
+        assert!(format!("{clone:?}").contains("IncludeEntirelyExcluded"));
+    }
+
+    /// The reviewed scenario: one exclude that properly refines a broad
+    /// include *and* entirely swallows a narrower sibling include. The
+    /// exclude is load-bearing and must not be reported as inert; the
+    /// swallowed include is what captures nothing.
+    #[test]
+    fn an_exclude_that_refines_one_include_and_empties_another_is_never_itself_warned_about() {
+        let warnings =
+            capture(Some(&["src/", "src/vendored/"]), &["src/vendored/"]).useless_narrowing();
+        assert_eq!(
+            warnings,
+            vec![CaptureWarning::new(
+                "capture.include[1]",
+                CaptureWarningKind::IncludeEntirelyExcluded {
+                    include: pattern("src/vendored/"),
+                    exclude: pattern("src/vendored/"),
+                }
+            )]
+        );
+        assert_eq!(
+            warnings[0].to_string(),
+            concat!(
+                "capture.include[1]: include 'src/vendored/' is entirely excluded by ",
+                "'src/vendored/' and captures nothing"
+            )
+        );
     }
 
     #[test]

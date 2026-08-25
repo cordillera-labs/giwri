@@ -79,10 +79,18 @@ impl MachineError {
 }
 
 /// Stable envelope around a machine-readable GIWRI error.
+///
+/// `warnings` carries the same conditions the success envelope would have
+/// carried: a warning is about the invocation's inputs, not about whether the
+/// command went on to succeed, so a failure must not swallow it. It is
+/// omitted entirely when empty, so an error reported with no warnings keeps
+/// exactly the shape it had before warnings existed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineErrorEnvelope {
     pub protocol_version: u32,
     pub error: MachineError,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<MachineWarning>,
 }
 
 impl MachineErrorEnvelope {
@@ -91,6 +99,18 @@ impl MachineErrorEnvelope {
         Self {
             protocol_version: PROTOCOL_VERSION,
             error,
+            warnings: Vec::new(),
+        }
+    }
+
+    /// The same envelope, carrying warnings collected before the command
+    /// failed.
+    #[must_use]
+    pub fn with_warnings(error: MachineError, warnings: Vec<MachineWarning>) -> Self {
+        Self {
+            protocol_version: PROTOCOL_VERSION,
+            error,
+            warnings,
         }
     }
 }
@@ -172,6 +192,41 @@ mod tests {
             )
             .unwrap(),
             envelope
+        );
+    }
+
+    #[test]
+    fn error_envelope_warnings_survive_the_failure_and_are_omitted_when_empty() {
+        let warning = MachineWarning::new(
+            "exclude_refines_no_include",
+            "capture.exclude[0]",
+            "exclude 'docs/' refines no include pattern and narrows nothing",
+        );
+        let error = MachineError::new("syntax", "giwri.toml: invalid TOML");
+
+        let envelope = MachineErrorEnvelope::with_warnings(error.clone(), vec![warning.clone()]);
+        assert_eq!(envelope.warnings, vec![warning]);
+        assert_eq!(
+            serde_json::to_string(&envelope).unwrap(),
+            concat!(
+                r#"{"protocol_version":1,"error":{"code":"syntax","#,
+                r#""message":"giwri.toml: invalid TOML"},"warnings":["#,
+                r#"{"code":"exclude_refines_no_include","location":"capture.exclude[0]","#,
+                r#""message":"exclude 'docs/' refines no include pattern and narrows nothing"}]}"#
+            )
+        );
+        assert_eq!(
+            serde_json::from_str::<MachineErrorEnvelope>(
+                &serde_json::to_string(&envelope).unwrap()
+            )
+            .unwrap(),
+            envelope
+        );
+
+        assert_eq!(
+            serde_json::to_string(&MachineErrorEnvelope::with_warnings(error, Vec::new())).unwrap(),
+            r#"{"protocol_version":1,"error":{"code":"syntax","message":"giwri.toml: invalid TOML"}}"#,
+            "an error reported with no warnings is byte-identical to before"
         );
     }
 }

@@ -33,7 +33,7 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
     match kind {
         CaptureWarningKind::ExcludeRefinesEmptyCapture(_) => "exclude_refines_empty_capture",
         CaptureWarningKind::ExcludeRefinesNoInclude(_) => "exclude_refines_no_include",
-        CaptureWarningKind::ExcludeSwallowsInclude { .. } => "exclude_swallows_include",
+        CaptureWarningKind::IncludeEntirelyExcluded { .. } => "include_entirely_excluded",
     }
 }
 
@@ -484,11 +484,11 @@ mod tests {
                 "exclude_refines_no_include",
             ),
             (
-                CaptureWarningKind::ExcludeSwallowsInclude {
-                    exclude: pattern.clone(),
-                    include: pattern,
+                CaptureWarningKind::IncludeEntirelyExcluded {
+                    include: pattern.clone(),
+                    exclude: pattern,
                 },
-                "exclude_swallows_include",
+                "include_entirely_excluded",
             ),
         ];
         for (kind, expected) in cases {

@@ -749,7 +749,9 @@ struct DeclaredScope {
     kind: BindingKind,
     location: String,
     /// The bound value when this scope is an input target rather than a
-    /// binding, so that two entries binding one value may converge.
+    /// binding, so that two overlapping input targets are diagnosed as the
+    /// overlap they are, and so that one value reaching one node twice is
+    /// diagnosed as the file-versus-directory contradiction it actually is.
     value: Option<InputSource>,
 }
 
@@ -819,7 +821,21 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
 
     if let (Some(first), Some(second)) = (&earlier.value, &later.value) {
         if overlap == Containment::Equal && first == second {
-            return Ok(());
+            // One value reaching one node twice is not a convergence: two
+            // entries binding the same value at the same target are already
+            // rejected as a duplicate entry, and containment is settled over
+            // the scope-stripped path body, so the only way a pair gets this
+            // far is `/in` beside `/in/` — one declaration calling that node a
+            // file and the other calling it a directory. That is exactly the
+            // contradiction the binding form is rejected for, and it is
+            // rejected identically here.
+            return Err(GraphError::new(
+                later.location.clone(),
+                GraphErrorKind::ContradictoryScopes {
+                    path: later.path.clone(),
+                    declared_at: earlier.location.clone(),
+                },
+            ));
         }
         return Err(GraphError::new(
             later.location.clone(),
@@ -1769,7 +1785,7 @@ slots.report = { path = "/report.html", kind = "file" }
     }
 
     #[test]
-    fn one_value_may_converge_at_one_target_but_two_values_may_not() {
+    fn one_value_reaching_one_node_twice_is_a_contradiction_and_two_values_are_an_overlap() {
         let twice = |second: &str| {
             beside_pair(&format!(
                 "[ritual.summon.c]\ncommand = [\"true\"]\ninput = [\n\
@@ -1779,12 +1795,17 @@ slots.report = { path = "/report.html", kind = "file" }
             ))
         };
 
-        assert!(
-            validate(&twice(
-                "from = \"a.out\", target = \"/in/\", access = \"read\""
-            ))
-            .is_ok(),
-            "the same immutable value at one node converges, whichever scope marker reaches it"
+        let same_source = error(&twice(
+            "from = \"a.out\", target = \"/in/\", access = \"read\"",
+        ));
+        assert_eq!(same_source.location(), "ritual.summon.c.input[1].target");
+        assert_eq!(
+            same_source.kind(),
+            &GraphErrorKind::ContradictoryScopes {
+                path: ViewPath::new("/in/").unwrap(),
+                declared_at: "ritual.summon.c.input[0].target".to_owned(),
+            },
+            "one node is a file or a directory, whichever construct declares it"
         );
         assert_eq!(
             kind(&twice(
@@ -1959,6 +1980,23 @@ slots.report = { path = "/report.html", kind = "file" }
                 path: ViewPath::new("/app/src/").unwrap(),
                 declared_at: "ritual.summon.c.binding[0].path".to_owned(),
             }
+        );
+
+        assert_eq!(
+            kind(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "after = [\"a\"]\n",
+                "binding = [\n",
+                "  { kind = \"read\", path = \"/app/src\" },\n",
+                "  { kind = \"read\", path = \"/app/src/\" },\n",
+                "]\n"
+            ))),
+            GraphErrorKind::ContradictoryScopes {
+                path: ViewPath::new("/app/src/").unwrap(),
+                declared_at: "ritual.summon.c.binding[0].path".to_owned(),
+            },
+            "one node cannot be both a file and a directory"
         );
 
         assert_eq!(
