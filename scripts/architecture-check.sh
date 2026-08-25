@@ -28,17 +28,18 @@ while IFS= read -r -d '' path; do
     done
 done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/src/**')
 
-# `commit` is intentionally not GIWRI vocabulary. Preserve names immutable
-# value durability; Record names authoritative historical facts. Allow only
-# ordinary English "commitment(s)" and Git's literal pre-commit hook name.
+# The traditional VCS persistence verb is intentionally not GIWRI vocabulary.
+# Preserve names immutable value durability; Record names authoritative facts.
+# Allow ordinary English "commitment(s)" and Git's literal hook name only.
+legacy_vcs_verb="com""mit"
 while IFS= read -r occurrence; do
     [[ -z "${occurrence}" ]] && continue
-    violations+=("${occurrence}: deprecated VCS-derived commit terminology; use Preserve or Record")
+    violations+=("${occurrence}: deprecated VCS-derived persistence terminology; use Preserve or Record")
 done < <(
-    git -C "${repo_root}" grep -n -i 'commit' -- \
+    git -C "${repo_root}" grep -n -i "${legacy_vcs_verb}" -- \
         'README.md' 'DEFERRED.md' 'docs/*.md' 'crates/**/*.rs' \
         'scripts/*.sh' ':!scripts/architecture-check.sh' 2>/dev/null \
-    | grep -viE 'commitments?|pre-commit' \
+    | grep -viE "${legacy_vcs_verb}ments?|pre-${legacy_vcs_verb}" \
     || true
 )
 
