@@ -1,0 +1,20 @@
+name: Terminology audit 2
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Find commit vocabulary
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== commit-family occurrences ==='
+          grep -RInE --exclude=Cargo.lock --exclude-dir=.git --exclude-dir=target \
+            '\b[Cc]ommit(ted|ting|s)?\b|[Uu]ncommittable|[Cc]ommittable' . || true
