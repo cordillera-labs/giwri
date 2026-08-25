@@ -1,0 +1,22 @@
+name: Terminology audit
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Find commit vocabulary
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== commit-family occurrences ==='
+          rg -n -i '\bcommit(ted|ting|s)?\b|uncommittable|committable' \
+            --glob '!Cargo.lock' \
+            --glob '!.git/**' \
+            . || true
