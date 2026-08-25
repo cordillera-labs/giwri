@@ -74,6 +74,9 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::UndeclaredProjectSlot(_) => "undeclared_project_slot",
         GraphErrorKind::ExpansionIsNotAValueProducer(_) => "expansion_is_not_a_value_producer",
         GraphErrorKind::EvidenceProducerIsNotASummon(_) => "evidence_producer_is_not_a_summon",
+        GraphErrorKind::InputEdgeNeverActivated { .. } => "input_edge_never_activated",
+        GraphErrorKind::ResolutionInputUnavailable { .. } => "resolution_input_unavailable",
+        GraphErrorKind::EvidenceInputUnavailable { .. } => "evidence_input_unavailable",
         GraphErrorKind::CollectionProducerIsNotASummon(_) => "collection_producer_is_not_a_summon",
         GraphErrorKind::CollectionSlotIsNotACollection { .. } => {
             "collection_slot_is_not_a_collection"
@@ -317,6 +320,7 @@ mod tests {
 
     #[test]
     fn every_graph_shape_error_kind_has_a_stable_code() {
+        let reference = giwri_definition::SlotRef::parse("a.b").unwrap();
         let cases: &[(GraphErrorKind, &str)] = &[
             (
                 GraphErrorKind::UndeclaredSuccessor(name("a")),
@@ -358,6 +362,27 @@ mod tests {
                 "unreachable_summon",
             ),
             (GraphErrorKind::ChantCircle(vec![]), "chant_circle"),
+            (
+                GraphErrorKind::InputEdgeNeverActivated {
+                    producer: name("a"),
+                    consumer: name("b"),
+                },
+                "input_edge_never_activated",
+            ),
+            (
+                GraphErrorKind::ResolutionInputUnavailable {
+                    reference: reference.clone(),
+                    disposition: giwri_definition::Disposition::ContractFailed,
+                },
+                "resolution_input_unavailable",
+            ),
+            (
+                GraphErrorKind::EvidenceInputUnavailable {
+                    reference,
+                    disposition: giwri_definition::Disposition::Resolved,
+                },
+                "evidence_input_unavailable",
+            ),
             (
                 GraphErrorKind::OverlappingInputTargets {
                     first: giwri_definition::ViewPath::new("/a").unwrap(),
