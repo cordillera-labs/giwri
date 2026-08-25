@@ -12,7 +12,7 @@
 
 use crate::graph_error::{GraphError, GraphErrorKind};
 use crate::name::{Name, RESERVED_PROJECT_SLOT, SlotRef};
-use crate::path_overlap::{Containment, containment, refines};
+use crate::path_overlap::{Containment, containment, equal_scope_join, refines};
 use crate::ritual::{
     AccessMode, BindingKind, Disposition, InputEntry, InputSource, Ritual, SlotKind, Summon,
 };
@@ -876,6 +876,7 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
     }
 
     let (broad, narrow) = match overlap {
+        Containment::Equal if equal_scope_join(earlier.kind, later.kind).is_some() => return Ok(()),
         Containment::Equal => {
             return Err(GraphError::new(
                 later.location.clone(),
@@ -1918,7 +1919,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_scopes_are_contradictions_rather_than_priorities() {
+    fn equal_scopes_compose_only_when_the_algebra_defines_a_join() {
         let contradiction = error(&beside_pair(concat!(
             "[ritual.summon.c]\n",
             "command = [\"true\"]\n",
@@ -1951,7 +1952,7 @@ mod tests {
                 path: ViewPath::new("/app/src/").unwrap(),
                 declared_at: "ritual.summon.c.binding[0].path".to_owned(),
             },
-            "one node cannot be both a file and a directory"
+            "two local read declarations are still one redundant authority stated twice"
         );
 
         assert_eq!(
@@ -1965,7 +1966,32 @@ mod tests {
                 path: ViewPath::new("/in/").unwrap(),
                 declared_at: "ritual.summon.c.input[0].target".to_owned(),
             },
-            "an input target implies its read binding and is not declared twice"
+            "an input target already implies its read binding and is not declared twice"
+        );
+
+        assert!(
+            validate(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"a.out\", target = \"/workspace/\", access = \"read\" }]\n",
+                "binding = [{ kind = \"edit\", path = \"/workspace\" }]\n"
+            )))
+            .is_ok(),
+            "the input supplies the immutable base and equal-scope edit grants whole-tree mutation"
+        );
+
+        assert!(
+            validate(&beside_pair(concat!(
+                "[ritual.summon.c]\n",
+                "command = [\"true\"]\n",
+                "after = [\"a\"]\n",
+                "binding = [\n",
+                "  { kind = \"edit\", path = \"/workspace\" },\n",
+                "  { kind = \"read\", path = \"/workspace/\" },\n",
+                "]\n"
+            )))
+            .is_ok(),
+            "the equal-scope join is symmetric rather than an authored-order priority"
         );
     }
 
