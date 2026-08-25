@@ -1,4 +1,4 @@
-name: Rename binding output to create
+name: Audit create binding terminology
 
 on:
   push:
@@ -6,101 +6,20 @@ on:
       - feat/m1-static-graph
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  rename:
+  audit:
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v7
         with:
           ref: feat/m1-static-graph
           fetch-depth: 0
-      - name: Rename binding vocabulary
+      - name: Show remaining output terminology
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          root = Path('.')
-
-          for path in root.rglob('*.rs'):
-              text = path.read_text()
-              old = text
-              text = text.replace('BindingKind::Output', 'BindingKind::Create')
-              text = text.replace('kind = "output"', 'kind = "create"')
-              text = text.replace('kind = \\"output\\"', 'kind = \\"create\\"')
-              if path.as_posix().endswith('crates/giwri-definition/src/ritual.rs'):
-                  text = text.replace('    Output,\n', '    Create,\n')
-                  text = text.replace('Self::Output', 'Self::Create')
-                  text = text.replace('Self::Create => "output"', 'Self::Create => "create"')
-                  text = text.replace('\\"read\\", \\"edit\\", \\"output\\", \\"scratch\\", \\"effect\\"', '\\"read\\", \\"edit\\", \\"create\\", \\"scratch\\", \\"effect\\"')
-                  text = text.replace('(BindingKind::Create, "output")', '(BindingKind::Create, "create")')
-              if path.as_posix().endswith('crates/giwri-definition/src/path_overlap.rs'):
-                  text = text.replace('BindingKind::Output', 'BindingKind::Create')
-                  text = re.sub(r'\boutput\b', 'create', text)
-                  text = re.sub(r'\bOutput\b', 'Create', text)
-              if text != old:
-                  path.write_text(text)
-
-          for path in root.rglob('*.md'):
-              text = path.read_text()
-              old = text
-              text = text.replace('kind = "output"', 'kind = "create"')
-              text = text.replace('`read` / `edit` / `output` / `scratch` / `effect`', '`read` / `edit` / `create` / `scratch` / `effect`')
-              text = re.sub(r'(?m)^(\s*)output(\s+/)', r'\1create\2', text)
-              for a, b in [
-                  ('`output` begins', '`create` begins'),
-                  ('`output` is not', '`create` is not'),
-                  ('`output` ancestor', '`create` ancestor'),
-                  ('`output` state', '`create` state'),
-                  ('`output` path', '`create` path'),
-                  ('`output` binding', '`create` binding'),
-                  ('`edit`/`output`', '`edit`/`create`'),
-                  ('`edit` and `output`', '`edit` and `create`'),
-                  ('| `output` |', '| `create` |'),
-                  ('| `read` | `output` |', '| `read` | `create` |'),
-                  ('| `edit` | `output` |', '| `edit` | `create` |'),
-                  ('| `output` | `edit` |', '| `create` | `edit` |'),
-                  ('| `output` | `scratch` |', '| `create` | `scratch` |'),
-                  ('| `scratch` | `output` |', '| `scratch` | `create` |'),
-              ]:
-                  text = text.replace(a, b)
-              if text != old:
-                  path.write_text(text)
-
-          p = Path('docs/storage-and-execution-view-semantics.md')
-          text = p.read_text()
-          for a, b in {
-              '`output` begins from a fresh namespace': '`create` begins from a fresh namespace',
-              'output scope': 'create scope',
-              'output namespace': 'create namespace',
-              'fresh output namespace': 'fresh create namespace',
-              'fresh output that hides': 'fresh create scope that hides',
-              'fresh output removes': 'fresh create scope removes',
-              'output/scratch': 'create/scratch',
-              'edit/output': 'edit/create',
-          }.items():
-              text = text.replace(a, b)
-          p.write_text(text)
-          PY
-
-          cargo +stable fmt --all
-
-          echo '--- residual authored binding references ---'
-          if rg -n 'BindingKind::Output|Self::Create => "output"|kind\s*=\s*"output"|kind\s*=\s*\\"output\\"|expected:.*output.*scratch.*effect|\(BindingKind::Create, "output"\)|`output` (binding|begins|ancestor|path|state)|^\s*output\s+/' crates docs README.md 2>/dev/null; then
-            echo 'Residual binding-name references remain.'
-            exit 1
-          fi
-
-          if git diff --quiet; then
-            echo 'No rename changes remain.'
-            exit 0
-          fi
-
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A
-          git commit -m 'refactor: complete create binding rename'
-          git push origin HEAD:feat/m1-static-graph
+          echo '--- Rust output occurrences ---'
+          rg -n '\boutput\b|\bOutput\b' crates --glob '*.rs' || true
+          echo '--- Documentation output occurrences ---'
+          rg -n '\boutput\b|\bOutput\b' docs README.md --glob '*.md' || true
