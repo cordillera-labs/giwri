@@ -221,7 +221,7 @@ changing a listed code's evidence shape is.
 | `contract_failed` | `slot_missing` | `{"slot": <declared slot name>}` |
 | `contract_failed` | `slot_kind_mismatch` | `{"slot": <declared slot name>}` |
 | `contract_failed` | `slot_adapter_failed` | `{"slot": <declared slot name>}` |
-| `contract_failed` | `input_conflicted` | `{"target": <logical path string>}` |
+| `contract_failed` | `input_conflicted` | `{"bindings": [{"from": <input source reference>, "target": <declared target path>}, …]}` |
 | `abandoned` | `ambiguous_retry_unsafe` | `null` |
 | `abandoned` | `retry_limit_exhausted` | `null` |
 | `skipped` | `upstream_not_activated` | `null` |
@@ -261,14 +261,20 @@ rather than from what each member happened to produce, both objects have
 identical member names on every member of a population, and two implementations
 cannot disagree about which keys exist.
 
-**[Proposed]** A slot is never non-`null` in both objects for the same member.
-The value that became the `ActivationResolution` is reported as the resolution;
-`evidence` reports retained candidate values that did **not** become
+**[Derived]** A slot is never non-`null` in both objects for the same member.
+`resolution` and `evidence` are a partition of per-slot values by outcome
+status, not two independent maps that happen to share keys: a value that became
+the `ActivationResolution` is the authoritative output and is reported as the
+resolution; `evidence` reports retained candidate values that did **not** become
 authoritative outputs. In particular, a `resolved` member has `null` at every
-`evidence` slot. This extends the settled non-duplication rule between
-candidate evidence and terminal detail to the adjacent case, for the same
-reason: one immutable value should have one place in the record, so a consumer
-never has to decide which of two copies is authoritative.
+`evidence` slot. The partition is exhaustive and non-overlapping by the same
+settled definition that makes the slot set itself exhaustive
+(`gather-projection-and-materialization-semantics.md`): every declared slot is
+present in both maps, and the value occupies exactly one of them. The settled
+non-duplication rule between candidate evidence and terminal detail
+(`persistence-schema-freeze-requirements.md` §15) reinforces the same
+principle across layers; here the argument is narrower, following from what
+"candidate" means rather than from cross-layer discipline.
 
 ## Ordering
 
@@ -632,12 +638,13 @@ open confirm-or-object decisions.
    rule. Array order carries no meaning, so legibility does not justify a
    discriminated second rule, and the single rule is the existing
    `canonical_set` code path minus deduplication.
-4. **Non-duplication between `resolution` and `evidence`.** This document
-   pins that a slot is never non-`null` in both. The settled non-duplication
-   rule is stated only for candidate evidence versus terminal detail, so this
-   extends it by analogy. *Recommended:* confirm. The alternative — `evidence`
-   restating the resolving attempt's candidates — makes every `resolved` member
-   carry each value twice and forces a consumer to know they are the same value.
+- **S3. Non-duplication between `resolution` and `evidence` — settled
+  2026-08-25.** `resolution` and `evidence` are a partition of per-slot values
+  by outcome status; a slot is never non-`null` in both. This follows from the
+  settled definition of candidate evidence as retained candidates that did
+  *not* become authoritative outputs, reinforced by the settled non-duplication
+  rule between candidate evidence and terminal detail. See
+  [`resolution` and `evidence`](#resolution-and-evidence).
 5. **Derivable aggregates.** This document pins that none are serialized. A
    reviewer who wants `cardinality` in the bytes for readability or for cheap
    index-side counting should say so now, since adding it later is a layout
