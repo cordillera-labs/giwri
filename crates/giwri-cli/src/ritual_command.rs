@@ -414,11 +414,21 @@ fn lexically_normalized(path: &Path) -> PathBuf {
     kept.iter().collect()
 }
 
+/// Resolves `path` to its canonical filesystem location for containment
+/// checking. Falls back to lexical normalization when `path` does not exist
+/// on disk, so the caller's own "file not found" error wins over ours.
+fn canonicalize_for_containment(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| absolute(path))
+}
+
 /// The project-root-relative [`LogicalPath`] a document at `path` is tracked
 /// under, given the store's `project_root`.
+///
+/// Both sides are canonicalized so that symlinked project roots and symlinked
+/// path components resolve to the same namespace before `strip_prefix`.
 fn tracked_path_of(project_root: &Path, path: &Path) -> Result<LogicalPath, GiwriError> {
-    let root = absolute(project_root);
-    let file = absolute(path);
+    let root = canonicalize_for_containment(project_root);
+    let file = canonicalize_for_containment(path);
     let relative = file.strip_prefix(&root).map_err(|_| {
         GiwriError::from(CliError::new(
             path.display().to_string(),
@@ -1496,6 +1506,88 @@ mod tests {
                 "an escaping path is outside the project, not unspellable: {path:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_project_root_resolves_tracked_paths_correctly() {
+        let real_project = TempDir::new().unwrap();
+        let link_parent = TempDir::new().unwrap();
+        let link = link_parent.path().join("linked-project");
+        std::os::unix::fs::symlink(real_project.path(), &link).unwrap();
+
+        let file = write(real_project.path(), "ci.toml", BASE);
+        let link_root = link.to_str().unwrap();
+        let file_via_link = link.join("ci.toml");
+
+        let json_out = run_args(&[
+            "giwri",
+            "--json",
+            "--project",
+            link_root,
+            "ritual",
+            "track",
+            file_via_link.to_str().unwrap(),
+            "--name",
+            "ci",
+        ])
+        .0;
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(
+            value["payload"]["tracked_path"], "ci.toml",
+            "a file addressed through a symlinked project root tracks correctly"
+        );
+
+        // Status via the real path also works.
+        let (status_out, _) = run_args(&[
+            "giwri",
+            "--project",
+            link_root,
+            "ritual",
+            "status",
+            file.to_str().unwrap(),
+        ]);
+        assert!(
+            status_out.contains("clean"),
+            "status via real path was {status_out:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_subdirectory_parent_component_resolves_through_the_link_target() {
+        let project = TempDir::new().unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+
+        write(project.path(), "ci.toml", BASE);
+        // Put the real file where sub/../ci.toml will land after symlink
+        // resolution: elsewhere's parent directory.
+        let target_parent = elsewhere.path().parent().unwrap();
+        write(target_parent, "ci.toml", BASE);
+        // sub/ is a symlink to a directory outside the project.
+        std::os::unix::fs::symlink(elsewhere.path(), project.path().join("sub")).unwrap();
+        // sub/../ci.toml — the filesystem resolves sub to elsewhere, then
+        // .. goes to elsewhere's parent, which is outside the project.
+        let spelled = project.path().join("sub/../ci.toml");
+
+        let json_out = run_args(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            spelled.to_str().unwrap(),
+            "--name",
+            "ci",
+        ])
+        .0;
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(
+            value["error"]["code"], "path_outside_project",
+            "a symlinked subdirectory's .. resolves through the target, escaping the project"
+        );
     }
 
     #[test]
