@@ -11,6 +11,15 @@
 //! or both ways — is always an exit-2 stderr diagnostic, `--json` or not,
 //! matching how clap itself reports a bad flag.
 //!
+//! `giwri ritual verify` is the one command whose *report* can fail it. An
+//! audit that walks a broken store has done its job; what it found is the
+//! answer, not a failure to produce one. So its full report — counts, and
+//! every problem with its own stable machine code — goes to stdout in either
+//! mode, in the ordinary success envelope under `--json`, and the exit code
+//! alone carries the verdict: 0 for a sound store, 1 for one with problems,
+//! the way a linter reports lint. Every other command's exit-1 failure is an
+//! error envelope as described above.
+//!
 //! A `--project` configuration can also be valid and still carry a Capture
 //! boundary entry that has no effect. That is a warning, never a failure:
 //! exit codes and reported identities are untouched, human mode prints a
@@ -130,8 +139,12 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Ritual { action } => {
             return match ritual_command::run(cli.json, cli.project.as_deref(), action) {
                 Ok(report) => {
-                    let _ = writeln!(out, "{report}");
-                    ExitCode::from(EXIT_SUCCESS)
+                    let _ = writeln!(out, "{}", report.rendered);
+                    ExitCode::from(if report.sound {
+                        EXIT_SUCCESS
+                    } else {
+                        EXIT_FAILURE
+                    })
                 }
                 Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
             };

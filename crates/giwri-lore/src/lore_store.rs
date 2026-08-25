@@ -22,6 +22,24 @@
 //! preserve the definition itself and not merely a digest of it: execution may
 //! proceed with unbound lineage; it should not proceed without preserving the
 //! definition.
+//!
+//! # Why one store-wide mutation lock
+//!
+//! A compare-and-set is only a compare-and-set if nothing can land between the
+//! compare and the set. Every mutating operation here —
+//! [`LoreStore::track`], [`LoreStore::commit`],
+//! [`LoreStore::snapshot_unbound`], [`LoreStore::import`], and
+//! [`LoreStore::absorb_revision`] — therefore takes one advisory lock on
+//! `lore/mutation.lock` and holds it across its whole read-check-write
+//! sequence. Read paths take nothing.
+//!
+//! The granularity is deliberately the coarsest available: one lock for the
+//! whole store rather than one per lineage or per record. Definition authoring
+//! events are rare — a human edits a Ritual and records it — so there is no
+//! throughput to win by finer locking, while a per-lineage scheme would have
+//! to reason about lock ordering across the registration and revision files a
+//! single operation touches. Correctness first; the store keeps historical
+//! facts, and two authors both being told they won is not a fact.
 
 use crate::divergence::{Divergence, RitualStatus};
 use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
@@ -79,6 +97,32 @@ pub enum ImportOutcome {
     RootEstablished(Box<RitualRegistration>),
     /// The exact revision was preserved and marked apocryphal.
     ApocryphalPreserved(Box<DefinitionRevisionRecord>),
+}
+
+/// What an audit found: what the store holds, and everything wrong with it.
+///
+/// The problems are ordinary located store rejections, the same values every
+/// other operation reports, so an auditor and an author are told about a
+/// broken record in exactly the same words.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StoreAudit {
+    /// Revision records that decoded.
+    pub revisions: usize,
+    /// Tracked-Ritual registrations that decoded.
+    pub rituals: usize,
+    /// Distinct preserved definitions that were present and verified against
+    /// the digest naming them.
+    pub snapshots: usize,
+    /// Everything the walk found wrong, in the order it was found.
+    pub problems: Vec<LoreError>,
+}
+
+impl StoreAudit {
+    /// Whether the walk found nothing wrong.
+    #[must_use]
+    pub const fn is_clean(&self) -> bool {
+        self.problems.is_empty()
+    }
 }
 
 /// The definition-revision store rooted at one project's engine-private
@@ -152,6 +196,7 @@ impl LoreStore {
         text: &str,
     ) -> LoreResult<RitualRegistration> {
         let identity = identity_of(tracked_path.as_str(), text)?;
+        let _lock = self.files.lock_mutations()?;
         self.establish_root(
             tracked_path,
             name,
@@ -213,6 +258,7 @@ impl LoreStore {
         expected_head: DefinitionRevisionId,
         identical: IdenticalContentPolicy,
     ) -> LoreResult<DefinitionRevisionRecord> {
+        let _lock = self.files.lock_mutations()?;
         let ritual = self.require_registered(tracked_path)?;
         if ritual.head != expected_head {
             return Err(LoreError::new(
@@ -269,6 +315,7 @@ impl LoreStore {
         text: &str,
         note: Option<&ProvenanceNote>,
     ) -> LoreResult<DefinitionRevisionRecord> {
+        let _lock = self.files.lock_mutations()?;
         let ritual = self.require_registered(tracked_path)?;
         let identity = identity_of(tracked_path.as_str(), text)?;
         let record = revision_record(
@@ -302,6 +349,11 @@ impl LoreStore {
         note: Option<&ProvenanceNote>,
     ) -> LoreResult<ImportOutcome> {
         let identity = identity_of(IMPORT_LOCATION, text)?;
+        // Held even for the outcome that writes nothing: consulting exact
+        // content identity and acting on the answer is the same
+        // read-check-write a commit performs, and the answer must not change
+        // underneath it.
+        let _lock = self.files.lock_mutations()?;
         let recovered = self.revision_with_exact_content(identity.definition_text())?;
         match plan {
             ImportPlan::PreserveApocryphal => {
@@ -327,10 +379,14 @@ impl LoreStore {
     /// # Errors
     ///
     /// Returns [`LoreErrorKind::SnapshotDigestMismatch`] when `text` is not the
-    /// definition the record names, [`LoreErrorKind::UnknownParentRevision`]
-    /// when a parent is not in the store,
-    /// [`LoreErrorKind::ConflictingRevisionRecord`] when the identity already
-    /// names different bytes, and any store rejection.
+    /// definition the record names,
+    /// [`LoreErrorKind::RecordedIdentityMismatch`] when a normalized identity
+    /// or the schema version the record declares is not what the definition
+    /// actually computes to, [`LoreErrorKind::UncommittableDocument`] when
+    /// `text` is not a document at all,
+    /// [`LoreErrorKind::UnknownParentRevision`] when a parent is not in the
+    /// store, [`LoreErrorKind::ConflictingRevisionRecord`] when the identity
+    /// already names different bytes, and any store rejection.
     pub fn absorb_revision(&self, record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
         if !record.definition_text.verifies(text.as_bytes()) {
             return Err(LoreError::new(
@@ -338,6 +394,8 @@ impl LoreStore {
                 LoreErrorKind::SnapshotDigestMismatch,
             ));
         }
+        verify_recorded_identity(record, text)?;
+        let _lock = self.files.lock_mutations()?;
         for parent in &record.parents {
             if self.revision_if_present(*parent)?.is_none() {
                 return Err(LoreError::new(
@@ -450,13 +508,72 @@ impl LoreStore {
     pub fn registered_rituals(&self) -> LoreResult<Vec<RegisteredRitual>> {
         let mut rituals = Vec::new();
         for name in self.files.entry_names(RITUALS_DIRECTORY)? {
-            let lineage = lineage_id_of_entry(RITUALS_DIRECTORY, &name)?;
-            let relative = ritual_relative(lineage);
-            let bytes = self.files.read_listed(&relative)?;
-            rituals.push(RegisteredRitual::decode(&relative, &bytes)?);
+            rituals.push(self.registration_of_entry(&name)?);
         }
         rituals.sort_by(|left, right| left.tracked_path.cmp(&right.tracked_path));
         Ok(rituals)
+    }
+
+    /// Walks everything the store holds and reports what is wrong with it.
+    ///
+    /// The audit reads only: every revision record must decode, every parent
+    /// and every registered head must resolve to a record that is actually
+    /// there, and every definition a revision names must be preserved and
+    /// digest to what names it. A record that fails does not stop the walk —
+    /// an audit that gave up at the first broken file would leave the rest of
+    /// the store unexamined, which is the opposite of what it is for — so
+    /// per-record failures are collected as problems and the walk continues.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UnreadableStore`] when a store directory
+    /// cannot be listed at all: that is not a problem *within* the store, it
+    /// is the audit being unable to run.
+    pub fn audit(&self) -> LoreResult<StoreAudit> {
+        let mut audit = StoreAudit::default();
+        let mut examined: Vec<ContentDigest> = Vec::new();
+        for name in self.files.entry_names(REVISIONS_DIRECTORY)? {
+            match revision_id_of_entry(REVISIONS_DIRECTORY, &name)
+                .and_then(|revision| self.revision(revision))
+            {
+                Err(problem) => audit.problems.push(problem),
+                Ok(record) => {
+                    audit.revisions += 1;
+                    for parent in &record.parents {
+                        if let Err(problem) = self.revision(*parent) {
+                            audit.problems.push(problem);
+                        }
+                    }
+                    if !examined.contains(&record.definition_text) {
+                        examined.push(record.definition_text);
+                        match self.snapshot(record.definition_text) {
+                            Ok(_) => audit.snapshots += 1,
+                            Err(problem) => audit.problems.push(problem),
+                        }
+                    }
+                }
+            }
+        }
+        for name in self.files.entry_names(RITUALS_DIRECTORY)? {
+            match self.registration_of_entry(&name) {
+                Err(problem) => audit.problems.push(problem),
+                Ok(ritual) => {
+                    audit.rituals += 1;
+                    if let Err(problem) = self.revision(ritual.head) {
+                        audit.problems.push(problem);
+                    }
+                }
+            }
+        }
+        Ok(audit)
+    }
+
+    /// One registration, read from an entry the rituals directory named.
+    fn registration_of_entry(&self, name: &str) -> LoreResult<RegisteredRitual> {
+        let lineage = lineage_id_of_entry(RITUALS_DIRECTORY, name)?;
+        let relative = ritual_relative(lineage);
+        let bytes = self.files.read_listed(&relative)?;
+        RegisteredRitual::decode(&relative, &bytes)
     }
 
     /// Reports a recovered origin, or preserves the exact revision and marks
@@ -606,6 +723,47 @@ fn revision_record(
     }
 }
 
+/// Recomputes the identity of the definition a copied record names and refuses
+/// the record if any identity it declares disagrees.
+///
+/// The snapshot digest alone is not enough to trust a record that arrived from
+/// elsewhere: a record carrying the right bytes but fabricated normalized
+/// identities would be absorbed intact and would then answer every later
+/// divergence comparison with a lie. Every one of those identities is
+/// derivable from the definition, so the store derives them rather than
+/// believing them.
+fn verify_recorded_identity(record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
+    let located = revision_relative(record.revision);
+    let identity = identity_of(&located, text)?;
+    let claims = [
+        (
+            "normalized_definition",
+            record.normalized_definition == identity.normalized_definition(),
+        ),
+        (
+            "normalized_fault_overlay",
+            record.normalized_fault_overlay == identity.normalized_fault_overlay(),
+        ),
+        (
+            "normalized_run_metadata",
+            record.normalized_run_metadata == identity.normalized_run_metadata(),
+        ),
+        (
+            "definition_schema_version",
+            record.definition_schema_version == giwri_definition::SCHEMA_VERSION,
+        ),
+    ];
+    for (member, holds) in claims {
+        if !holds {
+            return Err(LoreError::new(
+                format!("{located}:{member}"),
+                LoreErrorKind::RecordedIdentityMismatch(member.to_owned()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn identity_of(location: &str, text: &str) -> LoreResult<DocumentIdentity> {
     DocumentIdentity::compute(text)
         .map(|(identity, _)| identity)
@@ -671,7 +829,7 @@ fn lineage_id_of_entry(directory: &str, name: &str) -> LoreResult<WorkflowLineag
 mod tests {
     use super::*;
     use crate::divergence::DivergedDomain;
-    use crate::store_files::ENGINE_STATE_DIRECTORY;
+    use crate::store_files::{ENGINE_STATE_DIRECTORY, MUTATION_LOCK};
     use std::fs;
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -1837,6 +1995,350 @@ mod tests {
         ] {
             assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
         }
+    }
+
+    #[test]
+    fn every_mutation_goes_through_the_store_wide_lock_and_no_read_path_does() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let copied = Fixture::new()
+            .track(&path("elsewhere.toml"), &commented())
+            .root_revision;
+        assert!(
+            fixture.file(MUTATION_LOCK).is_file(),
+            "tracking already took the lock"
+        );
+
+        // With the lock unobtainable, every operation that takes it fails at
+        // the lock and nothing else: proof of which operations take it.
+        fs::remove_file(fixture.file(MUTATION_LOCK)).expect("removes the lock file");
+        fs::create_dir(fixture.file(MUTATION_LOCK)).expect("a directory in its place");
+
+        for error in [
+            fixture
+                .store
+                .track(&path("second.toml"), &name("second"), BASE)
+                .expect_err("track mutates"),
+            fixture
+                .store
+                .commit(
+                    &tracked,
+                    &edited(),
+                    registration.ritual.head,
+                    IdenticalContentPolicy::Refuse,
+                )
+                .expect_err("commit mutates"),
+            fixture
+                .store
+                .snapshot_unbound(&tracked, &edited(), None)
+                .expect_err("snapshot mutates"),
+            fixture
+                .store
+                .import(&edited(), &ImportPlan::PreserveApocryphal, None)
+                .expect_err("import mutates"),
+            fixture
+                .store
+                .absorb_revision(&copied, &commented())
+                .expect_err("absorbing mutates"),
+        ] {
+            assert_eq!(error.location(), MUTATION_LOCK);
+            assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
+        }
+
+        fixture
+            .store
+            .status(&tracked, BASE)
+            .expect("reporting takes no lock");
+        fixture.store.revisions().expect("listing takes no lock");
+        fixture.store.audit().expect("auditing takes no lock");
+    }
+
+    #[test]
+    fn a_copied_record_may_not_declare_an_identity_its_definition_does_not_have() {
+        let fixture = Fixture::new();
+        let genuine = Fixture::new()
+            .track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE)
+            .root_revision;
+        let unrelated = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
+
+        let forgeries = [
+            (
+                "normalized_definition",
+                DefinitionRevisionRecord {
+                    normalized_definition: unrelated.normalized_definition,
+                    ..genuine.clone()
+                },
+            ),
+            (
+                "normalized_fault_overlay",
+                DefinitionRevisionRecord {
+                    normalized_fault_overlay: None,
+                    ..genuine.clone()
+                },
+            ),
+            (
+                "normalized_run_metadata",
+                DefinitionRevisionRecord {
+                    normalized_run_metadata: None,
+                    ..genuine.clone()
+                },
+            ),
+            (
+                "definition_schema_version",
+                DefinitionRevisionRecord {
+                    definition_schema_version: "9.9.9".to_owned(),
+                    ..genuine.clone()
+                },
+            ),
+        ];
+
+        for (member, forged) in forgeries {
+            let error = fixture
+                .store
+                .absorb_revision(&forged, giwri_definition::WORKED_EXAMPLE)
+                .expect_err("a record's identities are recomputed, never believed");
+            assert_eq!(
+                error.location(),
+                format!("{}:{member}", revision_relative(genuine.revision))
+            );
+            assert_eq!(
+                error.kind(),
+                &LoreErrorKind::RecordedIdentityMismatch(member.to_owned())
+            );
+        }
+
+        assert!(
+            fixture.store.revisions().expect("lists").is_empty(),
+            "no forgery was preserved"
+        );
+        fixture
+            .store
+            .absorb_revision(&genuine, giwri_definition::WORKED_EXAMPLE)
+            .expect("the genuine record recomputes to exactly what it declares");
+    }
+
+    #[test]
+    fn a_copied_record_whose_definition_is_not_a_document_has_no_identity_to_check() {
+        let fixture = Fixture::new();
+        let record = DefinitionRevisionRecord {
+            definition_text: ContentDigest::compute(
+                giwri_core::DigestDomain::DefinitionText,
+                b"not a document",
+            ),
+            ..Fixture::new().track(&path("ci.toml"), BASE).root_revision
+        };
+
+        let error = fixture
+            .store
+            .absorb_revision(&record, "not a document")
+            .expect_err("the bytes verify, and are still not a definition");
+
+        assert_eq!(error.location(), revision_relative(record.revision));
+        assert_kind(
+            &error,
+            &LoreErrorKind::UncommittableDocument(uncommittable_document()),
+        );
+    }
+
+    #[test]
+    fn an_audit_of_a_sound_store_counts_exactly_what_it_holds() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let child = fixture
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("commits");
+        fixture
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                child.revision,
+                IdenticalContentPolicy::Record,
+            )
+            .expect("a deliberate identical commit shares one preserved definition");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert_eq!(
+            audit,
+            StoreAudit {
+                revisions: 3,
+                rituals: 1,
+                snapshots: 2,
+                problems: Vec::new(),
+            }
+        );
+        assert!(audit.is_clean());
+        assert_eq!(audit.clone(), audit);
+        assert!(format!("{audit:?}").contains("StoreAudit"));
+    }
+
+    #[test]
+    fn an_audit_reports_a_definition_that_is_missing_or_no_longer_itself() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let child = fixture
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("commits");
+        fs::remove_file(fixture.file(&snapshot_relative(
+            registration.root_revision.definition_text,
+        )))
+        .expect("removes one preserved definition");
+        fs::write(
+            fixture.file(&snapshot_relative(child.definition_text)),
+            b"something else entirely",
+        )
+        .expect("corrupts the other");
+
+        let audit = fixture.store.audit().expect("a broken store still audits");
+
+        assert_eq!(audit.revisions, 2);
+        assert_eq!(audit.snapshots, 0);
+        assert!(!audit.is_clean());
+        assert_eq!(
+            audit
+                .problems
+                .iter()
+                .map(|problem| problem.kind().clone())
+                .collect::<Vec<_>>(),
+            vec![
+                LoreErrorKind::MissingSnapshotPayload,
+                LoreErrorKind::SnapshotDigestMismatch,
+            ]
+        );
+    }
+
+    #[test]
+    fn an_audit_reports_a_garbled_record_a_stray_entry_and_a_parent_that_is_gone() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        fixture
+            .store
+            .commit(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("commits");
+        let root = revision_relative(registration.root_revision.revision);
+        fs::write(fixture.file(&root), b"nonsense").expect("garbles the root record");
+        fs::write(
+            fixture.file(&joined(REVISIONS_DIRECTORY, "notes.txt")),
+            b"{}",
+        )
+        .expect("writes a stray revision entry");
+        fs::write(fixture.file(&joined(RITUALS_DIRECTORY, "notes.txt")), b"{}")
+            .expect("writes a stray registration entry");
+
+        let audit = fixture.store.audit().expect("a broken store still audits");
+
+        assert_eq!(audit.revisions, 1, "only the child still decodes");
+        assert_eq!(audit.rituals, 1);
+        let located: Vec<(String, LoreErrorKind)> = audit
+            .problems
+            .iter()
+            .map(|problem| (problem.location().to_owned(), problem.kind().clone()))
+            .collect();
+        assert!(
+            located.contains(&(
+                joined(REVISIONS_DIRECTORY, "notes.txt"),
+                LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
+            )),
+            "problems were {located:?}"
+        );
+        assert!(
+            located.contains(&(
+                joined(RITUALS_DIRECTORY, "notes.txt"),
+                LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
+            )),
+            "problems were {located:?}"
+        );
+        assert_eq!(
+            located
+                .iter()
+                .filter(|(location, _)| location == &root)
+                .filter(|(_, kind)| matches!(kind, LoreErrorKind::MalformedRecordBytes(_)))
+                .count(),
+            2,
+            "the garbled record is reported where it is walked and again as the child's parent"
+        );
+    }
+
+    #[test]
+    fn an_audit_reports_a_head_and_a_registration_that_no_longer_resolve() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let second = fixture.track(&path("second.toml"), &edited());
+        fs::remove_file(fixture.file(&revision_relative(registration.ritual.head)))
+            .expect("removes the record the head names");
+        fs::write(
+            fixture.file(&ritual_relative(second.ritual.lineage)),
+            b"nonsense",
+        )
+        .expect("garbles the other registration");
+
+        let audit = fixture.store.audit().expect("a broken store still audits");
+
+        assert_eq!(audit.revisions, 1);
+        assert_eq!(audit.rituals, 1);
+        let kinds: Vec<LoreErrorKind> = audit
+            .problems
+            .iter()
+            .map(|problem| problem.kind().clone())
+            .collect();
+        assert!(
+            kinds.contains(&LoreErrorKind::MissingRevisionRecord(
+                registration.ritual.head
+            )),
+            "problems were {kinds:?}"
+        );
+        assert!(
+            kinds
+                .iter()
+                .any(|kind| matches!(kind, LoreErrorKind::MalformedRecordBytes(_))),
+            "problems were {kinds:?}"
+        );
+    }
+
+    #[test]
+    fn an_audit_cannot_run_without_the_directories_it_walks() {
+        let fixture = Fixture::new();
+        fixture.track(&path("ci.toml"), BASE);
+
+        fs::remove_dir_all(fixture.file(RITUALS_DIRECTORY)).expect("removes the registrations");
+        assert_kind(
+            &fixture
+                .store
+                .audit()
+                .expect_err("there is no registrations directory to walk"),
+            &LoreErrorKind::UnreadableStore(String::new()),
+        );
+
+        fs::remove_dir_all(fixture.file(REVISIONS_DIRECTORY)).expect("removes the revisions");
+        assert_kind(
+            &fixture
+                .store
+                .audit()
+                .expect_err("there is no revisions directory to walk"),
+            &LoreErrorKind::UnreadableStore(String::new()),
+        );
     }
 
     #[test]

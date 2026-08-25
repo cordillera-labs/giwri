@@ -76,6 +76,11 @@ pub enum LoreErrorKind {
     /// A revision identity already names different durable bytes. Revision
     /// records are immutable: copies merge idempotently, rewrites do not.
     ConflictingRevisionRecord,
+    /// A record declares an identity the definition it names does not actually
+    /// compute to. Every identity a revision record carries is derivable from
+    /// the definition, so a copied record's claims are recomputed rather than
+    /// believed.
+    RecordedIdentityMismatch(String),
     /// A document is already tracked at this path.
     RitualAlreadyTracked(String),
     /// No tracked Ritual is registered at this path.
@@ -151,6 +156,10 @@ impl fmt::Display for LoreErrorKind {
             }
             Self::ConflictingRevisionRecord => f.write_str(
                 "a different record is already stored under this revision identity; revisions are immutable",
+            ),
+            Self::RecordedIdentityMismatch(member) => write!(
+                f,
+                "the record's '{member}' is not what the definition it names computes to; a revision record's identities are derived, never taken on trust"
             ),
             Self::RitualAlreadyTracked(path) => {
                 write!(f, "a Ritual is already tracked at '{path}'")
@@ -365,6 +374,10 @@ mod tests {
             (
                 LoreErrorKind::ConflictingRevisionRecord,
                 "a different record is already stored under this revision identity; revisions are immutable".to_owned(),
+            ),
+            (
+                LoreErrorKind::RecordedIdentityMismatch("normalized_definition".to_owned()),
+                "the record's 'normalized_definition' is not what the definition it names computes to; a revision record's identities are derived, never taken on trust".to_owned(),
             ),
             (
                 LoreErrorKind::RitualAlreadyTracked("ci.toml".to_owned()),

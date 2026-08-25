@@ -48,8 +48,10 @@ Consequences that this document does not restate individually:
 - object members are ordered by member name compared as UTF-16 code units;
 - strings use RFC 8785 minimal escaping;
 - numbers use the RFC 8785 (ECMAScript) number-to-string algorithm;
-- non-finite numbers cannot occur, because no value in this record is a
-  non-integer number;
+- non-finite numbers cannot occur, because every number in this record is
+  either an exact integer produced by the engine or a finite number that was
+  already admitted when the collection it came from was committed (see
+  [Numbers](#numbers));
 - duplicate member names are impossible;
 - there is no insignificant whitespace anywhere in the encoded bytes.
 

@@ -35,6 +35,10 @@ pub enum CliErrorKind {
     UnknownSummon(String),
     /// An OS-level process argument is not valid UTF-8.
     NonUtf8Argument,
+    /// `ritual --project`: the named project root is not an existing
+    /// directory. Creating a store beneath a path that is not there yet would
+    /// silently found a project's whole definition history in the wrong place.
+    ProjectRootMissing,
     /// `ritual`: the named document does not sit beneath the project root, so
     /// it has no project-relative path to track it under.
     PathOutsideProject,
@@ -75,6 +79,9 @@ impl fmt::Display for CliErrorKind {
             ),
             Self::UnknownSummon(name) => write!(f, "no Summon named '{name}' is declared"),
             Self::NonUtf8Argument => f.write_str("the argument is not valid UTF-8"),
+            Self::ProjectRootMissing => {
+                f.write_str("the project root is not an existing directory")
+            }
             Self::PathOutsideProject => {
                 f.write_str("the document is outside the project root and cannot be tracked there")
             }
@@ -296,6 +303,10 @@ mod tests {
             (
                 CliErrorKind::NonUtf8Argument,
                 "the argument is not valid UTF-8".to_owned(),
+            ),
+            (
+                CliErrorKind::ProjectRootMissing,
+                "the project root is not an existing directory".to_owned(),
             ),
             (
                 CliErrorKind::PathOutsideProject,

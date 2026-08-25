@@ -1,32 +1,37 @@
 //! `giwri ritual …`: registration, status, and revision creation against the
 //! definition-revision store.
 //!
-//! Every subcommand here takes exactly one plain positional Ritual document
-//! path (no `--file` alternative) and reads the global `--project` flag as
-//! the project root the store is rooted under, defaulting to the current
-//! directory — a different meaning from the same flag on
-//! `validate`/`inspect`/`why`, which is documented on [`crate::cli::Cli`].
-//! The document's tracked identity is its path made relative to that root;
-//! a document outside the root has nothing to be tracked as.
+//! Every subcommand here but `verify` takes exactly one plain positional
+//! Ritual document path (no `--file` alternative), and all of them read the
+//! global `--project` flag as the project root the store is rooted under,
+//! defaulting to the current directory — a different meaning from the same
+//! flag on `validate`/`inspect`/`why`, which is documented on
+//! [`crate::cli::Cli`]. The document's tracked identity is its path made
+//! relative to that root; a document outside the root has nothing to be
+//! tracked as. A `--project` root that is not an existing directory is
+//! refused before any store is opened or created.
 //!
 //! `track` and `import` create the store on first use
 //! ([`LoreStore::initialize_project`] adopts a store that is already there);
-//! `status`, `commit`, and `snapshot` require one to already exist and
-//! surface [`giwri_lore::LoreErrorKind::StoreNotInitialized`] as an ordinary
-//! typed failure otherwise.
+//! `status`, `commit`, `snapshot`, and `verify` require one to already exist
+//! and surface [`giwri_lore::LoreErrorKind::StoreNotInitialized`] as an
+//! ordinary typed failure otherwise.
 
 use crate::cli::RitualCommand;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::error_code;
 use crate::execute::render_success;
 use giwri_core::{DefinitionRevisionId, LogicalPath};
 use giwri_definition::{DocumentIdentity, Name, ValidatedRitual};
 use giwri_lore::{
-    DefinitionRevisionRecord, Divergence, IdenticalContentPolicy, ImportOutcome, ImportPlan,
-    LoreError, LoreErrorKind, LoreStore, ProvenanceNote, RitualRegistration, RitualStatus,
+    DefinitionRevisionRecord, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
+    ImportPlan, LoreError, LoreErrorKind, LoreStore, ProvenanceNote, RitualRegistration,
+    RitualStatus, StoreAudit,
 };
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The four content identities a revision record carries, rendered as their
 /// canonical `domain:algorithm:hex` strings.
@@ -170,7 +175,17 @@ fn status_summary_line(status: &RitualStatus) -> String {
                         .map(|domain| domain.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("{base} -- unregistered workflow changes: {names}")
+                    // "Unregistered workflow changes" is a statement about the
+                    // *workflow*, so it is reserved for a divergence set that
+                    // includes the ritual domain. A fault overlay or a
+                    // metadata edit changed the registered identity of the
+                    // document without changing the workflow, and saying
+                    // otherwise would overstate what happened.
+                    if domains.contains(&DivergedDomain::Ritual) {
+                        format!("{base} -- unregistered workflow changes: {names}")
+                    } else {
+                        format!("{base} -- registered identity changed: {names}")
+                    }
                 }
             }
         }
@@ -296,6 +311,66 @@ fn import_summary_line(outcome: &ImportOutcome) -> String {
     }
 }
 
+/// One thing `ritual verify` found wrong, carrying the same stable machine
+/// code the equivalent command failure would have carried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreProblemPayload {
+    pub code: String,
+    pub location: String,
+    pub message: String,
+}
+
+/// The `--json` payload of `ritual verify`: what the store holds, and
+/// everything wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RitualVerifyPayload {
+    pub sound: bool,
+    pub revisions: usize,
+    pub rituals: usize,
+    pub snapshots: usize,
+    pub problems: Vec<StoreProblemPayload>,
+}
+
+fn verify_payload(audit: &StoreAudit) -> RitualVerifyPayload {
+    RitualVerifyPayload {
+        sound: audit.is_clean(),
+        revisions: audit.revisions,
+        rituals: audit.rituals,
+        snapshots: audit.snapshots,
+        problems: audit
+            .problems
+            .iter()
+            .map(|problem| {
+                let error = GiwriError::from(problem.clone());
+                StoreProblemPayload {
+                    code: error_code::code(&error).to_owned(),
+                    location: problem.location().to_owned(),
+                    message: problem.kind().to_string(),
+                }
+            })
+            .collect(),
+    }
+}
+
+fn verify_summary_line(payload: &RitualVerifyPayload) -> String {
+    let counted = format!(
+        "audited: {} revision(s), {} tracked Ritual(s), {} preserved definition(s)",
+        payload.revisions, payload.rituals, payload.snapshots
+    );
+    if payload.problems.is_empty() {
+        return format!("{counted} -- sound");
+    }
+    let mut rendered = format!("{counted} -- {} problem(s)", payload.problems.len());
+    for problem in &payload.problems {
+        let _ = write!(
+            rendered,
+            "\n  {}: {}: {}",
+            problem.code, problem.location, problem.message
+        );
+    }
+    rendered
+}
+
 /// An absolute form of `path`, resolved lexically against the current
 /// directory when relative.
 ///
@@ -305,7 +380,38 @@ fn import_summary_line(outcome: &ImportOutcome) -> String {
 /// error, the same way [`render_success`] asserts that a machine envelope
 /// always serializes.
 fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).expect("the current directory is available")
+    lexically_normalized(&std::path::absolute(path).expect("the current directory is available"))
+}
+
+/// `path` with its `.` and `..` components resolved textually.
+///
+/// [`std::path::absolute`] deliberately preserves `..`, because resolving it
+/// is only equivalent to the filesystem's own answer when no component is a
+/// symlink. Containment within the project root is nonetheless a question
+/// about spelling — a tracked path is a name, not an inode — so
+/// `p2/sub/../ci.toml` has to be recognized as `p2/ci.toml` rather than
+/// refused as unportable, and a `..` that genuinely leaves the root has to be
+/// reported as leaving it.
+///
+/// Only `..` is handled here, because [`std::path::absolute`] has already
+/// removed every `.`: dropping a `.` needs no filesystem knowledge, so the
+/// standard library does it and leaves `..` alone.
+///
+/// `path` is already absolute, so a `..` at the top has nothing above it to
+/// remove: the root's parent is the root, and no `..` can turn an absolute
+/// path back into a relative one.
+fn lexically_normalized(path: &Path) -> PathBuf {
+    let mut kept: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            if matches!(kept.last(), Some(Component::Normal(_))) {
+                kept.pop();
+            }
+        } else {
+            kept.push(component);
+        }
+    }
+    kept.iter().collect()
 }
 
 /// The project-root-relative [`LogicalPath`] a document at `path` is tracked
@@ -393,14 +499,58 @@ fn current_head(
     Ok(ritual.head)
 }
 
+/// A finished `ritual` action: its rendered report, and whether that report
+/// leaves the command able to claim success.
+///
+/// Every action but `verify` is sound whenever it returns at all. `verify`'s
+/// report *is* its finding, so an audit that found a broken store renders its
+/// whole report and still fails the command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RitualReport {
+    pub rendered: String,
+    pub sound: bool,
+}
+
+impl RitualReport {
+    /// A report from an action that succeeded by returning.
+    fn sound(rendered: String) -> Self {
+        Self {
+            rendered,
+            sound: true,
+        }
+    }
+}
+
+/// Refuses a project root that is not an existing directory, before any store
+/// is opened or created beneath it.
+///
+/// Store creation is `create_dir_all`, so without this an invented
+/// `--project` directory would quietly become a whole new project's
+/// definition history in a place nobody named on purpose. The default root is
+/// the current directory, which necessarily exists, so in practice only an
+/// explicit `--project` reaches the rejection; the check is unconditional
+/// anyway, because "the default cannot fail" is a fact about the caller, not
+/// something this function should assume.
+fn require_project_root(project_root: &Path) -> Result<(), GiwriError> {
+    if project_root.is_dir() {
+        Ok(())
+    } else {
+        Err(GiwriError::from(CliError::new(
+            project_root.display().to_string(),
+            CliErrorKind::ProjectRootMissing,
+        )))
+    }
+}
+
 /// Runs one `ritual` action and returns its already-rendered report: the
 /// pretty `MachineEnvelope`/`MachineErrorEnvelope` JSON under `--json`, or a
-/// one-line human summary otherwise.
+/// human summary otherwise.
 ///
 /// # Errors
 ///
-/// Returns [`GiwriError`] locating the failure: an unreadable or invalid
-/// document, an argument that cannot be resolved, or any store rejection.
+/// Returns [`GiwriError`] locating the failure: a `--project` root that is
+/// not there, an unreadable or invalid document, an argument that cannot be
+/// resolved, or any store rejection.
 ///
 /// # Panics
 ///
@@ -413,91 +563,157 @@ pub fn run(
     json: bool,
     project: Option<&Path>,
     action: &RitualCommand,
-) -> Result<String, GiwriError> {
-    let project_root = project.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+) -> Result<RitualReport, GiwriError> {
+    let root = project.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    require_project_root(&root)?;
     match action {
-        RitualCommand::Track { path, name } => {
-            let tracked_path = tracked_path_of(&project_root, path)?;
-            let name = parse_name("--name", name)?;
-            let text = read_and_validate(path)?;
-            let store = LoreStore::initialize_project(&project_root)?;
-            let registration = store.track(&tracked_path, &name, &text)?;
-            let payload = track_payload(&registration);
-            Ok(render_success(json, Vec::new(), payload, |_| {
-                track_summary_line(&registration)
-            }))
-        }
-        RitualCommand::Status { path } => {
-            let tracked_path = tracked_path_of(&project_root, path)?;
-            let text = read_text(path)?;
-            let store = LoreStore::open_project(&project_root)?;
-            let status = store.status(&tracked_path, &text)?;
-            let payload = status_payload(&status);
-            Ok(render_success(json, Vec::new(), payload, |_| {
-                status_summary_line(&status)
-            }))
-        }
+        RitualCommand::Track { path, name } => run_track(json, &root, path, name),
+        RitualCommand::Status { path } => run_status(json, &root, path),
         RitualCommand::Commit {
             path,
             expect_head,
             allow_identical,
-        } => {
-            let tracked_path = tracked_path_of(&project_root, path)?;
-            let text = read_and_validate(path)?;
-            let store = LoreStore::open_project(&project_root)?;
-            let expected_head = match expect_head {
-                Some(raw) => parse_revision_id(raw)?,
-                None => current_head(&store, &tracked_path)?,
-            };
-            let policy = if *allow_identical {
-                IdenticalContentPolicy::Record
-            } else {
-                IdenticalContentPolicy::Refuse
-            };
-            let record = store.commit(&tracked_path, &text, expected_head, policy)?;
-            let payload = commit_payload(&record);
-            Ok(render_success(json, Vec::new(), payload, |_| {
-                commit_summary_line(&record)
-            }))
-        }
-        RitualCommand::Snapshot { path, note } => {
-            let tracked_path = tracked_path_of(&project_root, path)?;
-            let text = read_text(path)?;
-            let store = LoreStore::open_project(&project_root)?;
-            let note = parse_note(note.as_deref())?;
-            let record = store.snapshot_unbound(&tracked_path, &text, note.as_ref())?;
-            let payload = snapshot_payload(&record);
-            Ok(render_success(json, Vec::new(), payload, |_| {
-                snapshot_summary_line(&record)
-            }))
-        }
+        } => run_commit(json, &root, path, expect_head.as_deref(), *allow_identical),
+        RitualCommand::Snapshot { path, note } => run_snapshot(json, &root, path, note.as_deref()),
         RitualCommand::Import {
             path,
             new_root,
             name,
             note,
-        } => {
-            let text = read_text(path)?;
-            let store = LoreStore::initialize_project(&project_root)?;
-            let note = parse_note(note.as_deref())?;
-            let plan = if *new_root {
-                let tracked_path = tracked_path_of(&project_root, path)?;
-                let name = parse_name(
-                    "--name",
-                    name.as_deref()
-                        .expect("clap requires --name whenever --new-root is given"),
-                )?;
-                ImportPlan::EstablishNewRoot { tracked_path, name }
-            } else {
-                ImportPlan::PreserveApocryphal
-            };
-            let outcome = store.import(&text, &plan, note.as_ref())?;
-            let payload = import_payload(&outcome);
-            Ok(render_success(json, Vec::new(), payload, |_| {
-                import_summary_line(&outcome)
-            }))
-        }
+        } => run_import(
+            json,
+            &root,
+            path,
+            *new_root,
+            name.as_deref(),
+            note.as_deref(),
+        ),
+        RitualCommand::Verify => run_verify(json, &root),
     }
+}
+
+fn run_track(
+    json: bool,
+    project_root: &Path,
+    path: &Path,
+    name: &str,
+) -> Result<RitualReport, GiwriError> {
+    let tracked_path = tracked_path_of(project_root, path)?;
+    let name = parse_name("--name", name)?;
+    let text = read_and_validate(path)?;
+    let store = LoreStore::initialize_project(project_root)?;
+    let registration = store.track(&tracked_path, &name, &text)?;
+    let payload = track_payload(&registration);
+    Ok(RitualReport::sound(render_success(
+        json,
+        Vec::new(),
+        payload,
+        |_| track_summary_line(&registration),
+    )))
+}
+
+fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualReport, GiwriError> {
+    let tracked_path = tracked_path_of(project_root, path)?;
+    let text = read_text(path)?;
+    let store = LoreStore::open_project(project_root)?;
+    let status = store.status(&tracked_path, &text)?;
+    let payload = status_payload(&status);
+    Ok(RitualReport::sound(render_success(
+        json,
+        Vec::new(),
+        payload,
+        |_| status_summary_line(&status),
+    )))
+}
+
+fn run_commit(
+    json: bool,
+    project_root: &Path,
+    path: &Path,
+    expect_head: Option<&str>,
+    allow_identical: bool,
+) -> Result<RitualReport, GiwriError> {
+    let tracked_path = tracked_path_of(project_root, path)?;
+    let text = read_and_validate(path)?;
+    let store = LoreStore::open_project(project_root)?;
+    let expected_head = match expect_head {
+        Some(raw) => parse_revision_id(raw)?,
+        None => current_head(&store, &tracked_path)?,
+    };
+    let policy = if allow_identical {
+        IdenticalContentPolicy::Record
+    } else {
+        IdenticalContentPolicy::Refuse
+    };
+    let record = store.commit(&tracked_path, &text, expected_head, policy)?;
+    let payload = commit_payload(&record);
+    Ok(RitualReport::sound(render_success(
+        json,
+        Vec::new(),
+        payload,
+        |_| commit_summary_line(&record),
+    )))
+}
+
+fn run_snapshot(
+    json: bool,
+    project_root: &Path,
+    path: &Path,
+    note: Option<&str>,
+) -> Result<RitualReport, GiwriError> {
+    let tracked_path = tracked_path_of(project_root, path)?;
+    let text = read_text(path)?;
+    let store = LoreStore::open_project(project_root)?;
+    let note = parse_note(note)?;
+    let record = store.snapshot_unbound(&tracked_path, &text, note.as_ref())?;
+    let payload = snapshot_payload(&record);
+    Ok(RitualReport::sound(render_success(
+        json,
+        Vec::new(),
+        payload,
+        |_| snapshot_summary_line(&record),
+    )))
+}
+
+fn run_import(
+    json: bool,
+    project_root: &Path,
+    path: &Path,
+    new_root: bool,
+    name: Option<&str>,
+    note: Option<&str>,
+) -> Result<RitualReport, GiwriError> {
+    let text = read_text(path)?;
+    let store = LoreStore::initialize_project(project_root)?;
+    let note = parse_note(note)?;
+    let plan = if new_root {
+        let tracked_path = tracked_path_of(project_root, path)?;
+        let name = parse_name(
+            "--name",
+            name.expect("clap requires --name whenever --new-root is given"),
+        )?;
+        ImportPlan::EstablishNewRoot { tracked_path, name }
+    } else {
+        ImportPlan::PreserveApocryphal
+    };
+    let outcome = store.import(&text, &plan, note.as_ref())?;
+    let payload = import_payload(&outcome);
+    Ok(RitualReport::sound(render_success(
+        json,
+        Vec::new(),
+        payload,
+        |_| import_summary_line(&outcome),
+    )))
+}
+
+fn run_verify(json: bool, project_root: &Path) -> Result<RitualReport, GiwriError> {
+    let store = LoreStore::open_project(project_root)?;
+    let payload = verify_payload(&store.audit()?);
+    let sound = payload.sound;
+    Ok(RitualReport {
+        rendered: render_success(json, Vec::new(), payload, verify_summary_line),
+        sound,
+    })
 }
 
 #[cfg(test)]
@@ -529,12 +745,18 @@ mod tests {
     );
 
     fn run_args(args: &[&str]) -> (String, String) {
+        let (stdout, stderr, _) = run_args_with_status(args);
+        (stdout, stderr)
+    }
+
+    fn run_args_with_status(args: &[&str]) -> (String, String, std::process::ExitCode) {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let _ = execute(args, &mut out, &mut err);
+        let status = execute(args, &mut out, &mut err);
         (
             String::from_utf8(out).unwrap(),
             String::from_utf8(err).unwrap(),
+            status,
         )
     }
 
@@ -1143,24 +1365,312 @@ mod tests {
         let project = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
         let file = write(project.path(), "ci.toml", INVALID_GRAPH);
+        let path = file.to_str().unwrap();
+
+        for args in [vec!["track", path, "--name", "ci"], vec!["commit", path]] {
+            let mut full = vec!["giwri", "--json", "--project", root, "ritual"];
+            full.extend(args);
+            let (stdout, stderr) = run_args(&full);
+            assert!(stderr.is_empty(), "--json reports on stdout only");
+            let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(
+                value["error"]["code"], "entry_has_incoming_edge",
+                "the graph rejection itself must reach the caller: {stdout}"
+            );
+        }
+
+        // The document is validated before the store is ever created, so a
+        // rejected graph leaves nothing behind at all.
+        assert!(
+            !project
+                .path()
+                .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+                .exists(),
+            "an invalid graph never brings a store into existence"
+        );
+    }
+
+    #[test]
+    fn a_project_root_that_is_not_a_directory_is_refused_before_any_store_is_touched() {
+        let project = TempDir::new().unwrap();
+        let file = write(project.path(), "ci.toml", BASE);
+        let path = file.to_str().unwrap();
+        let absent = project.path().join("no-such-project");
+        let root = absent.to_str().unwrap();
 
         for args in [
-            vec![
+            vec!["track", path, "--name", "ci"],
+            vec!["status", path],
+            vec!["commit", path],
+            vec!["snapshot", path],
+            vec!["import", path],
+            vec!["verify"],
+        ] {
+            let mut full = vec!["giwri", "--json", "--project", root, "ritual"];
+            full.extend(args.clone());
+            let (stdout, _) = run_args(&full);
+            let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(
+                value["error"]["code"], "project_root_missing",
+                "subcommand was {args:?}"
+            );
+        }
+
+        assert!(
+            !absent.exists(),
+            "an invented project root is never created on the way to a store"
+        );
+    }
+
+    #[test]
+    fn a_tracked_path_spelled_with_parent_components_resolves_inside_the_project() {
+        let project = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        write(project.path(), "sub/marker.toml", BASE);
+        let file = write(project.path(), "ci.toml", BASE);
+        // The same document, spelled through a directory and back out again.
+        let spelled = project.path().join("sub/../ci.toml");
+        assert!(spelled.to_str().unwrap().contains(".."));
+
+        let json_out = run_args(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            spelled.to_str().unwrap(),
+            "--name",
+            "ci",
+        ])
+        .0;
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(
+            value["payload"]["tracked_path"], "ci.toml",
+            "a lexically normalized spelling tracks the path it names"
+        );
+
+        // And the plainly-spelled path is now the same tracked document.
+        let (status_out, _) = run_args(&[
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            file.to_str().unwrap(),
+        ]);
+        assert!(status_out.contains("clean"), "status was {status_out:?}");
+    }
+
+    #[test]
+    fn a_parent_component_that_leaves_the_project_reports_leaving_it() {
+        let project = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        write(outside.path(), "ci.toml", BASE);
+        let escaping = project
+            .path()
+            .join("..")
+            .join(outside.path().file_name().unwrap())
+            .join("ci.toml");
+        // Enough parent components to climb past the filesystem root, whose
+        // own parent is itself.
+        let past_the_root = project.path().join("../".repeat(64) + "etc/ci.toml");
+
+        for path in [escaping, past_the_root] {
+            let json_out = run_args(&[
                 "giwri",
+                "--json",
+                "--project",
+                root,
                 "ritual",
                 "track",
-                file.to_str().unwrap(),
+                path.to_str().unwrap(),
                 "--name",
                 "ci",
-            ],
-            vec!["giwri", "ritual", "commit", file.to_str().unwrap()],
-        ] {
-            let mut full = vec!["giwri", "--project", root];
-            full.extend(args.into_iter().skip(1));
-            let (stdout, stderr) = run_args(&full);
-            assert!(stdout.is_empty());
-            assert!(!stderr.is_empty());
+            ])
+            .0;
+            let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+            assert_eq!(
+                value["error"]["code"], "path_outside_project",
+                "an escaping path is outside the project, not unspellable: {path:?}"
+            );
         }
+    }
+
+    #[test]
+    fn a_metadata_only_edit_is_not_reported_as_a_workflow_change() {
+        let project = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        let file = write(project.path(), "ci.toml", BASE);
+        let path = file.to_str().unwrap();
+        run_args(&[
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            path,
+            "--name",
+            "ci",
+        ]);
+
+        fs::write(&file, format!("{BASE}\n[metadata]\nowner = \"platform\"\n")).unwrap();
+        let (status_out, _) = run_args(&["giwri", "--project", root, "ritual", "status", path]);
+        assert_eq!(
+            status_out.lines().next().unwrap().split(" -- ").nth(1),
+            Some("registered identity changed: run_metadata"),
+            "status was {status_out:?}"
+        );
+
+        // The JSON payload is unchanged by the human wording.
+        let json_out = run_args(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            path,
+        ])
+        .0;
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(
+            value["payload"]["divergence"]["level"],
+            "semantically_diverged"
+        );
+        assert_eq!(
+            value["payload"]["divergence"]["diverged_domains"][0],
+            "run_metadata"
+        );
+    }
+
+    #[test]
+    fn verify_audits_a_sound_store_and_exits_zero() {
+        let project = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        let file = write(project.path(), "ci.toml", BASE);
+        run_args(&[
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            file.to_str().unwrap(),
+            "--name",
+            "ci",
+        ]);
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "ritual", "verify"]);
+        assert!(stderr.is_empty(), "stderr was {stderr:?}");
+        assert_eq!(
+            stdout.trim_end(),
+            "audited: 1 revision(s), 1 tracked Ritual(s), 1 preserved definition(s) -- sound"
+        );
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", std::process::ExitCode::from(0))
+        );
+
+        let json_out = run_args(&["giwri", "--json", "--project", root, "ritual", "verify"]).0;
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(value["payload"]["sound"], true);
+        assert_eq!(value["payload"]["revisions"], 1);
+        assert_eq!(value["payload"]["rituals"], 1);
+        assert_eq!(value["payload"]["snapshots"], 1);
+        assert!(value["payload"]["problems"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn verify_names_every_problem_with_its_own_code_and_exits_one() {
+        let project = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        let file = write(project.path(), "ci.toml", BASE);
+        run_args(&[
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            file.to_str().unwrap(),
+            "--name",
+            "ci",
+        ]);
+        let lore = project
+            .path()
+            .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+            .join("lore");
+        let snapshot = fs::read_dir(lore.join("snapshots"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::write(&snapshot, b"something else entirely").unwrap();
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "ritual", "verify"]);
+        assert!(stderr.is_empty(), "the report is the finding, not an error");
+        assert!(
+            stdout.contains("-- 1 problem(s)") && stdout.contains("snapshot_digest_mismatch"),
+            "report was {stdout:?}"
+        );
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", std::process::ExitCode::from(1)),
+            "a store with problems fails the command"
+        );
+
+        let (json_out, _, json_status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "ritual", "verify"]);
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(value["payload"]["sound"], false);
+        assert_eq!(
+            value["payload"]["problems"][0]["code"],
+            "snapshot_digest_mismatch"
+        );
+        assert!(
+            value["payload"]["problems"][0]["location"]
+                .as_str()
+                .unwrap()
+                .starts_with("lore/snapshots/")
+        );
+        assert!(
+            !value["payload"]["problems"][0]["message"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", std::process::ExitCode::from(1))
+        );
+    }
+
+    #[test]
+    fn verify_needs_a_store_it_can_actually_walk() {
+        let project = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let json_out = run_args(&["giwri", "--json", "--project", root, "ritual", "verify"]).0;
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(value["error"]["code"], "store_not_initialized");
+
+        // A store whose layout is there but whose directories are not is not
+        // an audit with problems; it is an audit that cannot run.
+        LoreStore::initialize_project(project.path()).unwrap();
+        fs::remove_dir_all(
+            project
+                .path()
+                .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+                .join("lore")
+                .join("revisions"),
+        )
+        .unwrap();
+        let json_out = run_args(&["giwri", "--json", "--project", root, "ritual", "verify"]).0;
+        let value: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(value["error"]["code"], "unreadable_store");
     }
 
     #[test]
@@ -1190,6 +1700,23 @@ mod tests {
         ]);
         assert!(stderr.is_empty(), "stderr was {stderr:?}");
         assert!(stdout.contains("(unbound)"));
+
+        // The invalid graph was preserved exactly, and the store still knows
+        // it: preserving what was actually written matters more here than
+        // judging it.
+        let store = LoreStore::open_project(project.path()).unwrap();
+        let preserved: Vec<String> = store
+            .revisions()
+            .unwrap()
+            .into_iter()
+            .map(|record| {
+                String::from_utf8(store.snapshot(record.definition_text).unwrap()).unwrap()
+            })
+            .collect();
+        assert!(
+            preserved.contains(&INVALID_GRAPH.to_owned()),
+            "preserved definitions were {preserved:?}"
+        );
     }
 
     #[test]
@@ -1265,6 +1792,14 @@ mod tests {
         ]);
         assert!(allowed_err.is_empty());
         assert!(allowed_out.starts_with("committed: "));
+
+        // A second authoring event for identical content is a second
+        // historical fact sharing one preserved definition.
+        let (audit_out, _) = run_args(&["giwri", "--project", root, "ritual", "verify"]);
+        assert_eq!(
+            audit_out.trim_end(),
+            "audited: 2 revision(s), 1 tracked Ritual(s), 1 preserved definition(s) -- sound"
+        );
     }
 
     #[test]
@@ -1400,6 +1935,30 @@ mod tests {
         let round_tripped: RitualImportPayload =
             serde_json::from_str(&serde_json::to_string(&apocryphal).unwrap()).unwrap();
         assert_eq!(round_tripped, apocryphal);
+
+        let verify = verify_payload(&store.audit().unwrap());
+        let round_tripped: RitualVerifyPayload =
+            serde_json::from_str(&serde_json::to_string(&verify).unwrap()).unwrap();
+        assert_eq!(round_tripped, verify);
+        assert_eq!(verify.clone(), verify);
+        assert!(format!("{verify:?}").contains("RitualVerifyPayload"));
+    }
+
+    #[test]
+    fn a_ritual_report_carries_its_rendering_beside_its_verdict() {
+        let sound = RitualReport::sound("tracked: ci".to_owned());
+
+        assert_eq!(sound.rendered, "tracked: ci");
+        assert!(sound.sound);
+        assert_eq!(sound.clone(), sound);
+        assert!(format!("{sound:?}").contains("RitualReport"));
+        assert_ne!(
+            sound,
+            RitualReport {
+                rendered: "tracked: ci".to_owned(),
+                sound: false,
+            }
+        );
     }
 
     #[test]

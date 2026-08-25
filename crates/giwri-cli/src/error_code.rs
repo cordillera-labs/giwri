@@ -127,6 +127,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::NoSuchEdge { .. } => "no_such_edge",
         CliErrorKind::UnknownSummon(_) => "unknown_summon",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
+        CliErrorKind::ProjectRootMissing => "project_root_missing",
         CliErrorKind::PathOutsideProject => "path_outside_project",
         CliErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path",
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
@@ -160,6 +161,7 @@ fn lore_code(kind: &LoreErrorKind) -> &'static str {
         LoreErrorKind::SnapshotDigestMismatch => "snapshot_digest_mismatch",
         LoreErrorKind::MissingSnapshotPayload => "missing_snapshot_payload",
         LoreErrorKind::ConflictingRevisionRecord => "conflicting_revision_record",
+        LoreErrorKind::RecordedIdentityMismatch(_) => "recorded_identity_mismatch",
         LoreErrorKind::RitualAlreadyTracked(_) => "ritual_already_tracked",
         LoreErrorKind::RitualNotTracked(_) => "ritual_not_tracked",
         LoreErrorKind::ExpectedHeadMismatch { .. } => "expected_head_mismatch",
@@ -523,6 +525,7 @@ mod tests {
             ),
             (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
+            (CliErrorKind::ProjectRootMissing, "project_root_missing"),
             (CliErrorKind::PathOutsideProject, "path_outside_project"),
             (
                 CliErrorKind::MalformedTrackedPath(giwri_core::LogicalPath::new("").unwrap_err()),
@@ -669,6 +672,10 @@ mod tests {
             (
                 LoreErrorKind::ConflictingRevisionRecord,
                 "conflicting_revision_record",
+            ),
+            (
+                LoreErrorKind::RecordedIdentityMismatch(String::new()),
+                "recorded_identity_mismatch",
             ),
             (
                 LoreErrorKind::RitualAlreadyTracked(String::new()),

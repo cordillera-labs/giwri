@@ -12,10 +12,16 @@
 //! half-written record. The pending directory is deliberately outside every
 //! directory the store enumerates, so a temporary file can never be mistaken
 //! for a record.
+//!
+//! Individual writes landing atomically is not on its own enough to make a
+//! read-check-write sequence atomic, so every mutation the store performs is
+//! serialized by one operating-system advisory lock on `lore/mutation.lock`,
+//! taken through [`StoreFiles::lock_mutations`].
 
 use crate::lore_error::{LoreError, LoreErrorKind};
 use crate::record_json::Result;
 use std::fs;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,6 +34,11 @@ pub(crate) const REVISIONS_DIRECTORY: &str = "lore/revisions";
 pub(crate) const RITUALS_DIRECTORY: &str = "lore/rituals";
 pub(crate) const SNAPSHOTS_DIRECTORY: &str = "lore/snapshots";
 const PENDING_DIRECTORY: &str = "lore/pending";
+
+/// The one file every mutating store operation locks. It sits directly in
+/// `lore/`, outside every directory the store enumerates, so it can never be
+/// mistaken for a record.
+pub(crate) const MUTATION_LOCK: &str = "lore/mutation.lock";
 
 /// Distinguishes the pending files of one process's concurrent writes.
 static NEXT_PENDING: AtomicU64 = AtomicU64::new(0);
@@ -71,6 +82,28 @@ impl StoreFiles {
                 .map_err(|error| unwritable(relative, &error))?;
         }
         Ok(())
+    }
+
+    /// Takes the store-wide mutation lock, waiting for whatever process holds
+    /// it, and returns the guard whose drop releases it.
+    ///
+    /// The lock is an operating-system advisory lock on an open file
+    /// description, so it is released when the guard is dropped *and* when the
+    /// process holding it dies: a crashed author never leaves a lock behind
+    /// for a later one to time out on or clean up.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::UnwritableStore`] when the lock file cannot be
+    /// opened or locked.
+    pub(crate) fn lock_mutations(&self) -> Result<MutationLock> {
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path(MUTATION_LOCK))
+            .and_then(|file| file.lock().map(|()| file))
+            .map(MutationLock)
+            .map_err(|error| unwritable(MUTATION_LOCK, &error))
     }
 
     /// The bytes stored at `relative`, or `None` when nothing is stored there.
@@ -152,6 +185,19 @@ impl StoreFiles {
             .collect();
         names.sort();
         Ok(names)
+    }
+}
+
+/// A held store-wide mutation lock. Dropping it releases the lock.
+#[derive(Debug)]
+pub(crate) struct MutationLock(File);
+
+impl Drop for MutationLock {
+    fn drop(&mut self) {
+        // An advisory lock is released by closing the file description in any
+        // case, so an explicit release that the operating system refuses has
+        // nothing left to report and nothing left to do.
+        let _ = self.0.unlock();
     }
 }
 
@@ -310,6 +356,47 @@ mod tests {
             .expect_err("there is no directory to list");
         assert_eq!(error.location(), RITUALS_DIRECTORY);
         assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
+    }
+
+    #[test]
+    fn the_mutation_lock_is_taken_on_a_file_the_layout_reserves_for_it() {
+        let (root, files) = store();
+        let lock = giwri_root_of(root.path()).join(MUTATION_LOCK);
+
+        assert!(
+            !lock.exists(),
+            "the lock file appears when a mutation first needs it, not before"
+        );
+        {
+            let held = files.lock_mutations().expect("takes the lock");
+            assert!(lock.is_file());
+            assert!(format!("{held:?}").contains("MutationLock"));
+        }
+        files
+            .lock_mutations()
+            .expect("dropping the guard releases the lock for the next mutation");
+
+        files
+            .write(&joined(REVISIONS_DIRECTORY, "one.json"), b"{}")
+            .expect("writes a record beside it");
+        assert_eq!(
+            files.entry_names(REVISIONS_DIRECTORY).expect("lists"),
+            vec!["one.json".to_owned()],
+            "the lock sits outside every directory the store enumerates"
+        );
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_taken_is_a_located_store_error() {
+        let (root, files) = store();
+        fs::create_dir(giwri_root_of(root.path()).join(MUTATION_LOCK))
+            .expect("a directory in the way");
+
+        let error = files
+            .lock_mutations()
+            .expect_err("a directory cannot be opened as a lock file");
+        assert_eq!(error.location(), MUTATION_LOCK);
+        assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
     }
 
     #[test]

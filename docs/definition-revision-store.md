@@ -102,9 +102,16 @@ normalized identities answer different things:
 2. the snapshot differs, but every normalized domain identity still matches:
    **textually diverged, semantically identical** — a comment, a reordered
    key, reflowed whitespace. There is nothing to reconcile;
-3. at least one normalized domain identity differs: **unregistered workflow
-   changes**, and the store names exactly which domains changed (`ritual`,
-   `fault_overlay`, `run_metadata`).
+3. at least one normalized domain identity differs: the store names exactly
+   which domains changed (`ritual`, `fault_overlay`, `run_metadata`).
+
+At level 3 the human summary reserves the phrase **unregistered workflow
+changes** for a divergence set that includes the `ritual` domain, because that
+is the only one in which the *workflow* changed. A fault-overlay or metadata
+edit alone reports **registered identity changed** instead, naming the same
+domains. The `--json` payload does not distinguish them: it reports
+`semantically_diverged` with `diverged_domains` either way, and callers branch
+on the domain list rather than on prose.
 
 Level 3 is reported, never silently absorbed into an invented revision.
 Nothing about `giwri ritual status` writes anything; it only tells you where
@@ -114,8 +121,19 @@ you stand.
 
 The commands below use the actual clap surface: one positional document path,
 `giwri ritual <subcommand>`, the global `--json` and `--project <dir>` flags
-(project root defaults to the current directory). Output shown is the
-one-line human summary unless `--json` is given.
+(project root defaults to the current directory, and must be a directory that
+already exists — `ritual` never invents a project root on the way to creating
+a store in it). Output shown is the one-line human summary unless `--json` is
+given.
+
+| Subcommand | What it does | Needs an existing store |
+| --- | --- | --- |
+| `track <path> --name <name>` | register a Ritual and record its root revision | no — creates one |
+| `status <path>` | report head identity and two-level divergence | yes |
+| `commit <path> [--expect-head <id>] [--allow-identical]` | record a new revision and move the head | yes |
+| `snapshot <path> [--note <text>]` | preserve the exact working definition, unbound | yes |
+| `import <path> [--new-root --name <name>] [--note <text>]` | take in a definition of incomplete provenance | no — creates one |
+| `verify` | audit everything the store holds | yes |
 
 ### 1. Track
 
@@ -184,7 +202,18 @@ committed: 0198f2ce-...-a7b8 (1 parent(s))
 ```
 
 This local store never lets two commits against the same expected head both
-succeed. Genuine sibling revisions — two authoring events that legitimately
+succeed, and that holds against genuine concurrency, not merely against one
+author typing twice. Every mutating operation — `track`, `commit`, `snapshot`,
+`import`, and record absorption — takes one operating-system advisory lock on
+`.giwri/lore/mutation.lock` and holds it across its whole read-check-write
+sequence, so the compare and the set cannot be separated by another process's
+write. The lock is store-wide on purpose: authoring events are rare, and one
+lock is far easier to be sure of than a per-lineage scheme. It lives on an open
+file description, so a process that dies holding it releases it — there is no
+stale lock to clean up. Read paths (`status`, `verify`, and every listing) take
+no lock at all.
+
+Genuine sibling revisions — two authoring events that legitimately
 share one parent — only arise across independently-authored histories (for
 example, two clones committing offline against the same head, later brought
 together). Reconciling those is deliberately out of scope here; see
@@ -244,6 +273,38 @@ rather than `apocryphal_import` — recovered origin is evidence attached to
 the new root, not an attachment to the *old* lineage; the two lineages stay
 distinct.
 
+### 7. Verify
+
+`verify` is the only command that reads the whole store and says whether what
+it holds still hangs together:
+
+```console
+$ giwri ritual verify
+audited: 4 revision(s), 1 tracked Ritual(s), 3 preserved definition(s) -- sound
+```
+
+It walks every revision record and every registration, and checks that each
+record decodes, that every parent and every registered head resolves to a
+record actually present, and that every definition a revision names is
+preserved and still digests to the identity naming it. A broken file does not
+stop the walk: an audit that gave up at the first problem would leave the rest
+of the store unexamined, which is the opposite of what it is for.
+
+```console
+$ giwri ritual verify
+audited: 4 revision(s), 1 tracked Ritual(s), 2 preserved definition(s) -- 1 problem(s)
+  snapshot_digest_mismatch: lore/snapshots/9f3c…: the preserved snapshot bytes are not the bytes their content digest names
+```
+
+Each problem carries the same stable machine code the equivalent command
+failure would have carried, and `--json` reports the counts and the whole
+problem list in the ordinary success payload. `verify` is the one command
+whose *report* decides its exit code: 0 for a sound store, 1 for one with
+problems, the way a linter reports lint. The audit itself succeeded either
+way — what it found is the answer, not a failure to produce one. The one thing
+that does fail `verify` outright is having no store to audit at all
+(`store_not_initialized`).
+
 ## Unbound lineage and apocryphal imports, plainly
 
 **Unbound** means: the exact revision is fully preserved, but its
@@ -275,7 +336,12 @@ rather than abandoned to it.
   accepted continuation. `absorb_revision` lets a copied record and its
   definition merge in idempotently by identity — a `LoreStore` can accept a
   revision record it did not itself create, as long as every parent it names
-  is already known — but that is transport, not reconciliation policy.
+  is already known — but that is transport, not reconciliation policy. A
+  copied record is not taken on trust: every identity it declares (the
+  snapshot digest, each normalized domain digest, the schema version) is
+  recomputed from the definition that arrived with it, and a record whose
+  claims do not hold is refused rather than absorbed, because an absorbed
+  forgery would go on answering every later divergence comparison with a lie.
 - **Entity-lineage correspondence** (rename/split/merge of a Summon across
   revisions) is not recorded by this store at all yet. This crate only knows
   whole-document revision identity and lineage.

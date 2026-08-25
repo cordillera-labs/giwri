@@ -13,7 +13,9 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+# 1.89 stabilized `std::fs::File::lock`, which the definition-revision store's
+# cross-process mutation lock is built on (crates/giwri-lore/src/store_files.rs).
+rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/cordillera-labs/giwri"
 authors = ["Cordillera Labs"]

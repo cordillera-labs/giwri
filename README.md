@@ -152,7 +152,7 @@ something genuinely new — and it will never quietly decide for you. See
 - [`docs/workflow-tooling-failure-matrix.md`](docs/workflow-tooling-failure-matrix.md) — comparative investigation of workflow-tool mechanisms by failure mode, ending in GIWRI adopt/adapt/reject decisions and reference invariants.
 - [`docs/control-execution-semantics.md`](docs/control-execution-semantics.md) — pre-format semantic decisions for declared structure, runtime mapped multiplicity, retries, revenance, reuse, outcomes, failure retention, fan-out, Vigils, resume, and fault campaigns.
 - [`docs/workflow-definition-lineage.md`](docs/workflow-definition-lineage.md) — design direction for durable workflow source history, exact definition revisions, entity lineage, graph-instance pinning, and coherent longitudinal statistics across evolving Rituals.
-- [`docs/definition-revision-store.md`](docs/definition-revision-store.md) — the as-built `giwri-lore` revision store and `giwri ritual` CLI: on-disk shape, two-level divergence, and a worked track/commit/snapshot/import walkthrough.
+- [`docs/definition-revision-store.md`](docs/definition-revision-store.md) — the as-built `giwri-lore` revision store and `giwri ritual` CLI: on-disk shape, two-level divergence, and a worked track/commit/snapshot/import/verify walkthrough.
 - [`docs/technical-spec.md`](docs/technical-spec.md) — repository-local architecture snapshot aligned with the current normative semantic documents and schema-freeze boundaries.
 - [`docs/roadmap.md`](docs/roadmap.md) — minimal V1 and later milestone boundaries.
 - [`docs/engineering-rules.md`](docs/engineering-rules.md) — executable architecture constraints, test-integrity rules, and the policy for future custom checks.

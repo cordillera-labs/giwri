@@ -1,19 +1,31 @@
 //! Argument parsing for the `giwri` binary.
 //!
 //! CLI spelling is deliberately unfrozen (see the crate documentation): this
-//! is a reasonable surface over the static-definition stack, not a committed
-//! contract. `main` is a one-line delegation to [`crate::execute::run`]; every
-//! other line of behavior lives in a library function so it is unit-testable
-//! without spawning a process.
+//! is a reasonable surface over the static-definition stack and the
+//! definition-revision store beside it, not a committed contract. `main` is a
+//! one-line delegation to [`crate::execute::run`]; every other line of
+//! behavior lives in a library function so it is unit-testable without
+//! spawning a process.
 
 use crate::document_loading::FileArgs;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-/// Static analysis of GIWRI Ritual documents: parse, graph-validate, inspect
-/// the derived plan, and explain why a fact holds.
+/// Static analysis of GIWRI Ritual documents — parse, graph-validate, inspect
+/// the derived plan, explain why a fact holds — and the durable history of
+/// those documents: registering a tracked Ritual, reporting how the working
+/// file diverges from its recorded revision, recording new revisions, and
+/// auditing the store that keeps them.
+///
+/// `#[command(about)]` would otherwise fall back to the crate's Cargo
+/// description, which names only the static-analysis half, so the about text
+/// is stated here explicitly.
 #[derive(Debug, Parser)]
-#[command(name = "giwri", version, about)]
+#[command(
+    name = "giwri",
+    version,
+    about = "Static analysis of GIWRI Ritual documents, and the durable history of their definitions."
+)]
 pub struct Cli {
     /// Emit a machine-readable `MachineEnvelope`/`MachineErrorEnvelope` on
     /// stdout instead of a human-readable report.
@@ -54,8 +66,9 @@ pub enum Command {
         #[command(subcommand)]
         question: WhyQuestion,
     },
-    /// Tracked-Ritual definition history: registration, status, and revision
-    /// creation. Unstable, like the rest of this CLI surface.
+    /// Tracked-Ritual definition history: registration, status, revision
+    /// creation, and auditing the store that keeps it. Unstable, like the rest
+    /// of this CLI surface.
     Ritual {
         #[command(subcommand)]
         action: RitualCommand,
@@ -64,11 +77,12 @@ pub enum Command {
 
 /// One operation against the definition-revision store for a tracked Ritual.
 ///
-/// Every variant here takes exactly one Ritual document path, given
+/// Every variant that names a document takes exactly one path, given
 /// positionally: unlike `validate`/`inspect`/`why`, there is no `--file`
 /// alternative form, because a store operation also has to say *where in the
 /// project* that document lives, and one plain positional path keeps that one
-/// unambiguous.
+/// unambiguous. [`Self::Verify`] names no document at all — it audits the
+/// whole store, which the `--project` root already identifies.
 #[derive(Debug, Subcommand)]
 pub enum RitualCommand {
     /// Register a Ritual's current definition and start its lineage.
@@ -126,6 +140,9 @@ pub enum RitualCommand {
         #[arg(long)]
         note: Option<String>,
     },
+    /// Audit the store: every revision decodable, every preserved definition
+    /// present and byte-true.
+    Verify,
 }
 
 #[derive(Debug, Subcommand)]
@@ -141,6 +158,7 @@ pub enum WhyQuestion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory as _;
 
     /// Renders which subcommand and (for `why`) which question `command`
     /// parsed to, for a plain string comparison. `matches!` would work too,
@@ -167,6 +185,7 @@ mod tests {
                     RitualCommand::Commit { .. } => "commit",
                     RitualCommand::Snapshot { .. } => "snapshot",
                     RitualCommand::Import { .. } => "import",
+                    RitualCommand::Verify => "verify",
                 }
             ),
         }
@@ -248,6 +267,20 @@ mod tests {
 
         let import = Cli::try_parse_from(["giwri", "ritual", "import", "r.toml"]).unwrap();
         assert_eq!(shape(&import.command), "ritual.import");
+
+        let verify = Cli::try_parse_from(["giwri", "ritual", "verify"]).unwrap();
+        assert_eq!(shape(&verify.command), "ritual.verify");
+    }
+
+    #[test]
+    fn the_about_text_names_both_halves_of_the_surface() {
+        let about = Cli::command()
+            .get_about()
+            .expect("an explicit about")
+            .to_string();
+
+        assert!(about.contains("Static analysis"), "about was {about:?}");
+        assert!(about.contains("durable history"), "about was {about:?}");
     }
 
     #[test]

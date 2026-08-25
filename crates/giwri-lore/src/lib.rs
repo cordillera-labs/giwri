@@ -47,7 +47,7 @@ mod store_files;
 pub use divergence::{DivergedDomain, Divergence, RitualStatus};
 pub use lore_error::{LoreError, LoreErrorKind, LoreResult};
 pub use lore_store::{
-    IdenticalContentPolicy, ImportOutcome, ImportPlan, LoreStore, RitualRegistration,
+    IdenticalContentPolicy, ImportOutcome, ImportPlan, LoreStore, RitualRegistration, StoreAudit,
 };
 pub use revision_records::{
     BindingStatus, DefinitionRevisionRecord, ProvenanceNote, ProvenanceNoteError,
