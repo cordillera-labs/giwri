@@ -90,3 +90,10 @@ Tracks explicitly called-out tasks that were deferred during implementation. Eac
 - **Boundary:** `ExecutorInstanceId` remains the pseudonymous execution-environment identity already defined in `docs/execution-identity-and-environment.md`. Preserve does not assign authorship to immutable content. A principal recording/importing pre-existing content does not thereby become its author.
 - **Why deferred:** The semantic model is settled, but PR #16's transitional M1 records do not yet have the final authority-event families into which principal-use evidence belongs. Adding fields piecemeal to transitional records would pre-empt the broader history-schema migration.
 - **Status:** Pending
+
+## Operation-message record and surface integration (2026-08-26)
+- **Deferred from:** accepted semantics in `docs/operation-message-semantics.md`.
+- **Architecture decision:** Authority-bearing observations/effects may carry an optional immutable explanatory message. Messages attach to the observation, not to preserved semantic values; they do not affect dataflow, reuse, selection, ancestry, effect semantics, or outcome. Direct invocation messages derive their attribution from the invocation principal. Ritual-declared effect messages derive their authorship/source from the pinned RitualRevision/effect site rather than from the runtime principal. Messages do not ambiently cascade through causal descendants.
+- **What remains:** Choose exact persisted field/type names, CLI/API affordances, size/multiline limits, Ritual effect syntax, and how message-bearing fields are represented as non-execution-semantic authored metadata. Reconcile transitional M1 `--note` / `provenance_note` fields with the generic operation-message model where appropriate. If dynamic messages are later supported, require ordinary explicit immutable dataflow rather than hidden interpolation.
+- **Why deferred:** The generic semantics are settled, but the final authority-event record families and Ritual surface are not yet frozen. Implementing a generic message field across transitional records now would create churn without changing M1 behavior.
+- **Status:** Pending
