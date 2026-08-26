@@ -6,6 +6,7 @@ mod error;
 mod identity;
 mod observation;
 mod path;
+mod tree;
 
 pub use authority::{
     AuthorityClass, AuthorityTarget, EnginePrivateRoot, ReservedNamespace, WorkflowBinding,
@@ -14,9 +15,10 @@ pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError};
 pub use error::{BindingError, ErrorCode};
 pub use identity::{ExpansionSiteId, GraphDefinitionId, IdError, StorageObjectId};
 pub use observation::{
-    ActivationId, AttentionId, CaptureObservationId, ExecutionContinuationId, ExecutorInstanceId,
-    ExpansionInstanceId, GateId, GraphInstanceId, IntermentEventId, MappedOccurrenceId,
-    ObservationIdError, PromotionEventId, PublishAttemptId, ResurrectionEventId, WakingId,
-    WorkflowLineageId,
+    ActivationId, AttentionId, CaptureObservationId, DefinitionRevisionId, ExecutionContinuationId,
+    ExecutorInstanceId, ExpansionInstanceId, GateId, GraphInstanceId, IntermentEventId,
+    MappedOccurrenceId, ObservationIdError, PromotionEventId, PublishAttemptId,
+    ResurrectionEventId, WakingId, WorkflowLineageId,
 };
 pub use path::{LogicalPath, LogicalPathError};
+pub use tree::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};

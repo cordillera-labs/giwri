@@ -17,20 +17,20 @@ The canonical authoring style is **one keyed header per construct with inline-ta
 - entry lists (`input`, `binding`) are arrays of single-line inline tables, one entry per line;
 - small maps use dotted keys (`slots.artifacts = {...}`, `policy.resolved = [...]`).
 
-Any TOML representation producing the same parsed structure is equally valid: normalization erases formatting, comments, and table order, so authoring style never affects normalized identity.
+Normalized identity is the canonical identity of what was explicitly authored, modulo representation choices the authored surface declares non-semantic, and before semantic elaboration. Formatting, comments, map/table key ordering, and ordering within explicitly unordered collections therefore do not affect normalized identity. Ordered collections such as command argv retain their authored order; explicit defaults, authored path spelling, and other authored distinctions remain content until a later elaboration rule proves them semantically equivalent.
 
 ## `giwri.toml`
 
 ```toml
-schema_version = 1
+giwri_schema = "0.0.1"
 
 [project]
 name = "example-service"        # human label; not a GIWRI identity
 
 [capture]
 include = [
-    "src/",                     # trailing slash: recursive directory scope
-    "Cargo.toml",               # no trailing slash: exact file
+    "src/",                     # a node and everything beneath it
+    "Cargo.toml",               # same rule; nothing is beneath a file
 ]
 exclude = [
     "target/",
@@ -38,7 +38,9 @@ exclude = [
 ]
 ```
 
-Capture patterns use the **binding path-scope algebra** — exact file or recursive directory, refined by the narrower scope — not a glob or gitignore pattern language. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
+Capture patterns use the **binding path-scope algebra** — a named node and everything beneath it, refined by the narrower scope — not a glob pattern language. A gitignore-style trailing slash is accepted and is *insignificant*: `src` and `src/` are the same entry, because whether a node is a file or a directory is a fact about captured project state rather than about how the entry was punctuated. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
+
+Capture is **preservation-first**. Omitting `[capture]`, or declaring it without `include`, captures the whole mutable project root except the engine-reserved paths. An explicit `include = []` is an intentionally empty Capture, distinct from omission. `exclude` entries refine whichever effective boundary applies. A narrowing that is valid but has no effect — an `exclude` against an explicitly empty capture, one that refines no `include`, or one that swallows an `include` whole — is a loud warning, not a rejection.
 
 Open, deferred to the tracked-Ritual registration design: whether `giwri.toml` carries a tracked-Ritual registry or default-Ritual pointer.
 
@@ -47,14 +49,40 @@ Open, deferred to the tracked-Ritual registration design: whether `giwri.toml` c
 Three top-level domain tables, each independently normalized and digested under its own domain:
 
 ```toml
-schema_version = 1
+giwri_schema = "0.0.1"
 
 [ritual]        # functional definition — normalized-definition domain
 [fault_overlay] # execution overlay — its own domain; absent when unfaulted
 [metadata]      # descriptive only — its own domain; never execution-affecting
 ```
 
-No key may straddle domains; the table boundary is the domain boundary.
+No key may straddle domains; the table boundary is the domain boundary. The one cross-domain fact the overlay carries is a reference: each `[[fault_overlay.rule]]` `target` names a declared Summon whose Wakings the rule targets, and a target that resolves to nothing is a validation error rather than an inert rule. Each declared Summon carries **at most one** fault rule — a second rule over the same target is a validation error, because ordering competing rules would be an implicit precedence rule — and rule order is therefore not meaningful: normalization sorts the rule list.
+
+The **`fault_overlay` 0.0.1 authored surface is closed and versioned**. Its accepted shape is `root_seed`, `derivation`, and zero or more rules containing `target`, `family`, and `probability`; unknown fields require a future schema-version change rather than being silently accepted. This small surface exists now so overlays can be validated and canonically identified before the fault engine ships. It does **not** settle the Milestone-5 fault engine: the `family` vocabulary remains open, and concrete fault families, intervention behavior, richer policies, and execution semantics remain deferred.
+
+## Schema versions
+
+An author declares **one** version, and only one: `giwri_schema`, a required top-level key of every authored file — Ritual root documents and `giwri.toml` alike.
+
+```toml
+giwri_schema = "0.0.1"
+```
+
+The value is a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes, so every version has exactly one spelling. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
+
+Underneath, the domains still version separately: the `[ritual]` surface, the `[fault_overlay]` surface, and the `giwri.toml` surface each have their own schema version and their own lineage. An author never spells that combination. The engine keeps an **append-only historical mapping table** recording which per-domain schema versions each published `giwri_schema` selected, and that table is the only statement of the mapping:
+
+| `giwri_schema` | ritual | fault_overlay | project |
+| --- | --- | --- | --- |
+| `0.0.1` | `0.0.1` | `0.0.1` | `0.0.1` |
+
+One authored constant therefore cannot name a combination of domain versions the build does not implement — the failure mode a per-domain key invites, where each key is individually valid and the combination is not — and an author has one thing to write and one thing to bump. This is the shape Rust editions and Compose file versions converged on for the same reason. The bookkeeping the table adds is engine-side and pinned by tests.
+
+**The per-domain versions are what the normalized records carry**, never the authored constant. This is what keeps domain isolation intact across a bump: when a future `giwri_schema` moves only the overlay surface, its table row leaves `ritual` where it was, and every existing Ritual record stays byte-identical — the same definition still has the same `normalized-definition` identity. Had the records carried `giwri_schema` itself, that bump would silently renumber every domain of every document. None of these is the canonical *record* schema either, which is an engine-side encoding version carried inside digested bytes and never authored.
+
+The mapping table is **history, not parser dispatch**. A build accepts exactly its current `SCHEMA_VERSION`; retaining older rows does not promise that the current parser understands those older authored surfaces. A different `giwri_schema` is a hard located error at the key unless a future design explicitly introduces versioned parsers or migration. Reconstructing an old workflow exactly therefore means running the binary that matches its declared version. Until `1.0.0` the surfaces remain in flux and a bump may well be breaking, so pinning the binary alongside the definition is the expected practice rather than a workaround.
+
+Reserved for the multi-file definition layout of `definition-bundling-and-continuation-semantics.md` (a Ritual document beside its own `faults.giwri`): every file of one authored definition declares the same `giwri_schema`, and a disagreement between them is a typed error rather than a precedence question.
 
 ## Entries
 
@@ -68,6 +96,7 @@ entries = ["fetch-sources"]
 
 - `entries` is **required** and names declared Summons. Entry is never inferred from graph structure: a Summon with no derived incoming edges that is not a declared entry (and not an expansion template) is a validation error, not a silent second root.
 - An entry Summon must have no derived incoming edges — a root that waits on predecessors could never activate.
+- An expansion template may not be a declared entry: its activation flows through its declared expansion site rather than through an entry declaration, and naming it as a second activation root is a validation error.
 - Every Summon must be reachable from a declared entry or be an expansion template; unreachable Summons are a validation error.
 - **Selection**: at invocation (including deferred/queued starts) the invoker selects which entries activate. A Ritual with exactly one declared entry needs no selection — the sole entry is selected automatically. With two or more, selection is mandatory: invocation without one fails with a message enumerating the configured entry points and telling the user to pass one. Several entries may be selected together.
 - The selected entry set is recorded in the effective configuration snapshot, never in the definition: same definition revision, different selections are different instance configurations.
@@ -85,7 +114,7 @@ input = [
 ]
 binding = [
   { kind = "edit",    path = "/workspace/generated/" },
-  { kind = "output",  path = "/dist/" },
+  { kind = "create",  path = "/dist/" },
   { kind = "scratch", path = "/scratch/" },
 ]
 slots.artifacts = { path = "/dist/", kind = "tree" }
@@ -94,9 +123,15 @@ slots.artifacts = { path = "/dist/", kind = "tree" }
 - **`command`** — argv array. Shell interpretation only when explicitly spelled (`["sh", "-c", ...]`).
 - **`reuse`** — reuse policy; `"never"` when omitted, per the settled conservative default.
 - **`runtime`** — the runtime/capability contract. The V1 vocabulary is deliberately minimal (`capabilities` string list, `timeout`); the full capability/resource vocabulary is open and additive.
-- **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `output` / `scratch` / `effect`); `path` uses the trailing-slash scope convention. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
+- **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `create` / `scratch` / `effect`); `path` **names one node**, and the scope it declares is that node together with everything beneath it — for a node that is a file, that is just the file, because nothing is beneath it. A trailing slash is accepted and insignificant, so `/dist` and `/dist/` are the same declaration. Equal scopes do not establish an arbitrary priority: incompatible equal-mode declarations remain validation errors. The one compositional equal-scope rule is `read + edit = edit`: inherited immutable content and private writable authority over exactly that content form one coherent editable scope. A binding beneath another is an ordinary refinement, permitted or rejected by the settled refinement table for that pair of kinds. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
 - **`slots`** — the named semantic outputs of the Summon's result contract (below).
-- **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice.
+- **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice. `target` names one node under the same rule as `binding`, and the trailing slash is equally insignificant there: whether the bound value is a file, a tree, or a collection is settled by the **declared kind of the slot it binds**, never by the punctuation of the target. An `edit` binding may name that exact same scope: the input supplies the immutable base and the edit grants private mutable authority over the whole materialized value. This is especially useful for agents that may need to modify or create files anywhere in a workspace and whose eventual edit set cannot be predicted statically. Narrow edit scopes are an authoring convention for least authority and tighter envelopes, not a correctness requirement. Each input entry is stated once: two entries in one `input` list that bind the same value at the same node under the same access are a validation error, because the repetition would derive one binding twice while the elaborated graph carries it once — and, the slash being insignificant, `/in` and `/in/` are the same node for that comparison.
+
+`create` names the origin/lifecycle of a filesystem scope, not whether that scope is a semantic result. It asserts fresh private writable state that is persistence-eligible. Semantic outputs are declared by `slots`; an `edit` scope may therefore be exposed as a downstream output by a slot without any `create` binding.
+
+At the scope-algebra level, an equal-scope `read` plus `edit` pair reduces to one effective editable scope; a future linter or algebraic Ritual simplifier may report that reducibility as an authoring hint. Such a diagnostic must not imply that broad edit authority is itself redundant or undesirable: authors may deliberately grant a coding agent the entire workspace because the files it must touch do not exist or cannot be known in advance.
+
+Path spelling is layered, like every other authored-versus-elaborated difference: the **normalized** document record digests the path exactly as authored, because that record is the authored document's identity, while the **elaborated** graph states the node with any trailing slash dropped. Two documents differing only in a trailing slash therefore have different normalized identities and byte-identical elaborated graphs.
 
 ## Slots
 
@@ -110,7 +145,7 @@ For an arbitrary shell Summon, V1 obtains slot values through a simple filesyste
 slots.<name> = { path = "<view path>", kind = "file" | "tree" | "collection" }
 ```
 
-Here `path` and `kind` describe **how the shell result is observed and validated**. They do not make `(snapshot, path)` the identity of the slot or require every producer to manufacture slot values through a filesystem path forever.
+Here `path` and `kind` describe **how the shell result is observed and validated**. They do not make `(snapshot, path)` the identity of the slot value or require every producer to manufacture slot values through a filesystem path forever.
 
 The distinction keeps four roles separate even when they share the same underlying CAS nodes:
 
@@ -143,7 +178,7 @@ JSONL/NDJSON is not accepted in V1 (it is a convention, not a standard, and cann
 
 Slot observation is per slot. If a required slot path is absent, has the wrong kind, or fails its semantic adapter/validation (for example malformed collection JSON), that output contract can make the Waking `contract_failed`. Other declared slots may nevertheless have valid candidate values from the same attempt.
 
-Terminal persistence policy remains independent from slot declaration. Persistence-eligible `edit`/`output` state may be retained as Waking evidence according to the frozen harvesting rules; `scratch` bytes are never retained. Writable content that is retained but is not exposed through a slot remains evidence/history, not an unnamed downstream dataflow value.
+Terminal persistence policy remains independent from slot declaration. Persistence-eligible `edit`/`create` state may be retained as Waking evidence according to the frozen harvesting rules; `scratch` bytes are never retained. Writable content that is retained but is not exposed through a slot remains evidence/history, not an unnamed downstream dataflow value.
 
 Conversely, only declared slot values that participate in an `ActivationResolution` are ordinary downstream outputs. There is no pathname-based escape hatch for consumers to bind arbitrary producer-internal retained content.
 
@@ -159,7 +194,7 @@ This gives the surface the useful property we want without overloading names:
 
 There is no authored edge list. The declared edge set of the elaborated graph is derived from three authored sources:
 
-1. **Consumer `input` entries** — `from = "<producer>.<slot>"` derives a value-carrying edge. The entry *is* the consumer-side binding: `target` and `access` are facts about the consumer's view and appear nowhere else.
+1. **Consumer `input` entries** — `from = "<producer>.<slot>"` or `evidence-from = "<producer>.<slot>"` derives a value-carrying edge. The entry *is* the consumer-side binding: `target` and `access` are facts about the consumer's view and appear nowhere else. For a Summon producer, that edge must be activatable by the producer's effective policy on at least one disposition compatible with the input source class.
 2. **Producer `policy` entries** — successors named in a disposition class that declare no `input`/`after` from this producer derive a no-value-binding edge (the order-only case).
 3. **Consumer `after` entries** — `after = ["<producer>"]` derives a no-value-binding edge for pure ordering under the producer's default policy.
 
@@ -179,13 +214,17 @@ policy.skipped          = ["audit-log"]
 
 Policy maps the closed disposition vocabulary to sets of **successor Summon names** (not edge identifiers). Omitted entirely, the settled default applies: all derived successors activate on `resolved`, none otherwise. An explicitly empty class activates nothing. Envelope predicates remain reserved and are not authorable in V1.
 
+For a value-carrying Summon edge, policy routing and the consumer's input source must be statically compatible. An ordinary `from` binding may be routed only on `resolved`; an `evidence-from` binding may be routed only on `execution_failed` or `contract_failed`. If the effective policy never activates an input-derived edge at all, or activates it on any disposition that cannot supply its declared source class, the Ritual is rejected during static graph validation rather than left to dead-end at runtime. Order-only edges have no value-source availability requirement.
+
 ## Fan-in
 
 Nothing is authored for fan-in. A consumer with multiple derived incoming edges is an AND-join under the settled rules: each activated incoming value binds at its declared target; incompatible overlaps or different values at one target are a typed input-resolution conflict surfaced before any Waking. There is no join-mode field; reconciliation of divergent values is an ordinary downstream Summon.
 
+Mapped Expansion/Gather population handling is separate from this edge fan-in rule. Population success/failure tolerance is expressed by ordinary Summon computation over Gather-projected values, not by another `join_mode`.
+
 ## Evidence inputs
 
-An `input` entry may bind **retained evidence** instead of an `ActivationResolution` output:
+An `input` entry may bind **retained failure evidence** instead of an `ActivationResolution` output:
 
 ```toml
 [ritual.summon.diagnose]
@@ -195,12 +234,24 @@ input = [
 ]
 ```
 
-- `from` resolves the named slot against the producer's committed `ActivationResolution` and therefore requires a resolved producer.
-- `evidence-from` resolves the same definition-local slot name against the **retained candidate slot evidence of the triggering Waking** — the terminal attempt whose disposition activated the edge into this consumer. It is the ordinary V1 mechanism for a failure successor to request an output candidate observed from that specific attempt rather than searching historical evidence by recency.
-- Evidence availability is factual and persistence-dependent. If the triggering Waking did not produce a valid candidate for that slot, or policy did not retain the required value, the evidence binding cannot resolve. A contract failure caused by a missing `report` slot therefore cannot magically supply `report` as evidence, while another successfully observed `workspace` slot from the same failed Waking may be available.
+The V1 source classes have a closed disposition-availability rule for Summon-produced inputs:
+
+| input source | producer dispositions that may activate the edge |
+| --- | --- |
+| `from` | `resolved` |
+| `evidence-from` | `execution_failed`, `contract_failed` |
+
+- `from` resolves the named slot against the producer's committed `ActivationResolution`. Successful semantic dataflow always goes through that resolution, including when exact substitution produced it without a Waking.
+- `evidence-from` resolves the same definition-local slot name against the **retained candidate slot evidence of the triggering failed Waking** — the terminal physical attempt whose `execution_failed` or `contract_failed` disposition activated the edge into this consumer. It is the V1 failure-recovery mechanism for requesting an output candidate observed from that specific failed attempt rather than searching historical evidence by recency.
+- `evidence-from` is deliberately **invalid on `resolved`**, even when that particular resolution happened to come from a physical Waking. A resolved producer already has an authoritative `ActivationResolution`, and permitting successful consumers to reach back into the incidental Waking would make graph satisfiability depend on whether execution or exact substitution happened to satisfy the Activation.
+- `input_conflicted` cannot supply either source class from the conflicted Activation: it has no `ActivationResolution` and no Waking. `skipped` likewise has neither. `abandoned` is not a V1 evidence-producing failure disposition; recovery that needs retained physical-attempt evidence routes from `execution_failed` or `contract_failed`.
+- Static validation considers the producer's **effective** policy, including the default policy. An input-derived Summon edge must be activated by at least one disposition, and every disposition that can activate that edge must be compatible with every value binding carried by it. Thus a `from` edge routed on both `resolved` and `contract_failed` is invalid, as is an `evidence-from` edge routed on both `contract_failed` and `resolved`.
+- Evidence availability after a statically valid failure route is still factual and persistence-dependent. If the triggering failed Waking did not produce a valid candidate for that slot, or policy did not retain the required value, the evidence binding cannot resolve. A contract failure caused by a missing `report` slot therefore cannot magically supply `report` as evidence, while another successfully observed `workspace` slot from the same failed Waking may be available.
 - Once resolved, ordinary and evidence inputs are identical to the consumer and to the reuse envelope — an exact immutable semantic value bound at a target — but the durable resolved-input record preserves which source class supplied it.
 
-This preserves the frozen rule that retained evidence becomes visible to fresh execution only through explicit binding and never as ambient CAS context.
+`project.capture` and Gather outputs are not Summon-terminal-disposition sources: the former is instance-initial immutable state and the latter becomes available when the Gather projection commits. Their ordinary `from` bindings therefore do not use the Summon disposition matrix above.
+
+This preserves the frozen rule that retained evidence becomes visible to fresh execution only through explicit failure-recovery binding and never as ambient CAS context.
 
 ## Initial project state
 
@@ -227,14 +278,22 @@ item       = { target = "/scenario.json", access = "read" }
 
 [ritual.gather.scenario-results]
 expansion   = "scenario-runs"
-member-slot = "result"                      # template slot gathered per member
+member-slot = "result"                      # member output selected by this projection
 slots.population = { kind = "collection" }
 ```
 
 - The mapped-item binding is declared **on the expansion site** (`item`), wiring each committed occurrence's value into the template's view; the template itself declares no input for it.
-- Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three, and a gather's slots are consumed with ordinary `from = "scenario-results.population"` input entries. No special gather-edge syntax exists.
-- A gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical collection value and therefore needs no filesystem `path` adapter. The gather primitive defines how that named semantic value is derived from the authoritative population facts.
-- Gather completion, membership authority, and projection semantics are entirely the settled mapped-expansion rules; the surface adds only names.
+- A template's activation flows through its declared expansion site, not through a derived edge. No derived edge may route into it, whichever authored source would derive that edge — a producer's `policy` successor list, or the template's own `after` or `input` entries — and each of those is a validation error.
+- A Gather names the **Expansion population it projects**, not merely the reusable template Summon. The same Summon template may therefore be used by several expansion sites without combining their populations; each Gather's `expansion` reference identifies exactly which authoritative membership it observes.
+- **Gather is a projection declaration.** It closes when the named Expansion's authoritative population is terminal and turns the author-selected member facts/outputs into ordinary immutable Gather slot values. Gather options describe **which observations become data**, not whether the population is acceptable or which control branch should run.
+- In the `0.0.1` surface, `member-slot` is the minimal projection selector: it names one declared template output to include per member, and `slots.population` names the resulting canonical collection value. The semantic model also permits richer projections—such as terminal disposition/counts, mapped key/ordinal information, several selected member outputs, or deliberately selected retained failure evidence—but the exact additional authored syntax is deferred rather than being smuggled into the Milestone-1 parser.
+- Facts not projected by Gather remain provenance/history rather than ambient semantic context. Full population provenance remains inspectable independently.
+- Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three. Gather slots are consumed through ordinary consumer `input`, e.g. `from = "scenario-results.population"`; Gather does not bind itself directly to a particular consumer.
+- A Gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical semantic value and therefore needs no filesystem `path` adapter.
+- Gather has no Summon-style acceptance or output-branching policy. A downstream ordinary Summon consumes the projected population and may perform arbitrary acceptance, selection, scoring, reconciliation, failure classification, or branching logic through the normal Summon result/output-policy machinery.
+- GIWRI may ship predefined reusable Summons or authoring sugar for common population decisions—require all resolved, require any resolved, use successful results while separately routing failures, require a resolved fraction/count—but these are composition conveniences over ordinary Gather outputs, not privileged Gather modes. Arbitrary rules such as “select top-k if at least 80% resolved” remain standard authored Summon logic.
+
+> **Expansion defines who exists. Gather declares which facts about that population become data. Summons decide what those facts mean.**
 
 ## Pattern: threaded workspace slots
 
@@ -246,7 +305,7 @@ input = [
   { from = "project.capture", target = "/src/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/src/app/ui/" },
+  { kind = "create", path = "/src/app/ui/" },
 ]
 slots.source = { path = "/src/", kind = "tree" }
 
@@ -255,7 +314,7 @@ input = [
   { from = "implement.source", target = "/src/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/report.json" },
+  { kind = "create", path = "/report.json" },
 ]
 slots.report = { path = "/report.json", kind = "file" }
 policy.resolved = ["review"]
@@ -269,12 +328,13 @@ input = [
 
 - Thread references are always **qualified by the last writer** (`implement.source`), never a bare Ritual-global name. A bare channel would mean "most recent writer," which is ambiguous under parallel branches and is exactly the banned latest-result resolution. Two parallel writers of one thread force an explicit choice: bind both at distinct targets, or reconcile in an explicit downstream Summon.
 - A writer that binds and re-exposes the whole tree carries that whole semantic tree value in its reuse envelope. V1 accepts this as an **authorship choice**: bind the whole tree and re-expose the thread (simple wiring, broader invalidation), or stay narrow and let consumers compose base-plus-deltas themselves (minimal envelopes, consumers enumerate the deltas and new writers mean touching consumers). Both are correct; the trade is envelope breadth against wiring effort.
+- When the writer genuinely needs unconstrained workspace authority, it may bind the incoming tree and declare `edit` at that same root. That is the direct whole-tree form of this pattern and is intentionally valid; narrower edit declarations are useful when the author knows the mutation boundary, but they are not required for agentic work whose touched files are discovered during execution.
 - A **composed slot** — a future derived-output adapter that deterministically composes an input base plus the Summon's writable overlays, with substitution recomposing cached overlays onto the current base — would give narrow envelopes and one-hop threading together. It remains reserved below rather than part of V1.
 
 ## Worked example
 
 ```toml
-schema_version = 1
+giwri_schema = "0.0.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -286,7 +346,7 @@ runtime = { capabilities = ["network"], timeout = "5m" }
 binding = [
   { kind = "read",   path = "/config/sources.lock" },
   { kind = "effect", path = "/external/sources-registry" },
-  { kind = "output", path = "/workspace/" },
+  { kind = "create", path = "/workspace/" },
 ]
 input = [
   { from = "project.capture", target = "/config/", access = "read" },
@@ -301,7 +361,7 @@ input = [
 ]
 binding = [
   { kind = "edit",    path = "/workspace/generated/" },
-  { kind = "output",  path = "/dist/" },
+  { kind = "create",  path = "/dist/" },
   { kind = "scratch", path = "/scratch/" },
 ]
 slots.artifacts = { path = "/dist/", kind = "tree" }
@@ -312,8 +372,8 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/results/report.json" },
-  { kind = "output", path = "/test-workspace/" },
+  { kind = "create", path = "/results/report.json" },
+  { kind = "create", path = "/test-workspace/" },
 ]
 slots.test-report = { path = "/results/report.json", kind = "file" }
 slots.workspace   = { path = "/test-workspace/", kind = "tree" }
@@ -329,7 +389,7 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/results/lint.json" },
+  { kind = "create", path = "/results/lint.json" },
 ]
 slots.lint-report = { path = "/results/lint.json", kind = "file" }
 
@@ -339,7 +399,7 @@ input = [
   { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/diagnosis.json" },
+  { kind = "create", path = "/diagnosis.json" },
 ]
 slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
 
@@ -355,14 +415,14 @@ input = [
   { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/manifest.json" },
+  { kind = "create", path = "/manifest.json" },
 ]
 slots.scenarios = { path = "/manifest.json", kind = "collection" }
 
 [ritual.summon.run-scenario]
 command = ["scripts/run-scenario.sh", "/scenario.json"]
 binding = [
-  { kind = "output", path = "/result.json" },
+  { kind = "create", path = "/result.json" },
 ]
 slots.result = { path = "/result.json", kind = "file" }
 
@@ -385,7 +445,7 @@ input = [
   { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
 ]
 binding = [
-  { kind = "output", path = "/report.html" },
+  { kind = "create", path = "/report.html" },
 ]
 slots.report = { path = "/report.html", kind = "file" }
 
@@ -409,13 +469,14 @@ tags      = ["ci", "demo"]
 - non-filesystem `effect` addressing (network, databases, services);
 - the full runtime/capability/resource vocabulary beyond the minimal V1 set;
 - the typed result-envelope contract (reserved for future policy predicates);
-- the fault-overlay rule schema beyond the illustrative shape above;
+- the fault-family vocabulary and Milestone-5 fault execution semantics beyond the closed `fault_overlay` 0.0.1 authored shape;
 - tracked-Ritual registry/default pointer in `giwri.toml`;
+- richer Gather projection authoring syntax beyond the `0.0.1` single `member-slot` projection, including multiple projected member slots, selected disposition/count facts, and selected retained evidence;
 - JSONL acceptance as a producer convenience for collection slots;
 - the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
 - consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot.
 
-Everything open is additive: nothing above forecloses these, and none of them may be resolved implicitly by implementation.
+Everything open is additive at the semantic level; because the authored `0.0.1` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
 
 ## Explicitly rejected
 

@@ -1,0 +1,319 @@
+//! Diagnostics for the authored surface.
+//!
+//! Every rejection names the authored location that failed — a dotted key
+//! path such as `ritual.summon.build.input[0].target` — because "invalid
+//! document" is not an actionable diagnosis. The location is carried beside
+//! the kind rather than duplicated into each message.
+
+use crate::document::{SCHEMA_VERSION, SchemaVersionError};
+use crate::name::{Name, NameError, SlotRefError};
+use crate::scope::{CapturePatternError, ViewPathError};
+use std::fmt;
+
+/// What was wrong at one authored location.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DefinitionErrorKind {
+    /// The document is not well-formed TOML. Duplicate construct names land
+    /// here: keyed tables make a repeated name a parse error.
+    Syntax(String),
+    MissingKey,
+    UnknownKey(String),
+    UnexpectedType {
+        expected: &'static str,
+        found: &'static str,
+    },
+    MalformedSchemaVersion(SchemaVersionError),
+    UnsupportedSchemaVersion(String),
+    EmptyList,
+    InvalidName(NameError),
+    ReservedProducerName,
+    DuplicateProducerName,
+    InvalidSlotReference(SlotRefError),
+    InvalidViewPath(ViewPathError),
+    InvalidCapturePattern(CapturePatternError),
+    UnknownValue {
+        value: String,
+        expected: &'static str,
+    },
+    ConflictingInputSource,
+    MissingInputSource,
+    MissingSlotPath,
+    UnexpectedSlotPath,
+    /// A gather slot name other than the one V0.0.1 defines.
+    UndefinedGatherSlot(Name),
+    /// The `population` gather slot declares a kind other than `collection`.
+    UndefinedGatherSlotKind(crate::ritual::SlotKind),
+    /// A gather's `slots` table never declares its one defined output.
+    MissingGatherPopulationSlot,
+    ProbabilityOutOfRange(f64),
+    /// A fault rule targets the Wakings of a Summon the Ritual never declares.
+    UndeclaredFaultTarget(Name),
+    /// A second fault rule targets a Summon that already carries one.
+    DuplicateFaultTarget(Name),
+}
+
+impl fmt::Display for DefinitionErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax(message) => write!(f, "invalid TOML: {message}"),
+            Self::MissingKey => f.write_str("required key is missing"),
+            Self::UnknownKey(key) => write!(
+                f,
+                "unknown key '{key}'; the authored surface is closed and does not ignore extras"
+            ),
+            Self::UnexpectedType { expected, found } => {
+                write!(f, "expected {expected}, found {found}")
+            }
+            Self::MalformedSchemaVersion(error) => write!(f, "{error}"),
+            Self::UnsupportedSchemaVersion(version) => write!(
+                f,
+                "unsupported schema version '{version}'; this build accepts '{SCHEMA_VERSION}'"
+            ),
+            Self::EmptyList => f.write_str("list must declare at least one entry"),
+            Self::InvalidName(error) => write!(f, "{error}"),
+            Self::ReservedProducerName => f.write_str(
+                "'project' is the reserved Captured-project producer and cannot be declared",
+            ),
+            Self::DuplicateProducerName => f.write_str(
+                "Summons, expansion sites, and gathers share one producer namespace and this name is already declared",
+            ),
+            Self::InvalidSlotReference(error) => write!(f, "{error}"),
+            Self::InvalidViewPath(error) => write!(f, "{error}"),
+            Self::InvalidCapturePattern(error) => write!(f, "{error}"),
+            Self::UnknownValue { value, expected } => {
+                write!(f, "unknown value '{value}'; expected one of {expected}")
+            }
+            Self::ConflictingInputSource => {
+                f.write_str("input entry declares both 'from' and 'evidence-from'")
+            }
+            Self::MissingInputSource => {
+                f.write_str("input entry must declare either 'from' or 'evidence-from'")
+            }
+            Self::MissingSlotPath => {
+                f.write_str("a Summon slot is observed through the filesystem and requires a path")
+            }
+            Self::UnexpectedSlotPath => f.write_str(
+                "a gather slot is engine-produced and has no filesystem path adapter",
+            ),
+            Self::UndefinedGatherSlot(name) => write!(
+                f,
+                "gather slot '{name}' is not defined; V0.0.1 defines only the 'population' Gather output, and richer projections require a future giwri_schema version"
+            ),
+            Self::UndefinedGatherSlotKind(kind) => write!(
+                f,
+                "gather slot 'population' declares kind '{kind}', but a 'file' or 'tree' Gather slot would claim materialization semantics this schema version has not defined"
+            ),
+            Self::MissingGatherPopulationSlot => f.write_str(
+                "the V0.0.1 Gather declares exactly the 'population' collection output, and this gather's 'slots' table never declares it",
+            ),
+            Self::ProbabilityOutOfRange(probability) => {
+                write!(f, "probability {probability} must be between 0 and 1")
+            }
+            Self::UndeclaredFaultTarget(target) => write!(
+                f,
+                "fault rule target '{target}' is not a declared Summon, and a fault campaign targets the Wakings of a declared Summon"
+            ),
+            Self::DuplicateFaultTarget(target) => write!(
+                f,
+                "Summon '{target}' already carries a fault rule, and it carries at most one: a precedence order between competing rules would be a rule GIWRI never states"
+            ),
+        }
+    }
+}
+
+/// A rejection of an authored document, located at the key that failed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DefinitionError {
+    location: String,
+    kind: DefinitionErrorKind,
+}
+
+impl DefinitionError {
+    #[must_use]
+    pub fn new(location: impl Into<String>, kind: DefinitionErrorKind) -> Self {
+        Self {
+            location: location.into(),
+            kind,
+        }
+    }
+
+    /// The authored key path that failed, such as
+    /// `ritual.summon.build.input[0].target`.
+    #[must_use]
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> &DefinitionErrorKind {
+        &self.kind
+    }
+}
+
+impl fmt::Display for DefinitionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.location, self.kind)
+    }
+}
+
+impl std::error::Error for DefinitionError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use giwri_core::LogicalPathError;
+
+    #[test]
+    fn errors_render_their_location_and_kind() {
+        let error = DefinitionError::new(
+            "ritual.summon.build.input[0].target",
+            DefinitionErrorKind::MissingKey,
+        );
+        assert_eq!(error.location(), "ritual.summon.build.input[0].target");
+        assert_eq!(error.kind(), &DefinitionErrorKind::MissingKey);
+        assert_eq!(
+            error.to_string(),
+            "ritual.summon.build.input[0].target: required key is missing"
+        );
+    }
+
+    /// The kinds that reject a document's shape and vocabulary.
+    #[test]
+    fn every_shape_error_kind_has_a_stable_message() {
+        let cases = [
+            (
+                DefinitionErrorKind::Syntax("expected a value".to_owned()),
+                "invalid TOML: expected a value",
+            ),
+            (DefinitionErrorKind::MissingKey, "required key is missing"),
+            (
+                DefinitionErrorKind::UnknownKey("commnd".to_owned()),
+                "unknown key 'commnd'; the authored surface is closed and does not ignore extras",
+            ),
+            (
+                DefinitionErrorKind::UnexpectedType {
+                    expected: "a table",
+                    found: "integer",
+                },
+                "expected a table, found integer",
+            ),
+            (
+                DefinitionErrorKind::MalformedSchemaVersion(SchemaVersionError::ComponentCount),
+                "schema version must be written as '<major>.<minor>.<patch>'",
+            ),
+            (
+                DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
+                "unsupported schema version '0.0.2'; this build accepts '0.0.1'",
+            ),
+            (
+                DefinitionErrorKind::EmptyList,
+                "list must declare at least one entry",
+            ),
+            (
+                DefinitionErrorKind::InvalidName(NameError::Empty),
+                "name must not be empty",
+            ),
+            (
+                DefinitionErrorKind::ReservedProducerName,
+                "'project' is the reserved Captured-project producer and cannot be declared",
+            ),
+            (
+                DefinitionErrorKind::DuplicateProducerName,
+                "Summons, expansion sites, and gathers share one producer namespace and this name is already declared",
+            ),
+            (
+                DefinitionErrorKind::InvalidSlotReference(SlotRefError::MissingSeparator),
+                "slot reference must be written as 'producer.slot'",
+            ),
+            (
+                DefinitionErrorKind::InvalidViewPath(ViewPathError::Relative),
+                "view path must be absolute and start with '/'",
+            ),
+            (
+                DefinitionErrorKind::InvalidCapturePattern(CapturePatternError::Path(
+                    LogicalPathError::Absolute,
+                )),
+                "capture pattern is not a portable path: logical path must be relative",
+            ),
+            (
+                DefinitionErrorKind::UnknownValue {
+                    value: "always".to_owned(),
+                    expected: "\"never\", \"exact\"",
+                },
+                "unknown value 'always'; expected one of \"never\", \"exact\"",
+            ),
+        ];
+
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// The kinds that reject a locally well-formed construct on its own rules.
+    #[test]
+    fn every_construct_rule_error_kind_has_a_stable_message() {
+        let cases = [
+            (
+                DefinitionErrorKind::ConflictingInputSource,
+                "input entry declares both 'from' and 'evidence-from'",
+            ),
+            (
+                DefinitionErrorKind::MissingInputSource,
+                "input entry must declare either 'from' or 'evidence-from'",
+            ),
+            (
+                DefinitionErrorKind::MissingSlotPath,
+                "a Summon slot is observed through the filesystem and requires a path",
+            ),
+            (
+                DefinitionErrorKind::UnexpectedSlotPath,
+                "a gather slot is engine-produced and has no filesystem path adapter",
+            ),
+            (
+                DefinitionErrorKind::UndefinedGatherSlot(Name::new("extra").unwrap()),
+                concat!(
+                    "gather slot 'extra' is not defined; V0.0.1 defines only the 'population' ",
+                    "Gather output, and richer projections require a future giwri_schema version"
+                ),
+            ),
+            (
+                DefinitionErrorKind::UndefinedGatherSlotKind(crate::ritual::SlotKind::File),
+                concat!(
+                    "gather slot 'population' declares kind 'file', but a 'file' or 'tree' ",
+                    "Gather slot would claim materialization semantics this schema version has ",
+                    "not defined"
+                ),
+            ),
+            (
+                DefinitionErrorKind::MissingGatherPopulationSlot,
+                concat!(
+                    "the V0.0.1 Gather declares exactly the 'population' collection output, and ",
+                    "this gather's 'slots' table never declares it"
+                ),
+            ),
+            (
+                DefinitionErrorKind::ProbabilityOutOfRange(1.5),
+                "probability 1.5 must be between 0 and 1",
+            ),
+            (
+                DefinitionErrorKind::UndeclaredFaultTarget(Name::new("unit-tests").unwrap()),
+                concat!(
+                    "fault rule target 'unit-tests' is not a declared Summon, and a fault ",
+                    "campaign targets the Wakings of a declared Summon"
+                ),
+            ),
+            (
+                DefinitionErrorKind::DuplicateFaultTarget(Name::new("unit-tests").unwrap()),
+                concat!(
+                    "Summon 'unit-tests' already carries a fault rule, and it carries at most ",
+                    "one: a precedence order between competing rules would be a rule GIWRI ",
+                    "never states"
+                ),
+            ),
+        ];
+
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+}
