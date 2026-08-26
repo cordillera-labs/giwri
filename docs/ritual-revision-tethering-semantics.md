@@ -12,6 +12,8 @@ The central laws are:
 
 > **Bloodlines traverse the tethered RitualRevision ancestry graph. An untethered RitualRevision cannot be selected by or attached to a Bloodline.**
 
+> **Tethering records ancestry authority only. It never advances a Bloodline or moves a Scion.**
+
 > **Missing local ancestry data is not untethered ancestry. Storage availability and historical placement are separate facts.**
 
 ---
@@ -187,7 +189,7 @@ Therefore an untethered RitualRevision cannot:
 
 The revision remains valid preserved history and may be inspected, compared, reconciled, or used as evidence. What it lacks is the authoritative ancestry needed to participate in maintained continuation.
 
-Once its ancestry is explicitly reconciled and the revision/component becomes tethered, ordinary Bloodline operations may select it subject to the advancement laws.
+Once its ancestry is explicitly reconciled and the revision/component becomes tethered, ordinary Bloodline operations may select it subject to the advancement laws. Tethering does not itself perform that selection.
 
 ---
 
@@ -245,7 +247,58 @@ This attachment-record question is an implementation/schema decision, not an ope
 
 ---
 
-## 10. Schema boundary
+## 10. Tethering and Bloodline disposition are separate operations
+
+Tethering is intentionally minimal. Its authority ends when the missing ancestry placement has been recorded. A successful tether may make one or more newly tethered revisions eligible for Bloodline selection, but graph topology does not cause a Bloodline to be inherited and does not move any Scion automatically.
+
+For example:
+
+```text
+Bloodline "stable" -> Scion R3
+
+R1 -> R2 -> R3
+             |
+             X
+             |
+            D4 -> D5
+```
+
+After an authoritative tether connects `D4` beneath `R3`, the ancestry graph becomes:
+
+```text
+R1 -> R2 -> R3 -> D4 -> D5
+```
+
+The tether is complete at that point. `stable` still selects `R3` until a separate Bloodline advancement authority says otherwise.
+
+A user-facing command may immediately inspect the newly established graph and **offer** relevant Bloodline actions. For a simple continuation those choices may include leaving the Bloodline unchanged or advancing it to an eligible descendant. If the newly tethered component branches, GIWRI may present multiple exact descendant candidates rather than guessing which tip should become the Scion. If the attachment diverges from an older revision in a Bloodline whose current Scion has advanced elsewhere, the existing stale-frontier and rival-Scion rules govern any explicit attempt to claim the new branch. Creating another Bloodline may also be an appropriate explicit choice.
+
+Several Bloodlines may be relevant to the attachment point. Their dispositions are independent: advancing one does not imply advancing another.
+
+The convenience interaction must preserve the authority boundary:
+
+```text
+record tether
+    -> inspect newly enabled Bloodline choices
+    -> optionally record a separate Bloodline Advance
+```
+
+The following behavior is frozen:
+
+- recording a tether never records a Bloodline Advance implicitly;
+- declining every offered Bloodline action is valid and leaves all Bloodlines unchanged;
+- if the post-tether interaction fails, is cancelled, is exited, or otherwise does not successfully record an explicit Bloodline action, the truthful tether remains recorded and no Bloodline history changes;
+- non-interactive operation without an explicit Bloodline instruction records only the tether and does not move a Scion;
+- any selected Bloodline change is a separate immutable advancement observation governed by `bloodline-advancement-semantics.md`;
+- failure to record that advancement does not roll back the already-recorded tether.
+
+Interactive porcelain may present a selector after the tether commits. Machine-readable/non-interactive surfaces should instead report the available explicit follow-up actions, including enough structured information for a caller to construct or select a complete valid invocation, while refusing to choose among them automatically. Exact command spelling and JSON field names remain unfrozen.
+
+This separation allows tethering to serve both ordinary continuation recovery and purely archaeological history repair. Recovering where a component belongs does not mean that a maintained Bloodline should necessarily adopt it.
+
+---
+
+## 11. Schema boundary
 
 The following semantics are accepted:
 
@@ -262,6 +315,9 @@ The following semantics are accepted:
 - candidate ancestry/correspondence evidence does not become authoritative parentage without explicit reconciliation;
 - untethered RitualRevisions cannot participate in Bloodlines;
 - affirmative root status and unresolved ancestry must be representationally distinct;
-- later tethering must be additive rather than mutating an existing RitualRevision.
+- later tethering must be additive rather than mutating an existing RitualRevision;
+- tethering changes ancestry authority only and never changes Bloodline selection authority;
+- becoming tethered may make revisions eligible for later explicit Bloodline operations but does not cause Bloodline inheritance;
+- post-tether Bloodline disposition is optional and separate, and failure, cancellation, exit, or non-interactive omission of that disposition leaves Bloodline history and Scions unchanged.
 
-Still open are the exact additive ancestry-resolution record shape, how component-level untethered state is indexed/materialized for efficient queries, the precise authoring/import CLI affordances, and how actor/time/provenance fields attach to a tether-resolution event.
+Still open are the exact additive ancestry-resolution record shape, how component-level untethered state is indexed/materialized for efficient queries, the precise authoring/import CLI affordances, how actor/time/provenance fields attach to a tether-resolution event, and the exact interactive/structured rendering of post-tether Bloodline choices.
