@@ -4,9 +4,38 @@ GIWRI should treat durable project state according to the fundamental philosophy
 
 > **A GIWRI project is a replicable authority, not a cache of a server-owned truth.**
 
-A complete project state may be copied to another machine, worked on independently and offline, branched, allowed to accumulate new workflow revisions and execution evidence, and later merged with another copy. Local paths, network filesystems, removable media, peer machines, and remote services are transport/location choices rather than different semantic modes.
+A complete project state may be copied to another machine, worked on independently and offline, allowed to diverge, allowed to accumulate new workflow revisions and execution evidence, and later merged with another copy. Local paths, network filesystems, removable media, peer machines, and remote services are transport/location choices rather than different semantic modes.
 
 This is a design direction for the authoritative state model. Exact CLI vocabulary, wire protocols, packing formats, signatures, and remote-service implementations remain open.
+
+## Tentative vocabulary for independently advancing histories
+
+GIWRI has several genuinely similar but operationally independent history domains. A mutable project root may advance while a Ritual definition does not; a Ritual definition may advance while the mutable project root does not; both histories may diverge into multiple concurrently maintained experimental alternatives; and external Git history may move independently of either. Because GIWRI is expected to integrate with Git, its own user-facing vocabulary should not overload Git's `branch`, `HEAD`, checkout, or related source-control terms.
+
+The preferred tentative term for a **named maintained history of captured project state** is **Chronicle**. A Chronicle is a movable named reference through the immutable project-state history: for example, a project may maintain Chronicles such as `baseline`, `high-noise`, or `alternate-inputs` concurrently while running one or more Ritual-definition histories against them. **Lineage** is the runner-up term if Chronicle proves awkward in later CLI/storage design, but Chronicle is preferred because it is distinctive and less likely to collide with terminology from Git, execution graphs, provenance systems, or other workflow tooling.
+
+For Ritual-definition history, the corresponding tentative vocabulary is **Bloodline** for a named maintained definition history and **Scion** for the DefinitionRevision currently nominated by that Bloodline. A Ritual need not have one privileged globally current definition: several Bloodlines may remain concurrently active, each with its own Scion, and graph instances pin exact DefinitionRevision identities rather than following a moving Scion after creation.
+
+These names describe different state domains even though the underlying structures are homologous:
+
+```text
+project-state history
+    Chronicle "baseline"      -> selected immutable ProjectState revision
+    Chronicle "high-noise"    -> selected immutable ProjectState revision
+
+Ritual-definition history
+    Bloodline "baseline"      -> Scion R42
+    Bloodline "new-grader"    -> Scion R57
+
+external Git history
+    Git branch / Git HEAD      -> Git objects and refs
+```
+
+Advancement in any row implies nothing about advancement in another. The same captured project state may be exercised by several Ritual Bloodlines; the same Ritual Scion may be exercised against several Chronicles; and neither relation implies anything about the Git worktree or Git `HEAD`.
+
+**Strand** is tentatively reserved for execution-side graph traversal/path vocabulary rather than project-state history. That preserves a useful term for describing runtime traversal without creating another cross-domain collision.
+
+The complete immutable ancestry graph may still be described generically as a history graph; **phylogeny** remains a possible architecture/lore term for the complete ancestry structure if a stronger distinction becomes useful. The tentative terms above name maintained references within those histories, not graph-theoretic properties inferred from recency. In particular, neither a Chronicle's selected revision nor a Bloodline's Scion is defined by timestamp, UUID ordering, filesystem ordering, or absence of descendants.
 
 ## Full replication is the semantic baseline
 
@@ -15,7 +44,7 @@ The baseline model is analogous to decentralized source control: a full authorit
 A complete authority replica should be able to:
 
 - inspect workflow-definition and lineage history;
-- author new workflow revisions and branches;
+- author new workflow revisions and divergent maintained histories;
 - execute pinned definitions when required payload is locally resident or retrievable from configured stores;
 - preserve exact configuration and runtime evidence;
 - accumulate new graph instances, activations, Wakings, outcomes, and retained evidence;
@@ -65,7 +94,7 @@ The natural convergence model is an immutable object graph containing at least:
 - replicated payload-retention claims/releases where those semantics are used;
 - schema/version metadata needed to interpret those records.
 
-Mutable convenience references such as a current workflow head may point into that immutable graph. Branching creates multiple legitimate descendants rather than overwriting history.
+Mutable named references may point into that immutable graph. Tentatively, a project Chronicle selects a captured project-state revision, while a Ritual Bloodline selects its Scion DefinitionRevision. Divergence creates multiple legitimate descendants rather than overwriting history, and no reference is inferred merely from which descendant is newest.
 
 Identity used for synchronization must not depend on one machine's database row numbers or insertion order. Exact immutable objects should have globally portable stable identity, preferably content-derived where semantics permit it; entities and independently created observations require stable globally unique identities whose values survive copying unchanged.
 
@@ -91,7 +120,7 @@ Reconciling the designs produces an explicit new definition revision whose paren
         R44
 ```
 
-The merge operation is therefore itself durable workflow-definition history. GIWRI-mediated authoring should create child revisions against an exact expected parent rather than relying on a mutable global "latest" value.
+The merge operation is therefore itself durable workflow-definition history. GIWRI-mediated authoring should create child revisions against exact expected parent identities rather than relying on a mutable global "latest" value. Named Bloodlines and Scions are references into this graph, not substitutes for the graph and not properties inferred from it.
 
 Raw-text editing, unbound lineage, and apocryphal imports remain compatible with this model: exact definitions are still immutable objects that can be exchanged, while uncertain lineage remains explicit rather than being fabricated during synchronization.
 
@@ -274,7 +303,7 @@ This direction implies several early constraints:
 1. no machine-local auto-increment key may be the sole durable identity for mergeable state;
 2. immutable records should be exchangeable without rewriting identity;
 3. duplicate imported evidence must converge idempotently;
-4. definition branches are preserved and merged explicitly rather than overwritten;
+4. divergent definition histories are preserved and merged explicitly rather than overwritten;
 5. raw execution evidence is authoritative while aggregate statistics remain derived;
 6. cohort/environment provenance survives evidence merging;
 7. project authority state must remain useful offline;
@@ -283,13 +312,14 @@ This direction implies several early constraints:
 10. schema/version compatibility is part of the persistence contract from the beginning;
 11. physical absence is never interpreted as logical deletion intent;
 12. storage placement/residency is separate from logical liveness and replicated retention obligations;
-13. an authority-complete replica may legitimately be payload-sparse.
+13. an authority-complete replica may legitimately be payload-sparse;
+14. mutable project-state roots, Chronicles, Ritual Bloodlines/Scions, pinned graph instances, and external Git refs are distinct reference domains whose advancement must never be inferred from one another.
 
 ## Relationship to the boring-kernel law
 
 Decentralized replication should not make the execution kernel distributed.
 
-The kernel still consumes one pinned definition and exact immutable inputs and writes detailed immutable observations into local authoritative project state. Replication, branch reconciliation, retention-policy convergence, history exchange, remote payload placement, and cross-machine statistical analysis are higher-level state/history/storage services around that kernel.
+The kernel still consumes one pinned definition and exact immutable inputs and writes detailed immutable observations into local authoritative project state. Replication, history reconciliation, retention-policy convergence, history exchange, remote payload placement, and cross-machine statistical analysis are higher-level state/history/storage services around that kernel.
 
 A Materializer may ask the storage layer to Hydrate an archived required input before a Waking starts, but the Waking itself remains ignorant of distributed storage and receives only the ordinary execution view.
 
