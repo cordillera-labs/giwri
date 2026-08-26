@@ -118,13 +118,12 @@ pub enum RitualStatus {
     },
     /// No Ritual is registered at this path.
     Untracked {
-        /// The revision whose exact authored bytes these are, when the store
-        /// already holds them. Copy/paste transport is provenance-neutral, so
-        /// exact content identity may recover a known origin without any
-        /// import command having been invoked.
-        recovered_origin: Option<Box<DefinitionRevisionRecord>>,
-        /// The working definition's own snapshot identity, whether or not it
-        /// recovered an origin.
+        /// Every recorded revision whose exact authored bytes equal these
+        /// bytes. These are content-correspondence candidates only: equality
+        /// proves neither historical origin nor lineage.
+        content_matches: Vec<DefinitionRevisionRecord>,
+        /// The working definition's own snapshot identity, whether or not the
+        /// store holds any equal-content observations.
         definition_text: ContentDigest,
     },
 }
@@ -248,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn a_status_carries_either_a_registration_or_a_recovered_origin() {
+    fn a_status_carries_either_a_registration_or_content_correspondence() {
         let head = record(BASE);
         let tracked = RitualStatus::Tracked {
             ritual: RegisteredRitual {
@@ -261,7 +260,7 @@ mod tests {
             divergence: Divergence::Clean,
         };
         let untracked = RitualStatus::Untracked {
-            recovered_origin: Some(Box::new(head.clone())),
+            content_matches: vec![head.clone()],
             definition_text: head.definition_text,
         };
 
