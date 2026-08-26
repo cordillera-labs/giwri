@@ -17,21 +17,26 @@ Tracks explicitly called-out tasks that were deferred during implementation. Eac
 - **Status:** Pending
 
 ## GIWRI-native terminology package (2026-08-25)
-- **Deferred from:** Terminology audit during PR #16 review — identified VCS-inherited terms that will collide when Ritual branching and graph-instance pinning land (M2). Tentative vocabulary documented in `docs/decentralized-project-state.md`.
-- **What:** Replace VCS-inherited terms with GIWRI-native vocabulary across three independent history domains:
+- **Deferred from:** Terminology audit during PR #16 review — identified VCS-inherited terms that will collide when parallel Ritual histories, project-state histories, graph-instance pinning, and Git integration land. Tentative vocabulary is documented in `docs/decentralized-project-state.md`.
+- **What:** Replace transitional VCS-inherited names with GIWRI-native vocabulary while preserving the distinction between stable identities, immutable history facts, and named maintained histories.
 
   **Ritual-definition history:**
-  1. `WorkflowLineageId` → `BloodlineId` — the identity thread across all revisions of a Ritual. "Bloodline" scopes it to the definition chain and frees "lineage" for generic use.
-  2. `RegisteredRitual.head` → `.scion` — the current revision pointer. "Scion" (the living heir of a line) is branch-safe (each bloodline has its own scion) and has no VCS collision.
-  3. `BindingStatus::Bound/Unbound` → `Tethered/Untethered` — whether a revision's parentage is verified. "Bound" collides with input/create bindings in giwri-definition; "tethered" avoids the overlap.
+  1. Replace the current `WorkflowLineageId` concept with a stable **`RitualId`** for the conceptual Ritual whose DefinitionRevisions form one immutable revision graph. A Ritual identity is not itself a named maintained continuation.
+  2. Introduce **Bloodline** as the tentative term for a named maintained Ritual-definition history within one Ritual. A Ritual may have several concurrently maintained Bloodlines.
+  3. Use **Scion** as the tentative term for the DefinitionRevision currently nominated by one Bloodline. Scion is an explicit continuation selection, never something inferred from timestamp, UUID ordering, filesystem order, graph-leaf status, or a globally latest revision.
+  4. Do **not** implement the transition as `RegisteredRitual.head -> scion`. The current single `head` is transitional M1 storage that conflates two authorities: recording a valid DefinitionRevision and advancing one named continuation. The future model must allow an authored child revision to be recorded even when advancing a Bloodline's Scion loses a concurrency race or is not requested at all.
+  5. `BindingStatus::Bound/Unbound` -> `Tethered/Untethered` remains a tentative orthogonal rename for whether a revision's parentage/correspondence is verified. "Bound" collides with input/create bindings in `giwri-definition`; this rename does not define Bloodline membership or Scion selection.
 
   **Project-state history:**
-  4. Named maintained project-state histories become **Chronicles**; the ProjectState revision currently nominated by a Chronicle is its **Quill**. A Quill is an explicit movable reference — not inferred from recency, graph position, or timestamp.
+  6. Named maintained project-state histories become **Chronicles**; the ProjectState revision currently nominated by a Chronicle is its **Quill**. A Quill is an explicit movable continuation reference, not inferred from recency, graph position, timestamp, or the mutable project root.
 
   **Execution:**
-  5. **Strand** is reserved for execution-side graph traversal/path vocabulary, keeping it distinct from both Chronicle and Bloodline.
+  7. **Strand** is reserved for execution-side graph traversal/path vocabulary, keeping execution terminology distinct from both Chronicle and Bloodline histories.
 
-  Advancement in any domain implies nothing about any other. The same ProjectState may be exercised by several Bloodlines; the same Scion may be exercised against several Chronicles; neither implies anything about Git HEAD.
-- **Why deferred:** The current terms work for M1's linear-only Ritual versioning. The renames become load-bearing when Ritual branching lands (multiple scions per bloodline, chronicle-level vs. bloodline-level history). Renaming now would churn PR #16 for no immediate benefit; renaming later risks on-disk schema migration if the terms reach persisted records before the rename.
-- **Prerequisite:** Must land before any of these terms enter frozen on-disk schemas (revision record layout, store metadata, project-state references).
+  **External VCS:**
+  8. GIWRI-owned state does not use `branch`, `HEAD`, `checkout`, or `commit` as its own conceptual vocabulary. Those terms remain available when referring to literal Git or another external VCS.
+
+  Advancement in any state domain implies nothing about any other. A mutable project root, a Chronicle/Quill, a Ritual Bloodline/Scion, a pinned graph instance, and an external Git ref are independent authorities. The same ProjectState may be exercised by several Bloodlines; the same DefinitionRevision may be exercised against several Chronicles; and neither relation implies anything about Git `HEAD`.
+- **Why deferred:** M1 still implements a single tracked-Ritual continuation reference and does not yet persist Bloodlines, Scions, Chronicles, or Quills. The terminology becomes load-bearing when parallel maintained histories and synchronization land. Implementing the names before their authority model exists would either misname the current single-reference representation or prematurely freeze the wrong on-disk schema.
+- **Prerequisite:** The conceptual split above must be reconciled before any Bloodline/Scion or Chronicle/Quill record family is frozen. In particular, future schema work must preserve `RitualId` separately from `BloodlineId` and must separate immutable DefinitionRevision recording from named-history advancement.
 - **Status:** Pending
