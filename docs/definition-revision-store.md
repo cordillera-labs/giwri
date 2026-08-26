@@ -22,6 +22,11 @@ always knowable. Whether that revision *continues* an earlier one, replaces
 it, or is something new wearing an old name is a separate question, and this
 store refuses to answer it by guessing.
 
+An exact-content match is deliberately weaker still. It proves only that two
+revision observations name the same authored bytes. It does not prove which
+observation supplied those bytes to another author, import, or machine and
+therefore does not establish historical origin or lineage.
+
 ## What this is, and is not
 
 `giwri-lore` is the authoritative history of every Ritual definition that has
@@ -71,7 +76,7 @@ distinct historical facts). It carries:
 - `parents` — zero or more exact expected parent `DefinitionRevisionId`s;
 - `binding` — `bound` or `unbound` (below);
 - `origin` — how the revision came to exist: `registered`, `authored`,
-  `unbound_snapshot`, `apocryphal_import`, or `recovered(revision)`;
+  `unbound_snapshot`, or `apocryphal_import`;
 - `definition_text` — the exact authored bytes of the whole root document,
   digested under the `definition-text` domain;
 - `normalized_definition`, and optionally `normalized_fault_overlay` and
@@ -80,6 +85,11 @@ distinct historical facts). It carries:
 - `definition_schema_version` — the authored-surface schema version the
   normalization contract applied;
 - `provenance_note` — free text, present only when one was supplied.
+
+Content correspondence is not stored as a `RevisionOrigin`. It is derived by
+looking up every revision carrying the same `definition_text` digest. A future
+provenance record may establish an actual historical relationship, but M1 does
+not manufacture one from equality.
 
 A **`RegisteredRitual`** is the one mutable pointer: `lineage`, `name`,
 `tracked_path`, and `head`. A project may track any number of Rituals; one
@@ -115,7 +125,9 @@ on the domain list rather than on prose.
 
 Level 3 is reported, never silently absorbed into an invented revision.
 Nothing about `giwri ritual status` writes anything; it only tells you where
-you stand.
+you stand. For an untracked path, status may report the revision observations
+whose exact authored bytes match the working bytes. Those are correspondence
+candidates only, never an origin claim.
 
 ## Worked walkthrough
 
@@ -129,7 +141,7 @@ given.
 | Subcommand | What it does | Needs an existing store |
 | --- | --- | --- |
 | `track <path> --name <name>` | register a Ritual and record its root revision | no — creates one |
-| `status <path>` | report head identity and two-level divergence | yes |
+| `status <path>` | report head divergence or exact-content correspondence | yes |
 | `record <path> [--expect-head <id>] [--allow-identical]` | record a new revision and move the head | yes |
 | `snapshot <path> [--note <text>]` | preserve the exact working definition, unbound | yes |
 | `import <path> [--new-root --name <name>] [--note <text>]` | take in a definition of incomplete provenance | no — creates one |
@@ -246,32 +258,36 @@ was actually written matters more here than judging it.
 
 ### 6. Import
 
-`import` brings in a definition with no local tracking history at all.
-Exact content identity is always consulted first, whatever plan you asked
-for — transport is not provenance:
+`import` brings in a definition with no local tracking history at all. Exact
+content identity is useful here, but only for correspondence:
 
 ```console
 # The exact bytes are already known to the store (e.g. copied from
 # rituals/ci.toml above):
 $ giwri ritual import copied/ci.toml
-recovered origin: 0198f2c4-...-c3d4
+exact content matches 1 recorded revision(s): 0198f2c4-...-c3d4
 
 # Genuinely unknown bytes, preserved without claiming a lineage:
 $ giwri ritual import external/borrowed.toml --note "pasted from another organization"
 apocryphal: 0198f2d4-...-e1f2
 
-# Genuinely unknown bytes, but you want this project to start tracking
-# them as their own lineage from here on:
+# Unknown provenance, but you want this project to start tracking the bytes
+# as their own lineage from here on:
 $ giwri ritual import external/borrowed.toml --new-root --name borrowed-ci
 new root: borrowed-ci (0198f2d5-...-a3b4) at 0198f2d6-...-c5d6
 ```
 
+A preservation-only import of bytes already represented in local revision
+history can report those matches without manufacturing another historical
+origin claim. The matches answer only "where have these exact bytes also been
+observed?"
+
 `--new-root` requires `--name` (clap enforces this before the store is ever
-asked). If the exact content is already known, `EstablishNewRoot` still
-succeeds, but the new root's `origin` is `recovered(<known revision>)`
-rather than `apocryphal_import` — recovered origin is evidence attached to
-the new root, not an attachment to the *old* lineage; the two lineages stay
-distinct.
+asked). `EstablishNewRoot` always creates a fresh local root observation. If
+its bytes equal an existing revision, the two observations share content
+identity but not provenance. In the M1 bare-text import path the root remains
+`origin: apocryphal_import` unless some separate authoritative provenance
+mechanism is introduced later.
 
 ### 7. Verify
 
@@ -330,22 +346,27 @@ this store enforces mechanically is the same one stated in
 **Apocryphal** describes provenance, never quality or trust. A definition
 `giwri ritual import` marks apocryphal may be perfectly valid, well-formed,
 and executable — the word says only that this store cannot locally verify
-where it came from. Necro-engineering's own genealogical framing is useful
-here: an authored revision that is preserved forever but never joins a
-maintained tracked lineage is an **extinct branch** of the record, not an
-unresolved thread and not a failure — permanently true, permanently
-un-continued, unless someone later does the work of reconciling it. That is
-a different state from unbound lineage, which is *pending* reconciliation
-rather than abandoned to it.
+where it came from. An exact-content match does not make an apocryphal origin
+known; it only says those bytes have also been observed elsewhere in recorded
+history.
+
+Necro-engineering's own genealogical framing is useful here: an authored
+revision that is preserved forever but never joins a maintained tracked
+lineage is an **extinct branch** of the record, not an unresolved thread and
+not a failure — permanently true, permanently un-continued, unless someone
+later does the work of reconciling it. That is a different state from unbound
+lineage, which is *pending* reconciliation rather than abandoned to it.
 
 ## Deliberately out of scope (for now)
 
 - **Cross-replica reconciliation.** Two independently authored revisions that
   share a parent are both kept; nothing here decides which one is the
   accepted continuation. `absorb_revision` lets a copied record and its
-  definition merge in idempotently by identity — a `LoreStore` can accept a
-  revision record it did not itself create, as long as every parent it names
-  is already known — but that is transport, not reconciliation policy. A
+  definition merge in idempotently by **revision observation identity** — a
+  `LoreStore` can accept a revision record it did not itself create, as long
+  as every parent it names is already known. That is categorically different
+  from seeing equal bytes: the copied record carries the historical identity
+  being replicated. It is still transport, not reconciliation policy. A
   copied record is not taken on trust: every identity it declares (the
   snapshot digest, each normalized domain digest, the schema version) is
   recomputed from the definition that arrived with it, and a record whose
