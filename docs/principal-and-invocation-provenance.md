@@ -258,73 +258,67 @@ A typical local human invocation may resolve through the configured default:
 
 ```text
 principal = human H7
-selection source = configured default
-executor = E17
+selection_source = configured_default
 invocation = direct CLI
+executor = E17
 ```
 
-An agent on the same machine may explicitly select another profile:
+An agent using the same CLI on the same machine can explicitly select its own configured profile:
 
 ```text
 principal = agent A3
-selection source = invocation override
-executor = E17
+selection_source = invocation_override or session_context
 invocation = direct CLI
+executor = E17
 ```
 
-Both operations may share the same executor because machine identity and principal identity answer different questions.
-
-A CLI/process without principal context records:
+If neither has an explicit/configured principal context:
 
 ```text
 principal = unknown
-executor = E17
 invocation = direct CLI
+executor = E17
 ```
 
-GIWRI must not "improve" that evidence by guessing.
+GIWRI does not guess.
 
-## Workflow execution and delegated causality
+## Schema consequences
 
-When a workflow execution causes later events, GIWRI should retain the causal chain rather than copying one initiating principal onto every descendant as if that principal directly performed each operation.
+The durable schema must leave room to preserve independently:
 
-A GraphInstance may record an initiating principal where known. A later Waking has its own executor identity and may produce ordinary Waking/Activation facts under the GraphInstance's causal authority. A later explicit effect such as Publish additionally records its immediate Waking/Activation/GraphInstance provenance and whichever principal/effect-authorization evidence the final capability model requires.
+- principal identity/profile reference where known;
+- how that principal was selected/asserted and, where applicable, authenticated;
+- immediate invocation/causal context;
+- `ExecutorInstanceId` where an executor physically performs the operation;
+- operation-specific source/origin evidence;
+- separate content authorship/provenance where genuinely known;
+- UTC chronology and monotonic duration according to the timing model.
 
-This preserves useful distinctions such as:
+These fields need not appear on every semantic value or every record family. They belong where the operation's provenance is meaningful and must not contaminate content-derived identity.
 
-```text
-human H3 starts GraphInstance G4
-    -> agent/tool Summon executes as Waking W17 on executor E8
-        -> W17 causes PublishAttempt P9
-```
+## Unfrozen implementation details
 
-without reducing the chain to either "H3 personally published this" or "E8 authored this effect."
+The following remain deliberately open:
 
-## Relationship to authorship and history records
+- exact `PrincipalId` encoding and scope;
+- exact configuration file and profile syntax;
+- exact CLI flag or environment/session spelling;
+- API/authentication transport;
+- whether principal profiles support aliases, organizations, or delegation chains in V1;
+- exact physical record decomposition and normalization of principal-use evidence;
+- how authentication/attestation is extended beyond ordinary local assertion;
+- which low-level storage-administration events deserve independently recorded principal provenance.
 
-The eventual history schema may use the same principal model across multiple authority-event families, including:
+These are implementation/schema details around a settled semantic model, not reasons to infer principal identity heuristically.
 
-- RitualRevision authoring observations;
-- Bloodline Advance/reconciliation observations;
-- Capture observations;
-- Publish/effect attempts;
-- project-state Promotion/Interment/Resurrection;
-- tether-resolution and cross-Grimoire derivation records;
-- explicit administrative retention/archive operations where attribution is useful.
+## Accepted laws
 
-This does not require each record family to duplicate the entire principal record. Exact normalization/reference structure remains open.
+> **Principal, invocation cause, executor, and authorship/source provenance are separate facts.**
 
-## Open implementation details
+> **Principal selection precedence is explicit invocation context, then session context, then configured default, then unknown.**
 
-The following remain deliberately unfrozen:
+> **Configured or explicitly selected principal identity is asserted provenance unless stronger authentication evidence says otherwise.**
 
-- exact durable `PrincipalRef` / `PrincipalUse` field names and encodings;
-- whether stable principal IDs are installation-scoped, user-profile-scoped, organization-scoped, or support several namespaces;
-- exact local configuration file and profile syntax;
-- exact CLI flag, environment/session transport, API header, or credential mechanism;
-- authentication/signing mechanisms and trust roots;
-- which authority records embed principal-use evidence directly versus reference a shared invocation/causal record;
-- how principal identity is displayed and queried;
-- exact integration with future GraphInstance and effect-attempt records.
+> **GIWRI never infers human-versus-agent identity from incidental process behavior.**
 
-These details may evolve behind the frozen semantic laws above.
+> **Preserving content does not assign authorship; recording or importing content does not prove its prior author.**
