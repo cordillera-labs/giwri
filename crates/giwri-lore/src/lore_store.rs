@@ -1574,8 +1574,7 @@ mod tests {
         );
         assert_eq!(root_revision.origin, RevisionOrigin::ApocryphalImport);
         assert_eq!(
-            root_revision.definition_text,
-            registration.root_revision.definition_text,
+            root_revision.definition_text, registration.root_revision.definition_text,
             "content correspondence remains visible through the digest"
         );
         assert_ne!(ritual.lineage, registration.ritual.lineage);

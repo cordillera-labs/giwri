@@ -185,7 +185,9 @@ fn status_summary_line(status: &RitualStatus) -> String {
         }
         RitualStatus::Untracked {
             content_matches, ..
-        } if content_matches.is_empty() => "untracked -- no exact-content correspondence".to_owned(),
+        } if content_matches.is_empty() => {
+            "untracked -- no exact-content correspondence".to_owned()
+        }
         RitualStatus::Untracked {
             content_matches, ..
         } => format!(
@@ -717,7 +719,14 @@ mod tests {
         let path = file.to_str().unwrap();
 
         let (track_out, track_err) = run_args(&[
-            "giwri", "--project", root, "ritual", "track", path, "--name", "ci",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            path,
+            "--name",
+            "ci",
         ]);
         assert!(track_err.is_empty());
         assert!(track_out.starts_with("tracked: ci ("));
@@ -737,7 +746,13 @@ mod tests {
         assert!(recorded.starts_with("recorded: "));
 
         let identical_refused = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "record", path,
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "record",
+            path,
         ])
         .0;
         assert_eq!(
@@ -745,7 +760,13 @@ mod tests {
             "identical_content"
         );
         let allowed = run_args(&[
-            "giwri", "--project", root, "ritual", "record", path, "--allow-identical",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "record",
+            path,
+            "--allow-identical",
         ])
         .0;
         assert!(allowed.starts_with("recorded: "));
@@ -758,18 +779,34 @@ mod tests {
         let file = write(project.path(), "ci.toml", BASE);
         let path = file.to_str().unwrap();
         run_args(&[
-            "giwri", "--project", root, "ritual", "track", path, "--name", "ci",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            path,
+            "--name",
+            "ci",
         ]);
         fs::write(&file, format!("{BASE}\n[metadata]\nowner = \"platform\"\n")).unwrap();
 
         let human = run_args(&["giwri", "--project", root, "ritual", "status", path]).0;
         assert!(human.contains("registered identity changed: run_metadata"));
         let json = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "status", path,
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            path,
         ])
         .0;
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["payload"]["divergence"]["level"], "semantically_diverged");
+        assert_eq!(
+            value["payload"]["divergence"]["level"],
+            "semantically_diverged"
+        );
     }
 
     #[test]
@@ -778,27 +815,56 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let tracked = write(project.path(), "ci.toml", BASE);
         run_args(&[
-            "giwri", "--project", root, "ritual", "track", tracked.to_str().unwrap(), "--name", "ci",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            tracked.to_str().unwrap(),
+            "--name",
+            "ci",
         ]);
         let copy = write(project.path(), "copy.toml", BASE);
 
         let human = run_args(&[
-            "giwri", "--project", root, "ritual", "status", copy.to_str().unwrap(),
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            copy.to_str().unwrap(),
         ])
         .0;
         assert!(human.contains("exact content matches 1 recorded revision(s)"));
         assert!(!human.contains("origin"));
 
         let json = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "status", copy.to_str().unwrap(),
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            copy.to_str().unwrap(),
         ])
         .0;
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["payload"]["content_matches"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            value["payload"]["content_matches"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
 
         fs::write(&copy, EDITED).unwrap();
         let unknown = run_args(&[
-            "giwri", "--project", root, "ritual", "status", copy.to_str().unwrap(),
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            copy.to_str().unwrap(),
         ])
         .0;
         assert!(unknown.contains("no exact-content correspondence"));
@@ -810,12 +876,25 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let tracked = write(project.path(), "ci.toml", BASE);
         run_args(&[
-            "giwri", "--project", root, "ritual", "track", tracked.to_str().unwrap(), "--name", "ci",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            tracked.to_str().unwrap(),
+            "--name",
+            "ci",
         ]);
         let copy = write(project.path(), "copy.toml", BASE);
 
         let json = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "import", copy.to_str().unwrap(),
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "import",
+            copy.to_str().unwrap(),
         ])
         .0;
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -823,7 +902,12 @@ mod tests {
         assert_eq!(value["payload"]["revisions"].as_array().unwrap().len(), 1);
 
         let human = run_args(&[
-            "giwri", "--project", root, "ritual", "import", copy.to_str().unwrap(),
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "import",
+            copy.to_str().unwrap(),
         ])
         .0;
         assert!(human.starts_with("exact content matches 1 recorded revision(s): "));
@@ -831,8 +915,16 @@ mod tests {
 
         let second = write(project.path(), "second.toml", BASE);
         let new_root = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "import", second.to_str().unwrap(),
-            "--new-root", "--name", "second",
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "import",
+            second.to_str().unwrap(),
+            "--new-root",
+            "--name",
+            "second",
         ])
         .0;
         let value: serde_json::Value = serde_json::from_str(&new_root).unwrap();
@@ -847,25 +939,49 @@ mod tests {
         let unknown = write(project.path(), "unknown.toml", EDITED);
 
         let imported = run_args(&[
-            "giwri", "--project", root, "ritual", "import", unknown.to_str().unwrap(),
-            "--note", "pasted from elsewhere",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "import",
+            unknown.to_str().unwrap(),
+            "--note",
+            "pasted from elsewhere",
         ])
         .0;
         assert!(imported.starts_with("apocryphal: "));
 
         let tracked = write(project.path(), "tracked.toml", BASE);
         run_args(&[
-            "giwri", "--project", root, "ritual", "track", tracked.to_str().unwrap(), "--name", "tracked",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            tracked.to_str().unwrap(),
+            "--name",
+            "tracked",
         ]);
         fs::write(&tracked, EDITED).unwrap();
         let noted = run_args(&[
-            "giwri", "--project", root, "ritual", "snapshot", tracked.to_str().unwrap(),
-            "--note", "raw edit",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "snapshot",
+            tracked.to_str().unwrap(),
+            "--note",
+            "raw edit",
         ])
         .0;
         assert!(noted.contains("(unbound) -- raw edit"));
         let plain = run_args(&[
-            "giwri", "--project", root, "ritual", "snapshot", tracked.to_str().unwrap(),
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "snapshot",
+            tracked.to_str().unwrap(),
         ])
         .0;
         assert!(plain.contains("(unbound)"));
@@ -877,16 +993,25 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let file = write(project.path(), "ci.toml", BASE);
         run_args(&[
-            "giwri", "--project", root, "ritual", "track", file.to_str().unwrap(), "--name", "ci",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            file.to_str().unwrap(),
+            "--name",
+            "ci",
         ]);
 
-        let (sound, _, sound_status) = run_args_with_status(&[
-            "giwri", "--project", root, "ritual", "verify",
-        ]);
+        let (sound, _, sound_status) =
+            run_args_with_status(&["giwri", "--project", root, "ritual", "verify"]);
         assert!(sound.contains("-- sound"));
         assert_eq!(sound_status, std::process::ExitCode::from(0));
 
-        let lore = project.path().join(giwri_lore::ENGINE_STATE_DIRECTORY).join("lore");
+        let lore = project
+            .path()
+            .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+            .join("lore");
         let snapshot = fs::read_dir(lore.join("snapshots"))
             .unwrap()
             .next()
@@ -894,9 +1019,8 @@ mod tests {
             .unwrap()
             .path();
         fs::write(snapshot, b"corrupt").unwrap();
-        let (broken, _, broken_status) = run_args_with_status(&[
-            "giwri", "--json", "--project", root, "ritual", "verify",
-        ]);
+        let (broken, _, broken_status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "ritual", "verify"]);
         let value: serde_json::Value = serde_json::from_str(&broken).unwrap();
         assert_eq!(value["payload"]["sound"], false);
         assert_eq!(broken_status, std::process::ExitCode::from(1));
@@ -909,7 +1033,15 @@ mod tests {
         let file = write(project.path(), "ci.toml", BASE);
         let path = file.to_str().unwrap();
         let tracked = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "track", path, "--name", "ci",
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            path,
+            "--name",
+            "ci",
         ])
         .0;
         let tracked_value: serde_json::Value = serde_json::from_str(&tracked).unwrap();
@@ -918,8 +1050,15 @@ mod tests {
         run_args(&["giwri", "--project", root, "ritual", "record", path]);
         fs::write(&file, BASE).unwrap();
         let stale_result = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "record", path,
-            "--expect-head", stale,
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "record",
+            path,
+            "--expect-head",
+            stale,
         ])
         .0;
         assert_eq!(
@@ -928,8 +1067,15 @@ mod tests {
         );
 
         let malformed = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "record", path,
-            "--expect-head", "nope",
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "record",
+            path,
+            "--expect-head",
+            "nope",
         ])
         .0;
         assert_eq!(
@@ -938,8 +1084,16 @@ mod tests {
         );
 
         let invalid_name = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "import", path,
-            "--new-root", "--name", "not a name",
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "import",
+            path,
+            "--new-root",
+            "--name",
+            "not a name",
         ])
         .0;
         assert_eq!(
@@ -948,7 +1102,15 @@ mod tests {
         );
 
         let invalid_note = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "snapshot", path, "--note", "",
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "snapshot",
+            path,
+            "--note",
+            "",
         ])
         .0;
         assert_eq!(
@@ -959,7 +1121,12 @@ mod tests {
         let absent = project.path().join("absent-project");
         let absent_root = absent.to_str().unwrap();
         let missing_project = run_args(&[
-            "giwri", "--json", "--project", absent_root, "ritual", "verify",
+            "giwri",
+            "--json",
+            "--project",
+            absent_root,
+            "ritual",
+            "verify",
         ])
         .0;
         assert_eq!(
@@ -974,7 +1141,13 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let missing = project.path().join("missing.toml");
         let unreadable = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "status", missing.to_str().unwrap(),
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            missing.to_str().unwrap(),
         ])
         .0;
         assert_eq!(
@@ -984,8 +1157,15 @@ mod tests {
 
         let invalid = write(project.path(), "invalid.toml", INVALID_GRAPH);
         let invalid_result = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "track", invalid.to_str().unwrap(),
-            "--name", "invalid",
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            invalid.to_str().unwrap(),
+            "--name",
+            "invalid",
         ])
         .0;
         assert_eq!(
@@ -996,7 +1176,13 @@ mod tests {
         let plain = write(project.path(), "plain.toml", BASE);
         LoreStore::initialize_project(project.path()).unwrap();
         let untracked_record = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "record", plain.to_str().unwrap(),
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "record",
+            plain.to_str().unwrap(),
         ])
         .0;
         assert_eq!(
@@ -1012,7 +1198,13 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let outside_file = write(outside.path(), "ci.toml", BASE);
         let rejected = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "status", outside_file.to_str().unwrap(),
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            outside_file.to_str().unwrap(),
         ])
         .0;
         assert_eq!(
@@ -1024,8 +1216,15 @@ mod tests {
         let file = write(project.path(), "ci.toml", BASE);
         let spelled = project.path().join("sub/../ci.toml");
         let tracked = run_args(&[
-            "giwri", "--json", "--project", root, "ritual", "track", spelled.to_str().unwrap(),
-            "--name", "ci",
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            spelled.to_str().unwrap(),
+            "--name",
+            "ci",
         ])
         .0;
         let value: serde_json::Value = serde_json::from_str(&tracked).unwrap();
@@ -1039,7 +1238,14 @@ mod tests {
         let root = project.path().to_str().unwrap();
         let file = write(project.path(), "ci.toml", giwri_definition::WORKED_EXAMPLE);
         run_args(&[
-            "giwri", "--project", root, "ritual", "track", file.to_str().unwrap(), "--name", "ci",
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            file.to_str().unwrap(),
+            "--name",
+            "ci",
         ]);
         let store = LoreStore::open_project(project.path()).unwrap();
         let ritual = store
@@ -1053,17 +1259,24 @@ mod tests {
             root_revision: record.clone(),
         });
         assert_eq!(
-            serde_json::from_str::<RitualTrackPayload>(&serde_json::to_string(&track).unwrap()).unwrap(),
+            serde_json::from_str::<RitualTrackPayload>(&serde_json::to_string(&track).unwrap())
+                .unwrap(),
             track
         );
         let record_payload_value = record_payload(&record);
         assert_eq!(
-            serde_json::from_str::<RitualRecordPayload>(&serde_json::to_string(&record_payload_value).unwrap()).unwrap(),
+            serde_json::from_str::<RitualRecordPayload>(
+                &serde_json::to_string(&record_payload_value).unwrap()
+            )
+            .unwrap(),
             record_payload_value
         );
         let snapshot = snapshot_payload(&record);
         assert_eq!(
-            serde_json::from_str::<RitualSnapshotPayload>(&serde_json::to_string(&snapshot).unwrap()).unwrap(),
+            serde_json::from_str::<RitualSnapshotPayload>(
+                &serde_json::to_string(&snapshot).unwrap()
+            )
+            .unwrap(),
             snapshot
         );
         let tracked_status = status_payload(&RitualStatus::Tracked {
@@ -1072,7 +1285,10 @@ mod tests {
             divergence: Divergence::SemanticallyDiverged(vec![DivergedDomain::FaultOverlay]),
         });
         assert_eq!(
-            serde_json::from_str::<RitualStatusPayload>(&serde_json::to_string(&tracked_status).unwrap()).unwrap(),
+            serde_json::from_str::<RitualStatusPayload>(
+                &serde_json::to_string(&tracked_status).unwrap()
+            )
+            .unwrap(),
             tracked_status
         );
         let untracked_status = status_payload(&RitualStatus::Untracked {
@@ -1083,14 +1299,19 @@ mod tests {
 
         for import in [
             import_payload(&ImportOutcome::ContentMatched(vec![record.clone()])),
-            import_payload(&ImportOutcome::RootEstablished(Box::new(RitualRegistration {
-                ritual,
-                root_revision: record.clone(),
-            }))),
+            import_payload(&ImportOutcome::RootEstablished(Box::new(
+                RitualRegistration {
+                    ritual,
+                    root_revision: record.clone(),
+                },
+            ))),
             import_payload(&ImportOutcome::ApocryphalPreserved(Box::new(record))),
         ] {
             assert_eq!(
-                serde_json::from_str::<RitualImportPayload>(&serde_json::to_string(&import).unwrap()).unwrap(),
+                serde_json::from_str::<RitualImportPayload>(
+                    &serde_json::to_string(&import).unwrap()
+                )
+                .unwrap(),
                 import
             );
         }
@@ -1107,7 +1328,10 @@ mod tests {
         let project = TempDir::new().unwrap();
         let root = project.path();
         let missing_inside = root.join("missing/../ci.toml");
-        assert_eq!(canonicalize_for_containment(&missing_inside), absolute(&missing_inside));
+        assert_eq!(
+            canonicalize_for_containment(&missing_inside),
+            absolute(&missing_inside)
+        );
         assert!(parse_note(None).unwrap().is_none());
         assert!(parse_name("name", "ci").is_ok());
 
