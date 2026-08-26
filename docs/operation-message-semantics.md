@@ -2,7 +2,7 @@
 
 **Status:** Accepted architecture semantics as of 2026-08-26. Exact CLI spelling, Ritual surface syntax, field encoding, size limits, and message-binding syntax remain unfrozen.
 
-GIWRI authority-bearing operations should be able to carry an optional custom message supplied by a human, agent, service, automation, or authored Ritual. These messages exist to preserve intent and explanation alongside immutable historical observations without becoming hidden effect-control semantics.
+GIWRI authority-bearing operations should be able to carry an optional custom message supplied by a human, agent, service, or authored Ritual. These messages exist to preserve intent and explanation alongside immutable historical observations without becoming hidden effect-control semantics.
 
 This document composes with [`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), and the durable-record requirements in [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
 

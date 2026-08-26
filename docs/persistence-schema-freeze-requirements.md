@@ -121,7 +121,7 @@ Durable timing must preserve UTC wall-clock timestamps for chronology/correlatio
 
 `ExecutorInstanceId` identifies execution host/process context, not who/what initiated or authored work.
 
-The persisted model needs a privacy-conscious actor/origin dimension capable of representing human initiator/author, agent/tool author, automation/service origin, experiment/cohort ownership/labels, and provenance/trust origin independent of executor.
+The persisted model needs a privacy-conscious actor/origin dimension capable of representing human initiator/author, agent/tool author, service origin, experiment/cohort ownership/labels, and provenance/trust origin independent of executor. The settled principal model ([`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md)) decomposes this into principal identity (human/agent/service), invocation cause, and attribution strength.
 
 ## 4. Interment history and retention obligations are distinct record families
 
