@@ -33,9 +33,11 @@
 //! Apocryphal describes provenance, never code quality.
 //!
 //! Reconciling independently created histories is deliberately out of scope.
-//! The only correspondence this crate will draw is exact content identity,
-//! which recovers a known origin without ever binding lineage on a
-//! resemblance.
+//! Exact content identity can report correspondence among revision
+//! observations, but it never establishes which observation supplied another
+//! observation's bytes and therefore never establishes provenance or lineage.
+//! Copied revision records reconverge by their revision observation identity;
+//! provenance requires authoritative evidence beyond content equality.
 
 mod divergence;
 mod lore_error;
