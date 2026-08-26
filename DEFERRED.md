@@ -34,7 +34,7 @@ Tracks explicitly called-out tasks that were deferred during implementation. Eac
   7. **Strand** is reserved for execution-side graph traversal/path vocabulary, keeping execution terminology distinct from both Chronicle and Bloodline histories.
 
   **External VCS:**
-  8. GIWRI-owned state does not use `branch`, `HEAD`, `checkout`, or `commit` as its own conceptual vocabulary. Those terms remain available when referring to literal Git or another external VCS.
+  8. GIWRI-owned state does not use `branch`, `HEAD`, `checkout`, or source-control persistence vocabulary as its own conceptual vocabulary. Those terms remain external-system concepts rather than GIWRI state concepts.
 
   Advancement in any state domain implies nothing about any other. A mutable project root, a Chronicle/Quill, a Ritual Bloodline/Scion, a pinned graph instance, and an external Git ref are independent authorities. The same ProjectState may be exercised by several Bloodlines; the same DefinitionRevision may be exercised against several Chronicles; and neither relation implies anything about Git `HEAD`.
 - **Why deferred:** M1 still implements a single tracked-Ritual continuation reference and does not yet persist Bloodlines, Scions, Chronicles, or Quills. The terminology becomes load-bearing when parallel maintained histories and synchronization land. Implementing the names before their authority model exists would either misname the current single-reference representation or prematurely freeze the wrong on-disk schema.
