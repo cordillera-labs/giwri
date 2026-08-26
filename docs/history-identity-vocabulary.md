@@ -1,6 +1,6 @@
 # History identity vocabulary
 
-**Status:** accepted architecture vocabulary as of 2026-08-25. Exact CLI syntax, API names, storage record shapes, and identifier encodings remain subject to their own freezes.
+**Status:** accepted architecture vocabulary as of 2026-08-26. Exact CLI syntax, API names, storage record shapes, and identifier encodings remain subject to their own freezes.
 
 GIWRI uses several related but independent history domains. The vocabulary below separates the enduring identity of an evolving workflow, immutable authored revisions, named maintained continuations, project-state history, execution traversal, and external source control.
 
@@ -65,11 +65,21 @@ The settled observation/content split remains unchanged:
 
 A RitualRevision may therefore be historically distinct even when every semantic content digest it references is identical to another revision.
 
+### RitualRevision ancestry is strictly intra-Grimoire
+
+Every RitualRevision belongs to exactly one Grimoire, and every RitualRevision parent named by that revision must belong to the same Grimoire.
+
+> **RitualRevision parent edges never cross a Grimoire boundary.**
+
+Multiple parents remain legal for explicit reconciliation within one Grimoire, but a revision in Grimoire A cannot name a revision in Grimoire B as its parent. This keeps the Grimoire boundary meaningful: its RitualRevision graph is self-contained historical ancestry rather than a graph that can silently absorb another enduring workflow identity.
+
+Cross-Grimoire relationships are represented separately as provenance, derivation, or correspondence facts. They do not become RitualRevision parentage.
+
 ## Bloodline and Scion
 
 A **Bloodline** is one named maintained continuation through a Grimoire's RitualRevision graph. Its durable identity is `BloodlineId`.
 
-A **Scion** is the RitualRevision currently nominated by one Bloodline.
+A **Scion** is the RitualRevision currently nominated by one Bloodline when that Bloodline's selection frontier is unambiguous.
 
 Scion is explicit selection authority. It is never inferred from:
 
@@ -80,9 +90,51 @@ Scion is explicit selection authority. It is never inferred from:
 - graph-leaf status;
 - a globally "latest" RitualRevision.
 
-Recording a valid RitualRevision and advancing a Bloodline's Scion are separate operations and separate authorities. A newly recorded child revision remains valid history even if advancing one Bloodline to that revision is not requested or loses a concurrency race.
+Recording a valid RitualRevision and advancing a Bloodline's Scion are separate operations and separate authorities. A newly recorded child revision remains valid history even if advancing one Bloodline to that revision is not requested.
+
+Concurrent advancement from the same observed Bloodline frontier does not erase one claimant or pick a last writer. It creates valid divergent authority state with **rival Scion claimants**. Until that succession is explicitly reconciled, the named Bloodline does not resolve to one RitualRevision for ordinary invocation.
+
+The canonical user-facing explanation may say:
+
+> **The bloodline has rival scions. Its succession must be settled before invocation.**
+
+This wording uses Bloodline, Scion, succession, and invocation in their technical senses while retaining the project's metaphor. More playful lore such as duels or rival heirs belongs in explanatory/porcelain material rather than the semantic operation name.
+
+Reconciliation may select one existing claimant or first record a new intra-Grimoire RitualRevision that reconciles the rivals and then select it. The authority model does not require textual merging; it only requires explicit resolution of the divergent selection frontier.
 
 This is why the M1 `RegisteredRitual.head` representation is transitional. It currently combines revision recording with one compare-and-set continuation pointer; the eventual model must not be implemented as a simple field rename from `head` to `scion`.
+
+## Cross-Grimoire derivation and forking
+
+Strict intra-Grimoire ancestry does not mean Grimoires are isolated from one another.
+
+GIWRI should support explicit operations that create a new Grimoire from material or history associated with an existing Grimoire. The primary planned case is **forking a new Grimoire from an existing RitualRevision**.
+
+Conceptually:
+
+```text
+Grimoire A
+    R10 -> R11 -> R12
+                 |
+                 |  explicit fork provenance
+                 v
+Grimoire B
+    R1' -> R2' -> ...
+```
+
+The new Grimoire receives a new `GrimoireId`. Its root RitualRevision is a root of the new Grimoire's ancestry graph and therefore has no cross-Grimoire RitualRevision parent. Instead, a separate authoritative provenance/correspondence fact records that Grimoire B (or its root RitualRevision) was forked or derived from Grimoire A / R12.
+
+This distinction keeps two operations separate:
+
+```text
+new Bloodline from an existing RitualRevision
+    -> another maintained continuation inside the same Grimoire
+
+new Grimoire from an existing RitualRevision
+    -> new enduring workflow-history identity with explicit cross-Grimoire provenance
+```
+
+Future cross-Grimoire operations may include import, extraction, derivation, or explicit correspondence/reconciliation workflows. Their exact record family, CLI spelling, and whether several operations share one generalized derivation record remain open. The frozen boundary is that none of them may smuggle cross-Grimoire ancestry into `RitualRevision.parents`.
 
 ## Project-state history: Chronicle and Quill
 
@@ -122,7 +174,7 @@ GIWRI-owned history vocabulary should remain distinct from source-control vocabu
 | **RitualRevision / `RitualRevisionId`** | one immutable historical authoring observation |
 | **normalized Ritual digest** | semantic content identity of the authored Ritual |
 | **Bloodline / `BloodlineId`** | one named maintained continuation through a Grimoire's revision graph |
-| **Scion** | RitualRevision currently nominated by one Bloodline |
+| **Scion** | RitualRevision nominated by a resolved Bloodline frontier; divergent frontiers may contain rival claimants |
 | **Chronicle** | named maintained ProjectState history |
 | **Quill** | ProjectState revision currently nominated by one Chronicle |
 | **Strand** | execution-side traversal/path vocabulary |
@@ -134,7 +186,7 @@ which enduring workflow history is this? -> GrimoireId
 which exact authoring observation?       -> RitualRevisionId
 which exact Ritual semantics?            -> normalized Ritual digest
 which maintained workflow continuation?  -> BloodlineId
-where does that Bloodline currently point? -> Scion
+where does that Bloodline currently point? -> Scion, or divergent rival claimants
 which maintained project-state history?  -> Chronicle
 where does that Chronicle currently point? -> Quill
 ```
@@ -152,6 +204,8 @@ DefinitionRevisionId -> RitualRevisionId
 ```
 
 The current single `RegisteredRitual.head` has no one-field destination because the final model separates immutable RitualRevision recording from Bloodline/Scion advancement.
+
+The history-model implementation must also enforce that every RitualRevision parent belongs to the same Grimoire as the child. Cross-Grimoire fork/derivation provenance belongs in a separate relationship record.
 
 The current CLI surface:
 
