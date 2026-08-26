@@ -14,14 +14,16 @@ GIWRI has several genuinely similar but operationally independent history domain
 
 The preferred tentative term for a **named maintained history of captured project state** is **Chronicle**. A Chronicle is a movable named reference through the immutable project-state history: for example, a project may maintain Chronicles such as `baseline`, `high-noise`, or `alternate-inputs` concurrently while running one or more Ritual-definition histories against them. **Lineage** is the runner-up term if Chronicle proves awkward in later CLI/storage design, but Chronicle is preferred because it is distinctive and less likely to collide with terminology from Git, execution graphs, provenance systems, or other workflow tooling.
 
+The preferred tentative term for the **ProjectState revision currently nominated by a Chronicle** is **Quill**. A Quill is an explicit movable reference, not a graph-theoretic or chronological property of the referenced revision. Moving a Chronicle's Quill does not assert that the target is the newest ProjectState revision, a leaf of the history graph, or globally preferred; it states only that this Chronicle presently continues from that revision. This distinction is especially important for future Git integration, where a Chronicle Quill and a Git branch tip may be related or synchronized without either being mistaken for Git `HEAD` or for the mutable project root itself.
+
 For Ritual-definition history, the corresponding tentative vocabulary is **Bloodline** for a named maintained definition history and **Scion** for the DefinitionRevision currently nominated by that Bloodline. A Ritual need not have one privileged globally current definition: several Bloodlines may remain concurrently active, each with its own Scion, and graph instances pin exact DefinitionRevision identities rather than following a moving Scion after creation.
 
 These names describe different state domains even though the underlying structures are homologous:
 
 ```text
 project-state history
-    Chronicle "baseline"      -> selected immutable ProjectState revision
-    Chronicle "high-noise"    -> selected immutable ProjectState revision
+    Chronicle "baseline"      -> Quill P42
+    Chronicle "high-noise"    -> Quill P57
 
 Ritual-definition history
     Bloodline "baseline"      -> Scion R42
@@ -35,7 +37,7 @@ Advancement in any row implies nothing about advancement in another. The same ca
 
 **Strand** is tentatively reserved for execution-side graph traversal/path vocabulary rather than project-state history. That preserves a useful term for describing runtime traversal without creating another cross-domain collision.
 
-The complete immutable ancestry graph may still be described generically as a history graph; **phylogeny** remains a possible architecture/lore term for the complete ancestry structure if a stronger distinction becomes useful. The tentative terms above name maintained references within those histories, not graph-theoretic properties inferred from recency. In particular, neither a Chronicle's selected revision nor a Bloodline's Scion is defined by timestamp, UUID ordering, filesystem ordering, or absence of descendants.
+The complete immutable ancestry graph may still be described generically as a history graph; **phylogeny** remains a possible architecture/lore term for the complete ancestry structure if a stronger distinction becomes useful. The tentative terms above name maintained references within those histories, not graph-theoretic properties inferred from recency. In particular, neither a Chronicle's Quill nor a Bloodline's Scion is defined by timestamp, UUID ordering, filesystem ordering, or absence of descendants.
 
 ## Full replication is the semantic baseline
 
@@ -94,7 +96,7 @@ The natural convergence model is an immutable object graph containing at least:
 - replicated payload-retention claims/releases where those semantics are used;
 - schema/version metadata needed to interpret those records.
 
-Mutable named references may point into that immutable graph. Tentatively, a project Chronicle selects a captured project-state revision, while a Ritual Bloodline selects its Scion DefinitionRevision. Divergence creates multiple legitimate descendants rather than overwriting history, and no reference is inferred merely from which descendant is newest.
+Mutable named references may point into that immutable graph. Tentatively, a project Chronicle selects its Quill ProjectState revision, while a Ritual Bloodline selects its Scion DefinitionRevision. Divergence creates multiple legitimate descendants rather than overwriting history, and no reference is inferred merely from which descendant is newest.
 
 Identity used for synchronization must not depend on one machine's database row numbers or insertion order. Exact immutable objects should have globally portable stable identity, preferably content-derived where semantics permit it; entities and independently created observations require stable globally unique identities whose values survive copying unchanged.
 
@@ -313,13 +315,13 @@ This direction implies several early constraints:
 11. physical absence is never interpreted as logical deletion intent;
 12. storage placement/residency is separate from logical liveness and replicated retention obligations;
 13. an authority-complete replica may legitimately be payload-sparse;
-14. mutable project-state roots, Chronicles, Ritual Bloodlines/Scions, pinned graph instances, and external Git refs are distinct reference domains whose advancement must never be inferred from one another.
+14. mutable project-state roots, Chronicles/Quills, Ritual Bloodlines/Scions, pinned graph instances, and external Git refs are distinct reference domains whose advancement must never be inferred from one another.
 
 ## Relationship to the boring-kernel law
 
 Decentralized replication should not make the execution kernel distributed.
 
-The kernel still consumes one pinned definition and exact immutable inputs and writes detailed immutable observations into local authoritative project state. Replication, history reconciliation, retention-policy convergence, history exchange, remote payload placement, and cross-machine statistical analysis are higher-level state/history/storage services around that kernel.
+The kernel still consumes one pinned definition and exact immutable inputs and writes detailed immutable observations into local authoritative project state. Replication, history reconciliation, retention-policy convergence, history exchange, remote payload placement, and cross-machine statistical analysis are higher-level state/history/storage services around the kernel.
 
 A Materializer may ask the storage layer to Hydrate an archived required input before a Waking starts, but the Waking itself remains ignorant of distributed storage and receives only the ordinary execution view.
 
