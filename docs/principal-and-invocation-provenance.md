@@ -33,14 +33,14 @@ The minimum semantic shape is:
 
 ```text
 PrincipalRef
-    kind: human | agent | service | automation | unknown
+    kind: human | agent | service | unknown
     stable_id?: opaque scoped identity
     label?: descriptive metadata
 ```
 
 The exact type and encoding of `stable_id` remain an implementation/schema decision. It must not require a real-world legal identity. Human-readable labels are metadata and may change without changing principal identity.
 
-`tool` is not a principal kind. A CLI binary, API client, shell, SDK, or other tool is normally an invocation mechanism used by a human, agent, service, or automation principal. If autonomous software genuinely acts as the authority-bearing actor, it should be represented by the appropriate software-principal kind rather than by the transport it used.
+`tool` and `automation` are not principal kinds. A CLI binary, API client, shell, SDK, or other tool is normally an invocation mechanism used by a human, agent, or service principal. Likewise, "automation" describes an invocation cause (a cron job, a CI trigger, a webhook), not the type of entity exercising authority — the entity behind an automated invocation is still a human, agent, or service. If autonomous software genuinely acts as the authority-bearing actor, it should be represented as `agent` or `service` rather than by the transport or scheduling mechanism it used.
 
 `unknown` is a valid result. GIWRI must prefer an explicit unknown principal over heuristic attribution.
 
@@ -55,7 +55,7 @@ default principal: human H7 "alex"
 
 named principals:
     agent A3 "codex"
-    automation S2 "nightly-eval"
+    service S2 "nightly-eval"
 ```
 
 These profiles belong to machine/user-local GIWRI configuration by default, not cloneable project history. Copying a project must not cause another operator to inherit somebody else's asserted principal identity.
