@@ -1,0 +1,479 @@
+//! Diagnostics for cross-construct graph validation.
+//!
+//! These rejections are properties of the whole `[ritual]` domain rather than
+//! of one authored key, but every one of them still names the authored
+//! location that carries the offending reference — a dangling `from`, the
+//! entry list, the Summon that can never activate — because a graph-level
+//! failure is only actionable when the author knows which line to edit.
+
+use crate::name::{Name, SlotRef};
+use crate::ritual::{BindingKind, Disposition, SlotKind};
+use crate::scope::ViewPath;
+use std::fmt;
+
+/// Renders a chant-circle witness as `a -> b -> a`.
+fn render_cycle(path: &[Name]) -> String {
+    path.iter()
+        .map(Name::as_str)
+        .collect::<Vec<_>>()
+        .join(" -> ")
+}
+
+/// What was wrong about the graph the authored constructs describe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GraphErrorKind {
+    /// One Summon declares the same input entry twice.
+    DuplicateInputEntry { declared_at: String },
+    /// A reference names a producer no construct declares.
+    UndeclaredProducer(Name),
+    /// The referenced producer declares no slot of that name.
+    UndeclaredSlot(SlotRef),
+    /// The reserved `project` producer exposes only its Captured state.
+    UndeclaredProjectSlot(Name),
+    /// An expansion site is a wiring construct, not a value producer.
+    ExpansionIsNotAValueProducer(SlotRef),
+    /// Evidence is retained per Waking, so only a Summon can supply it.
+    EvidenceProducerIsNotASummon(Name),
+    /// An input-derived edge exists but the producer can never activate it.
+    InputEdgeNeverActivated { producer: Name, consumer: Name },
+    /// `from` requires an `ActivationResolution`, which this disposition lacks.
+    ResolutionInputUnavailable {
+        reference: SlotRef,
+        disposition: Disposition,
+    },
+    /// `evidence-from` requires a failure Waking, which this disposition lacks.
+    EvidenceInputUnavailable {
+        reference: SlotRef,
+        disposition: Disposition,
+    },
+    /// An expansion consumes a Summon's committed collection slot.
+    CollectionProducerIsNotASummon(Name),
+    /// The referenced slot exists but is not a collection.
+    CollectionSlotIsNotACollection { reference: SlotRef, kind: SlotKind },
+    /// An expansion template must be a declared Summon.
+    TemplateIsNotASummon(Name),
+    /// A gather must name a declared expansion site.
+    UndeclaredExpansion(Name),
+    /// A gather's member slot must be declared on its expansion's template.
+    UndeclaredMemberSlot { template: Name, slot: Name },
+    /// A policy successor must be a declared Summon.
+    UndeclaredSuccessor(Name),
+    /// A template's activation flows through its declared expansion site,
+    /// not a policy successor.
+    SuccessorIsAnExpansionTemplate(Name),
+    /// An `after` predecessor must be a declared Summon.
+    UndeclaredPredecessor(Name),
+    /// An entry must be a declared Summon.
+    UndeclaredEntry(Name),
+    /// A template's activation flows through its declared expansion site,
+    /// not an entry declaration, so declaring one as a second activation
+    /// root is a contradiction.
+    EntryIsAnExpansionTemplate(Name),
+    /// A root that waits on a predecessor could never activate.
+    EntryHasIncomingEdge { entry: Name, producer: Name },
+    /// An `after` or `input` declaration routed a derived edge into a
+    /// template, whose activation flows through its declared expansion site
+    /// instead.
+    TemplateHasIncomingEdge { template: Name, producer: Name },
+    /// A Summon with no derived incoming edges that declares no entry role.
+    SilentRoot(Name),
+    /// A Summon no declared entry can reach.
+    UnreachableSummon(Name),
+    /// A dependency cycle: the witness path returns to its own first node.
+    ChantCircle(Vec<Name>),
+    /// Two input entries claim overlapping targets in one view.
+    OverlappingInputTargets { first: ViewPath, second: ViewPath },
+    /// Two declarations of one node of the view contradict each other. The
+    /// node is the whole of the comparison: a trailing slash is inert, so
+    /// `/x` and `/x/` reach this the same way two identical spellings do.
+    ContradictoryScopes { path: ViewPath, declared_at: String },
+    /// A narrower scope cannot refine the broader one it sits inside.
+    IncoherentRefinement {
+        broad: BindingKind,
+        broad_path: ViewPath,
+        narrow: BindingKind,
+        narrow_path: ViewPath,
+    },
+}
+
+impl fmt::Display for GraphErrorKind {
+    #[allow(clippy::too_many_lines)]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateInputEntry { declared_at } => write!(
+                f,
+                "this input entry is identical to the one declared at {declared_at}; each derived binding is stated exactly once"
+            ),
+            Self::UndeclaredProducer(producer) => write!(
+                f,
+                "no Summon, expansion site, or gather named '{producer}' is declared"
+            ),
+            Self::UndeclaredSlot(reference) => write!(
+                f,
+                "producer '{}' declares no slot named '{}'",
+                reference.producer, reference.slot
+            ),
+            Self::UndeclaredProjectSlot(slot) => write!(
+                f,
+                "the reserved project producer exposes only 'project.capture', not '{slot}'"
+            ),
+            Self::ExpansionIsNotAValueProducer(reference) => write!(
+                f,
+                "expansion site '{}' declares no slots; consume its gather instead",
+                reference.producer
+            ),
+            Self::EvidenceProducerIsNotASummon(producer) => write!(
+                f,
+                "'{producer}' is not a Summon, and evidence is retained per Waking"
+            ),
+            Self::InputEdgeNeverActivated { producer, consumer } => write!(
+                f,
+                "input edge '{producer}' -> '{consumer}' can never activate under the producer's effective policy"
+            ),
+            Self::ResolutionInputUnavailable {
+                reference,
+                disposition,
+            } => write!(
+                f,
+                "resolution input '{reference}' is unavailable on '{}'; `from` requires the producer to resolve",
+                disposition.key()
+            ),
+            Self::EvidenceInputUnavailable {
+                reference,
+                disposition,
+            } => write!(
+                f,
+                "evidence input '{reference}' is unavailable on '{}'; `evidence-from` is only valid on execution_failed or contract_failed",
+                disposition.key()
+            ),
+            Self::CollectionProducerIsNotASummon(producer) => write!(
+                f,
+                "'{producer}' is not a Summon, and an expansion consumes a Summon's collection slot"
+            ),
+            Self::CollectionSlotIsNotACollection { reference, kind } => write!(
+                f,
+                "expansion collection '{reference}' is a {kind} slot, not a collection"
+            ),
+            Self::TemplateIsNotASummon(template) => {
+                write!(
+                    f,
+                    "expansion template '{template}' is not a declared Summon"
+                )
+            }
+            Self::UndeclaredExpansion(expansion) => {
+                write!(f, "no expansion site named '{expansion}' is declared")
+            }
+            Self::UndeclaredMemberSlot { template, slot } => write!(
+                f,
+                "template '{template}' declares no slot named '{slot}' to gather"
+            ),
+            Self::UndeclaredSuccessor(successor) => {
+                write!(f, "policy successor '{successor}' is not a declared Summon")
+            }
+            Self::SuccessorIsAnExpansionTemplate(successor) => write!(
+                f,
+                "'{successor}' is an expansion template, and its activation flows through its \
+                 declared expansion site rather than a policy successor"
+            ),
+            Self::UndeclaredPredecessor(producer) => {
+                write!(f, "'{producer}' is not a declared Summon to order after")
+            }
+            Self::UndeclaredEntry(entry) => {
+                write!(f, "entry '{entry}' is not a declared Summon")
+            }
+            Self::EntryIsAnExpansionTemplate(entry) => write!(
+                f,
+                "entry '{entry}' is an expansion template, and its activation flows through its \
+                 declared expansion site rather than an entry declaration"
+            ),
+            Self::EntryHasIncomingEdge { entry, producer } => write!(
+                f,
+                "entry '{entry}' has a derived incoming edge from '{producer}' and could never activate"
+            ),
+            Self::TemplateHasIncomingEdge { template, producer } => write!(
+                f,
+                "expansion template '{template}' has a derived incoming edge from '{producer}', \
+                 but its activation flows through its declared expansion site rather than a \
+                 derived edge"
+            ),
+            Self::SilentRoot(summon) => write!(
+                f,
+                "'{summon}' has no derived incoming edges but is neither a declared entry nor an expansion template"
+            ),
+            Self::UnreachableSummon(summon) => write!(
+                f,
+                "'{summon}' is not reachable from any declared entry and is not an expansion template"
+            ),
+            Self::ChantCircle(path) => write!(
+                f,
+                "chant circle: dependencies cycle through {}",
+                render_cycle(path)
+            ),
+            Self::OverlappingInputTargets { first, second } => write!(
+                f,
+                "input target '{second}' overlaps the target '{first}' of another input"
+            ),
+            Self::ContradictoryScopes { path, declared_at } => write!(
+                f,
+                "'{path}' is already declared at {declared_at}; equal scopes are contradictions rather than priorities"
+            ),
+            Self::IncoherentRefinement {
+                broad,
+                broad_path,
+                narrow,
+                narrow_path,
+            } => write!(
+                f,
+                "{narrow} '{narrow_path}' cannot refine {broad} '{broad_path}', which replaces the inherited content beneath it"
+            ),
+        }
+    }
+}
+
+/// A rejection of the graph an authored Ritual describes, located at the
+/// authored key that carries the offending reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphError {
+    location: String,
+    kind: GraphErrorKind,
+}
+
+impl GraphError {
+    #[must_use]
+    pub fn new(location: impl Into<String>, kind: GraphErrorKind) -> Self {
+        Self {
+            location: location.into(),
+            kind,
+        }
+    }
+
+    /// The authored key path that failed, such as
+    /// `ritual.summon.report.input[0].from`.
+    #[must_use]
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> &GraphErrorKind {
+        &self.kind
+    }
+}
+
+impl fmt::Display for GraphError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.location, self.kind)
+    }
+}
+
+impl std::error::Error for GraphError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scope::ViewPath;
+
+    fn name(value: &str) -> Name {
+        Name::new(value).unwrap()
+    }
+
+    #[test]
+    fn errors_render_their_location_and_kind() {
+        let error = GraphError::new(
+            "ritual.summon.report.input[0].from",
+            GraphErrorKind::UndeclaredProducer(name("builds")),
+        );
+        assert_eq!(error.location(), "ritual.summon.report.input[0].from");
+        assert_eq!(
+            error.kind(),
+            &GraphErrorKind::UndeclaredProducer(name("builds"))
+        );
+        assert_eq!(
+            error.to_string(),
+            concat!(
+                "ritual.summon.report.input[0].from: ",
+                "no Summon, expansion site, or gather named 'builds' is declared"
+            )
+        );
+    }
+
+    /// Asserts every rendering in one table, so a changed message is a
+    /// changed assertion rather than a silently reworded diagnostic.
+    fn assert_messages(cases: &[(GraphErrorKind, &str)]) {
+        for (kind, message) in cases {
+            assert_eq!(&kind.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn every_unresolvable_reference_has_a_stable_message() {
+        let reference = SlotRef::parse("build.artifacts").unwrap();
+        assert_messages(&[
+            (
+                GraphErrorKind::DuplicateInputEntry {
+                    declared_at: "ritual.summon.report.input[0]".to_owned(),
+                },
+                concat!(
+                    "this input entry is identical to the one declared at ",
+                    "ritual.summon.report.input[0]; each derived binding is stated exactly once"
+                ),
+            ),
+            (
+                GraphErrorKind::UndeclaredProducer(name("build")),
+                "no Summon, expansion site, or gather named 'build' is declared",
+            ),
+            (
+                GraphErrorKind::UndeclaredSlot(reference.clone()),
+                "producer 'build' declares no slot named 'artifacts'",
+            ),
+            (
+                GraphErrorKind::UndeclaredProjectSlot(name("workspace")),
+                "the reserved project producer exposes only 'project.capture', not 'workspace'",
+            ),
+            (
+                GraphErrorKind::ExpansionIsNotAValueProducer(reference.clone()),
+                "expansion site 'build' declares no slots; consume its gather instead",
+            ),
+            (
+                GraphErrorKind::EvidenceProducerIsNotASummon(name("results")),
+                "'results' is not a Summon, and evidence is retained per Waking",
+            ),
+            (
+                GraphErrorKind::CollectionProducerIsNotASummon(name("results")),
+                "'results' is not a Summon, and an expansion consumes a Summon's collection slot",
+            ),
+            (
+                GraphErrorKind::CollectionSlotIsNotACollection {
+                    reference: reference.clone(),
+                    kind: SlotKind::Tree,
+                },
+                "expansion collection 'build.artifacts' is a tree slot, not a collection",
+            ),
+            (
+                GraphErrorKind::TemplateIsNotASummon(name("runs")),
+                "expansion template 'runs' is not a declared Summon",
+            ),
+            (
+                GraphErrorKind::UndeclaredExpansion(name("runs")),
+                "no expansion site named 'runs' is declared",
+            ),
+            (
+                GraphErrorKind::UndeclaredMemberSlot {
+                    template: name("run"),
+                    slot: name("result"),
+                },
+                "template 'run' declares no slot named 'result' to gather",
+            ),
+        ]);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn every_graph_shape_failure_has_a_stable_message() {
+        let reference = SlotRef::parse("build.artifacts").unwrap();
+        assert_messages(&[
+            (
+                GraphErrorKind::UndeclaredSuccessor(name("report")),
+                "policy successor 'report' is not a declared Summon",
+            ),
+            (
+                GraphErrorKind::SuccessorIsAnExpansionTemplate(name("run")),
+                "'run' is an expansion template, and its activation flows through its declared expansion site rather than a policy successor",
+            ),
+            (
+                GraphErrorKind::UndeclaredPredecessor(name("build")),
+                "'build' is not a declared Summon to order after",
+            ),
+            (
+                GraphErrorKind::UndeclaredEntry(name("start")),
+                "entry 'start' is not a declared Summon",
+            ),
+            (
+                GraphErrorKind::EntryIsAnExpansionTemplate(name("run")),
+                "entry 'run' is an expansion template, and its activation flows through its declared expansion site rather than an entry declaration",
+            ),
+            (
+                GraphErrorKind::EntryHasIncomingEdge {
+                    entry: name("start"),
+                    producer: name("build"),
+                },
+                "entry 'start' has a derived incoming edge from 'build' and could never activate",
+            ),
+            (
+                GraphErrorKind::TemplateHasIncomingEdge {
+                    template: name("run"),
+                    producer: name("list"),
+                },
+                "expansion template 'run' has a derived incoming edge from 'list', but its activation flows through its declared expansion site rather than a derived edge",
+            ),
+            (
+                GraphErrorKind::SilentRoot(name("orphan")),
+                concat!(
+                    "'orphan' has no derived incoming edges but is neither a declared entry ",
+                    "nor an expansion template"
+                ),
+            ),
+            (
+                GraphErrorKind::UnreachableSummon(name("island")),
+                "'island' is not reachable from any declared entry and is not an expansion template",
+            ),
+            (
+                GraphErrorKind::ChantCircle(vec![name("a"), name("b"), name("a")]),
+                "chant circle: dependencies cycle through a -> b -> a",
+            ),
+            (
+                GraphErrorKind::InputEdgeNeverActivated {
+                    producer: name("build"),
+                    consumer: name("report"),
+                },
+                "input edge 'build' -> 'report' can never activate under the producer's effective policy",
+            ),
+            (
+                GraphErrorKind::ResolutionInputUnavailable {
+                    reference: reference.clone(),
+                    disposition: Disposition::ContractFailed,
+                },
+                "resolution input 'build.artifacts' is unavailable on 'contract_failed'; `from` requires the producer to resolve",
+            ),
+            (
+                GraphErrorKind::EvidenceInputUnavailable {
+                    reference,
+                    disposition: Disposition::Resolved,
+                },
+                "evidence input 'build.artifacts' is unavailable on 'resolved'; `evidence-from` is only valid on execution_failed or contract_failed",
+            ),
+            (
+                GraphErrorKind::OverlappingInputTargets {
+                    first: ViewPath::new("/workspace/").unwrap(),
+                    second: ViewPath::new("/workspace/report.json").unwrap(),
+                },
+                concat!(
+                    "input target '/workspace/report.json' overlaps the target ",
+                    "'/workspace/' of another input"
+                ),
+            ),
+            (
+                GraphErrorKind::ContradictoryScopes {
+                    path: ViewPath::new("/app/src/").unwrap(),
+                    declared_at: "ritual.summon.build.binding[0].path".to_owned(),
+                },
+                concat!(
+                    "'/app/src/' is already declared at ritual.summon.build.binding[0].path; ",
+                    "equal scopes are contradictions rather than priorities"
+                ),
+            ),
+            (
+                GraphErrorKind::IncoherentRefinement {
+                    broad: BindingKind::Create,
+                    broad_path: ViewPath::new("/app/src/").unwrap(),
+                    narrow: BindingKind::Edit,
+                    narrow_path: ViewPath::new("/app/src/cli/").unwrap(),
+                },
+                concat!(
+                    "edit '/app/src/cli/' cannot refine create '/app/src/', ",
+                    "which replaces the inherited content beneath it"
+                ),
+            ),
+        ]);
+    }
+}

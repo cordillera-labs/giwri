@@ -1069,7 +1069,7 @@ GIWRI's responsibility is to make those treatments expressible and measurable wi
 | execution/contract/semantic outcomes | strongly validated by real scars | **RETAIN** |
 | retry/revenance | strongly validated | **RETAIN** |
 | reuse/evidence separation | planner retry and deterministic/stochastic partition cases support it | **RETAIN** |
-| read/edit/output/scratch/effect | visibility/effects specimen fits well | **RETAIN** |
+| read/edit/create/scratch/effect | visibility/effects specimen fits well | **RETAIN** |
 | effective binding provenance | necessary to explain routing misses | **REFINE / ensure durable fields** |
 | cardinality vs concurrency | demonstrated directly | **RETAIN** |
 | partial resume | Corpbook workaround is weaker than proposed GIWRI model | **RETAIN GIWRI stronger design** |

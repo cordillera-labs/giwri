@@ -121,6 +121,7 @@ define_observation_id!(GateId);
 define_observation_id!(AttentionId);
 define_observation_id!(ExecutorInstanceId);
 define_observation_id!(WorkflowLineageId);
+define_observation_id!(DefinitionRevisionId);
 define_observation_id!(CaptureObservationId);
 define_observation_id!(PromotionEventId);
 define_observation_id!(IntermentEventId);
@@ -243,6 +244,10 @@ mod tests {
             7
         );
         assert_eq!(WorkflowLineageId::generate().as_uuid().get_version_num(), 7);
+        assert_eq!(
+            DefinitionRevisionId::generate().as_uuid().get_version_num(),
+            7
+        );
         assert_eq!(
             CaptureObservationId::generate().as_uuid().get_version_num(),
             7

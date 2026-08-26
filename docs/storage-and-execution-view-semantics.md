@@ -192,7 +192,7 @@ For a portable implementation:
 
 - `read` content is materialized as ordinary content and made non-writable where the backend can enforce that reliably;
 - `edit` content is materialized as a private writable descendant of immutable input;
-- `output` begins as a fresh private writable namespace;
+- `create` begins as a fresh private writable namespace;
 - `scratch` begins as a fresh private writable disposable namespace;
 - `effect` is not ordinary CAS materialization and is governed by explicit effect semantics.
 
@@ -215,7 +215,7 @@ shared immutable expanded tree
             |
    +--------+---------+
    |                  |
-private edit       fresh output/scratch
+private edit       fresh create/scratch
 projection         projections
 ```
 
@@ -224,7 +224,7 @@ A declaration such as:
 ```text
 read    /app/
 edit    /app/src/foo.rs
-output  /app/out/
+create  /app/out/
 scratch /app/.tmp/
 ```
 
@@ -244,11 +244,13 @@ The binding algebra is not merely a permission table.
 |---|---|---|---|---|
 | `read` | existing immutable content | read-only | none | input only |
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
-| `output` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
+| `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
 | `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
 
-`output` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `output` begins from a fresh namespace.
+`create` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `create` begins from a fresh namespace.
+
+`create` describes execution-view origin and persistence eligibility; it does **not** mean “this path is a semantic output.” Named semantic outputs are declared by the Summon result contract/slots. An `edit` scope can therefore be exposed as an output without also declaring `create` at that scope.
 
 Scratch is also fresh and writable, but its content is never harvested into authoritative artifact/failure-evidence state.
 
@@ -256,7 +258,9 @@ Scratch is also fresh and writable, but its content is never harvested into auth
 
 ## 8. `edit` semantics
 
-For an exact file:
+An `edit` path names one node in the execution view and grants private writable authority over that node together with everything beneath it. A trailing slash is authoring punctuation only: `/app/src` and `/app/src/` declare the same scope.
+
+If the named node is a file, it has no descendants. For example:
 
 ```text
 edit /app/src/foo.rs
@@ -264,13 +268,13 @@ edit /app/src/foo.rs
 
 GIWRI materializes a private writable file initially equal to the declared immutable input. If retained, resulting content is a new immutable descendant; the parent is never overwritten.
 
-For a directory:
+If the named node is a directory/tree, the same node-and-descendants rule recursively grants authority over its contents. For example:
 
 ```text
-edit /app/src/
+edit /app/src
 ```
 
-`edit` grants authority over the directory contents recursively. The Waking may:
+permits the Waking to:
 
 - read existing descendants;
 - modify existing descendants;
@@ -283,27 +287,40 @@ Editing a directory's contents does not automatically grant authority to delete 
 Thus:
 
 ```text
-read /app/
-edit /app/src/
+read /app
+edit /app/src
 ```
 
-allows a coding agent to modify existing source and create new source anywhere under `/app/src/`, while the rest of `/app/` remains immutable.
+allows a coding agent to modify existing source and create new source anywhere under `/app/src`, while the rest of `/app` remains immutable.
+
+The exact-whole-input form is equally valid:
+
+```text
+read /app
+edit /app
+```
+
+Here the immutable `read` projection supplies the initial tree and the equal-scope `edit` declaration grants private writable authority over that same tree. Their effective execution-view scope is one editable `/app`: `read + edit = edit`. This is intentionally useful for coding agents and other adaptive programs whose touched files, newly created files, or refactoring boundary cannot be known before execution. Narrow edit scopes are a least-authority and envelope-shaping authoring convention, not a correctness requirement.
+
+At the algebra level, the read authority is dominated by the edit authority once both refer to the same inherited state. Future linting or an algebraic Ritual simplifier may report that reducibility as an authoring hint, but such a diagnostic must not treat the breadth of the edit grant itself as redundant or erroneous.
+
+Whether a named node is a file or directory/tree is a fact about the resolved execution-view content and applicable semantic contract, not a fact encoded by a trailing slash.
 
 ---
 
-## 9. `output` semantics
+## 9. `create` semantics
 
-> **`edit` begins from existing immutable state. `output` begins from a fresh namespace.**
+> **`edit` begins from existing immutable state. `create` begins from a fresh namespace.**
 
 For example:
 
 ```text
-output /app/build/
+create /app/build/
 ```
 
-presents `/app/build/` as fresh private writable state. Existing content at that logical path from a broader read binding is not inherited into the output scope.
+presents `/app/build/` as fresh private writable state. Existing content at that logical path from a broader read binding is not inherited into the create scope.
 
-An output directory may be populated and rewritten during the Waking. At terminal harvest, retained state becomes new immutable logical content according to persistence policy.
+A `create` scope may be populated and rewritten during the Waking. At terminal harvest, retained state becomes new immutable logical content according to persistence policy.
 
 ---
 
@@ -319,17 +336,17 @@ If a temporary-looking path may need to survive as success output or failure evi
 
 ---
 
-## 11. Directory scope is recursive; globs are separate selectors
+## 11. Path scope is node-recursive; globs are separate selectors
 
-Directory bindings recursively govern descendants:
+A binding path names one node and recursively governs everything beneath that node:
 
 ```text
-edit /app/src/
+edit /app/src
 ```
 
-means the entire `/app/src/` subtree. No wildcard is required.
+means `/app/src` together with its entire descendant subtree. If `/app/src` is a file, there are simply no descendants. No wildcard is required, and appending a trailing slash does not widen, narrow, or otherwise change the scope.
 
-Globs, if introduced, are separate selectors with explicitly defined matching rules. V1 does not require writable glob scopes; exact-file and recursive-directory scopes avoid ambiguity about whether a pattern such as `*.rs` permits creation of a previously nonexistent matching file.
+Globs, if introduced, are separate selectors with explicitly defined matching rules. V1 does not require writable glob scopes; node-and-descendant scopes avoid ambiguity about whether a pattern such as `*.rs` permits creation of a previously nonexistent matching file.
 
 > **Writable glob semantics are deferred until a concrete workflow requirement justifies them.**
 
@@ -337,64 +354,75 @@ Globs, if introduced, are separate selectors with explicitly defined matching ru
 
 ## 12. Path scopes compose by specificity, not arbitrary mode priority
 
-Filesystem views are composed from path scopes. GIWRI does not define a global priority such as `scratch > output > edit > read`.
+Filesystem views are composed from path scopes. GIWRI does not define a global priority such as `scratch > create > edit > read`.
 
 Instead:
 
 1. a more-specific path scope may refine a less-specific scope;
 2. the refinement must be semantically coherent;
-3. contradictory equal scopes or incoherent ancestry are validation errors.
+3. equal scopes compose only where the binding algebra defines a coherent join; incompatible equal scopes and incoherent ancestry are validation errors.
+
+Path equality ignores a trailing slash. `/app/src` and `/app/src/` therefore name one equal scope for refinement and contradiction checks.
 
 Useful valid refinements include:
 
 | Broad | Narrow | Meaning |
 |---|---|---|
 | `read` | `edit` | private writable descendant of inherited content |
-| `read` | `output` | fresh persistence-eligible namespace replacing inherited content |
+| `read` | `create` | fresh persistence-eligible namespace replacing inherited content |
 | `read` | `scratch` | fresh disposable namespace replacing inherited content |
 | `edit` | `read` | narrower immutable subpath |
-| `edit` | `output` | fresh output namespace inside editable tree |
+| `edit` | `create` | fresh create namespace inside editable tree |
 | `edit` | `scratch` | disposable subspace inside editable tree |
-| `output` | `scratch` | disposable subspace excluded from output harvest |
-| `scratch` | `output` | persistence-eligible product inside disposable working state |
+| `create` | `scratch` | disposable subspace excluded from the enclosing create harvest |
+| `scratch` | `create` | persistence-eligible product inside disposable working state |
 
 The following are invalid because `edit` requires inherited state that a fresh ancestor removed:
 
 | Broad | Narrow | Result |
 |---|---|---|
-| `output` | `edit` | invalid |
+| `create` | `edit` | invalid |
 | `scratch` | `edit` | invalid |
 
-Equal-scope contradictions are invalid:
+At equal scope, `read` and `edit` have one defined algebraic composition:
+
+```text
+read /app/src
+edit /app/src
+```
+
+is valid and produces one effective editable scope initialized from the inherited immutable content. This is not a priority rule and does not discard either semantic role: the read/input side identifies the inherited base while the edit side grants private mutation authority. The same rule applies when the read is implied by an `input` target or mapped-item binding.
+
+Other incompatible equal-scope combinations remain invalid. For example:
 
 ```text
 edit   /app/src/
-output /app/src/
+create /app/src/
 ```
 
-GIWRI rejects the definition rather than guessing intent.
+is rejected rather than guessing whether the author wanted inherited state or a fresh namespace. Exact duplicate local authority declarations may likewise be diagnosed as redundant rather than treated as a precedence mechanism. Multiple immutable input projections that target one equal scope are governed separately by input-coherence semantics: they are legal declarations when their resolved values agree and yield `input_conflicted` when they do not.
 
 Required examples:
 
 ```text
 read   /app/
 edit   /app/src/
-output /app/src/cli/
+create /app/src/cli/
 ```
 
-is valid: `/app/src/cli/` is fresh output that hides inherited content at that narrower path.
+is valid: `/app/src/cli/` is fresh create scope that hides inherited content at that narrower path.
 
 ```text
 read   /app/
 edit   /app/src/cli/
-output /app/src/
+create /app/src/
 ```
 
-is invalid: the broad fresh output removes the inherited base needed by the narrow edit.
+is invalid: the broad fresh create scope removes the inherited base needed by the narrow edit.
 
 ```text
 scratch /work/
-output  /work/final/
+create  /work/final/
 ```
 
 is valid: `/work/final/` is a durable product inside otherwise disposable working state.
@@ -414,14 +442,14 @@ terminal outcome classified
         |
 persistence policy evaluated
         |
-eligible edit/output state harvested
+eligible edit/create state harvested
         |
 immutable content stored
         |
 authoritative immutable WakingResult committed
 ```
 
-Scratch never enters the harvest candidate set. `read` content is input and is not recommitted merely because it appeared in an execution view. `edit` and `output` may be retained differently for success, declared-negative, contract-failure, or execution-failure outcomes.
+Scratch never enters the harvest candidate set. `read` content is input and is not recommitted merely because it appeared in an execution view. `edit` and `create` may be retained differently for success, declared-negative, contract-failure, or execution-failure outcomes.
 
 > **Commit means durable preservation of selected terminal information, not successful execution.**
 
@@ -469,7 +497,7 @@ The complete rules, including standalone Capture, immutable-value graph routing,
 2. simple physical object-store adapter(s);
 3. ordinary local materialization cache;
 4. reflink-if-available, ordinary-copy fallback;
-5. exact-file and recursive-directory scopes;
+5. slash-insensitive node-and-descendant path scopes;
 6. binding overlap validation;
 7. terminal harvesting and immutable commit;
 8. resolved immutable-value dataflow between Activations;
@@ -504,11 +532,12 @@ At minimum, implementation conformance should prove:
 5. materialization failure prevents user execution from starting with incomplete declared inputs;
 6. reflink and ordinary-copy materialization produce equivalent process-visible content;
 7. `read /app/` plus `edit /app/src/` permits creation under `/app/src/` and rejects writes elsewhere;
-8. `output` begins fresh even when a broader read contains content at the same path;
-9. scratch is never harvested, including on failure with maximal failure-evidence retention;
-10. invalid overlaps are rejected deterministically;
-11. physical storage/materialization backend changes do not alter semantic execution identity;
-12. Commit and Publish remain distinguishable in persisted history and `--why` output;
-13. Publish cannot obtain workflow-authoritative CAS access merely through filesystem aliasing.
+8. equal-scope `read /app/` plus `edit /app/` materializes the inherited tree as one private writable scope and permits creation anywhere beneath it;
+9. `create` begins fresh even when a broader read contains content at the same path;
+10. scratch is never harvested, including on failure with maximal failure-evidence retention;
+11. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
+12. physical storage/materialization backend changes do not alter semantic execution identity;
+13. Commit and Publish remain distinguishable in persisted history and `--why` output;
+14. Publish cannot obtain workflow-authoritative CAS access merely through filesystem aliasing.
 
 The broader dataflow/Capture/Publish conformance cases live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).

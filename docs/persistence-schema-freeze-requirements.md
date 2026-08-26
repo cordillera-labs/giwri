@@ -18,22 +18,24 @@ The following are established constraints rather than storage-format questions:
 - canonical immutable semantic values use deterministic versioned content-derived identities; equal canonical content intentionally converges while different canonical values sharing one digest are an integrity failure;
 - causal, structural, lineage, fan-out, and retry relationships are represented explicitly rather than encoded into observation IDs;
 - content digests are BLAKE3 under per-identity-class domain separation; structured canonical values encode as RFC 8785 canonical JSON, raw byte payloads and exact authored definition text digest as raw bytes, and directory state uses versioned Merkle tree records;
-- terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
+- terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
 - gather reuse envelopes are projection-defined, with a minimal default projection of resolved member values plus declared mapped keys;
-- gather persists a semantic `GatherPopulation` canonical record and a UUIDv7-identified provenance manifest as one transactional unit, with the semantic record exactly reproducible from the manifest;
+- gather persists a semantic `GatherPopulation` canonical value and a UUIDv7-identified provenance manifest as one authoritative manifest→population association; the manifest references the population, and the population is byte-for-byte reproducible from the manifest plus the authoritative record closure it references;
 - **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
 - `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
 - logical CAS, physical object storage, authoritative history storage, and process materialization are separate roles;
-- directory binding scope recurses by definition; `edit`, `output`, and `scratch` have distinct origin/lifecycle semantics;
+- directory binding scope recurses by definition; `edit`, `create`, and `scratch` have distinct origin/lifecycle semantics;
 - **data flows through the graph by immutable value reference, never by mutable pathname or “latest result”;**
-- every Activation has a reconstructable immutable resolved input set before reuse planning/execution;
-- retries preserve that resolved input set; revenant Activations resolve inputs anew;
-- `WakingResult` and `ActivationResolution` are separate semantic roles;
+- before reuse planning/execution, every causally reached Activation either obtains a reconstructable immutable resolved input set or terminalizes with a reconstructable pre-Waking input-conflict fact;
+- overlapping immutable input projections compose only when they describe one coherent execution view; coherent overlap performs no merge and contradictory overlap yields `input_conflicted`;
+- retries preserve the resolved input set; revenant Activations resolve inputs anew; an input-conflicted Activation has no Waking to retry;
+- `WakingResult`, `ActivationResolution`, and pre-Waking input-conflict facts are separate semantic roles;
 - a Waking becomes authoritative immediately before user code may be spawned; no separate durable launch-authorization event is required;
 - a committed Waking without a `WakingResult` is potentially executed and must never be treated as definitely never-started;
 - `WakingResult` is the terminal physical-attempt fact and absorbs process outcome, validation, classification, retained evidence, and harvested output references needed for ordinary recovery;
 - referenced immutable content becomes durable before authoritative records are allowed to reference it; unreachable objects left by interrupted insertion do not imply committed semantic results;
-- when one terminal Waking determines the final semantic fate of its Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction; retryable results may leave the Activation unresolved;
+- when one terminal Waking determines the final semantic fate of the Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction; retryable results may leave the Activation unresolved;
+- a pre-Waking input conflict instead commits its conflict fact and `input_conflicted` terminal disposition atomically without creating a `WakingResult`;
 - crash consistency is local ordering, while independently resumed sibling continuations are preserved and reconciled later rather than prevented with distributed locking;
 - `ambiguous_retry` governs only a committed Waking with no authoritative `WakingResult`; known Waking outcomes continue to use ordinary retry policy;
 - `ambiguous_retry` is a closed Summon-level `safe` / `unsafe` policy, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared; an explicit declaration overrides the default;
@@ -41,7 +43,7 @@ The following are established constraints rather than storage-format questions:
 - exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
 - divergent branch state never merges implicitly;
 - declared edges are one producer-to-consumer kind with optional value bindings; producer-side output policy activates edges from terminal dispositions;
-- V1 multi-predecessor fan-in is an AND-join over ordinary declared bindings; fan-in may assemble distinct compatible target scopes but never recursively merge divergent immutable tree values;
+- V1 multi-predecessor fan-in is an AND-join over ordinary declared bindings; compatible overlapping immutable projections may assert the same execution-view state, but fan-in never recursively merges divergent immutable tree values;
 - **Commit** establishes authoritative immutable GIWRI history;
 - **Capture** imports mutable filesystem state and inherently commits it; standalone Capture exists conceptually outside Ritual execution;
 - **Promotion / Advance** explicitly selects an immutable project state as the next accepted anchor of a named maintained project-state lineage;
@@ -65,10 +67,10 @@ The following are established constraints rather than storage-format questions:
 - nothing in authoritative logical history is fully erased merely because physical payload is reclaimed;
 - each causal visit to a declared expansion site creates a distinct runtime expansion instance with authoritative finite membership before mapped children become eligible;
 - mapped occurrence identity is distinct from content equality, optional mapped key, and ordinal position; duplicate values are valid while declared mapped keys must be unique within an expansion membership;
-- each mapped occurrence creates an ordinary current Activation whose retry/revenance/reuse behavior follows the ordinary Activation/Waking model, including partial fan-out exact substitution;
+- each mapped occurrence creates an ordinary current Activation whose retry/revenance/reuse behavior follows the ordinary Activation/Waking model, including partial fan-out exact substitution and possible pre-Waking `input_conflicted` terminality;
 - nested declared expansion composes recursively through ordinary expansion and Activation machinery rather than introducing a nested-specific runtime model;
-- V1 gather is a population barrier over authoritative membership and terminal member dispositions; terminality is factual while acceptance is policy;
-- built-in gather conveniences must be reproducible from engine-exposed population facts by an ordinary Summon rather than depending on hidden scheduler meaning;
+- V1 gather is a population barrier over authoritative membership and terminal member dispositions; terminality is factual while acceptability is ordinary workflow computation;
+- built-in population conveniences must be reproducible from Gather-exposed semantic values by an ordinary Summon rather than depending on hidden scheduler meaning;
 - gather never implicitly merges divergent immutable state; reconciliation, aggregation, or selection remains explicit computation.
 
 Normative sources include:
@@ -201,9 +203,11 @@ The expected shape is sparse named anchors over a much larger immutable ancestry
 
 ## 9. Activation dataflow records
 
-The schema must reconstruct, for every Activation, exact immutable semantic inputs, causal predecessor resolution/output slots, logical target/binding/access semantics, mapped/structured bindings, prior-evidence visibility, effective semantic execution envelope, whether resolution came from Waking(s) or substitution, final exposed outputs, and substitution source where applicable.
+For every Activation that resolves successfully, the schema must reconstruct the exact immutable semantic inputs, causal predecessor resolution/output slots, logical target/binding/access semantics, mapped/structured bindings, prior-evidence visibility, effective semantic execution envelope, whether resolution came from Waking(s) or substitution, final exposed outputs, and substitution source where applicable.
 
-A retry points to the same immutable resolved input set as its Activation. A new/revenant Activation receives a newly resolved set.
+For every Activation whose input assembly conflicts, the schema must instead reconstruct the exact incoming immutable facts that were considered: source references and source classes, target paths/scopes, access semantics, exact immutable values, and a deterministic conflict witness sufficient to explain why no coherent execution view existed. This conflict record is not a fake successful `ResolvedInputSet`.
+
+A retry points to the same immutable resolved input set as its Activation. A new/revenant Activation resolves inputs anew. An input-conflicted Activation has no Waking to retry.
 
 ## 10. Commit and result lifecycle — crash behavior settled
 
@@ -213,25 +217,31 @@ The behavioral lifecycle is now frozen around a minimal ordinary-record model ra
 
 The first durable schema must preserve these boundaries:
 
-- pre-launch reuse planning, immutable-input retrieval, sandbox preparation, and materialization may occur without creating a Waking historical fact;
+- input assembly happens before reuse planning and may terminalize an Activation as `input_conflicted` without creating a Waking;
+- a pre-Waking input conflict atomically commits durable conflict evidence plus the `input_conflicted` terminal disposition, and all referenced immutable content must satisfy the local durability contract first;
+- pre-launch reuse planning, immutable-input retrieval, sandbox preparation, and materialization of a coherent `ResolvedInputSet` may occur without creating a Waking historical fact;
 - committing the Waking itself is the launch-authorization boundary, immediately before GIWRI may spawn user code;
 - no user process is deliberately spawned before its Waking is durably authoritative;
 - a committed Waking without a `WakingResult` is potentially executed and therefore cannot be replayed as though it definitely never started;
 - `WakingResult` is the terminal physical-attempt fact and carries or references process outcome, terminal classification, contract-validation result, retained evidence, timing/duration, and harvested output references as applicable;
 - ordinary node failures commit a `WakingResult` when the engine remains capable of committing authoritative history; inability of GIWRI itself to record one is engine crash/correctness failure rather than a workflow outcome class;
-- all immutable content referenced by an authoritative result must satisfy the local durability contract before that result commits;
+- input conflict is not represented as a `WakingResult` because no physical attempt exists;
+- all immutable content referenced by an authoritative result or conflict fact must satisfy the local durability contract before that record commits;
 - unreachable immutable objects left by interrupted insertion are non-authoritative and reclaimable;
 - when a terminal Waking directly determines the final semantic fate of the Activation, its `WakingResult` and corresponding `ActivationResolution` or terminal disposition commit atomically in one local authority transaction;
 - a retryable `WakingResult` may commit while the Activation remains unresolved;
 - an incomplete Waking follows the effective `ambiguous_retry` contract: private/no-effect execution defaults to replayable, while any declared external-effect authority defaults to non-replayable unless the workflow author explicitly declares `safe`;
-- lifecycle state is reconstructed from the existence/absence of `Waking`, `WakingResult`, `ActivationResolution`, and terminal-disposition facts rather than a separate queued/running/retrying transition log;
+- lifecycle state is reconstructed from the existence/absence of input-conflict, `Waking`, `WakingResult`, `ActivationResolution`, and terminal-disposition facts rather than a separate queued/running/retrying transition log;
 - independent sibling continuations are not prevented with distributed locking; their divergent observations remain valid history for later reconciliation.
 
 The core inferred states are therefore:
 
 ```text
-Activation exists, no Waking
+Activation exists, no Waking, no terminal disposition
     -> no physical attempt is authorized yet
+
+input-conflict fact + input_conflicted terminal disposition
+    -> immutable input facts contradicted before execution; no Waking is expected
 
 Waking exists, no WakingResult
     -> physical attempt may have executed; terminal outcome is incomplete/ambiguous
@@ -248,7 +258,7 @@ terminal disposition exists without ActivationResolution
 
 The concrete database table/record decomposition may still choose to co-locate fields where convenient, but it must not introduce extra lifecycle semantics or require a fine-grained event log to recover these states.
 
-Crash-injection conformance is part of schema freeze: implementations must kill the engine around Waking commit, process spawn/execution, CAS insertion, `WakingResult` commit, Activation terminal commit, and downstream eligibility and prove no authoritative success is inferred from stray bytes or missing records, no user process is deliberately spawned without a durable Waking, referenced content precedes semantic authority, and downstream work never consumes a half-published result.
+Crash-injection conformance is part of schema freeze: implementations must kill the engine around input-conflict commit, Waking commit, process spawn/execution, CAS insertion, `WakingResult` commit, Activation terminal commit, and downstream eligibility and prove no authoritative success is inferred from stray bytes or missing records, no user process is deliberately spawned without a durable Waking, referenced content precedes semantic authority, and downstream work never consumes a half-published result.
 
 ## 11. Capture records
 
@@ -295,7 +305,7 @@ An Embalm operation must prove required qualifying remote copies before local ev
 
 ## 15. Mapped expansion/gather record shape — persistence decisions settled
 
-The fan-out control semantics were settled first; the remaining persistence-shape decisions are now also settled and recorded at the end of this section.
+The fan-out control semantics were settled first. The semantic persistence boundaries below are also settled; the exact `GatherPopulation`/manifest field encoding and the explicitly named M4 choices remain open as recorded in `gather-population-record-sketch.md`.
 
 The first schema must be able to represent at least:
 
@@ -306,35 +316,37 @@ The first schema must be able to represent at least:
 - mapped occurrence identity scoped to the expansion instance and distinct from content equality, key, and ordinal;
 - mapped content/value identity or binding;
 - optional mapped key, with uniqueness validated within the committed expansion membership when keying is declared;
-- order/ordinal metadata without making ordinal the sole durable identity;
+- order/ordinal metadata without making ordinal the sole durable identity; whether ordinal is part of semantic population content versus provenance-only metadata is an open M4 freezing decision;
 - the occurrence-to-current-Activation relation;
-- current mapped Activations independently resolved by ordinary exact-reuse/substitution policy, including partial fan-out reuse;
+- current mapped Activations independently resolved by ordinary exact-reuse/substitution policy when their inputs are coherent, including partial fan-out reuse;
 - a new expansion instance, new occurrence identities, and new mapped Activations on recurrence/revenance even if the same immutable collection value is consumed again;
 - recursive causal ancestry for nested declared expansions without a nested-specific identity or scheduler model;
 - a raw factual terminal-population representation over the exact authoritative membership, including members with and without `ActivationResolution`s;
-- per-member terminal disposition, resolved immutable outputs where available, and references to structured failure/contract/abandonment evidence where applicable;
+- per-member terminal disposition and typed semantic terminal detail, resolved immutable outputs where available, exhaustive nullable declared-slot candidate-evidence references, and the mapped semantic item;
+- input-conflicted members as terminal members with no Waking/`ActivationResolution`, with conflict-detail provenance reconstructable from authoritative records;
 - zero-cardinality as a valid complete population;
-- enough separation between full current-run provenance and ordinary semantic population data that incidental observation identity does not contaminate reuse unless explicitly exposed as semantic input;
-- a representation from which built-in gather acceptance/projection conveniences can be reproduced by an ordinary Summon without hidden scheduler facts;
+- enough separation between full current-run provenance and ordinary semantic population data that incidental observation identity, source linkage, timestamps, and executor/scheduler facts do not contaminate reuse unless explicitly exposed as semantic input;
+- a representation from which supplied population helpers can be reproduced by an ordinary Summon without hidden scheduler facts;
 - explicit downstream reconciliation/aggregation/selection rather than implicit merging of divergent member state.
 
-V1 gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is policy: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic may be expressed as reproducible convenience policy or ordinary downstream computation.
+V1 Gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is ordinary downstream computation: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic is expressed through Gather projections and ordinary Summons rather than Gather policy.
 
 Canonical encodings and digest domains follow the settled contract in requirement 6, and record/type names come from the canonical semantics documents (`ExpansionInstance`, `MappedOccurrence`, `ActivationResolution`, and companions) rather than being invented at persistence time.
 
-The three remaining persistence-shape decisions are settled as follows. None of them reopens the fan-out behavior.
+The following semantic persistence decisions are settled. They do not reopen the fan-out behavior; exact record spelling remains subject to the M4 checklist.
 
 ### Terminal-disposition vocabulary and transition encoding
 
 Terminal disposition is a **closed top-level enum with a typed detail layer**:
 
-- The frozen top-level vocabulary is exactly the classes named by the canonical control semantics: `resolved`, `execution_failed`, `contract_failed`, `abandoned`, `skipped`.
-- Every non-`resolved` disposition carries a structured detail record — a registered detail code plus references to retained structured failure/contract/abandonment evidence. New failure detail lands in the detail layer without changing the top-level vocabulary; adding a top-level class is a schema version change.
+- The frozen top-level vocabulary is exactly the classes named by the canonical control semantics: `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, `skipped`.
+- Every non-`resolved` disposition carries a structured detail record with a registered detail code and typed terminal-detail evidence where applicable. Process outcome, contract-validation facts, input-conflict summary/witness references, and structured abandonment/skip reasons belong to this detail layer. Declared-slot candidate evidence is a separate exhaustive semantic map and must not be redundantly copied into terminal detail merely because it informed classification.
+- `input_conflicted` is explicitly pre-Waking: its durable detail references the authoritative input-conflict fact rather than a `WakingResult`.
 - Detail codes are registered, not free text; the registry is versioned with the schema.
 
 Transition encoding is **terminal-fact only**:
 
-- A disposition record is the durable fact that a member reached a terminal class, with its timestamp per requirement 2.
+- A durable disposition/history record is the authoritative fact that a member reached a terminal class and may carry its timestamp per requirement 2. The corresponding semantic `GatherPopulation` member carries the terminal class and semantic typed detail but **not** the wall-clock observation timestamp; timestamps remain provenance unless a workflow explicitly projects them as experimental input.
 - `pending` is the absence of a disposition record, never a disposition value.
 - Intermediate lifecycle (staging, authorized/incomplete attempt, retryable terminal attempt) is represented by the ordinary Waking/`WakingResult`/Activation facts defined in requirement 10; there is no separate per-member or per-Waking state-machine transition log.
 
@@ -342,29 +354,44 @@ Transition encoding is **terminal-fact only**:
 
 Gather consumption follows a **projection-defined envelope** model:
 
-- Each built-in gather projection is its own canonical value (JCS-encoded under its own digest domain), reproducible from the raw population facts by an ordinary Summon.
+- Each supplied Gather projection is its own canonical value (JCS-encoded under its own digest domain), reproducible from the semantic population by an ordinary Summon.
 - The reuse envelope of a downstream consumer is defined by exactly the projection(s) it binds — no more, no less.
-- The **default projection is minimal**: resolved member value bindings plus the mapped key when declared. Ordinals, per-member dispositions, cardinality, failure counts, and observation identities are not in the default projection.
-- A workflow that consumes population facts beyond the default (counts, dispositions, ordering) must bind a projection that contains them — for example a population-stats projection — and thereby correctly invalidates when those facts change. Consuming population facts out-of-band without binding them is a dataflow violation, not a reuse bug.
+- The **default projection is minimal**: resolved member value bindings plus the mapped key when declared. Ordinals, per-member dispositions/details, cardinality, failure counts, candidate evidence, timestamps, and observation identities are not in the default projection.
+- A workflow that consumes population facts beyond the default (counts, dispositions/details, mapped items, ordering, retained candidate evidence) must bind a projection that contains them — for example a population-stats or failure-evidence projection — and thereby correctly invalidates when those facts change. Consuming population facts out-of-band without binding them is a dataflow violation, not a reuse bug.
 
 ### Semantic population versus full provenance representation
 
-The persisted representation is **two records with an explicit cross-reference**:
+The persisted representation is **a pure-content semantic value plus an authoritative manifest→population association**:
 
-- A `GatherPopulation` semantic record: a canonical immutable value with content-derived identity under a gather-population digest domain, carrying the semantic population facts (membership, keys, ordinal metadata, value binding digests, terminal dispositions, resolved output digests). Built-in projections are canonical values derived from this record.
-- A provenance manifest: an ordinary UUIDv7-identified observation referencing the expansion instance, member occurrence identities, child Activations, Wakings, and retained evidence.
-- The two commit together as one transactional unit and reference each other explicitly. Observation identities appear only in the manifest and never contaminate the semantic record or any projection unless a workflow deliberately binds provenance as evidence.
-- A conformance fixture must demonstrate that the committed `GatherPopulation` record is exactly reproducible from the provenance manifest, so committed interpretation can never silently diverge from retained observation.
+- A `GatherPopulation` semantic record is a canonical immutable value with content-derived identity under the gather-population digest domain. It carries the semantic population facts: exhaustive membership; mapped semantic items; mapped keys when declared; terminal dispositions and typed semantic terminal detail; resolved output/value bindings; exhaustive nullable declared-slot candidate-evidence content references; and ordinal/order information only if M4 determines that information is part of semantic population content. It carries no authored expansion-site name, runtime observation identity (`ExpansionInstanceId`, `MappedOccurrenceId`, `ActivationId`, `WakingId`), wall-clock timestamp, executor identity, or scheduler-local fact. Content-identical populations from distinct sites or visits intentionally converge to the same population identity.
+- A provenance manifest is an ordinary UUIDv7-identified observation. It records source/structural linkage to the authored expansion site, the `ExpansionInstance`, member occurrence identities, child Activations, relevant Wakings/`WakingResult`s where they exist, input-conflict facts where they exist, timing/origin/executor facts, and enough authoritative references to reconstruct the semantic population. The manifest authoritatively references the `GatherPopulation` content identity.
+- The semantic payload reference is **one-way**: `manifest -> GatherPopulation`. `GatherPopulation` never embeds a provenance-manifest UUID. Reverse lookup from one population value to the zero-or-more manifests that observed it is a derived index/query, so later observations cannot perturb an already-converged semantic content identity.
+- The manifest→population association commits atomically after all referenced semantic content satisfies the local durability contract. If the same `GatherPopulation` already exists, a later observation reuses that semantic value and commits a new manifest→population association rather than creating a distinct population merely to attach new provenance.
+- Source linkage and observation identities are different roles. The authored expansion-site reference is structural/source provenance; `ExpansionInstanceId`, occurrence/Activation/Waking identities, and similar UUIDs are observation identities. Both remain outside semantic population content unless deliberately projected.
+- A conformance fixture must demonstrate that the committed `GatherPopulation` is exactly reproducible from the **provenance manifest plus the authoritative record closure it references**. The manifest payload itself need not duplicate every semantic item/output/evidence reference merely to make reconstruction possible.
+- The exact field layout, unkeyed member canonical ordering, ordinal placement, mapped-item encoding, candidate-evidence encoding, typed terminal-evidence encoding, projection-record shapes, and redundant aggregate encoding are open M4 decisions drafted non-normatively in `gather-population-record-sketch.md`.
+
+A strong candidate for unkeyed populations is canonical semantic-multiset ordering: sort by canonical semantic member bytes while preserving duplicate multiplicity, rather than importing source ordinal solely to obtain deterministic encoding. M4 must reject that choice where collection order itself is a semantic property of the mapped item; ordering becomes downstream semantic input only when deliberately represented/projected.
 
 ## 16. Edge, output-policy, and fan-in records — activation model settled
 
 Declared edges persist as one record kind: producer, consumer, and an optional value binding (producer output slot, consumer target path, access mode). No separate "order-only" edge class exists; edge class must not appear as a durable discriminator.
 
-Edge activation is a producer-side declared output policy. The durable policy record maps closed terminal-disposition classes to activated outgoing edge sets, with a default of activate-all-on-`resolved`. The record shape must **reserve** deterministic predicates over a declared typed result envelope (evaluated only against committed resolution values), without implementing a predicate language in V1.
+Edge activation is a producer-side declared output policy. The durable policy record maps the closed terminal-disposition classes, including `input_conflicted`, to activated outgoing edge sets, with a default of activate-all-on-`resolved`. The record shape must **reserve** deterministic predicates over a declared typed result envelope (evaluated only against committed resolution values), without implementing a predicate language in V1.
 
-V1 multi-predecessor fan-in is an AND-join. Its resolved-input representation uses the ordinary Activation binding model rather than a fan-in-specific merge mode: each incoming binding preserves source resolution/output slot, target path/scope, access semantics, and exact immutable value. Distinct compatible target scopes may coexist; duplicate compatible bindings of the same value may converge; overlapping incompatible bindings or different values at the same target produce a typed pre-Waking input-resolution conflict.
+V1 multi-predecessor fan-in is an AND-join. Each incoming binding preserves source resolution/evidence reference, target path/scope, access semantics, and exact immutable value. Input resolution applies the ordinary execution-view materialization algebra:
 
-A tree value bound at one target is not recursively unioned with a different tree value bound at that target. Divergent values remain separate unless the workflow binds them separately or an explicit merge/reconciliation Summon computes a new immutable value. No fan-in `join_mode` field is required merely to reserve future reconciliation behavior.
+- disjoint projections coexist;
+- overlapping projections coexist when every process-visible node in their intersection has the same kind and immutable content;
+- same-value/same-target convergence is the trivial exact-overlap case;
+- a broad tree and narrower projection may coexist when the narrower value is exactly the state already present at that relative path in the tree;
+- contradictory content, kind, or presence/absence yields a typed pre-Waking input-resolution conflict.
+
+A coherent overlap creates no new semantic value and is not a merge. A tree value bound at one target is not recursively unioned with a different tree value bound at that target merely because their internal changed paths happen to be disjoint. Divergent values remain separate unless the workflow binds them separately or an explicit merge/reconciliation Summon computes a new immutable value. No fan-in `join_mode` field is required.
+
+When coherence succeeds, the ordinary durable `ResolvedInputSet` records the assembled bindings. When it fails, the Activation instead commits a durable input-conflict fact and `input_conflicted` terminal disposition before any Waking exists. The conflict fact must preserve the participating sources/source classes, targets, access modes, exact immutable values, and a deterministic overlap witness. It must be sufficient to explain the conflict without pretending a valid `ResolvedInputSet` existed.
+
+An `input_conflicted` policy may activate ordinary recovery control. Because the conflicted Activation has no `ActivationResolution` or triggering Waking, an edge routed on `input_conflicted` cannot obtain a `from` or `evidence-from` value from that producer; a recovery node binds the divergent operands explicitly from their original producers. The static graph validator should reject producer/disposition/value-source combinations that are guaranteed to be unsatisfiable.
 
 ## 17. Definition-revision records — identity settled
 
@@ -398,6 +425,7 @@ The following remain intentionally open without preventing implementation of the
 - exact CLI selectors/options for Embalm/Exhume;
 - exact retention-policy language and storage-provider configuration;
 - exact mapped-expansion/gather surface syntax;
+- exact physical table/record decomposition and canonical encoding of the frozen input-conflict facts;
 - GUI workflow/project-history/phylogeny editing;
 - hosted synchronization/wire protocols;
 - remote Archive/Hydrate implementation;
@@ -432,8 +460,8 @@ The first durable schema should be treated as frozen only when conformance fixtu
 10. Interment cannot erase project-state ancestry or cancel independent retention obligations;
 11. old versioned identities remain interpretable/verifiable;
 12. arbitrary project/source states branch/merge without depending on external Git history;
-13. every Activation's exact immutable input routing and resolution is reconstructable;
-14. retry cannot silently consume a newly committed branch state;
+13. every Activation's exact immutable input routing is reconstructable, including either its coherent `ResolvedInputSet` or the exact conflict evidence that terminalized it as `input_conflicted`;
+14. retry cannot silently consume a newly committed branch state and an input-conflicted Activation cannot be mistaken for retryable physical execution;
 15. exact substitution remains distinct from content deduplication and produces a current ActivationResolution;
 16. Capture can commit external/manual state without a GraphInstance;
 17. Promotion and Publish remain separate authoritative events;
@@ -442,9 +470,10 @@ The first durable schema should be treated as frozen only when conformance fixtu
 20. an ambiguous Waking follows the effective `ambiguous_retry` contract, including safe-by-default private execution and unsafe-by-default external-effect authority, without inventing a generic per-operation idempotency model;
 21. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
 22. workflow Wakings cannot obtain selection/lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
-23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values, policy reproduction from raw population facts, and nested declared expansion using the same generic machinery;
-24. crash-injection across Waking authorization, process execution, content insertion, result commit, Activation terminal commit, and downstream eligibility reconstructs only states justified by committed facts, never infers success from stray CAS bytes, and never blindly retries a potentially effectful incomplete Waking;
-25. multi-predecessor fan-in assembles only declared compatible bindings, rejects conflicting overlaps before Waking, and never turns two divergent tree values into a recursively merged tree without explicit workflow computation.
+23. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership commit, terminal members without values including `input_conflicted` members, reproduction of population helpers from projected semantic facts, nested declared expansion using the same generic machinery, convergence of content-identical populations observed at distinct sites/visits, one-way manifest→population association with derived reverse lookup, byte-identical population reconstruction from manifest plus referenced authoritative record closure, and exclusion of timestamps/runtime observation IDs from ordinary population identity;
+24. crash-injection across input-conflict commit, Waking authorization, process execution, content insertion, result commit, Activation terminal commit, and downstream eligibility reconstructs only states justified by committed facts, never infers success from stray CAS bytes, and never blindly retries a potentially effectful incomplete Waking;
+25. multi-predecessor fan-in accepts coherent overlapping projections, terminalizes contradictory projections as `input_conflicted` before Waking, and never turns divergent tree values into a recursively merged tree without explicit workflow computation;
+26. an `input_conflicted` recovery path can route control without inventing an output/evidence value from the conflicted Activation, while the original divergent operands remain explicitly bindable from their actual producers.
 
 Remote/tiered-storage conformance can arrive later, but before that feature ships it must additionally prove the cases in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
 
