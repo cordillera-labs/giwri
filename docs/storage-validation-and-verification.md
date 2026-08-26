@@ -153,16 +153,14 @@ This lets machine consumers rely on one stable integrity taxonomy regardless of 
 
 ## Design consequence for the M1 definition store
 
-The current M1 `giwri-lore` implementation is not fully at this target yet. In particular, `absorb_revision` performs stronger derivable-identity validation than `audit`, keyed record readers do not yet universally prove key-to-embedded-identity agreement, and directory enumeration currently needs hardening so entry-level iterator failures cannot be dropped.
+The M1 `giwri-lore` implementation now meets this target:
 
-The verification-gap fix should therefore refactor toward shared primitives rather than add checks only inside `LoreStore::audit`:
-
-1. factor the complete DefinitionRevision content/identity validator and call it from every path that needs to trust those claims;
-2. make keyed-record identity agreement part of the ordinary keyed reader;
-3. make content digest verification part of the ordinary content-addressed reader;
-4. make enumeration lossless/fail-closed with respect to iterator errors;
-5. make `audit` an exhaustive orchestrator over those same readers/validators;
-6. preserve typed failures so ordinary commands and `verify` surface one integrity vocabulary.
+1. One shared `verify_recorded_identity` function validates all derivable `DefinitionRevision` content/identity claims; both `absorb_revision` and exhaustive verification call it directly.
+2. Keyed-record identity agreement is part of the ordinary keyed reader: `revision_if_present` proves `record.revision == expected`, and `registration_of_entry` proves `record.lineage == expected`, before returning the record as trusted.
+3. Content digest verification is part of the ordinary `snapshot` reader; every caller — ordinary use, semantic validation, and exhaustive verification — obtains stored definition bytes through that single path.
+4. Directory enumeration propagates entry-level iterator failures as typed `UnreadableStore` errors rather than discarding them.
+5. `LoreStore::audit` is an exhaustive orchestrator: it enumerates each namespace, calls the ordinary keyed readers, resolves parents through the same trusted revision reader, validates derivable identities through the shared semantic validator, detects revision-parent cycles, and independently walks the snapshot namespace for orphan integrity.
+6. Typed failures are shared: ordinary commands and `verify` surface the same `LoreErrorKind` variants and stable machine codes.
 
 The broader storage law is:
 

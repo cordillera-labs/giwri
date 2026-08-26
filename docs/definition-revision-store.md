@@ -283,12 +283,21 @@ $ giwri ritual verify
 audited: 4 revision(s), 1 tracked Ritual(s), 3 preserved definition(s) -- sound
 ```
 
-It walks every revision record and every registration, and checks that each
-record decodes, that every parent and every registered head resolves to a
-record actually present, and that every definition a revision names is
-preserved and still digests to the identity naming it. A broken file does not
-stop the walk: an audit that gave up at the first problem would leave the rest
-of the store unexamined, which is the opposite of what it is for.
+It orchestrates the same trusted storage primitives that ordinary reads and
+absorption use, applied exhaustively across every namespace in the store.
+Each revision record and registration is read through the same keyed reader
+ordinary lookups use — proving that embedded identities agree with their
+storage keys, that records decode, and that every parent and registered head
+resolves to a record actually present. Each preserved definition is verified
+through the same content-addressed reader, and each revision's derivable
+identity claims (normalized definition, fault overlay, run metadata, schema
+version) are validated through the same shared semantic validator that
+`absorb_revision` calls. The snapshot namespace is walked independently so
+valid unreferenced preserved definitions are accepted as residue rather than
+reported as corruption. A revision-parent cycle, if representable in the file
+format, is detected. A broken file does not stop the walk: an audit that gave
+up at the first problem would leave the rest of the store unexamined, which is
+the opposite of what it is for.
 
 ```console
 $ giwri ritual verify
