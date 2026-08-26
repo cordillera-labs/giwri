@@ -29,9 +29,10 @@ Tracks explicitly called-out tasks that were deferred during implementation. Eac
   6. **Tethered / Untethered** — tethered means authoritative placement in the Grimoire's root-connected RitualRevision ancestry. Untethered means Grimoire membership is known but placement into that ancestry remains unresolved. A disconnected component with known internal ancestry is untethered when its attachment boundary is unresolved. Missing local ancestor records or payloads do not themselves imply untethered ancestry.
   7. **Bloodline / `BloodlineId`** — one named maintained continuation through a Grimoire's tethered RitualRevision graph. A RitualRevision may participate in zero, one, or many Bloodlines over history; Bloodline participation is extrinsic selection history, not intrinsic revision membership. Untethered revisions cannot participate in Bloodlines.
   8. **Scion** — the RitualRevision nominated by one resolved Bloodline selection frontier. Concurrent advancement can create rival Scion claimants; this is valid divergent authority state, but the named Bloodline cannot resolve to a Ritual for ordinary invocation until its succession is explicitly reconciled.
-  9. **Chronicle / Quill** — the corresponding named-history/current-selection vocabulary for the separate ProjectState history domain. Chronicle/Quill does not belong to a Grimoire and does not advance when a Grimoire advances.
-  10. **Strand** — reserved for execution-side graph traversal/path vocabulary.
-  11. External source-control references remain a separate state domain and do not define GIWRI history.
+  9. **Exact-content correspondence is not provenance.** Equal exact authored bytes or equal normalized semantic content may identify correspondence candidates, but neither establishes causal, authoring, transport, lineage, or historical provenance. Provenance requires an authoritative provenance fact.
+  10. **Chronicle / Quill** — the corresponding named-history/current-selection vocabulary for the separate ProjectState history domain. Chronicle/Quill does not belong to a Grimoire and does not advance when a Grimoire advances.
+  11. **Strand** — reserved for execution-side graph traversal/path vocabulary.
+  12. External source-control references remain a separate state domain and do not define GIWRI history.
 
   **Transitional M1 names:**
   - `WorkflowLineageId` currently occupies the role that becomes `GrimoireId`.
