@@ -89,10 +89,11 @@ pub struct RitualRegistration {
 /// What an import did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportOutcome {
-    /// The exact content identity recovered a revision the store already
-    /// holds. Nothing was written: copy/paste transport does not make a known
-    /// definition a new historical fact.
-    OriginRecovered(Box<DefinitionRevisionRecord>),
+    /// Exact authored bytes already occur in one or more revision observations.
+    /// Nothing was written because this import plan only asked the store to
+    /// preserve the content. The matches establish correspondence, never
+    /// historical origin or lineage.
+    ContentMatched(Vec<DefinitionRevisionRecord>),
     /// A new local lineage was established with this definition at its root.
     RootEstablished(Box<RitualRegistration>),
     /// The exact revision was preserved and marked apocryphal.
@@ -210,8 +211,9 @@ impl LoreStore {
     /// `tracked_path`.
     ///
     /// A registered path reports its head and the two-level divergence of the
-    /// working text against it. An unregistered path reports whether the exact
-    /// authored bytes recover a revision the store already holds.
+    /// working text against it. An unregistered path reports every revision
+    /// whose exact authored bytes equal the working bytes, as correspondence
+    /// only.
     ///
     /// # Errors
     ///
@@ -231,9 +233,7 @@ impl LoreStore {
                 })
             }
             None => Ok(RitualStatus::Untracked {
-                recovered_origin: self
-                    .revision_with_exact_content(identity.definition_text())?
-                    .map(Box::new),
+                content_matches: self.revisions_with_exact_content(identity.definition_text())?,
                 definition_text: identity.definition_text(),
             }),
         }
@@ -332,10 +332,12 @@ impl LoreStore {
 
     /// Takes in a definition that arrived without locally verifiable history.
     ///
-    /// Exact content identity is consulted first, whatever the plan: a
-    /// definition the store already holds recovers its known origin rather
-    /// than becoming a second historical fact, because transport is not
-    /// provenance.
+    /// Exact content identity may show that the bytes already occur in local
+    /// revision history. Such equality is correspondence only; it never
+    /// supplies an origin or lineage claim. A preservation-only import may
+    /// therefore report existing matches without writing another record,
+    /// while establishing a new root always records that new root as an
+    /// apocryphal import unless separate provenance evidence exists.
     ///
     /// # Errors
     ///
@@ -349,23 +351,25 @@ impl LoreStore {
         note: Option<&ProvenanceNote>,
     ) -> LoreResult<ImportOutcome> {
         let identity = identity_of(IMPORT_LOCATION, text)?;
-        // Held even for the outcome that writes nothing: consulting exact
-        // content identity and acting on the answer is the same
-        // read-check-write a record performs, and the answer must not change
-        // underneath it.
         let _lock = self.files.lock_mutations()?;
-        let recovered = self.revision_with_exact_content(identity.definition_text())?;
         match plan {
             ImportPlan::PreserveApocryphal => {
-                self.preserve_apocryphal(text, &identity, note, recovered)
+                let matches = self.revisions_with_exact_content(identity.definition_text())?;
+                if matches.is_empty() {
+                    self.preserve_apocryphal(text, &identity, note)
+                } else {
+                    Ok(ImportOutcome::ContentMatched(matches))
+                }
             }
-            ImportPlan::EstablishNewRoot { tracked_path, name } => {
-                let origin = recovered.map_or(RevisionOrigin::ApocryphalImport, |record| {
-                    RevisionOrigin::Recovered(record.revision)
-                });
-                self.establish_root(tracked_path, name, text, &identity, origin)
-                    .map(|registration| ImportOutcome::RootEstablished(Box::new(registration)))
-            }
+            ImportPlan::EstablishNewRoot { tracked_path, name } => self
+                .establish_root(
+                    tracked_path,
+                    name,
+                    text,
+                    &identity,
+                    RevisionOrigin::ApocryphalImport,
+                )
+                .map(|registration| ImportOutcome::RootEstablished(Box::new(registration))),
         }
     }
 
@@ -437,24 +441,24 @@ impl LoreStore {
         Ok(records)
     }
 
-    /// The earliest revision whose exact authored bytes are these, if the
-    /// store holds one.
+    /// Every revision whose exact authored bytes equal `definition_text`.
     ///
-    /// This is the whole of the store's correspondence machinery, and
-    /// deliberately so: exact content identity recovers a known origin, and
-    /// nothing weaker than exact identity ever binds lineage.
+    /// Exact content equality establishes correspondence only. It does not
+    /// identify which historical observation, if any, supplied these bytes to
+    /// the caller and never creates lineage or provenance authority.
     ///
     /// # Errors
     ///
     /// As [`Self::revisions`].
-    pub fn revision_with_exact_content(
+    pub fn revisions_with_exact_content(
         &self,
         definition_text: ContentDigest,
-    ) -> LoreResult<Option<DefinitionRevisionRecord>> {
+    ) -> LoreResult<Vec<DefinitionRevisionRecord>> {
         Ok(self
             .revisions()?
             .into_iter()
-            .find(|record| record.definition_text == definition_text))
+            .filter(|record| record.definition_text == definition_text)
+            .collect())
     }
 
     /// The exact authored bytes preserved under a snapshot digest.
@@ -536,13 +540,10 @@ impl LoreStore {
     /// is the audit being unable to run.
     pub fn audit(&self) -> LoreResult<StoreAudit> {
         let mut audit = StoreAudit::default();
-        // Track which snapshots have already been verified (by reference from
-        // a revision) and all revision IDs seen for cycle/graph checks.
         let mut examined_snapshots: Vec<ContentDigest> = Vec::new();
         let mut revision_ids: Vec<DefinitionRevisionId> = Vec::new();
         let mut parent_edges: Vec<(DefinitionRevisionId, DefinitionRevisionId)> = Vec::new();
 
-        // --- Revision namespace walk ---
         for name in self.files.entry_names(REVISIONS_DIRECTORY)? {
             match revision_id_of_entry(REVISIONS_DIRECTORY, &name)
                 .and_then(|revision| self.revision(revision))
@@ -551,23 +552,17 @@ impl LoreStore {
                 Ok(record) => {
                     audit.revisions += 1;
                     revision_ids.push(record.revision);
-                    // Resolve every parent through the ordinary trusted reader.
                     for parent in &record.parents {
                         parent_edges.push((record.revision, *parent));
                         if let Err(problem) = self.revision(*parent) {
                             audit.problems.push(problem);
                         }
                     }
-                    // Verify referenced definition through the ordinary
-                    // content-addressed reader, deduplicated.
                     if !examined_snapshots.contains(&record.definition_text) {
                         examined_snapshots.push(record.definition_text);
                         match self.snapshot(record.definition_text) {
                             Ok(bytes) => {
                                 audit.snapshots += 1;
-                                // Verify derivable identity claims through the
-                                // shared semantic validator — the same function
-                                // absorb_revision calls.
                                 if let Err(problem) = verify_recorded_identity(&record, &bytes) {
                                     audit.problems.push(problem);
                                 }
@@ -579,10 +574,6 @@ impl LoreStore {
             }
         }
 
-        // --- Cycle detection ---
-        // A revision-parent cycle is representable in the file format (a
-        // record can name any UUID as a parent). Detect cycles using the
-        // edges collected above.
         if let Some(cycle_member) = detect_cycle(&revision_ids, &parent_edges) {
             audit.problems.push(LoreError::new(
                 revision_relative(cycle_member),
@@ -590,14 +581,11 @@ impl LoreStore {
             ));
         }
 
-        // --- Registration namespace walk ---
         for name in self.files.entry_names(RITUALS_DIRECTORY)? {
             match self.registration_of_entry(&name) {
                 Err(problem) => audit.problems.push(problem),
                 Ok(ritual) => {
                     audit.rituals += 1;
-                    // Resolve the transitional M1 head reference through the
-                    // ordinary trusted revision reader.
                     if let Err(problem) = self.revision(ritual.head) {
                         audit.problems.push(problem);
                     }
@@ -605,11 +593,6 @@ impl LoreStore {
             }
         }
 
-        // --- Snapshot namespace walk ---
-        // Enumerate the snapshot namespace independently so valid orphaned
-        // preserved values are distinguishable from corrupt content-addressed
-        // objects. A preserved snapshot that no revision references is
-        // legitimate preservation residue, not corruption.
         for name in self.files.entry_names(SNAPSHOTS_DIRECTORY)? {
             let relative = joined(SNAPSHOTS_DIRECTORY, &name);
             let digest = match snapshot_digest_of_entry(&name) {
@@ -619,19 +602,13 @@ impl LoreStore {
                     continue;
                 }
             };
-            // Skip snapshots already verified by the revision walk.
             if examined_snapshots.contains(&digest) {
                 continue;
             }
-            // An unreferenced snapshot: verify its content integrity through
-            // the same shared content-addressed reader.
             match self.snapshot(digest) {
                 Ok(_) => audit.snapshots += 1,
                 Err(problem) => {
-                    // Distinguish "corrupt orphan" from "missing referenced
-                    // snapshot": this entry exists on disk but fails integrity.
-                    // We report it with its actual location.
-                    let _ = relative; // location already set by self.snapshot
+                    let _ = relative;
                     audit.problems.push(problem);
                 }
             }
@@ -640,12 +617,6 @@ impl LoreStore {
         Ok(audit)
     }
 
-    /// The keyed registration reader: decodes the registration stored under
-    /// `name` and proves that the embedded `lineage` agrees with the storage
-    /// key before returning it.
-    ///
-    /// This is the single trusted path every caller — registration listing,
-    /// lookup, and exhaustive verification — uses to obtain a registration.
     fn registration_of_entry(&self, name: &str) -> LoreResult<RegisteredRitual> {
         let lineage = lineage_id_of_entry(RITUALS_DIRECTORY, name)?;
         let relative = ritual_relative(lineage);
@@ -663,18 +634,12 @@ impl LoreStore {
         Ok(record)
     }
 
-    /// Reports a recovered origin, or preserves the exact revision and marks
-    /// it apocryphal.
     fn preserve_apocryphal(
         &self,
         text: &str,
         identity: &DocumentIdentity,
         note: Option<&ProvenanceNote>,
-        recovered: Option<DefinitionRevisionRecord>,
     ) -> LoreResult<ImportOutcome> {
-        if let Some(record) = recovered {
-            return Ok(ImportOutcome::OriginRecovered(Box::new(record)));
-        }
         let record = revision_record(
             WorkflowLineageId::generate(),
             Vec::new(),
@@ -733,13 +698,6 @@ impl LoreStore {
         })
     }
 
-    /// The keyed revision-record reader: decodes the record stored under
-    /// `revision` and proves that the embedded `record.revision` agrees with
-    /// the storage key before returning it.
-    ///
-    /// This is the single trusted path every caller — ordinary point lookup,
-    /// parent resolution, status reads, absorption conflict checks, and
-    /// exhaustive verification — uses to obtain a revision record.
     fn revision_if_present(
         &self,
         revision: DefinitionRevisionId,
@@ -763,8 +721,6 @@ impl LoreStore {
         }
     }
 
-    /// Preserves the definition and the immutable record that names it, in
-    /// that order: a record never points at bytes the store does not have.
     fn preserve(&self, record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
         self.write_snapshot(record.definition_text, text)?;
         self.write_revision(record)
@@ -802,8 +758,6 @@ impl LoreStore {
     }
 }
 
-/// The location a rejection of an imported text is reported at: an import has
-/// no tracked path to name.
 const IMPORT_LOCATION: &str = "import";
 
 fn revision_record(
@@ -829,22 +783,6 @@ fn revision_record(
     }
 }
 
-/// The shared `DefinitionRevision` semantic validator: recomputes every
-/// derivable identity the record declares and refuses any disagreement.
-///
-/// This is the single implementation of derivable-identity verification.
-/// Both `absorb_revision` and exhaustive verification call this function
-/// directly — there is no parallel `audit_*` validator.
-///
-/// The snapshot digest alone is not enough to trust a record: a record
-/// carrying the right bytes but fabricated normalized identities would be
-/// absorbed intact and would then answer every later divergence comparison
-/// with a lie. Every one of those identities is derivable from the
-/// definition, so the store derives them rather than believing them.
-///
-/// Accepts raw definition bytes (as returned by the snapshot reader) so
-/// that the audit path does not need to convert back from `Vec<u8>` to
-/// `&str`; the definition must be valid UTF-8 to have an identity at all.
 fn verify_recorded_identity(record: &DefinitionRevisionRecord, bytes: &[u8]) -> LoreResult<()> {
     let located = revision_relative(record.revision);
     let text = std::str::from_utf8(bytes).map_err(|_| {
@@ -909,8 +847,6 @@ fn snapshot_relative(definition_text: ContentDigest) -> String {
     joined(SNAPSHOTS_DIRECTORY, &digest_hex(definition_text))
 }
 
-/// The bare hex of a digest: a snapshot is addressed by its content alone, and
-/// the directory it sits in already names its domain.
 fn digest_hex(digest: ContentDigest) -> String {
     const HEX: [char; 16] = [
         '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
@@ -947,11 +883,7 @@ fn lineage_id_of_entry(directory: &str, name: &str) -> LoreResult<WorkflowLineag
         .map_err(|_| unexpected_entry(directory, name))
 }
 
-/// Parses the bare hex of a snapshot filename back into a `ContentDigest`.
 fn snapshot_digest_of_entry(name: &str) -> LoreResult<ContentDigest> {
-    // Snapshot filenames are bare hex of a definition-text domain digest.
-    // Reconstruct the canonical `domain:algorithm:hex` string so
-    // ContentDigest::parse can do domain/algorithm/hex validation.
     let canonical = format!(
         "{}:{}:{name}",
         giwri_core::DigestDomain::DefinitionText,
@@ -962,20 +894,12 @@ fn snapshot_digest_of_entry(name: &str) -> LoreResult<ContentDigest> {
         .map_err(|_| unexpected_entry(SNAPSHOTS_DIRECTORY, name))
 }
 
-/// Returns the identity of a revision that participates in a parent-reference
-/// cycle among the `revision_ids` connected by `parent_edges`, or `None` when
-/// the graph is acyclic.
-///
-/// Only edges between revisions that are both present in the store are
-/// considered — a missing parent is already a separate reported problem.
 fn detect_cycle(
     revision_ids: &[DefinitionRevisionId],
     parent_edges: &[(DefinitionRevisionId, DefinitionRevisionId)],
 ) -> Option<DefinitionRevisionId> {
     use std::collections::{HashMap, HashSet};
 
-    // DFS three-color marking: white (unvisited), gray (on stack),
-    // black (finished).
     #[derive(Clone, Copy, PartialEq)]
     enum Color {
         White,
@@ -983,7 +907,6 @@ fn detect_cycle(
         Black,
     }
 
-    // Build adjacency: child -> parents (only those present in the store).
     let present: HashSet<DefinitionRevisionId> = revision_ids.iter().copied().collect();
     let mut children: HashMap<DefinitionRevisionId, Vec<DefinitionRevisionId>> = HashMap::new();
     for &(child, parent) in parent_edges {
@@ -1009,7 +932,6 @@ fn detect_cycle(
                 continue;
             }
             color.insert(node, Color::Gray);
-            // Push a return marker, then push children.
             stack.push((node, true));
             if let Some(parents) = children.get(&node) {
                 for &parent in parents {
@@ -1041,15 +963,10 @@ mod tests {
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
 
-    /// An identity rejection to compare a kind against: the text is not a
-    /// document, so it has no identity at all.
     fn unidentifiable_document() -> giwri_definition::IdentityError {
         DocumentIdentity::compute("not a document").expect_err("has no identity")
     }
 
-    /// Compares a rejection's kind without depending on a payload the
-    /// operating system chose, so the assertion still names the exact kind it
-    /// expects.
     #[track_caller]
     fn assert_kind(error: &LoreError, expected: &LoreErrorKind) {
         assert_eq!(
@@ -1233,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn an_untracked_document_recovers_a_known_origin_by_exact_content() {
+    fn an_untracked_document_reports_exact_content_correspondence_without_origin() {
         let fixture = Fixture::new();
         let registration = fixture.track(&path("ci.toml"), BASE);
         let elsewhere = path("copied/ci.toml");
@@ -1242,7 +1159,7 @@ mod tests {
         assert_eq!(
             recognized,
             RitualStatus::Untracked {
-                recovered_origin: Some(Box::new(registration.root_revision.clone())),
+                content_matches: vec![registration.root_revision.clone()],
                 definition_text: registration.root_revision.definition_text,
             }
         );
@@ -1258,10 +1175,32 @@ mod tests {
                 .status(&elsewhere, &edited())
                 .expect("reports"),
             RitualStatus::Untracked {
-                recovered_origin: None,
+                content_matches: Vec::new(),
                 definition_text: unknown,
             }
         );
+    }
+
+    #[test]
+    fn exact_content_correspondence_reports_every_matching_revision() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let second = fixture
+            .store
+            .record_revision(
+                &tracked,
+                BASE,
+                registration.ritual.head,
+                IdenticalContentPolicy::Record,
+            )
+            .expect("records a distinct observation with equal bytes");
+
+        let matches = fixture
+            .store
+            .revisions_with_exact_content(registration.root_revision.definition_text)
+            .expect("matches");
+        assert_eq!(matches, vec![registration.root_revision, second]);
     }
 
     #[test]
@@ -1552,7 +1491,7 @@ mod tests {
     }
 
     #[test]
-    fn transport_never_turns_a_known_definition_into_a_new_historical_fact() {
+    fn a_preservation_only_import_reports_exact_content_correspondence_without_origin() {
         let fixture = Fixture::new();
         let registration = fixture.track(&path("ci.toml"), BASE);
 
@@ -1563,7 +1502,7 @@ mod tests {
 
         assert_eq!(
             outcome,
-            ImportOutcome::OriginRecovered(Box::new(registration.root_revision))
+            ImportOutcome::ContentMatched(vec![registration.root_revision])
         );
         assert_eq!(fixture.store.revisions().expect("lists").len(), 1);
     }
@@ -1604,7 +1543,7 @@ mod tests {
     }
 
     #[test]
-    fn a_root_established_from_recognized_content_records_the_origin_it_recovered() {
+    fn exact_content_does_not_supply_provenance_to_a_new_root() {
         let fixture = Fixture::new();
         let registration = fixture.track(&path("ci.toml"), BASE);
 
@@ -1633,14 +1572,13 @@ mod tests {
                 root_revision: root_revision.clone(),
             }))
         );
+        assert_eq!(root_revision.origin, RevisionOrigin::ApocryphalImport);
         assert_eq!(
-            root_revision.origin,
-            RevisionOrigin::Recovered(registration.root_revision.revision)
+            root_revision.definition_text,
+            registration.root_revision.definition_text,
+            "content correspondence remains visible through the digest"
         );
-        assert_ne!(
-            ritual.lineage, registration.ritual.lineage,
-            "a recovered origin is evidence, not an attachment to the lineage"
-        );
+        assert_ne!(ritual.lineage, registration.ritual.lineage);
     }
 
     #[test]
@@ -1982,7 +1920,7 @@ mod tests {
                 .expect_err("the revisions cannot be read"),
             fixture
                 .store
-                .revision_with_exact_content(digest)
+                .revisions_with_exact_content(digest)
                 .expect_err("the revisions cannot be read"),
         ] {
             assert_eq!(error.location(), stray);
@@ -2064,7 +2002,7 @@ mod tests {
                 registration.ritual.head,
                 IdenticalContentPolicy::Refuse,
             )
-            .expect_err("the preserved bytes are not the bytes the digest names");
+            .expect_err("the preserved bytes are not the bytes their digest names");
         assert_eq!(error.location(), relative);
         assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
 
@@ -2080,11 +2018,11 @@ mod tests {
             elsewhere
                 .store
                 .track(&tracked, &name("ci"), BASE)
-                .expect_err("the preserved bytes are not the bytes the digest names"),
+                .expect_err("the preserved bytes are not the bytes their digest names"),
             elsewhere
                 .store
                 .import(BASE, &ImportPlan::PreserveApocryphal, None)
-                .expect_err("the preserved bytes are not the bytes the digest names"),
+                .expect_err("the preserved bytes are not the bytes their digest names"),
         ] {
             assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
         }
@@ -2162,9 +2100,6 @@ mod tests {
         assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
     }
 
-    /// The head pointer and a new registration are both written by renaming a
-    /// staged file into the registrations directory, which a directory the
-    /// process cannot write refuses.
     #[cfg(unix)]
     #[test]
     fn a_registrations_directory_that_cannot_be_written_stops_the_head_from_moving() {
@@ -2211,8 +2146,6 @@ mod tests {
             "tracking already took the lock"
         );
 
-        // With the lock unobtainable, every operation that takes it fails at
-        // the lock and nothing else: proof of which operations take it.
         fs::remove_file(fixture.file(MUTATION_LOCK)).expect("removes the lock file");
         fs::create_dir(fixture.file(MUTATION_LOCK)).expect("a directory in its place");
 
@@ -2562,9 +2495,6 @@ mod tests {
         let fixture = Fixture::new();
         let registration = fixture.track(&path("ci.toml"), BASE);
         let record = &registration.root_revision;
-
-        // Write a second revision's record bytes under the first revision's
-        // filename: the embedded revision identity disagrees with the key.
         let second = fixture
             .store
             .record_revision(
@@ -2598,7 +2528,6 @@ mod tests {
         let first = fixture.track(&path("ci.toml"), BASE);
         let second = fixture.track(&path("second.toml"), &edited());
 
-        // Write the second registration's bytes under the first's filename.
         let second_bytes = second.ritual.encode();
         let relative = ritual_relative(first.ritual.lineage);
         fs::write(fixture.file(&relative), &second_bytes).expect("swaps the registration bytes");
@@ -2623,7 +2552,6 @@ mod tests {
         let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
         let unrelated = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
 
-        // Forge the normalized_definition field in the stored record.
         let forged = DefinitionRevisionRecord {
             normalized_definition: unrelated.normalized_definition,
             ..genuine.root_revision.clone()
@@ -2633,10 +2561,7 @@ mod tests {
 
         let audit = fixture.store.audit().expect("audits");
 
-        assert!(
-            !audit.is_clean(),
-            "the shared semantic validator detects the forged identity"
-        );
+        assert!(!audit.is_clean());
         assert!(
             audit.problems.iter().any(|problem| matches!(
                 problem.kind(),
@@ -2652,7 +2577,6 @@ mod tests {
         let fixture = Fixture::new();
         let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
 
-        // The worked example has a fault overlay; forge it to None.
         let forged = DefinitionRevisionRecord {
             normalized_fault_overlay: None,
             ..genuine.root_revision.clone()
@@ -2678,7 +2602,6 @@ mod tests {
         let fixture = Fixture::new();
         let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
 
-        // The worked example has run metadata; forge it to None.
         let forged = DefinitionRevisionRecord {
             normalized_run_metadata: None,
             ..genuine.root_revision.clone()
@@ -2739,7 +2662,6 @@ mod tests {
             )
             .expect("records");
 
-        // Create a cycle: make the root's record claim the child as its parent.
         let cyclic_root = DefinitionRevisionRecord {
             parents: vec![child.revision],
             ..registration.root_revision.clone()
@@ -2749,7 +2671,7 @@ mod tests {
 
         let audit = fixture.store.audit().expect("audits");
 
-        assert!(!audit.is_clean(), "a parent cycle must be reported");
+        assert!(!audit.is_clean());
         assert!(
             audit
                 .problems
@@ -2766,7 +2688,6 @@ mod tests {
         let tracked = path("ci.toml");
         let registration = fixture.track(&tracked, BASE);
 
-        // Write a new valid snapshot that no revision references.
         let orphan_text = &edited();
         let orphan_digest = ContentDigest::compute(
             giwri_core::DigestDomain::DefinitionText,
@@ -2778,15 +2699,8 @@ mod tests {
 
         let audit = fixture.store.audit().expect("audits");
 
-        assert!(
-            audit.is_clean(),
-            "an unreferenced snapshot whose content verifies is residue, not corruption: {:?}",
-            audit.problems
-        );
-        assert_eq!(
-            audit.snapshots, 2,
-            "the referenced snapshot and the orphan are both counted"
-        );
+        assert!(audit.is_clean(), "problems were {:?}", audit.problems);
+        assert_eq!(audit.snapshots, 2);
         let _ = registration;
     }
 
@@ -2796,7 +2710,6 @@ mod tests {
         let tracked = path("ci.toml");
         fixture.track(&tracked, BASE);
 
-        // Write a corrupt snapshot that no revision references.
         let orphan_digest = ContentDigest::compute(
             giwri_core::DigestDomain::DefinitionText,
             edited().as_bytes(),
@@ -2807,10 +2720,7 @@ mod tests {
 
         let audit = fixture.store.audit().expect("audits");
 
-        assert!(
-            !audit.is_clean(),
-            "a corrupt unreferenced snapshot must be reported"
-        );
+        assert!(!audit.is_clean());
         assert!(
             audit
                 .problems
@@ -2847,19 +2757,13 @@ mod tests {
 
         let audit = fixture.store.audit().expect("audits");
 
-        assert!(
-            audit.is_clean(),
-            "siblings are a valid graph shape: {:?}",
-            audit.problems
-        );
+        assert!(audit.is_clean(), "siblings are valid: {:?}", audit.problems);
         assert_eq!(audit.revisions, 3);
         let _ = sibling;
     }
 
     #[test]
     fn a_valid_multiple_parent_revision_shape_is_accepted_by_audit() {
-        // The schema permits multiple parents (a merge). We construct one
-        // by absorbing a record that names two known parents.
         let source = Fixture::new();
         let tracked = path("ci.toml");
         let registration = source.track(&tracked, BASE);
@@ -2873,7 +2777,6 @@ mod tests {
             )
             .expect("records a branch");
 
-        // Build a merge record naming two parents.
         let identity = DocumentIdentity::compute(&commented())
             .expect("computes identity")
             .0;
@@ -2897,11 +2800,7 @@ mod tests {
 
         let audit = source.store.audit().expect("audits");
 
-        assert!(
-            audit.is_clean(),
-            "a multiple-parent merge is a valid graph shape: {:?}",
-            audit.problems
-        );
+        assert!(audit.is_clean(), "problems were {:?}", audit.problems);
         assert_eq!(audit.revisions, 3);
     }
 
@@ -2910,11 +2809,8 @@ mod tests {
         let a = DefinitionRevisionId::generate();
         let b = DefinitionRevisionId::generate();
         let c = DefinitionRevisionId::generate();
-        // a -> b -> c (acyclic chain)
         assert!(detect_cycle(&[a, b, c], &[(a, b), (b, c)]).is_none());
-        // empty graph
         assert!(detect_cycle(&[], &[]).is_none());
-        // single node, no edges
         assert!(detect_cycle(&[a], &[]).is_none());
     }
 
@@ -2923,14 +2819,8 @@ mod tests {
         let a = DefinitionRevisionId::generate();
         let b = DefinitionRevisionId::generate();
         let c = DefinitionRevisionId::generate();
-
-        // Self-loop: a -> a
         assert!(detect_cycle(&[a], &[(a, a)]).is_some());
-
-        // Two-node cycle: a -> b -> a
         assert!(detect_cycle(&[a, b], &[(a, b), (b, a)]).is_some());
-
-        // Three-node cycle: a -> b -> c -> a
         assert!(detect_cycle(&[a, b, c], &[(a, b), (b, c), (c, a)]).is_some());
     }
 
@@ -2938,7 +2828,6 @@ mod tests {
     fn detect_cycle_ignores_edges_to_absent_nodes() {
         let a = DefinitionRevisionId::generate();
         let absent = DefinitionRevisionId::generate();
-        // a -> absent, but absent is not in the revision_ids: no cycle.
         assert!(detect_cycle(&[a], &[(a, absent)]).is_none());
     }
 
@@ -2965,7 +2854,6 @@ mod tests {
         let first = fixture.track(&path("ci.toml"), BASE);
         let second = fixture.track(&path("second.toml"), &edited());
 
-        // Swap the registration bytes so the embedded lineage disagrees.
         let relative = ritual_relative(first.ritual.lineage);
         fs::write(fixture.file(&relative), second.ritual.encode())
             .expect("swaps registration bytes");
@@ -2981,11 +2869,7 @@ mod tests {
             "problems were {:?}",
             audit.problems
         );
-        // The audit continued past the first problem.
-        assert!(
-            audit.rituals >= 1,
-            "the audit counted valid registrations despite the broken one"
-        );
+        assert!(audit.rituals >= 1);
     }
 
     #[test]
@@ -2993,7 +2877,6 @@ mod tests {
         let fixture = Fixture::new();
         fixture.track(&path("ci.toml"), BASE);
 
-        // Place a file in the snapshots directory whose name is not valid hex.
         let stray = joined(SNAPSHOTS_DIRECTORY, "not-a-hex-digest");
         fs::write(fixture.file(&stray), b"stray content").expect("writes a stray snapshot file");
 
@@ -3015,10 +2898,6 @@ mod tests {
         let fixture = Fixture::new();
         let registration = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
 
-        // Replace the preserved snapshot with non-UTF-8 bytes that hash to the
-        // same digest. Since we cannot construct such bytes, we instead place
-        // non-UTF-8 bytes directly; the content-addressed reader will report a
-        // digest mismatch before the semantic validator even runs.
         let relative = snapshot_relative(registration.root_revision.definition_text);
         fs::write(fixture.file(&relative), [0xFF, 0xFE, 0xFD]).expect("writes invalid UTF-8");
 
@@ -3050,10 +2929,6 @@ mod tests {
 
     #[test]
     fn detect_cycle_handles_convergent_parents_without_false_positive() {
-        // a has parents [b, c] and c has parent [b]: an acyclic graph where
-        // b is reachable from a through two paths. DFS pushes b twice while
-        // it is white; the first pop processes and finishes it (black), and
-        // the second pop finds it black and skips it — no cycle.
         let a = DefinitionRevisionId::generate();
         let b = DefinitionRevisionId::generate();
         let c = DefinitionRevisionId::generate();
@@ -3065,7 +2940,7 @@ mod tests {
         let fixture = Fixture::new();
         let registration = fixture.track(&path("ci.toml"), BASE);
         let plan = ImportPlan::PreserveApocryphal;
-        let outcome = ImportOutcome::OriginRecovered(Box::new(registration.root_revision.clone()));
+        let outcome = ImportOutcome::ContentMatched(vec![registration.root_revision.clone()]);
 
         assert_eq!(plan.clone(), plan);
         assert_ne!(
@@ -3077,7 +2952,7 @@ mod tests {
         );
         assert!(format!("{plan:?}").contains("PreserveApocryphal"));
         assert_eq!(outcome.clone(), outcome);
-        assert!(format!("{outcome:?}").contains("OriginRecovered"));
+        assert!(format!("{outcome:?}").contains("ContentMatched"));
         assert_eq!(registration.clone(), registration);
         assert!(format!("{registration:?}").contains("RitualRegistration"));
         assert_eq!(
