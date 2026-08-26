@@ -70,11 +70,9 @@ impl fmt::Display for BindingStatus {
 
 /// How a revision came to exist.
 ///
-/// The three origins a root record can carry — [`Self::Registered`],
-/// [`Self::ApocryphalImport`], and [`Self::Recovered`] — are the settled root
-/// provenance classes. The remaining two name the non-root authoring events
-/// the store creates, so every record states its own provenance rather than
-/// leaving it inferred from the shape of its parent list.
+/// These classes describe the authoring/import event itself. Content equality
+/// with another revision is deliberately absent: equal bytes are
+/// correspondence evidence, not provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevisionOrigin {
     /// The root established by tracking a document through GIWRI.
@@ -87,15 +85,11 @@ pub enum RevisionOrigin {
     /// A provenance-incomplete import: valid, possibly executable, and of
     /// uncertain origin. Apocryphal describes the provenance, not the code.
     ApocryphalImport,
-    /// An import whose exact content identity recovered a known origin.
-    /// Copy/paste transport is provenance-neutral.
-    Recovered(DefinitionRevisionId),
 }
 
 impl RevisionOrigin {
     const EXPECTED: &'static str =
-        "'registered', 'authored', 'unbound_snapshot', 'apocryphal_import', or 'recovered'";
-    const RECOVERED_MEMBER: &'static str = "recovered_origin";
+        "'registered', 'authored', 'unbound_snapshot', or 'apocryphal_import'";
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -104,47 +98,22 @@ impl RevisionOrigin {
             Self::Authored => "authored",
             Self::UnboundSnapshot => "unbound_snapshot",
             Self::ApocryphalImport => "apocryphal_import",
-            Self::Recovered(_) => "recovered",
-        }
-    }
-
-    /// The revision whose exact content identity this origin recovered, if
-    /// any.
-    #[must_use]
-    pub const fn recovered_origin(self) -> Option<DefinitionRevisionId> {
-        match self {
-            Self::Recovered(revision) => Some(revision),
-            _ => None,
         }
     }
 
     fn write(self, writer: &mut RecordWriter) {
         writer.text("origin", self.as_str());
-        writer.optional_text(
-            Self::RECOVERED_MEMBER,
-            self.recovered_origin().map(|origin| origin.to_string()),
-        );
     }
 
     fn read(reader: &mut RecordReader) -> LoreResult<Self> {
         let location = reader.member_location("origin");
         let word = reader.text("origin")?;
-        let recovered = optional_revision_id(reader, Self::RECOVERED_MEMBER)?;
-        match (word.as_str(), recovered) {
-            ("recovered", Some(origin)) => Ok(Self::Recovered(origin)),
-            ("recovered", None) => Err(LoreError::new(
-                reader.member_location(Self::RECOVERED_MEMBER),
-                LoreErrorKind::MissingRecordMember,
-            )),
-            (_, Some(_)) => Err(LoreError::new(
-                reader.member_location(Self::RECOVERED_MEMBER),
-                LoreErrorKind::MisplacedRecordMember(Self::RECOVERED_MEMBER.to_owned()),
-            )),
-            ("registered", None) => Ok(Self::Registered),
-            ("authored", None) => Ok(Self::Authored),
-            ("unbound_snapshot", None) => Ok(Self::UnboundSnapshot),
-            ("apocryphal_import", None) => Ok(Self::ApocryphalImport),
-            (other, None) => Err(unknown_vocabulary(location, other, Self::EXPECTED)),
+        match word.as_str() {
+            "registered" => Ok(Self::Registered),
+            "authored" => Ok(Self::Authored),
+            "unbound_snapshot" => Ok(Self::UnboundSnapshot),
+            "apocryphal_import" => Ok(Self::ApocryphalImport),
+            other => Err(unknown_vocabulary(location, other, Self::EXPECTED)),
         }
     }
 }
@@ -408,17 +377,6 @@ fn required_revision_id(reader: &mut RecordReader, name: &str) -> LoreResult<Def
     revision_id_at(location, &value)
 }
 
-fn optional_revision_id(
-    reader: &mut RecordReader,
-    name: &str,
-) -> LoreResult<Option<DefinitionRevisionId>> {
-    let location = reader.member_location(name);
-    match reader.optional_text(name)? {
-        None => Ok(None),
-        Some(value) => revision_id_at(location, &value).map(Some),
-    }
-}
-
 fn parent_revision_ids(reader: &mut RecordReader) -> LoreResult<Vec<DefinitionRevisionId>> {
     let location = reader.member_location("parents");
     reader
@@ -552,7 +510,7 @@ mod tests {
                 DefinitionRevisionId::generate(),
             ],
             binding: BindingStatus::Unbound,
-            origin: RevisionOrigin::Recovered(DefinitionRevisionId::generate()),
+            origin: RevisionOrigin::ApocryphalImport,
             normalized_fault_overlay: Some(digest(DigestDomain::NormalizedFaultOverlay, b"faults")),
             normalized_run_metadata: Some(digest(DigestDomain::NormalizedRunMetadata, b"metadata")),
             provenance_note: Some(
@@ -642,9 +600,6 @@ mod tests {
                 text(&record.definition_schema_version),
             ),
         ];
-        if let Some(origin) = record.origin.recovered_origin() {
-            members.push((RevisionOrigin::RECOVERED_MEMBER, text(&origin)));
-        }
         if let Some(digest) = record.normalized_fault_overlay {
             members.push(("normalized_fault_overlay", text(&digest)));
         }
@@ -707,7 +662,6 @@ mod tests {
         let members = revision_members(&populated_revision());
 
         for name in [
-            RevisionOrigin::RECOVERED_MEMBER,
             "normalized_fault_overlay",
             "normalized_run_metadata",
             "provenance_note",
@@ -778,7 +732,6 @@ mod tests {
             RevisionOrigin::Authored,
             RevisionOrigin::UnboundSnapshot,
             RevisionOrigin::ApocryphalImport,
-            RevisionOrigin::Recovered(DefinitionRevisionId::generate()),
         ] {
             let record = DefinitionRevisionRecord {
                 origin,
@@ -850,7 +803,6 @@ mod tests {
         assert!(!text.contains("normalized_fault_overlay"));
         assert!(!text.contains("normalized_run_metadata"));
         assert!(!text.contains("provenance_note"));
-        assert!(!text.contains(RevisionOrigin::RECOVERED_MEMBER));
     }
 
     #[test]
@@ -858,21 +810,14 @@ mod tests {
         assert_eq!(BindingStatus::Bound.to_string(), "bound");
         assert_eq!(BindingStatus::Unbound.to_string(), "unbound");
 
-        let recovered = DefinitionRevisionId::generate();
         let cases = [
-            (RevisionOrigin::Registered, "registered", None),
-            (RevisionOrigin::Authored, "authored", None),
-            (RevisionOrigin::UnboundSnapshot, "unbound_snapshot", None),
-            (RevisionOrigin::ApocryphalImport, "apocryphal_import", None),
-            (
-                RevisionOrigin::Recovered(recovered),
-                "recovered",
-                Some(recovered),
-            ),
+            (RevisionOrigin::Registered, "registered"),
+            (RevisionOrigin::Authored, "authored"),
+            (RevisionOrigin::UnboundSnapshot, "unbound_snapshot"),
+            (RevisionOrigin::ApocryphalImport, "apocryphal_import"),
         ];
-        for (origin, word, expected) in cases {
+        for (origin, word) in cases {
             assert_eq!(origin.to_string(), word);
-            assert_eq!(origin.recovered_origin(), expected);
         }
     }
 
@@ -939,14 +884,6 @@ mod tests {
             ("revision", record.revision.to_string()),
             ("lineage", record.lineage.to_string()),
             ("parents[0]", record.parents[0].to_string()),
-            (
-                "recovered_origin",
-                record
-                    .origin
-                    .recovered_origin()
-                    .expect("recovered")
-                    .to_string(),
-            ),
         ] {
             let corrupted = corrupt(&bytes, &from, "not-a-uuid");
             let error =
@@ -998,33 +935,6 @@ mod tests {
                 value: "invented".to_owned(),
                 expected: RevisionOrigin::EXPECTED,
             }
-        );
-    }
-
-    #[test]
-    fn a_recovered_origin_must_name_the_revision_it_recovered() {
-        let bytes = minimal_revision().encode();
-        let corrupted = corrupt(
-            &bytes,
-            r#""origin":"registered""#,
-            r#""origin":"recovered""#,
-        );
-
-        let error = DefinitionRevisionRecord::decode(LOCATION, &corrupted).expect_err("rejected");
-        assert_eq!(error.location(), format!("{LOCATION}:recovered_origin"));
-        assert_eq!(error.kind(), &LoreErrorKind::MissingRecordMember);
-    }
-
-    #[test]
-    fn a_recovered_origin_is_misplaced_on_any_other_origin() {
-        let bytes = populated_revision().encode();
-        let corrupted = corrupt(&bytes, r#""origin":"recovered""#, r#""origin":"authored""#);
-
-        let error = DefinitionRevisionRecord::decode(LOCATION, &corrupted).expect_err("rejected");
-        assert_eq!(error.location(), format!("{LOCATION}:recovered_origin"));
-        assert_eq!(
-            error.kind(),
-            &LoreErrorKind::MisplacedRecordMember("recovered_origin".to_owned())
         );
     }
 
