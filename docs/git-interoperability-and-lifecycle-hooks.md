@@ -23,7 +23,7 @@ The existing authority rule is unchanged and is the premise of everything below:
 > **Git may be an origin or interoperability layer. It is not GIWRI's historical authority.**
 > — [`experimental-version-control.md`](experimental-version-control.md)
 
-**Tentative vocabulary.** This note uses **Chronicle** for a named project history, replacing "named lineage" while that rename is settled elsewhere. It also uses **Grimoire** for a family of related Rituals and the histories they accumulate, so that a repository holding a code-review family and a production-outage-investigation family has a word for the fact that these are separate bodies of practice rather than one workflow collection. A Grimoire is the family of practice; the Rituals are its pages, and a Grimoire accumulates Chronicles. Both terms are provisional.
+**History vocabulary.** This branch now follows the accepted vocabulary in [`history-identity-vocabulary.md`](history-identity-vocabulary.md). A **Grimoire** is the enduring history envelope for one evolving workflow, not a category containing several Rituals. Its immutable authoring observations are **RitualRevisions**; named maintained continuations through that revision graph are **Bloodlines**, each nominating a **Scion**. A **Chronicle** is instead a named maintained ProjectState history whose selected revision is its **Quill**. Grimoire/Bloodline/Scion and Chronicle/Quill are independent state domains. The earlier exploratory wording in this note that used Grimoire for a family of related Rituals and said it accumulated Chronicles is superseded.
 
 ## The pattern worth copying
 
@@ -65,7 +65,7 @@ These are properties of the existing architecture, not proposals:
 
 - **Immutable content identity and Merkle project states.** Content equality is decidable, so the squash-style question ("did this content land?") is not a reachability guess.
 - **Explicit project-state ancestry, and Chronicles only where selection matters.** See [`project-state-lineage-and-selection.md`](project-state-lineage-and-selection.md). Dependency between states is a recorded fact rather than a branch name.
-- **Immutable execution and provenance records.** Git records the resulting tree and nothing about what produced it. GIWRI records the workflow definition revision, the resolved inputs, the environment cohort, the observations, and the outcome.
+- **Immutable workflow history, execution, and provenance records.** Git records the resulting tree and nothing about what produced it. GIWRI records the exact RitualRevision (called `DefinitionRevision` in the transitional M1 implementation), the resolved inputs, the environment cohort, the observations, and the outcome.
 - **Displaced state is recoverable before it is lost.** [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) already requires that GIWRI must not irreversibly overwrite or unlink mutable state under its control until the displaced state is recoverable as immutable GIWRI content. Git has no equivalent guarantee for working-tree state.
 
 The last point deserves emphasis, because it inverts the intuition that Git is the safe system and GIWRI is the experimental one. A safe Publish is strictly more careful with the working tree than `git checkout` is.
@@ -123,7 +123,7 @@ The trailer is the cheapest useful thing in this note. It is not integration; it
 
 Central lifecycle hooks and per-Summon declared effects look like competing answers to the same question. They are not, and the trade-off is real but narrower than it appears.
 
-**The case for central hooks.** A project with several Grimoires, such as a code-review family and a production-outage-investigation family, wants one integration policy rather than the same export boilerplate copied into every Ritual. Central configuration reduces duplication and harmonizes behavior across families that have nothing else in common.
+**The case for central hooks.** A project may host several independent Grimoires—several evolving workflows—with one external integration policy. Central configuration avoids copying the same Capture/Publish integration boilerplate into every Ritual and keeps unrelated workflows consistent where they cross the same project boundary. This is a project-level policy argument; it does not make those Grimoires one history or give a Grimoire ownership over project-state Chronicles.
 
 **The case against.** Hooks are semi-implicit machinery outside the Ritual definition. They live in the tracked `giwri.toml`, so they are not nowhere, but a mechanism that can block a workflow is awkward to keep outside the definition of the workflow it can block.
 
@@ -138,7 +138,7 @@ The specification's position is about the second axis. The boilerplate argument 
 
 > **The project configuration says what a hook does. The Summon says whether it happens.**
 
-- **Hooks are defined in the project configuration.** `giwri.toml` binds implementations to lifecycle points, so a project states its integration policy once for every Grimoire in it.
+- **Hooks are defined in the project configuration.** `giwri.toml` binds implementations to lifecycle points, so a project states its integration policy once across the Grimoires whose executions cross that project boundary.
 - **A standalone command always runs the hooks bound to its lifecycle point.** A person running `giwri capture` stands in the project whose configuration they can read, so the configuration is a sufficient declaration for that invocation.
 - **A Summon that crosses a lifecycle point declares its stance on that point's hooks.** A Ritual is authored once and may run in a project it was never written against, so it cannot inherit an integration policy silently.
 - **An unstated stance is a static error at invocation.** When the configuration binds hooks at a lifecycle point and a Summon crosses that point without turning them on or off, invoking the Ritual fails before execution. There is no default, because either default is wrong: on means a project can change what an existing workflow does, and off means a project's declared policy silently does not apply.
@@ -147,9 +147,9 @@ The check is scoped to lifecycle points, not to projects. A Summon that Captures
 
 ### What this costs
 
-The check can only run at invocation, because project configuration is bound later than a definition revision. A Ritual that validated yesterday therefore becomes invalid the moment a hook is bound at a lifecycle point it crosses.
+The check can only run at invocation, because project configuration is bound later than a RitualRevision. A RitualRevision that validated yesterday therefore becomes invalid the moment a hook is bound at a lifecycle point it crosses.
 
-That is the intended behavior: adding an external effect to a project should force an audit of everything that crosses it. The cost is that a pinned definition revision cannot gain the missing stance without a new revision, so binding a hook invalidates pinned definitions until each is revised. State that cost when the mechanism ships, because it is discovered painfully otherwise.
+That is the intended behavior: adding an external effect to a project should force an audit of everything that crosses it. The cost is that a pinned RitualRevision cannot gain the missing stance without a new RitualRevision, so binding a hook invalidates affected pinned revisions until each is revised. State that cost when the mechanism ships, because it is discovered painfully otherwise.
 
 ### Reuse never satisfies a hook effect
 
@@ -210,7 +210,7 @@ Designing the hooks generically costs almost nothing now and prevents Git assump
 - Should a previously exported Git commit be recognizable on re-Capture, so a round trip is idempotent rather than producing a new project state each time? The trailer makes this possible, but the semantics of "same state, different Git commit" need deciding.
 - Does a Chronicle map to a Git branch strongly enough to synchronize automatically, or should the correspondence stay manual and per-Publish? Automatic synchronization reintroduces name-based coupling, which is the failure mode this note is trying to avoid.
 - How should payload-sparse replicas behave under export, given that a Git projection cannot represent a state whose payload is archived rather than resident? A projection that silently exports a hydrated subset is a correctness trap.
-- Does hook stance belong to the Summon, the Grimoire, or both? A per-Grimoire default would cut the remaining boilerplate, at the cost of another place to look.
+- Should hook stance remain explicit on each Summon, or may a Grimoire supply a default inherited by its later RitualRevisions? A Grimoire-level default could reduce repeated authoring within one evolving workflow, but it would create another authority layer whose inheritance and revision semantics would need to be explicit.
 - Should hook configuration be shareable through tracked `giwri.toml`, given that a clone then inherits push destinations it may not be entitled to use?
 - Is there a supported story for a repository where Git remains the team's authority and GIWRI is additive, or is that arrangement explicitly out of scope? The authority rule answers what GIWRI believes, not what a user's team process requires.
 
