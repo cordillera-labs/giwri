@@ -1005,10 +1005,6 @@ fn detect_cycle(
                 color.insert(node, Color::Black);
                 continue;
             }
-            if color[&node] == Color::Gray {
-                // Already on the stack — we have completed a cycle.
-                return Some(node);
-            }
             if color[&node] == Color::Black {
                 continue;
             }
@@ -2544,6 +2540,447 @@ mod tests {
                 .expect_err("there is no revisions directory to walk"),
             &LoreErrorKind::UnreadableStore(String::new()),
         );
+    }
+
+    #[test]
+    fn an_audit_cannot_run_without_the_snapshots_directory() {
+        let fixture = Fixture::new();
+        fixture.track(&path("ci.toml"), BASE);
+
+        fs::remove_dir_all(fixture.file(SNAPSHOTS_DIRECTORY)).expect("removes the snapshots");
+        assert_kind(
+            &fixture
+                .store
+                .audit()
+                .expect_err("there is no snapshots directory to walk"),
+            &LoreErrorKind::UnreadableStore(String::new()),
+        );
+    }
+
+    #[test]
+    fn a_revision_whose_embedded_identity_disagrees_with_its_storage_key_is_rejected() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), BASE);
+        let record = &registration.root_revision;
+
+        // Write a second revision's record bytes under the first revision's
+        // filename: the embedded revision identity disagrees with the key.
+        let second = fixture
+            .store
+            .record_revision(
+                &path("ci.toml"),
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("records a child");
+        let second_bytes = second.encode();
+        let relative = revision_relative(record.revision);
+        fs::write(fixture.file(&relative), &second_bytes).expect("swaps the record bytes");
+
+        let error = fixture
+            .store
+            .revision(record.revision)
+            .expect_err("the embedded revision does not match the storage key");
+        assert_eq!(error.location(), relative);
+        assert_eq!(
+            error.kind(),
+            &LoreErrorKind::StorageKeyMismatch {
+                expected: record.revision.to_string(),
+                found: second.revision.to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_registration_whose_embedded_lineage_disagrees_with_its_storage_key_is_rejected() {
+        let fixture = Fixture::new();
+        let first = fixture.track(&path("ci.toml"), BASE);
+        let second = fixture.track(&path("second.toml"), &edited());
+
+        // Write the second registration's bytes under the first's filename.
+        let second_bytes = second.ritual.encode();
+        let relative = ritual_relative(first.ritual.lineage);
+        fs::write(fixture.file(&relative), &second_bytes).expect("swaps the registration bytes");
+
+        let error = fixture
+            .store
+            .registered_rituals()
+            .expect_err("the embedded lineage does not match the storage key");
+        assert_eq!(error.location(), relative);
+        assert_eq!(
+            error.kind(),
+            &LoreErrorKind::StorageKeyMismatch {
+                expected: first.ritual.lineage.to_string(),
+                found: second.ritual.lineage.to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn audit_detects_forged_identity_claims_through_the_shared_semantic_validator() {
+        let fixture = Fixture::new();
+        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
+        let unrelated = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
+
+        // Forge the normalized_definition field in the stored record.
+        let forged = DefinitionRevisionRecord {
+            normalized_definition: unrelated.normalized_definition,
+            ..genuine.root_revision.clone()
+        };
+        let relative = revision_relative(genuine.root_revision.revision);
+        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(
+            !audit.is_clean(),
+            "the shared semantic validator detects the forged identity"
+        );
+        assert!(
+            audit.problems.iter().any(|problem| matches!(
+                problem.kind(),
+                LoreErrorKind::RecordedIdentityMismatch(member) if member == "normalized_definition"
+            )),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
+    fn audit_detects_a_revision_parent_cycle() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let child = fixture
+            .store
+            .record_revision(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("records");
+
+        // Create a cycle: make the root's record claim the child as its parent.
+        let cyclic_root = DefinitionRevisionRecord {
+            parents: vec![child.revision],
+            ..registration.root_revision.clone()
+        };
+        let relative = revision_relative(registration.root_revision.revision);
+        fs::write(fixture.file(&relative), cyclic_root.encode()).expect("writes the cyclic record");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(!audit.is_clean(), "a parent cycle must be reported");
+        assert!(
+            audit
+                .problems
+                .iter()
+                .any(|problem| matches!(problem.kind(), LoreErrorKind::RevisionParentCycle(_))),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
+    fn a_valid_unreferenced_snapshot_is_accepted_as_preservation_residue() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+
+        // Write a new valid snapshot that no revision references.
+        let orphan_text = &edited();
+        let orphan_digest = ContentDigest::compute(
+            giwri_core::DigestDomain::DefinitionText,
+            orphan_text.as_bytes(),
+        );
+        let orphan_relative = snapshot_relative(orphan_digest);
+        fs::write(fixture.file(&orphan_relative), orphan_text.as_bytes())
+            .expect("writes an orphan snapshot");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(
+            audit.is_clean(),
+            "an unreferenced snapshot whose content verifies is residue, not corruption: {:?}",
+            audit.problems
+        );
+        assert_eq!(
+            audit.snapshots, 2,
+            "the referenced snapshot and the orphan are both counted"
+        );
+        let _ = registration;
+    }
+
+    #[test]
+    fn a_corrupt_unreferenced_snapshot_is_detected_during_exhaustive_verification() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        fixture.track(&tracked, BASE);
+
+        // Write a corrupt snapshot that no revision references.
+        let orphan_digest = ContentDigest::compute(
+            giwri_core::DigestDomain::DefinitionText,
+            edited().as_bytes(),
+        );
+        let orphan_relative = snapshot_relative(orphan_digest);
+        fs::write(fixture.file(&orphan_relative), b"corrupted content")
+            .expect("writes a corrupt orphan snapshot");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(
+            !audit.is_clean(),
+            "a corrupt unreferenced snapshot must be reported"
+        );
+        assert!(
+            audit
+                .problems
+                .iter()
+                .any(|problem| matches!(problem.kind(), LoreErrorKind::SnapshotDigestMismatch)),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
+    fn a_valid_sibling_revision_shape_is_never_reported_as_corruption() {
+        let fixture = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = fixture.track(&tracked, BASE);
+        let winner = fixture
+            .store
+            .record_revision(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("the first author records");
+        let sibling = fixture
+            .store
+            .record_revision(
+                &tracked,
+                &commented(),
+                winner.revision,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("a sibling from the same parent");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(
+            audit.is_clean(),
+            "siblings are a valid graph shape: {:?}",
+            audit.problems
+        );
+        assert_eq!(audit.revisions, 3);
+        let _ = sibling;
+    }
+
+    #[test]
+    fn a_valid_multiple_parent_revision_shape_is_accepted_by_audit() {
+        // The schema permits multiple parents (a merge). We construct one
+        // by absorbing a record that names two known parents.
+        let source = Fixture::new();
+        let tracked = path("ci.toml");
+        let registration = source.track(&tracked, BASE);
+        let branch = source
+            .store
+            .record_revision(
+                &tracked,
+                &edited(),
+                registration.ritual.head,
+                IdenticalContentPolicy::Refuse,
+            )
+            .expect("records a branch");
+
+        // Build a merge record naming two parents.
+        let identity = DocumentIdentity::compute(&commented())
+            .expect("computes identity")
+            .0;
+        let merge = DefinitionRevisionRecord {
+            revision: DefinitionRevisionId::generate(),
+            lineage: registration.ritual.lineage,
+            parents: vec![registration.root_revision.revision, branch.revision],
+            binding: BindingStatus::Bound,
+            origin: RevisionOrigin::Authored,
+            definition_text: identity.definition_text(),
+            normalized_definition: identity.normalized_definition(),
+            normalized_fault_overlay: identity.normalized_fault_overlay(),
+            normalized_run_metadata: identity.normalized_run_metadata(),
+            definition_schema_version: giwri_definition::SCHEMA_VERSION.to_owned(),
+            provenance_note: None,
+        };
+        source
+            .store
+            .absorb_revision(&merge, &commented())
+            .expect("absorbs the merge record");
+
+        let audit = source.store.audit().expect("audits");
+
+        assert!(
+            audit.is_clean(),
+            "a multiple-parent merge is a valid graph shape: {:?}",
+            audit.problems
+        );
+        assert_eq!(audit.revisions, 3);
+    }
+
+    #[test]
+    fn detect_cycle_returns_none_for_acyclic_graphs() {
+        let a = DefinitionRevisionId::generate();
+        let b = DefinitionRevisionId::generate();
+        let c = DefinitionRevisionId::generate();
+        // a -> b -> c (acyclic chain)
+        assert!(detect_cycle(&[a, b, c], &[(a, b), (b, c)]).is_none());
+        // empty graph
+        assert!(detect_cycle(&[], &[]).is_none());
+        // single node, no edges
+        assert!(detect_cycle(&[a], &[]).is_none());
+    }
+
+    #[test]
+    fn detect_cycle_finds_self_loop_and_longer_cycles() {
+        let a = DefinitionRevisionId::generate();
+        let b = DefinitionRevisionId::generate();
+        let c = DefinitionRevisionId::generate();
+
+        // Self-loop: a -> a
+        assert!(detect_cycle(&[a], &[(a, a)]).is_some());
+
+        // Two-node cycle: a -> b -> a
+        assert!(detect_cycle(&[a, b], &[(a, b), (b, a)]).is_some());
+
+        // Three-node cycle: a -> b -> c -> a
+        assert!(detect_cycle(&[a, b, c], &[(a, b), (b, c), (c, a)]).is_some());
+    }
+
+    #[test]
+    fn detect_cycle_ignores_edges_to_absent_nodes() {
+        let a = DefinitionRevisionId::generate();
+        let absent = DefinitionRevisionId::generate();
+        // a -> absent, but absent is not in the revision_ids: no cycle.
+        assert!(detect_cycle(&[a], &[(a, absent)]).is_none());
+    }
+
+    #[test]
+    fn snapshot_digest_of_entry_parses_valid_hex_and_rejects_nonsense() {
+        let digest =
+            ContentDigest::compute(giwri_core::DigestDomain::DefinitionText, b"some bytes");
+        let hex = digest_hex(digest);
+
+        let parsed = snapshot_digest_of_entry(&hex).expect("parses a valid hex entry");
+        assert_eq!(parsed, digest);
+
+        let error =
+            snapshot_digest_of_entry("not-hex-at-all").expect_err("nonsense is not a digest");
+        assert_eq!(
+            error.kind(),
+            &LoreErrorKind::UnexpectedStoreEntry("not-hex-at-all".to_owned())
+        );
+    }
+
+    #[test]
+    fn audit_collects_storage_key_mismatch_as_a_problem_rather_than_aborting() {
+        let fixture = Fixture::new();
+        let first = fixture.track(&path("ci.toml"), BASE);
+        let second = fixture.track(&path("second.toml"), &edited());
+
+        // Swap the registration bytes so the embedded lineage disagrees.
+        let relative = ritual_relative(first.ritual.lineage);
+        fs::write(fixture.file(&relative), second.ritual.encode())
+            .expect("swaps registration bytes");
+
+        let audit = fixture.store.audit().expect("a broken store still audits");
+
+        assert!(!audit.is_clean());
+        assert!(
+            audit
+                .problems
+                .iter()
+                .any(|problem| matches!(problem.kind(), LoreErrorKind::StorageKeyMismatch { .. })),
+            "problems were {:?}",
+            audit.problems
+        );
+        // The audit continued past the first problem.
+        assert!(
+            audit.rituals >= 1,
+            "the audit counted valid registrations despite the broken one"
+        );
+    }
+
+    #[test]
+    fn audit_reports_a_stray_file_in_the_snapshot_namespace() {
+        let fixture = Fixture::new();
+        fixture.track(&path("ci.toml"), BASE);
+
+        // Place a file in the snapshots directory whose name is not valid hex.
+        let stray = joined(SNAPSHOTS_DIRECTORY, "not-a-hex-digest");
+        fs::write(fixture.file(&stray), b"stray content").expect("writes a stray snapshot file");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(!audit.is_clean());
+        assert!(
+            audit.problems.iter().any(|problem| matches!(
+                problem.kind(),
+                LoreErrorKind::UnexpectedStoreEntry(name) if name == "not-a-hex-digest"
+            )),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
+    fn audit_reports_a_snapshot_whose_bytes_are_not_valid_utf8() {
+        let fixture = Fixture::new();
+        let registration = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
+
+        // Replace the preserved snapshot with non-UTF-8 bytes that hash to the
+        // same digest. Since we cannot construct such bytes, we instead place
+        // non-UTF-8 bytes directly; the content-addressed reader will report a
+        // digest mismatch before the semantic validator even runs.
+        let relative = snapshot_relative(registration.root_revision.definition_text);
+        fs::write(fixture.file(&relative), [0xFF, 0xFE, 0xFD]).expect("writes invalid UTF-8");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(!audit.is_clean());
+        assert!(
+            audit
+                .problems
+                .iter()
+                .any(|problem| matches!(problem.kind(), LoreErrorKind::SnapshotDigestMismatch)),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
+    fn verify_recorded_identity_rejects_non_utf8_bytes() {
+        let record = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
+
+        let error = verify_recorded_identity(&record, &[0xFF, 0xFE, 0xFD])
+            .expect_err("non-UTF-8 bytes cannot have an identity");
+        assert_eq!(error.location(), revision_relative(record.revision));
+        assert_kind(
+            &error,
+            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
+        );
+    }
+
+    #[test]
+    fn detect_cycle_handles_convergent_parents_without_false_positive() {
+        // a has parents [b, c] and c has parent [b]: an acyclic graph where
+        // b is reachable from a through two paths. DFS pushes b twice while
+        // it is white; the first pop processes and finishes it (black), and
+        // the second pop finds it black and skips it — no cycle.
+        let a = DefinitionRevisionId::generate();
+        let b = DefinitionRevisionId::generate();
+        let c = DefinitionRevisionId::generate();
+        assert!(detect_cycle(&[a, b, c], &[(a, b), (a, c), (c, b)]).is_none());
     }
 
     #[test]

@@ -45,3 +45,9 @@ Tracks explicitly called-out tasks that were deferred during implementation. Eac
 - **Why deferred:** PR #16 still implements a single tracked-Ritual continuation reference and does not yet persist Grimoires, Bloodlines, Scions, Chronicles, or Quills as their eventual authority objects. The terminology is settled enough to guide architecture, but renaming code or CLI before the authority model lands would either misrepresent current storage or stabilize an untested surface prematurely.
 - **Prerequisite:** Must be completed before these transitional implementation names enter a frozen long-lived schema or before the authoring/history CLI is declared stable. Future schema work must preserve `GrimoireId` separately from `BloodlineId` and must separate immutable RitualRevision recording from named-history advancement.
 - **Status:** Pending
+
+## Cross-Ritual ancestry constraint verification (2026-08-25)
+- **Deferred from:** `agent-plans/2026-08-25-storage-validation-verification-refactor.md` Step 1 — cross-Ritual trusted parent/reference inconsistency.
+- **What:** Verify that a revision's parent references stay within the same Ritual lineage when the settled record contract requires same-Ritual ancestry. Currently the store allows a record to name any UUID as a parent; a cross-lineage parent pointer would be representable but semantically invalid.
+- **Why deferred:** The current M1 schema does not enforce same-Ritual ancestry as a hard constraint at the storage level. Parent validation checks that parents exist, not that they share a lineage. This constraint becomes meaningful when Bloodline/Scion terminology lands and cross-lineage merges need explicit policy. Adding the check now would require a design decision about whether cross-lineage references are ever legitimate (merge imports, recovered origins).
+- **Status:** Pending

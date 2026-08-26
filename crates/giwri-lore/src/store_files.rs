@@ -183,12 +183,7 @@ impl StoreFiles {
         // entry.
         let mut names: Vec<String> = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|error| {
-                LoreError::new(
-                    relative_directory.to_owned(),
-                    LoreErrorKind::UnreadableStore(error.to_string()),
-                )
-            })?;
+            let entry = require_entry(entry, relative_directory)?;
             names.push(entry.file_name().to_string_lossy().into_owned());
         }
         names.sort();
@@ -207,6 +202,20 @@ impl Drop for MutationLock {
         // nothing left to report and nothing left to do.
         let _ = self.0.unlock();
     }
+}
+
+/// Converts a fallible directory entry into a store result, translating
+/// the operating-system error into a located [`LoreErrorKind::UnreadableStore`].
+fn require_entry(
+    entry: io::Result<fs::DirEntry>,
+    relative_directory: &str,
+) -> Result<fs::DirEntry> {
+    entry.map_err(|error| {
+        LoreError::new(
+            relative_directory.to_owned(),
+            LoreErrorKind::UnreadableStore(error.to_string()),
+        )
+    })
 }
 
 fn unwritable(relative: &str, error: &io::Error) -> LoreError {
@@ -405,6 +414,17 @@ mod tests {
             .expect_err("a directory cannot be opened as a lock file");
         assert_eq!(error.location(), MUTATION_LOCK);
         assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
+    }
+
+    #[test]
+    fn a_failing_directory_entry_is_a_located_store_error() {
+        let error = require_entry(
+            Err(io::Error::other("simulated readdir failure")),
+            REVISIONS_DIRECTORY,
+        )
+        .expect_err("the failing entry must propagate");
+        assert_eq!(error.location(), REVISIONS_DIRECTORY);
+        assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
     }
 
     #[test]

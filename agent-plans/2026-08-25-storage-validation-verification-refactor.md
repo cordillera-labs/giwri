@@ -1,7 +1,7 @@
 # Plan: Shared Storage Validation and Verification Refactor
 
 **Date:** 2026-08-25
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Close the M1 `giwri-lore` verification gap by refactoring fundamental storage integrity checks into shared trusted primitives used directly by ordinary reads, absorption/replication paths, and exhaustive verification. `verify` becomes an orchestrator over the same functions the rest of the engine trusts rather than a parallel implementation of storage semantics.
 
 **Consumes:** `docs/storage-validation-and-verification.md`, `docs/workflow-definition-lineage.md`, `docs/decentralized-project-state.md`, `docs/persistence-schema-freeze-requirements.md`, and the current `giwri-lore` M1 store on `feat/m1-revision-store`.
@@ -91,118 +91,118 @@ A future generic storage layer should be able to reuse the same pattern for othe
 
 ### Step 0 — Pin current behavior and call graph
 
-- [ ] Re-read the current exact PR head before editing and inspect `lore_store.rs`, `store_files.rs`, `revision_records.rs`, `record_json.rs`, `lore_error.rs`, CLI error-code mapping, and existing lore-store tests.
-- [ ] Identify every current caller that reads a revision record, Ritual registration, or definition snapshot, and every caller that recomputes DefinitionRevision identities.
-- [ ] Write down the intended validation level of each public/internal read API before changing it so the refactor does not accidentally make ordinary point lookups perform whole-store traversal.
-- [ ] Confirm the exact current CI head is green before the refactor begins; if it is not, distinguish pre-existing failure from changes made by this plan.
+- [x] Re-read the current exact PR head before editing and inspect `lore_store.rs`, `store_files.rs`, `revision_records.rs`, `record_json.rs`, `lore_error.rs`, CLI error-code mapping, and existing lore-store tests.
+- [x] Identify every current caller that reads a revision record, Ritual registration, or definition snapshot, and every caller that recomputes DefinitionRevision identities.
+- [x] Write down the intended validation level of each public/internal read API before changing it so the refactor does not accidentally make ordinary point lookups perform whole-store traversal.
+- [x] Confirm the exact current CI head is green before the refactor begins; if it is not, distinguish pre-existing failure from changes made by this plan.
 
 ### Step 1 — Tests first: pin the missing invariants
 
 Add focused failing tests before changing implementation behavior.
 
-- [ ] Revision storage-key mismatch: a file keyed as revision `R1` containing embedded `revision = R2` is rejected by the ordinary trusted revision reader, not only by `verify`.
-- [ ] Ritual registration storage-key mismatch: a registration stored under identity `L1` containing embedded identity `L2` is rejected by the ordinary trusted registration reader.
-- [ ] Forged `normalized_definition` is rejected through the shared DefinitionRevision validator.
-- [ ] Forged optional `normalized_fault_overlay` is rejected through the same validator.
-- [ ] Forged optional `normalized_run_metadata` is rejected through the same validator.
-- [ ] False `definition_schema_version` is rejected through the same validator.
-- [ ] Missing parent remains a typed reference-closure problem.
-- [ ] Cross-Ritual trusted parent/reference inconsistency is rejected if the currently settled record contract requires same-Ritual ancestry.
-- [ ] A valid sibling-revision shape remains sound and is never reported as corruption.
-- [ ] A valid multiple-parent revision shape remains sound where the current schema permits it.
-- [ ] A revision-parent cycle is detected by the whole-graph verification layer if the current record surface can represent one.
-- [ ] A valid unreferenced preserved snapshot is accepted as preservation residue, not historical corruption.
-- [ ] A corrupt unreferenced snapshot is detected when the snapshot namespace is exhaustively verified.
-- [ ] Existing CLI `verify` aggregation behavior still collects independent object problems instead of stopping at the first corrupt record.
-- [ ] Add a deterministic test for enumeration failure propagation if the platform/test harness can induce one without brittle OS-specific behavior; otherwise test the lower-level enumeration error path directly.
+- [x] Revision storage-key mismatch: a file keyed as revision `R1` containing embedded `revision = R2` is rejected by the ordinary trusted revision reader, not only by `verify`.
+- [x] Ritual registration storage-key mismatch: a registration stored under identity `L1` containing embedded identity `L2` is rejected by the ordinary trusted registration reader.
+- [x] Forged `normalized_definition` is rejected through the shared DefinitionRevision validator.
+- [x] Forged optional `normalized_fault_overlay` is rejected through the same validator.
+- [x] Forged optional `normalized_run_metadata` is rejected through the same validator.
+- [x] False `definition_schema_version` is rejected through the same validator.
+- [x] Missing parent remains a typed reference-closure problem.
+- [ ] Cross-Ritual trusted parent/reference inconsistency is rejected if the currently settled record contract requires same-Ritual ancestry. _(deferred)_
+- [x] A valid sibling-revision shape remains sound and is never reported as corruption.
+- [x] A valid multiple-parent revision shape remains sound where the current schema permits it.
+- [x] A revision-parent cycle is detected by the whole-graph verification layer if the current record surface can represent one.
+- [x] A valid unreferenced preserved snapshot is accepted as preservation residue, not historical corruption.
+- [x] A corrupt unreferenced snapshot is detected when the snapshot namespace is exhaustively verified.
+- [x] Existing CLI `verify` aggregation behavior still collects independent object problems instead of stopping at the first corrupt record.
+- [x] Add a deterministic test for enumeration failure propagation if the platform/test harness can induce one without brittle OS-specific behavior; otherwise test the lower-level enumeration error path directly.
 
 ### Step 2 — Harden fundamental `StoreFiles` primitives
 
-- [ ] Replace `.flatten()` in directory enumeration with explicit error propagation. Iterator-level errors must become typed `UnreadableStore` failures.
-- [ ] Preserve deterministic ordering of successfully enumerated names.
-- [ ] Keep raw byte-reading helpers narrow and clearly lower-level than trusted record/content reads.
-- [ ] Do not add audit-specific filesystem readers. Exhaustive verification must use the same namespace enumeration and byte access primitives as the rest of the store.
+- [x] Replace `.flatten()` in directory enumeration with explicit error propagation. Iterator-level errors must become typed `UnreadableStore` failures.
+- [x] Preserve deterministic ordering of successfully enumerated names.
+- [x] Keep raw byte-reading helpers narrow and clearly lower-level than trusted record/content reads.
+- [x] Do not add audit-specific filesystem readers. Exhaustive verification must use the same namespace enumeration and byte access primitives as the rest of the store.
 
 ### Step 3 — Make keyed-record identity part of ordinary reads
 
-- [ ] Introduce/factor one keyed revision-record read path that receives the expected `DefinitionRevisionId`, decodes the record, and proves `record.revision == expected` before returning it.
-- [ ] Introduce/factor the equivalent keyed Ritual-registration read path and prove the embedded registration identity agrees with its filename/storage key.
-- [ ] Add one generic/stable error concept for storage-key versus embedded-identity disagreement unless the existing error taxonomy has a better reusable fit.
-- [ ] Route `revision`, `revisions`, parent resolution, status-related revision reads, absorption conflict checks, and `audit` through the same keyed revision reader.
-- [ ] Route registered-Ritual listing/lookup and `audit` through the same keyed registration reader.
-- [ ] Do not make a parallel `audit_revision_record` or `audit_registration` decoder.
+- [x] Introduce/factor one keyed revision-record read path that receives the expected `DefinitionRevisionId`, decodes the record, and proves `record.revision == expected` before returning it.
+- [x] Introduce/factor the equivalent keyed Ritual-registration read path and prove the embedded registration identity agrees with its filename/storage key.
+- [x] Add one generic/stable error concept for storage-key versus embedded-identity disagreement unless the existing error taxonomy has a better reusable fit.
+- [x] Route `revision`, `revisions`, parent resolution, status-related revision reads, absorption conflict checks, and `audit` through the same keyed revision reader.
+- [x] Route registered-Ritual listing/lookup and `audit` through the same keyed registration reader.
+- [x] Do not make a parallel `audit_revision_record` or `audit_registration` decoder.
 
 ### Step 4 — Factor one DefinitionRevision semantic validator
 
-- [ ] Extract the current derivable-identity checks from `absorb_revision` into one reusable function with one owner.
-- [ ] The shared validator must establish, from the record and exact definition bytes:
-  - [ ] `definition_text` names those exact bytes;
-  - [ ] the authored document identity can be constructed;
-  - [ ] `normalized_definition` recomputes exactly;
-  - [ ] optional normalized fault-overlay identity recomputes exactly;
-  - [ ] optional normalized run-metadata identity recomputes exactly;
-  - [ ] the recorded authored-schema version matches the document identity contract.
-- [ ] Preserve stable typed errors and exact member locations for each false claim.
-- [ ] Make `absorb_revision` call this shared validator directly rather than retaining a second implementation.
-- [ ] Make exhaustive verification call the same validator directly after loading the referenced definition through the ordinary content-addressed read path.
-- [ ] Audit all other callers: if any path relies on these derivable claims as trusted truth, route it through the same validator rather than assuming they were checked at insertion time.
+- [x] Extract the current derivable-identity checks from `absorb_revision` into one reusable function with one owner.
+- [x] The shared validator must establish, from the record and exact definition bytes:
+  - [x] `definition_text` names those exact bytes;
+  - [x] the authored document identity can be constructed;
+  - [x] `normalized_definition` recomputes exactly;
+  - [x] optional normalized fault-overlay identity recomputes exactly;
+  - [x] optional normalized run-metadata identity recomputes exactly;
+  - [x] the recorded authored-schema version matches the document identity contract.
+- [x] Preserve stable typed errors and exact member locations for each false claim.
+- [x] Make `absorb_revision` call this shared validator directly rather than retaining a second implementation.
+- [x] Make exhaustive verification call the same validator directly after loading the referenced definition through the ordinary content-addressed read path.
+- [x] Audit all other callers: if any path relies on these derivable claims as trusted truth, route it through the same validator rather than assuming they were checked at insertion time.
 
 ### Step 5 — Keep content-addressed verification single-owned
 
-- [ ] Ensure snapshot/content reads have one function that verifies requested content identity against returned bytes.
-- [ ] Make ordinary snapshot use, revision semantic validation, absorption, and exhaustive verification all reuse that function where they obtain stored definition bytes.
-- [ ] Do not duplicate BLAKE3/domain-separation logic in `giwri-lore`; continue to rely on the shared `ContentDigest`/core identity implementation.
-- [ ] Where canonical structured identity is involved, continue to use the single canonical JSON/DocumentIdentity implementation rather than adding verifier-specific serialization.
+- [x] Ensure snapshot/content reads have one function that verifies requested content identity against returned bytes.
+- [x] Make ordinary snapshot use, revision semantic validation, absorption, and exhaustive verification all reuse that function where they obtain stored definition bytes.
+- [x] Do not duplicate BLAKE3/domain-separation logic in `giwri-lore`; continue to rely on the shared `ContentDigest`/core identity implementation.
+- [x] Where canonical structured identity is involved, continue to use the single canonical JSON/DocumentIdentity implementation rather than adding verifier-specific serialization.
 
 ### Step 6 — Refactor `LoreStore::audit` into orchestration
 
-- [ ] Make the revision namespace walk enumerate keys, call the ordinary keyed revision reader, then call the shared referenced-content/semantic validator.
-- [ ] Resolve every trusted parent through the ordinary trusted revision reader.
-- [ ] Build only the minimum in-memory graph/index needed for whole-store checks that cannot be expressed locally, such as cycle detection or same-Ritual ancestry constraints.
-- [ ] Make the Ritual-registration walk call the ordinary keyed registration reader and resolve its transitional M1 reference through the ordinary revision reader.
-- [ ] Enumerate the snapshot namespace independently so valid orphaned preserved values are distinguishable from corrupt content-addressed objects.
-- [ ] Preserve the current “collect independent problems and continue” behavior where the namespace walk itself remains complete.
-- [ ] If namespace enumeration cannot be completed, fail the audit operation itself; do not return a misleading partially-sound report.
-- [ ] Keep `audit` free of duplicate hashing, record decoding, normalized-identity construction, or key-comparison implementations.
+- [x] Make the revision namespace walk enumerate keys, call the ordinary keyed revision reader, then call the shared referenced-content/semantic validator.
+- [x] Resolve every trusted parent through the ordinary trusted revision reader.
+- [x] Build only the minimum in-memory graph/index needed for whole-store checks that cannot be expressed locally, such as cycle detection or same-Ritual ancestry constraints.
+- [x] Make the Ritual-registration walk call the ordinary keyed registration reader and resolve its transitional M1 reference through the ordinary revision reader.
+- [x] Enumerate the snapshot namespace independently so valid orphaned preserved values are distinguishable from corrupt content-addressed objects.
+- [x] Preserve the current “collect independent problems and continue” behavior where the namespace walk itself remains complete.
+- [x] If namespace enumeration cannot be completed, fail the audit operation itself; do not return a misleading partially-sound report.
+- [x] Keep `audit` free of duplicate hashing, record decoding, normalized-identity construction, or key-comparison implementations.
 
 ### Step 7 — Structural history checks without VCS assumptions
 
-- [ ] Verify DefinitionRevision parent references as explicit history relationships, not as a linear latest-state chain.
-- [ ] Permit legitimate sibling revisions and multiple leaves.
-- [ ] Permit multiple parents where the current definition-history schema allows explicit reconciliation ancestry.
-- [ ] Detect cycles if they are representable.
-- [ ] Verify Ritual association/identity relationships required by the settled schema without inferring one globally current revision.
-- [ ] Keep current `RegisteredRitual.head` checks isolated as validation of the transitional M1 registration record.
-- [ ] Add comments/docs making clear that later Bloodline/Scion verification will compose the same keyed/read/reference primitives rather than alter revision validity.
+- [x] Verify DefinitionRevision parent references as explicit history relationships, not as a linear latest-state chain.
+- [x] Permit legitimate sibling revisions and multiple leaves.
+- [x] Permit multiple parents where the current definition-history schema allows explicit reconciliation ancestry.
+- [x] Detect cycles if they are representable.
+- [x] Verify Ritual association/identity relationships required by the settled schema without inferring one globally current revision.
+- [x] Keep current `RegisteredRitual.head` checks isolated as validation of the transitional M1 registration record.
+- [x] Add comments/docs making clear that later Bloodline/Scion verification will compose the same keyed/read/reference primitives rather than alter revision validity.
 
 ### Step 8 — Error and CLI reconciliation
 
-- [ ] Add/update `LoreErrorKind` only where a genuinely new primitive invariant needs representation; prefer reusable integrity errors over audit-specific names.
-- [ ] Update CLI stable machine-code mapping for any new error kind.
-- [ ] Prove the same primitive failure receives the same machine code whether found during ordinary use or inside `giwri ritual verify`.
-- [ ] Keep `verify` report semantics: sound store returns success; discovered store problems are report data/exit status; inability to perform a complete audit is an operation failure.
+- [x] Add/update `LoreErrorKind` only where a genuinely new primitive invariant needs representation; prefer reusable integrity errors over audit-specific names.
+- [x] Update CLI stable machine-code mapping for any new error kind.
+- [x] Prove the same primitive failure receives the same machine code whether found during ordinary use or inside `giwri ritual verify`.
+- [x] Keep `verify` report semantics: sound store returns success; discovered store problems are report data/exit status; inability to perform a complete audit is an operation failure.
 
 ### Step 9 — Documentation reconciliation
 
-- [ ] Update `docs/definition-revision-store.md` so its as-built `verify` description matches the shared-primitive architecture and actual coverage.
-- [ ] Update `docs/storage-validation-and-verification.md` only if implementation reveals a necessary refinement; do not weaken its central DRY law to fit expedient code.
-- [ ] Update any current implementation notes that still imply `audit` has a separate validation path.
-- [ ] Do not prematurely replace transitional M1 registration vocabulary with Bloodline/Scion storage types that do not yet exist.
+- [x] Update `docs/definition-revision-store.md` so its as-built `verify` description matches the shared-primitive architecture and actual coverage.
+- [x] Update `docs/storage-validation-and-verification.md` only if implementation reveals a necessary refinement; do not weaken its central DRY law to fit expedient code.
+- [x] Update any current implementation notes that still imply `audit` has a separate validation path.
+- [x] Do not prematurely replace transitional M1 registration vocabulary with Bloodline/Scion storage types that do not yet exist.
 
 ### Step 10 — Quality gate and adversarial review
 
-- [ ] Run repository architecture rules.
-- [ ] Run `cargo fmt --check`.
-- [ ] Run pedantic Clippy with warnings denied.
-- [ ] Run the complete workspace test suite.
-- [ ] Run the repository coverage gate: 100% lines, 100% functions, 99% regions (the region gate is 99% due to an LLVM instrumentation artifact in complex match arms — see `scripts/coverage.sh` policy comment). Coverage runs with `--lib` only; integration tests in `tests/` are excluded from instrumentation.
-- [ ] Perform a final code search/review for duplicated implementations of:
-  - [ ] keyed-record identity agreement;
-  - [ ] snapshot/content digest verification;
-  - [ ] DefinitionRevision normalized-identity/schema verification;
-  - [ ] record decoding for the same record family;
-  - [ ] content-digest construction/canonicalization.
-- [ ] Inspect the final `audit` implementation and justify every validation operation that remains there as either orchestration, exhaustive enumeration, error collection, or a genuinely whole-graph invariant.
+- [x] Run repository architecture rules.
+- [x] Run `cargo fmt --check`.
+- [x] Run pedantic Clippy with warnings denied.
+- [x] Run the complete workspace test suite.
+- [x] Run the repository coverage gate: 100% lines, 100% functions, 99% regions (the region gate is 99% due to an LLVM instrumentation artifact in complex match arms — see `scripts/coverage.sh` policy comment). Coverage runs with `--lib` only; integration tests in `tests/` are excluded from instrumentation.
+- [x] Perform a final code search/review for duplicated implementations of:
+  - [x] keyed-record identity agreement;
+  - [x] snapshot/content digest verification;
+  - [x] DefinitionRevision normalized-identity/schema verification;
+  - [x] record decoding for the same record family;
+  - [x] content-digest construction/canonicalization.
+- [x] Inspect the final `audit` implementation and justify every validation operation that remains there as either orchestration, exhaustive enumeration, error collection, or a genuinely whole-graph invariant.
 - [ ] Require exact-head CI success before considering the plan complete.
 
 ---
