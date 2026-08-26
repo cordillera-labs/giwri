@@ -6,6 +6,65 @@ Treat the current repository as authoritative for GIWRI architecture and impleme
 
 Keep implementation, tests, and documentation consistent. Preserve the repository quality gate: 100% line and function coverage, plus the documented region threshold in `scripts/coverage.sh`. The region gate is currently 99% only because of a confirmed LLVM coverage-instrumentation artifact; do not lower it further or use that exception to excuse genuinely uncovered code, and restore 100% regions when the toolchain artifact is resolved.
 
+## Authoritative documents
+
+Read the relevant documents below before changing architecture, semantics, terminology, or persistence in their domain. The `docs/` directory is authoritative; this index groups them by concern.
+
+**Architecture and roadmap:**
+- `docs/roadmap.md` — milestones, V1 release boundary, feature sequencing
+- `docs/technical-spec.md` — architecture snapshot
+- `docs/engineering-rules.md` — engineering constraints and local gates
+- `docs/architecture-freeze-synthesis.md` — freeze decisions and rationale
+
+**Graph model and execution:**
+- `docs/control-execution-semantics.md` — control flow, Waking lifecycle, sandbox contract, retry
+- `docs/state-transition-and-dataflow-semantics.md` — dataflow, bindings, state transitions
+- `docs/execution-identity-and-environment.md` — run identity, environment cohorts, UUIDv7 law
+- `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety, ambiguous Waking policy
+- `docs/execution-sandbox-isolation.md` — kernel-level Waking isolation: namespaces, Landlock, seccomp, composition strategy
+- `docs/fault-injection-semantics-and-conformance.md` — fault families, injection, conformance
+- `docs/authored-surface-schema.md` — V1 authored workflow surface
+
+**Storage and persistence:**
+- `docs/storage-and-execution-view-semantics.md` — CAS, execution views, storage boundaries
+- `docs/storage-validation-and-verification.md` — DRY verification law, shared-primitive architecture
+- `docs/persistence-schema-freeze-requirements.md` — schema freeze criteria and policy
+- `docs/definition-revision-store.md` — `giwri-lore` M1 store: revisions, registrations, snapshots, verify
+
+**History and identity:**
+- `docs/workflow-definition-lineage.md` — revision history, lineage, provenance
+- `docs/history-identity-vocabulary.md` — Grimoire/Bloodline/Scion/Chronicle/Quill/Strand vocabulary
+- `docs/decentralized-project-state.md` — project state convergence, evidence merge
+- `docs/project-state-lineage-and-selection.md` — project-state lineage and experimental ancestry
+- `docs/experimental-version-control.md` — GIWRI as experimental version control
+
+**Mapped expansion and gather:**
+- `docs/gather-population-record-encoding.md` — population record encoding (frozen)
+- `docs/gather-population-record-sketch.md` — population record design sketch
+- `docs/gather-projection-and-materialization-semantics.md` — gather projection and materialization
+- `docs/definition-bundling-and-continuation-semantics.md` — bundling and continuation
+
+**Lifecycle and reclamation:**
+- `docs/interment-resurrection-convergence.md` — Interment, resurrection, convergent history
+- `docs/retention-residency-and-archive-semantics.md` — retention, residency, archive
+- `docs/payload-release-and-cremation-semantics.md` — payload release and Cremation
+- `docs/reconstruction-fidelity-metric.md` — reconstruction fidelity metric
+
+**Research and tooling:**
+- `docs/empirical-agentic-graph-engineering.md` — EAGE thesis and research framing
+- `docs/eage-paper-and-preliminary-results-plan.md` — paper plan
+- `docs/empirical-graph-literature-review-agenda.md` — literature review agenda
+- `docs/workflow-tooling-failure-matrix.md` — workflow tooling failure matrix
+- `docs/workflow-tooling-failure-matrix-research.md` — failure-mode research
+- `docs/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology
+- `docs/user-stories.md` — user stories
+- `docs/developer-tooling.md` — `giwri-dev` self-inspection interface
+- `docs/lore.md` — lore guide (thematic prose rules)
+
+**Other project-root files:**
+- `DEFERRED.md` — explicitly deferred work with context and prerequisites
+- `agent-plans/` — dated implementation plans (see Planning section below)
+
 ## Planning
 
 - **Always store implementation plans in `agent-plans/`** at the project root. Prefix filenames with the date in `YYYY-MM-DD` format, for example `2026-08-25-storage-validation-verification-refactor.md`.

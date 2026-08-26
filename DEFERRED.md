@@ -51,6 +51,17 @@ Tracks explicitly called-out tasks that were deferred during implementation. Eac
 - **Prerequisite:** Must be completed before these transitional implementation names enter a frozen long-lived schema or before the authoring/history CLI is declared stable. Future schema work must preserve `GrimoireId` separately from `BloodlineId`, separate immutable RitualRevision recording from named-history advancement, represent divergent Scion frontiers without last-writer-wins collapse, enforce strict intra-Grimoire RitualRevision ancestry, and represent tethering additively.
 - **Status:** Pending
 
+## Lightweight execution sandboxing (2026-08-26)
+- **Deferred from:** Architectural discussion during M1 PR #16 review.
+- **What:** Node execution steps must run inside a lightweight Linux sandbox with controlled filesystem visibility (read-only inputs, writable outputs), no network access, PID/IPC isolation, and die-with-parent semantics. The chosen approach is to compose GIWRI-owned isolation from battle-tested Rust primitives rather than depending on an all-in-one crate or shelling out to an external tool:
+  - **`nix`** — safe wrappers for namespace creation (`clone` with `CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWIPC`), `pivot_root`, `mount`.
+  - **`landlock`** — official upstream Rust binding for the Landlock LSM (Linux 5.13+). Unprivileged filesystem access control: restrict which paths a process can read, write, or execute.
+  - **Seccomp BPF** — syscall allowlisting, either via `extrasafe` or direct BPF filter setup.
+  - Resource limits via `setrlimit` / cgroup v2 as needed.
+- **Why this approach:** No single Rust sandbox crate has bwrap-level maturity and adoption. `hakoniwa` is the closest all-in-one but has a small community and LGPL-3.0 licensing. The compose-your-own path keeps each piece battle-tested, avoids license constraints, and lets GIWRI own the integration layer (~200–400 lines) shaped to its specific execution model. Evaluated alternatives: bubblewrap (C, shell-out), kern (Rust container runtime, more machinery than needed), hakoniwa (LGPL, small community).
+- **Why deferred:** M1 scope is persistence and history. No untrusted code execution path exists yet. This becomes load-bearing when Rituals gain shell-step or script-node capabilities.
+- **Status:** Pending
+
 ## Intra-Grimoire ancestry verification implementation (2026-08-25)
 - **Deferred from:** `agent-plans/2026-08-25-storage-validation-verification-refactor.md` Step 1 — cross-Ritual trusted parent/reference inconsistency.
 - **Architecture decision:** Settled 2026-08-26. RitualRevision parentage is strictly intra-Grimoire. A child revision may name zero or more parents only from its own Grimoire. Cross-Grimoire ancestry edges are invalid.
