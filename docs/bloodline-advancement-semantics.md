@@ -10,6 +10,8 @@ The central laws are:
 
 > **RitualRevision ancestry records authoring derivation. Bloodline advancement ancestry records selection causality. Neither may be inferred from the other.**
 
+> **Tethering may make new revisions eligible for Bloodline selection, but it never advances a Bloodline or moves a Scion by itself.**
+
 > **The happy-path CLI may infer ancestry only from trustworthy authoring context that proves the relationship. If that context is absent or stale, the CLI must surface the missing choice rather than invent ancestry.**
 
 > **Ordinary Bloodline advancement is ancestry-monotonic. Divergent succession requires explicit reconciliation.**
@@ -135,7 +137,55 @@ Exact command names remain deliberately unfrozen.
 
 ---
 
-## 5. Stale authoring context preserves what actually happened
+## 5. Tethering may enable a separate Bloodline disposition
+
+An ancestry tether is not a Bloodline operation. Its only authority is to establish previously unresolved RitualRevision ancestry according to `ritual-revision-tethering-semantics.md`.
+
+A successful tether may nevertheless change which RitualRevisions are eligible targets for Bloodline operations. When a previously untethered component becomes root-connected beneath a revision that participates in one or more Bloodlines, GIWRI should inspect the resulting graph and surface the meaningful selection choices rather than silently adopting the component into those Bloodlines.
+
+For a simple continuation:
+
+```text
+Bloodline "stable" -> Scion R3
+
+R1 -> R2 -> R3 -> D4 -> D5
+```
+
+newly tethered `D4` and `D5` may become valid advancement targets. The legitimate choices include leaving `stable` at `R3` or explicitly advancing it to an eligible descendant.
+
+If the newly tethered component branches:
+
+```text
+           D5
+          /
+R3 -> D4
+          \
+           D6
+```
+
+GIWRI must not guess which branch tip should become the Scion. The exact eligible candidates should be surfaced for explicit selection.
+
+If the tether attaches a component beneath an older revision in a Bloodline whose current Scion has already advanced elsewhere, the component may represent a divergent maintained continuation. Leaving the existing Bloodline unchanged remains valid. An explicit attempt to select the new branch is governed by the normal stale-frontier/rival-Scion rules below, and creating a separate Bloodline may also be appropriate.
+
+A revision may be relevant to several Bloodlines. Each Bloodline disposition is a separate selection authority; tethering does not cause a component to inherit every Bloodline that passes through its attachment point.
+
+The command-line interaction may compose these operations ergonomically while retaining their durable separation:
+
+```text
+record tether
+    -> discover affected Bloodline choices
+    -> optionally record one or more explicit Bloodline Advances
+```
+
+Interactive mode may present selectors for those choices. Machine-readable or otherwise non-interactive operation should expose the available explicit follow-up actions, with enough structured information to select or construct a complete valid invocation, but must not choose automatically.
+
+If the post-tether interaction is declined, cancelled, exited, fails, or reaches non-interactive completion without an explicit Bloodline selection, **no Bloodline advancement observation is recorded and every Scion remains unchanged**. The already-recorded tether remains truthful history and is not rolled back. If a follow-up Advance is attempted but fails to record, that failure likewise does not undo the tether.
+
+This is the same authority-separation principle as Record followed by Advance: a newly established historical fact can survive without any corresponding maintained-history selection.
+
+---
+
+## 6. Stale authoring context preserves what actually happened
 
 Suppose a working Ritual was based on:
 
@@ -185,7 +235,7 @@ GIWRI must not offer ancestry rewriting as a convenience substitute for actual r
 
 ---
 
-## 6. Ordinary advancement is ancestry-monotonic
+## 7. Ordinary advancement is ancestry-monotonic
 
 For a resolved Bloodline with one Scion, ordinary advancement continues that maintained line.
 
@@ -199,7 +249,7 @@ This keeps Bloodline meaningful as maintained continuation rather than as an arb
 
 ---
 
-## 7. Concurrent advancement creates rival Scion claimants
+## 8. Concurrent advancement creates rival Scion claimants
 
 Two legitimate advances from the same observed frontier do not overwrite one another.
 
@@ -227,7 +277,7 @@ More playful duel/heir/throne language belongs to optional lore or porcelain, no
 
 ---
 
-## 8. Reconciliation observes the full rival frontier
+## 9. Reconciliation observes the full rival frontier
 
 Once a Bloodline has rival Scion claimants, ordinary advancement is unavailable until the succession is explicitly reconciled.
 
@@ -255,7 +305,7 @@ The advancement layer does not claim that R46 is a textual merge. Its RitualRevi
 
 ---
 
-## 9. CLI ancestry affordances
+## 10. CLI ancestry affordances
 
 The user-facing surface should follow one rule:
 
@@ -268,6 +318,9 @@ Expected behavior by situation:
 | Working Ritual established from known Scion | infer exact base revision | infer frontier captured with authoring context |
 | Advance an already-recorded descendant | already recorded | current resolved frontier observed by the advance action |
 | Raw or untracked edited file | do not infer | none until explicitly associated |
+| Newly tethered simple descendant | ancestry established by separate tether authority | offer explicit Advance or leave Bloodline unchanged |
+| Newly tethered branch with several eligible tips | ancestry established by separate tether authority | surface exact candidates; do not guess a Scion |
+| Newly tethered divergence below historical Bloodline revision | ancestry established by separate tether authority | leave unchanged, explicitly create divergence under stale-frontier rules, or create another Bloodline |
 | Known stale working context | preserve actual old parent | preserve old observed frontier; surface divergence consequence |
 | Divergent Bloodline reconciliation | supplied by the actual revision/reconciliation operation | require the full rival frontier |
 | New Bloodline from existing revision | no new revision required | create a new Bloodline selection root at that revision |
@@ -277,7 +330,7 @@ The current `giwri ritual {track,status,record,snapshot,import,verify}` surface 
 
 ---
 
-## 10. Difference from optimistic external mutation
+## 11. Difference from optimistic external mutation
 
 Advance and Publish both act against observed pre-state, but stale state has different consequences.
 
@@ -299,7 +352,7 @@ This is intentional. GIWRI preserves decentralized historical disagreement rathe
 
 ---
 
-## 11. Schema boundary
+## 12. Schema boundary
 
 The following semantics are accepted and should guide the history-model implementation:
 
@@ -307,6 +360,11 @@ The following semantics are accepted and should guide the history-model implemen
 - each advancement records the exact Bloodline and exact observed selection frontier;
 - advancement targets an exact RitualRevision in the same Grimoire;
 - RitualRevision ancestry and advancement ancestry are independent relations;
+- tethering may make revisions eligible for selection but never records selection authority implicitly;
+- post-tether Bloodline disposition is optional and separate from the tether authority;
+- failure, cancellation, exit, or non-interactive omission of post-tether disposition leaves Bloodline history and Scions unchanged while preserving the recorded tether;
+- branching newly tethered history requires explicit target selection rather than inferred Scion choice;
+- several affected Bloodlines are handled independently;
 - ordinary advancement is ancestry-monotonic;
 - concurrent advancement may create a representable rival-Scion frontier;
 - divergent named Bloodlines fail closed for ordinary invocation until reconciliation;
@@ -314,4 +372,4 @@ The following semantics are accepted and should guide the history-model implemen
 - truthful RitualRevision recording survives a failed or refused advancement;
 - trustworthy authoring context may drive safe CLI inference, while missing or stale context must be surfaced rather than guessed.
 
-Still open are the exact `BloodlineAdvance` record name and field encoding, actor/origin and chronology fields, storage layout, command spelling, authoring-context persistence mechanics, and the exact atomicity boundary of convenience commands.
+Still open are the exact `BloodlineAdvance` record name and field encoding, actor/origin and chronology fields, storage layout, command spelling, authoring-context persistence mechanics, the exact atomicity boundary of convenience commands, and the exact interactive/structured rendering of post-tether Bloodline choices.
