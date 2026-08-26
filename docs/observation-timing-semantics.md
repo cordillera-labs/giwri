@@ -16,16 +16,16 @@ Two observations are ordered by explicit causal edges — parentage, dataflow de
 
 The millisecond-precision time encoded into UUIDv7 identifiers exists for storage locality, index friendliness, and coarse range-scan efficiency. It is not the authoritative record of when an observation occurred. Durable observations carry explicit timestamp fields; consumers must not extract embedded UUID time as a substitute.
 
-> **Duration is meaningful only within one executor session.**
+> **Wall clock records chronology. Monotonic time measures elapsed duration.**
 
-A monotonic duration measured on one executor cannot be compared to a duration on another. Cross-executor duration comparison requires shared time infrastructure that GIWRI does not assume exists.
+Wall-clock time may step because of synchronization or administrative correction, even within one executor session. Elapsed durations used for execution timing, timeout enforcement, or performance analysis therefore derive from a monotonic clock on the executor that performed the operation. GIWRI persists the resulting interval rather than treating raw monotonic-clock readings as portable timestamps.
 
 ## What gets timestamped
 
 Every independently created durable observation carries an explicit wall-clock timestamp recorded by the executor that created it. This includes:
 
 - RitualRevision authoring/record observations;
-- Waking lifecycle events (start, completion, failure);
+- Waking authorization observations and `WakingResult` terminal observations;
 - GraphInstance start;
 - Capture observations;
 - Publish/effect attempts and outcomes;
@@ -33,9 +33,11 @@ Every independently created durable observation carries an explicit wall-clock t
 - tether-resolution and cross-Grimoire derivation observations;
 - project-state Promotion/Advance;
 - Interment/Resurrection;
-- import/absorption observations.
+- other independently created authoritative observations, including import/reconciliation records where those operations have their own durable authority records.
 
-Preserved immutable semantic content (CAS values, snapshot bytes, tree digests) does not carry a timestamp. Preservation is content-addressed; when it happened is a property of the preservation operation, not the preserved value.
+This list does not create new observation families by itself. Whether an operation such as absorption is independently recorded is determined by that operation's authority semantics; when it is independently recorded, its observation follows the same timing rules.
+
+Preserved immutable semantic content (CAS values, snapshot bytes, tree digests) does not carry a timestamp. Preservation is content-addressed; when it happened is a property of an authoritative preservation/operation observation if one exists, not the preserved value.
 
 ## Timestamp representation
 
@@ -47,9 +49,9 @@ ObservationTimestamp
     clock:  synchronized | unsynchronized | unknown
 ```
 
-**Precision:** Milliseconds. GIWRI's primary workloads — agents, compilers, renderers, evaluations — run on human-perceptible timescales. Sub-millisecond precision is not needed and would be false precision on most executor clocks. If nanosecond-precision monotonic timing becomes useful for specific performance analysis, it can be added as a separate optional field later without changing the core timestamp model.
+**Precision:** Milliseconds. GIWRI's primary workloads — agents, compilers, renderers, evaluations — run on human-perceptible timescales. Sub-millisecond wall-clock precision is not needed and would be false precision on most executor clocks. Higher-resolution monotonic measurement may be useful internally without changing the persisted V1 duration unit.
 
-**Clock quality:** The `clock` field records what the executor knows about its own clock at the time of the observation:
+**Clock quality:** The `clock` field records what the executor knows about its own wall clock at the time of the observation:
 
 - `synchronized` — the executor believes its clock is disciplined by NTP, PTP, or equivalent. The timestamp is likely close to real UTC but is still not authoritative for ordering.
 - `unsynchronized` — the executor knows or suspects its clock is not externally disciplined. Common for offline machines, air-gapped environments, CI runners with broken NTP, and fresh VMs.
@@ -59,22 +61,26 @@ Clock quality is self-reported and advisory. A `synchronized` claim does not mak
 
 ## Duration
 
-An observation that spans time (a Waking, a Capture operation, a Publish attempt) may carry a duration:
+An observation that spans time (a Waking attempt, a Capture operation, a Publish attempt) may carry a duration:
 
 ```text
 ObservationDuration
-    elapsed_ms: integer    wall-clock milliseconds between start and completion
+    elapsed_ms: integer    elapsed milliseconds measured from a monotonic clock
 ```
 
-Duration is measured by the single executor that performed the operation. It is wall-clock elapsed time, not CPU time. It is meaningful for:
+Duration is measured by the single executor that performed the operation. It is elapsed real time, not CPU time, and does not derive from subtracting persisted UTC wall-clock timestamps.
+
+A Waking's authoritative launch boundary is the Waking observation itself. Its terminal physical-attempt fact is the corresponding `WakingResult`. When a Waking completes with a terminal result, the result may record the monotonic elapsed interval for that physical attempt. A recorded Waking with no authoritative `WakingResult` remains the existing ambiguous potentially-executed state; timing does not introduce a separate start/completion/failure transition log.
+
+Persisted elapsed durations are meaningful for:
 
 - human-facing "how long did this take" display;
-- coarse performance comparison between Wakings on the same executor or equivalent environment cohorts;
-- timeout and resource-limit enforcement within one executor session.
+- timeout and resource-limit enforcement within the executing process/session;
+- performance comparison when the analyst accounts for the relevant execution environment and workload cohort.
 
-Duration is not meaningful for cross-executor comparison unless the executors share equivalent environment cohorts and the analysis explicitly accounts for infrastructure variance.
+Elapsed intervals from different executors can be compared numerically without synchronized wall clocks. Whether such a comparison is analytically meaningful depends on environment equivalence, workload comparability, virtualization/scheduling effects, and other cohort variables — not on clock synchronization between the executors.
 
-Monotonic-clock nanosecond precision is a potential future addition for performance-sensitive analysis. It is not part of the V1 model.
+V1 persists millisecond elapsed duration. An implementation may use higher-resolution monotonic clocks internally and round or convert to milliseconds for the durable record. Persisting raw monotonic clock values, epochs, or nanosecond timestamps is not required for V1 because monotonic clock epochs are executor-local and the portable semantic value is the measured interval.
 
 ## Reconciliation and merge
 
@@ -82,7 +88,8 @@ When histories from disconnected executors are merged:
 
 - Each observation retains its original timestamp and clock-quality field unchanged. Timestamps are immutable facts about what the recording executor's clock said at the time; they are never rewritten during merge, replication, or reconciliation.
 - Conflicting chronological ordering across executors (executor A's observation appears "later" than executor B's despite being causally prior) is expected and must not be treated as corruption or inconsistency. The causal graph is authoritative; timestamps are metadata.
-- Merge/reconciliation operations themselves are new observations with their own timestamps from the executor performing the merge.
+- Merge/reconciliation operations that create new authoritative observations receive their own timestamps from the executor performing them.
+- Recorded elapsed durations remain unchanged. They describe intervals measured by the executor that performed the operation and do not require adjustment when histories move between replicas.
 
 ## Chronological queries
 
@@ -111,7 +118,8 @@ The explicit `ObservationTimestamp` is the authoritative time record. UUID-embed
 ## Explicit non-goals
 
 - **Global ordering from timestamps.** Timestamps do not determine happens-before. Causal edges do.
-- **Nanosecond precision.** Not needed for GIWRI's primary workloads. Deferrable.
+- **Portable raw monotonic timestamps.** GIWRI persists elapsed intervals, not executor-local monotonic epochs.
+- **Sub-millisecond durable duration precision.** V1 records elapsed milliseconds; higher-resolution internal measurement can be added or retained later if a demonstrated analytical need justifies it.
 - **Trusted time infrastructure.** GIWRI does not require or provide a trusted time service. Clock quality is self-reported.
 - **CPU time or resource accounting.** These belong to execution-environment telemetry, not the observation timing model.
 - **Correcting skewed timestamps.** Recorded timestamps are immutable. If a clock was wrong, the observation records what the clock said; correction is a separate analytical concern, not a storage rewrite.
