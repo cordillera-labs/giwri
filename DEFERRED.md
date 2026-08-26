@@ -16,12 +16,22 @@ Tracks explicitly called-out tasks that were deferred during implementation. Eac
 - **Why deferred:** No concrete use case yet. The current design (author carries order inside the item if it matters) is sufficient and keeps the population encoding simpler. Revisit when a real workflow needs recoverable source order and embedding an index in the item is too awkward.
 - **Status:** Pending
 
-## Bloodline/scion/tethered terminology package (2026-08-25)
-- **Deferred from:** Terminology audit during PR #16 review — identified VCS-inherited terms that will collide when Ritual branching and graph-instance pinning land (M2).
-- **What:** Three renames to own GIWRI's lineage vocabulary:
-  1. `WorkflowLineageId` → `BloodlineId` — the identity thread across all revisions of a Ritual. "Lineage" is overloaded: it currently names both definition versioning and (in docs) graph-instance continuation. "Bloodline" scopes it to the Ritual's revision chain and frees "lineage" for instance-level use.
-  2. `RegisteredRitual.head` → `.scion` — the current revision pointer. "Head" invites git mental models (detached head, HEAD~1) that don't apply; "scion" (the living heir of a line) is precise, branch-safe (each branch has its own scion), and has no VCS collision.
-  3. `BindingStatus::Bound/Unbound` → `Tethered/Untethered` — whether a revision's parentage is verified. "Bound" collides with input/create bindings in giwri-definition; "tethered" carries the same meaning (anchored to the bloodline) without overlap.
-- **Why deferred:** The current terms work for M1's linear-only Ritual versioning. The renames become load-bearing when Ritual branching lands (multiple scions per bloodline, instance-lineage vs. definition-bloodline). Renaming now would churn PR #16 for no immediate benefit; renaming later risks on-disk schema migration if the terms reach persisted records before the rename.
-- **Prerequisite:** Must land before any of these terms enter frozen on-disk schemas (revision record layout, store metadata).
+## GIWRI-native terminology package (2026-08-25)
+- **Deferred from:** Terminology audit during PR #16 review — identified VCS-inherited terms that will collide when Ritual branching and graph-instance pinning land (M2). Tentative vocabulary documented in `docs/decentralized-project-state.md`.
+- **What:** Replace VCS-inherited terms with GIWRI-native vocabulary across three independent history domains:
+
+  **Ritual-definition history:**
+  1. `WorkflowLineageId` → `BloodlineId` — the identity thread across all revisions of a Ritual. "Bloodline" scopes it to the definition chain and frees "lineage" for generic use.
+  2. `RegisteredRitual.head` → `.scion` — the current revision pointer. "Scion" (the living heir of a line) is branch-safe (each bloodline has its own scion) and has no VCS collision.
+  3. `BindingStatus::Bound/Unbound` → `Tethered/Untethered` — whether a revision's parentage is verified. "Bound" collides with input/create bindings in giwri-definition; "tethered" avoids the overlap.
+
+  **Project-state history:**
+  4. Named maintained project-state histories become **Chronicles**; the ProjectState revision currently nominated by a Chronicle is its **Quill**. A Quill is an explicit movable reference — not inferred from recency, graph position, or timestamp.
+
+  **Execution:**
+  5. **Strand** is reserved for execution-side graph traversal/path vocabulary, keeping it distinct from both Chronicle and Bloodline.
+
+  Advancement in any domain implies nothing about any other. The same ProjectState may be exercised by several Bloodlines; the same Scion may be exercised against several Chronicles; neither implies anything about Git HEAD.
+- **Why deferred:** The current terms work for M1's linear-only Ritual versioning. The renames become load-bearing when Ritual branching lands (multiple scions per bloodline, chronicle-level vs. bloodline-level history). Renaming now would churn PR #16 for no immediate benefit; renaming later risks on-disk schema migration if the terms reach persisted records before the rename.
+- **Prerequisite:** Must land before any of these terms enter frozen on-disk schemas (revision record layout, store metadata, project-state references).
 - **Status:** Pending
