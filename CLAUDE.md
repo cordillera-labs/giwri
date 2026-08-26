@@ -4,7 +4,7 @@
 
 Treat the current repository as authoritative for GIWRI architecture and implementation. Before changing architecture, persistence semantics, workflow-definition history, execution semantics, or terminology, read the current relevant repository documents first and reconcile changes against them rather than re-deriving the model from prior chat context.
 
-Keep implementation, tests, and documentation consistent. Preserve the repository quality gate, including 100% line/function/region coverage.
+Keep implementation, tests, and documentation consistent. Preserve the repository quality gate: 100% line and function coverage, plus the documented region threshold in `scripts/coverage.sh`. The region gate is currently 99% only because of a confirmed LLVM coverage-instrumentation artifact; do not lower it further or use that exception to excuse genuinely uncovered code, and restore 100% regions when the toolchain artifact is resolved.
 
 ## Planning
 
@@ -25,7 +25,7 @@ Keep implementation, tests, and documentation consistent. Preserve the repositor
 - **Tick each checklist item immediately after completing it, before starting the next item.** Change `- [ ]` to `- [x]` as work progresses; do not batch checklist updates at the end.
 - If a planned item cannot be completed and is deferred, leave it unchecked, append `_(deferred)_`, and add an entry to the project-root `DEFERRED.md` **before continuing to the next planned item**. The deferred entry must state what was deferred, why, and which plan contains the full context.
 - **Use red-green TDD for implementation plans.** The first numbered implementation step must specify the tests to add first, organized by unit/behavior and covering the happy path, relevant failure modes, and invariants that must not regress. Write those tests before implementation. The final numbered implementation step must run the required validation suite and fix failures.
-- For Rust changes, the final validation step must include the repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and the 100% line/function/region coverage gate.
+- For Rust changes, the final validation step must include the repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and the repository coverage gate defined by `scripts/coverage.sh`.
 - Plans should state explicit non-goals when adjacent architecture is intentionally excluded. Do not silently broaden a bounded plan into neighboring schema, terminology, storage, or execution work.
 - When a plan is complete, set `**Status:** Complete` only after all non-deferred checklist items and required validation are complete.
 
