@@ -65,6 +65,10 @@ The settled observation/content split remains unchanged:
 
 A RitualRevision may therefore be historically distinct even when every semantic content digest it references is identical to another revision.
 
+Every RitualRevision belongs to exactly one Grimoire. A Grimoire-less RitualRevision is unrepresentable. Preserved definition content may exist before it becomes a RitualRevision, but recording it as a RitualRevision establishes one durable Grimoire identity for that observation.
+
+The accepted `Tethered` / `Untethered` semantics are defined in [`ritual-revision-tethering-semantics.md`](ritual-revision-tethering-semantics.md): tethered means authoritative placement in the Grimoire's root-connected revision ancestry; untethered means Grimoire membership is known but that placement remains unresolved. Untethered disconnected components may preserve exact internal ancestry, but untethered revisions cannot participate in Bloodlines.
+
 ### RitualRevision ancestry is strictly intra-Grimoire
 
 Every RitualRevision belongs to exactly one Grimoire, and every RitualRevision parent named by that revision must belong to the same Grimoire.
@@ -77,7 +81,9 @@ Cross-Grimoire relationships are represented separately as provenance, derivatio
 
 ## Bloodline and Scion
 
-A **Bloodline** is one named maintained continuation through a Grimoire's RitualRevision graph. Its durable identity is `BloodlineId`.
+A **Bloodline** is one named maintained continuation through a Grimoire's tethered RitualRevision graph. Its durable identity is `BloodlineId`.
+
+A RitualRevision may participate in zero, one, or many Bloodlines over history. Bloodline participation is extrinsic selection history, not intrinsic RitualRevision membership.
 
 A **Scion** is the RitualRevision currently nominated by one Bloodline when that Bloodline's selection frontier is unambiguous.
 
@@ -171,9 +177,10 @@ GIWRI-owned history vocabulary should remain distinct from source-control vocabu
 | --- | --- |
 | **Grimoire / `GrimoireId`** | enduring workflow-history entity across all revisions |
 | **Ritual** | authored workflow definition/content |
-| **RitualRevision / `RitualRevisionId`** | one immutable historical authoring observation |
+| **RitualRevision / `RitualRevisionId`** | one immutable historical authoring observation, always owned by exactly one Grimoire |
+| **Tethered / Untethered** | whether that revision has authoritative placement in the Grimoire's root-connected ancestry |
 | **normalized Ritual digest** | semantic content identity of the authored Ritual |
-| **Bloodline / `BloodlineId`** | one named maintained continuation through a Grimoire's revision graph |
+| **Bloodline / `BloodlineId`** | one named maintained continuation through a Grimoire's tethered revision graph |
 | **Scion** | RitualRevision nominated by a resolved Bloodline frontier; divergent frontiers may contain rival claimants |
 | **Chronicle** | named maintained ProjectState history |
 | **Quill** | ProjectState revision currently nominated by one Chronicle |
@@ -182,12 +189,13 @@ GIWRI-owned history vocabulary should remain distinct from source-control vocabu
 The useful questions therefore have different answers:
 
 ```text
-which enduring workflow history is this? -> GrimoireId
-which exact authoring observation?       -> RitualRevisionId
-which exact Ritual semantics?            -> normalized Ritual digest
-which maintained workflow continuation?  -> BloodlineId
+which enduring workflow history is this?   -> GrimoireId
+which exact authoring observation?         -> RitualRevisionId
+is its ancestry placement resolved?        -> Tethered / Untethered
+which exact Ritual semantics?              -> normalized Ritual digest
+which maintained workflow continuation?    -> BloodlineId
 where does that Bloodline currently point? -> Scion, or divergent rival claimants
-which maintained project-state history?  -> Chronicle
+which maintained project-state history?    -> Chronicle
 where does that Chronicle currently point? -> Quill
 ```
 
@@ -201,11 +209,12 @@ The intended implementation terminology migration is:
 WorkflowLineageId    -> GrimoireId
 DefinitionRevision   -> RitualRevision
 DefinitionRevisionId -> RitualRevisionId
+BindingStatus::Bound/Unbound -> accepted Tethered/Untethered ancestry-placement semantics
 ```
 
 The current single `RegisteredRitual.head` has no one-field destination because the final model separates immutable RitualRevision recording from Bloodline/Scion advancement.
 
-The history-model implementation must also enforce that every RitualRevision parent belongs to the same Grimoire as the child. Cross-Grimoire fork/derivation provenance belongs in a separate relationship record.
+The history-model implementation must also enforce that every RitualRevision parent belongs to the same Grimoire as the child. Cross-Grimoire fork/derivation provenance belongs in a separate relationship record. Later tethering of an unresolved revision/component must be additive rather than rewriting an immutable RitualRevision observation.
 
 The current CLI surface:
 
