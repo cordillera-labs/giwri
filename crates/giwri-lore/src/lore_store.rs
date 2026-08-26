@@ -2648,6 +2648,83 @@ mod tests {
     }
 
     #[test]
+    fn audit_detects_forged_fault_overlay_through_the_shared_semantic_validator() {
+        let fixture = Fixture::new();
+        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
+
+        // The worked example has a fault overlay; forge it to None.
+        let forged = DefinitionRevisionRecord {
+            normalized_fault_overlay: None,
+            ..genuine.root_revision.clone()
+        };
+        let relative = revision_relative(genuine.root_revision.revision);
+        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(!audit.is_clean());
+        assert!(
+            audit.problems.iter().any(|problem| matches!(
+                problem.kind(),
+                LoreErrorKind::RecordedIdentityMismatch(member) if member == "normalized_fault_overlay"
+            )),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
+    fn audit_detects_forged_run_metadata_through_the_shared_semantic_validator() {
+        let fixture = Fixture::new();
+        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
+
+        // The worked example has run metadata; forge it to None.
+        let forged = DefinitionRevisionRecord {
+            normalized_run_metadata: None,
+            ..genuine.root_revision.clone()
+        };
+        let relative = revision_relative(genuine.root_revision.revision);
+        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(!audit.is_clean());
+        assert!(
+            audit.problems.iter().any(|problem| matches!(
+                problem.kind(),
+                LoreErrorKind::RecordedIdentityMismatch(member) if member == "normalized_run_metadata"
+            )),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
+    fn audit_detects_false_schema_version_through_the_shared_semantic_validator() {
+        let fixture = Fixture::new();
+        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
+
+        let forged = DefinitionRevisionRecord {
+            definition_schema_version: "9.9.9".to_owned(),
+            ..genuine.root_revision.clone()
+        };
+        let relative = revision_relative(genuine.root_revision.revision);
+        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
+
+        let audit = fixture.store.audit().expect("audits");
+
+        assert!(!audit.is_clean());
+        assert!(
+            audit.problems.iter().any(|problem| matches!(
+                problem.kind(),
+                LoreErrorKind::RecordedIdentityMismatch(member) if member == "definition_schema_version"
+            )),
+            "problems were {:?}",
+            audit.problems
+        );
+    }
+
+    #[test]
     fn audit_detects_a_revision_parent_cycle() {
         let fixture = Fixture::new();
         let tracked = path("ci.toml");
