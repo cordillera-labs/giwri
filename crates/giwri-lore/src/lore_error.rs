@@ -318,8 +318,8 @@ mod tests {
                 "required record member is missing".to_owned(),
             ),
             (
-                LoreErrorKind::MisplacedRecordMember("recovered_origin".to_owned()),
-                "record member 'recovered_origin' is not defined for this record's shape".to_owned(),
+                LoreErrorKind::MisplacedRecordMember("stray_field".to_owned()),
+                "record member 'stray_field' is not defined for this record's shape".to_owned(),
             ),
             (
                 LoreErrorKind::UnexpectedMemberShape {
