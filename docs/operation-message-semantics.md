@@ -1,25 +1,27 @@
 # Operation messages and annotation provenance
 
-**Status:** Accepted architecture semantics as of 2026-08-26. Exact CLI spelling, Ritual surface syntax, field encoding, size limits, and dynamic-message syntax remain unfrozen.
+**Status:** Accepted architecture semantics as of 2026-08-26. Exact CLI spelling, Ritual surface syntax, field encoding, size limits, and message-binding syntax remain unfrozen.
 
-GIWRI authority-bearing operations should be able to carry an optional custom message supplied by a human, agent, service, automation, or authored Ritual. These messages exist to preserve intent and explanation alongside immutable historical observations without becoming hidden execution semantics.
+GIWRI authority-bearing operations should be able to carry an optional custom message supplied by a human, agent, service, automation, or authored Ritual. These messages exist to preserve intent and explanation alongside immutable historical observations without becoming hidden effect-control semantics.
 
 This document composes with [`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), and the durable-record requirements in [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md).
 
 ## Core law
 
-> **An operation message explains an authority-bearing observation or effect. It does not change the operation's semantic meaning.**
+> **An operation message explains an authority-bearing observation or effect. Its text is annotation, not an instruction to the operation.**
 
 An operation message is therefore:
 
 - optional;
-- free-form authored text;
+- free-form authored text carried by an immutable value or supplied directly at invocation;
 - immutable once recorded with the historical observation it annotates;
-- provenance/annotation rather than control data;
-- never interpreted as a reason code, disposition, policy, selector, target, ancestry edge, or trust assertion;
-- never an implicit workflow input.
+- provenance/annotation rather than a reason code, disposition, policy, selector, target, ancestry edge, or trust assertion;
+- never interpreted by GIWRI to change effect mode, target, selection, disposition, or policy;
+- never obtained from ambient workflow state.
 
 Engine-generated diagnostics and structured outcome/reason fields remain separate. A custom message may explain why a principal requested an operation, but it must not substitute for machine-readable facts required to reconstruct what happened.
+
+A declared workflow binding to a message is still ordinary dataflow. The source, availability, and exact immutable value of that binding participate in ordinary input resolution and causal history. What is non-control annotation is the **meaning of the message text**, not the existence of its declared dependency.
 
 ## Messages attach to observations, not immutable values
 
@@ -38,16 +40,15 @@ PublishAttempt P9
 
 The message belongs to `P9`, not to `R17`. Another Capture, Publish, Waking, or storage operation may refer to the same immutable value with a different message or no message at all.
 
-Consequently, operation messages do not affect:
+Consequently, message text does not alter:
 
-- immutable file/tree/content identity;
-- normalized semantic value identity;
-- Ritual dataflow values;
-- Activation input resolution;
-- reuse/substitution eligibility;
+- immutable file/tree/content identity of unrelated values;
+- the operational meaning of a Publish target or mode;
 - Bloodline ancestry or Scion selection;
-- Publish target/mode/effect semantics;
-- terminal disposition or effect outcome.
+- terminal disposition or effect outcome;
+- policy interpretation or trust assertions.
+
+When a Ritual explicitly binds an immutable value into an operation's message slot, that binding is ordinary declared dataflow. It may therefore affect when the operation becomes eligible and appears in the exact resolved input/causal evidence for that operation. GIWRI must not pretend that a declared message dependency is absent merely because the consumed value is annotation.
 
 A copied historical observation carries its recorded message with it because the message is part of that immutable observation's provenance. The observation still reconverges by its ordinary UUID identity, not by message equality.
 
@@ -79,7 +80,7 @@ A message supplied to one operation does not ambiently propagate into later caus
 
 For example, a message on the command that starts a GraphInstance may annotate the GraphInstance-start observation, but it does not automatically become the message on every Waking, Capture, Advance, Publish, or other effect produced downstream.
 
-> **Messages do not cascade through causal history unless a later operation explicitly carries one.**
+> **Messages do not cascade through causal history unless a later operation explicitly carries or binds one.**
 
 This prevents explanatory metadata from becoming an invisible ambient channel through the graph.
 
@@ -87,9 +88,9 @@ Composite porcelain commands may create several authoritative records. Their use
 
 ## Ritual-declared effect messages
 
-A Ritual may declare an optional message on an explicit authority-bearing infrastructure effect such as Publish.
+A Ritual may supply an optional message to an explicit authority-bearing infrastructure effect such as Publish either as a literal or through an ordinary immutable binding.
 
-Conceptually:
+A literal form is conceptually:
 
 ```text
 Publish
@@ -98,16 +99,31 @@ Publish
     message = "publish selected implementation after evaluation"
 ```
 
-When that effect creates a `PublishAttempt`, the attempt records the message together with provenance identifying the pinned RitualRevision/effect site from which the message came.
+The authoring surface may elaborate that literal into an immutable text value bound to the effect's message input. Exact syntax is not frozen.
 
-The runtime principal that causes or executes the Publish is not automatically the author of a definition-declared message. The message was authored as part of the Ritual definition; its authorship provenance therefore follows the RitualRevision authoring history where known.
+A dataflow form is conceptually:
+
+```text
+selected-message
+    -> Publish.message
+```
+
+The message input should accept an immutable text-bearing content value, such as a declared text file/content blob whose bytes satisfy the message text contract. The exact value type, UTF-8 validation boundary, size limit, and whether the attempt stores the bytes inline or references the preserved content identity remain schema/interface details.
+
+When the effect creates a `PublishAttempt`, the attempt records the resolved message value/text together with provenance identifying its source:
+
+- for a literal authored message, the pinned RitualRevision/effect site;
+- for a bound message, the ordinary producer resolution/value binding that supplied it;
+- for a direct invocation message, the direct invocation/principal context.
+
+The runtime principal that causes or executes the Publish is not automatically the author of a definition-declared or upstream-generated message. Message source provenance and effect authority provenance remain distinct.
 
 Conceptually:
 
 ```text
 PublishAttempt P9
-    message = "publish selected implementation after evaluation"
-    message source = pinned RitualRevision / Publish site
+    message value = FileDigest M7
+    message source = selector.message resolution
     immediate cause = Waking W17
     principal = principal exercising effect authority, where known
     executor = E8
@@ -115,31 +131,54 @@ PublishAttempt P9
 
 These facts answer different questions and must remain separate.
 
-## Definition identity and non-semantic annotation
+## Ordinary dataflow is sufficient for generated messages
 
-A message authored inside a Ritual is part of the exact authored document and therefore may change the exact authored document snapshot/RitualRevision observation when edited.
+Generated workflow messages require no string interpolation language, ambient metadata channel, or message-specific computation mechanism.
 
-However, an operation message is explicitly **non-execution-semantic annotation**. Changing only a message must not change the operational meaning of a Publish/effect, its dataflow contract, or its reuse/effect policy.
+A node may emit a text file/content blob as an ordinary declared output. That immutable output can be routed, gathered, selected, and ultimately bound into an authority-bearing operation's message slot exactly like any other declared value.
 
-The eventual authoring/schema representation must therefore place operation messages in an annotation/metadata role that can be excluded from execution-semantic identity and reuse envelopes while still remaining preserved in exact authored definition history.
-
-This is the same general separation GIWRI already makes between exact authored bytes and the semantic identities derived from the portions of the document that govern execution.
-
-## Dynamic messages require explicit dataflow
-
-V1 need only support literal authored messages for Ritual-declared effects.
-
-If GIWRI later permits a message to be computed from workflow values, those values must enter through ordinary explicit immutable bindings. Dynamic messages must not gain access to ambient filesystem state, process environment, scheduler state, "latest" values, or hidden string interpolation that bypasses normal dataflow.
-
-Conceptually:
+For example, an implementation tournament may produce a distinct implementation and explanation from each competitor:
 
 ```text
-report-title output
-    -> explicit message binding
-    -> PublishAttempt.message
+agent A -> { workspace = WA, message = MA }
+agent B -> { workspace = WB, message = MB }
+agent C -> { workspace = WC, message = MC }
+                    |
+                  Gather
+                    |
+                 Select B
+                    |
+          +---------+---------+
+          |                   |
+     workspace = WB       message = MB
+          |                   |
+          +------> Publish <--+
 ```
 
-Even then, the message remains annotation rather than effect-control semantics unless a future feature explicitly promotes some structured value into a separately declared semantic role.
+The Gather population preserves each member's declared output values. A selector that chooses one member can expose both that member's workspace and its message as ordinary outputs. Publish then binds the selected workspace to its source input and the selected message value to its message input.
+
+This has useful consequences:
+
+- the winning message is addressable because it is an ordinary immutable output, not hidden metadata;
+- selection of the workspace does not require GIWRI to invent a parallel message-selection mechanism;
+- the exact message value consumed by Publish is reconstructable from ordinary resolved-input and Gather/selection provenance;
+- retries and revenance follow the normal dataflow rules rather than a message-specific state machine;
+- no ambient filesystem state, environment variable, scheduler fact, or "latest message" lookup is needed.
+
+> **If a workflow computes an explanation, represent the explanation as data. Binding that data to an operation message is ordinary dataflow into an annotation role.**
+
+## Definition identity and annotation dataflow
+
+A literal message authored inside a Ritual is part of the exact authored document and therefore may change the exact authored document snapshot/RitualRevision observation when edited.
+
+The literal text remains non-control annotation: changing only its words must not change Publish mode, target, selection rules, disposition, or effect policy.
+
+A declared message **binding**, however, is part of the authored graph's causal/dataflow structure. Changing which producer supplies an operation's message may change the normalized authored Ritual because the dependency itself changed, even though the consumed text is not interpreted as effect-control semantics.
+
+This distinction preserves both requirements:
+
+- annotation text is not secretly executable policy;
+- explicit dataflow remains real dataflow and is not erased from causal identity merely because its destination is an annotation slot.
 
 ## Applicable authority families
 
@@ -169,10 +208,9 @@ The following remain deliberately unfrozen:
 
 - exact CLI option spelling and configuration/API transport;
 - exact persisted field/type name;
-- maximum length and multiline handling;
+- maximum length, UTF-8/text contract, and multiline handling;
 - whether later independent annotations can be attached to an already-recorded observation without rewriting it;
-- exact syntax for literal messages in Ritual effects;
-- any future explicit-dataflow dynamic-message mechanism;
+- exact syntax for literal messages and ordinary message bindings in Ritual effects;
 - display conventions for logs, history inspection, and machine-readable output.
 
-These details must preserve the core boundary: messages are durable explanatory provenance attached to authority-bearing observations, never hidden execution semantics.
+These details must preserve the core boundary: messages are durable explanatory provenance attached to authority-bearing observations; workflow-generated messages are ordinary immutable dataflow into a dedicated annotation role, not hidden effect-control semantics.
