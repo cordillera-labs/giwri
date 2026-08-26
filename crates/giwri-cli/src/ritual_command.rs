@@ -1027,6 +1027,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn stale_head_invalid_inputs_and_missing_project_are_typed_failures() {
         let project = TempDir::new().unwrap();
         let root = project.path().to_str().unwrap();
