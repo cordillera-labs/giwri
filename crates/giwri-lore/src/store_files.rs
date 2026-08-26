@@ -176,13 +176,21 @@ impl StoreFiles {
                 LoreErrorKind::UnreadableStore(error.to_string()),
             )
         })?;
-        // An entry the directory stream itself cannot yield is skipped: it has
-        // no name to report, and every name that does arrive is validated
-        // against the layout by the caller.
-        let mut names: Vec<String> = entries
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
+        // Every entry the directory stream yields must succeed: a
+        // filesystem-level failure that prevents reading an entry's name
+        // means the enumeration cannot claim completeness, and an
+        // incomplete enumeration must fail rather than silently drop the
+        // entry.
+        let mut names: Vec<String> = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                LoreError::new(
+                    relative_directory.to_owned(),
+                    LoreErrorKind::UnreadableStore(error.to_string()),
+                )
+            })?;
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
         names.sort();
         Ok(names)
     }

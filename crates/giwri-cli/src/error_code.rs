@@ -158,6 +158,7 @@ fn lore_code(kind: &LoreErrorKind) -> &'static str {
         LoreErrorKind::MalformedRitualName(_) => "malformed_ritual_name",
         LoreErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path_record",
         LoreErrorKind::MalformedProvenanceNote(_) => "malformed_provenance_note",
+        LoreErrorKind::StorageKeyMismatch { .. } => "storage_key_mismatch",
         LoreErrorKind::SnapshotDigestMismatch => "snapshot_digest_mismatch",
         LoreErrorKind::MissingSnapshotPayload => "missing_snapshot_payload",
         LoreErrorKind::ConflictingRevisionRecord => "conflicting_revision_record",
@@ -167,6 +168,7 @@ fn lore_code(kind: &LoreErrorKind) -> &'static str {
         LoreErrorKind::ExpectedHeadMismatch { .. } => "expected_head_mismatch",
         LoreErrorKind::UnknownParentRevision(_) => "unknown_parent_revision",
         LoreErrorKind::MissingRevisionRecord(_) => "missing_revision_record",
+        LoreErrorKind::RevisionParentCycle(_) => "revision_parent_cycle",
         LoreErrorKind::IdenticalContent => "identical_content",
         LoreErrorKind::UnidentifiableDocument(_) => "unidentifiable_document",
     }
@@ -662,6 +664,13 @@ mod tests {
                 "malformed_provenance_note",
             ),
             (
+                LoreErrorKind::StorageKeyMismatch {
+                    expected: String::new(),
+                    found: String::new(),
+                },
+                "storage_key_mismatch",
+            ),
+            (
                 LoreErrorKind::SnapshotDigestMismatch,
                 "snapshot_digest_mismatch",
             ),
@@ -699,6 +708,10 @@ mod tests {
             (
                 LoreErrorKind::MissingRevisionRecord(revision),
                 "missing_revision_record",
+            ),
+            (
+                LoreErrorKind::RevisionParentCycle(revision),
+                "revision_parent_cycle",
             ),
             (LoreErrorKind::IdenticalContent, "identical_content"),
             (

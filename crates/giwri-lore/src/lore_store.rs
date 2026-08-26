@@ -394,7 +394,7 @@ impl LoreStore {
                 LoreErrorKind::SnapshotDigestMismatch,
             ));
         }
-        verify_recorded_identity(record, text)?;
+        verify_recorded_identity(record, text.as_bytes())?;
         let _lock = self.files.lock_mutations()?;
         for parent in &record.parents {
             if self.revision_if_present(*parent)?.is_none() {
@@ -516,13 +516,18 @@ impl LoreStore {
 
     /// Walks everything the store holds and reports what is wrong with it.
     ///
-    /// The audit reads only: every revision record must decode, every parent
-    /// and every registered head must resolve to a record that is actually
-    /// there, and every definition a revision names must be preserved and
-    /// digest to what names it. A record that fails does not stop the walk —
-    /// an audit that gave up at the first broken file would leave the rest of
-    /// the store unexamined, which is the opposite of what it is for — so
-    /// per-record failures are collected as problems and the walk continues.
+    /// The audit orchestrates shared trusted primitives rather than
+    /// reimplementing their invariants: every keyed record is read through the
+    /// same keyed reader ordinary lookups use, every content-addressed
+    /// definition is verified through the same snapshot reader, and every
+    /// derivable identity claim is validated through the shared semantic
+    /// validator. A future Bloodline/Scion/Chronicle verifier will compose
+    /// the same layers rather than adding `audit_*` copies.
+    ///
+    /// The walk collects independent problems — an audit that gave up at the
+    /// first broken file would leave the rest of the store unexamined — and
+    /// fails the audit operation itself only when a namespace enumeration
+    /// cannot complete, because a partial walk cannot claim completeness.
     ///
     /// # Errors
     ///
@@ -531,7 +536,13 @@ impl LoreStore {
     /// is the audit being unable to run.
     pub fn audit(&self) -> LoreResult<StoreAudit> {
         let mut audit = StoreAudit::default();
-        let mut examined: Vec<ContentDigest> = Vec::new();
+        // Track which snapshots have already been verified (by reference from
+        // a revision) and all revision IDs seen for cycle/graph checks.
+        let mut examined_snapshots: Vec<ContentDigest> = Vec::new();
+        let mut revision_ids: Vec<DefinitionRevisionId> = Vec::new();
+        let mut parent_edges: Vec<(DefinitionRevisionId, DefinitionRevisionId)> = Vec::new();
+
+        // --- Revision namespace walk ---
         for name in self.files.entry_names(REVISIONS_DIRECTORY)? {
             match revision_id_of_entry(REVISIONS_DIRECTORY, &name)
                 .and_then(|revision| self.revision(revision))
@@ -539,41 +550,117 @@ impl LoreStore {
                 Err(problem) => audit.problems.push(problem),
                 Ok(record) => {
                     audit.revisions += 1;
+                    revision_ids.push(record.revision);
+                    // Resolve every parent through the ordinary trusted reader.
                     for parent in &record.parents {
+                        parent_edges.push((record.revision, *parent));
                         if let Err(problem) = self.revision(*parent) {
                             audit.problems.push(problem);
                         }
                     }
-                    if !examined.contains(&record.definition_text) {
-                        examined.push(record.definition_text);
+                    // Verify referenced definition through the ordinary
+                    // content-addressed reader, deduplicated.
+                    if !examined_snapshots.contains(&record.definition_text) {
+                        examined_snapshots.push(record.definition_text);
                         match self.snapshot(record.definition_text) {
-                            Ok(_) => audit.snapshots += 1,
+                            Ok(bytes) => {
+                                audit.snapshots += 1;
+                                // Verify derivable identity claims through the
+                                // shared semantic validator — the same function
+                                // absorb_revision calls.
+                                if let Err(problem) = verify_recorded_identity(&record, &bytes) {
+                                    audit.problems.push(problem);
+                                }
+                            }
                             Err(problem) => audit.problems.push(problem),
                         }
                     }
                 }
             }
         }
+
+        // --- Cycle detection ---
+        // A revision-parent cycle is representable in the file format (a
+        // record can name any UUID as a parent). Detect cycles using the
+        // edges collected above.
+        if let Some(cycle_member) = detect_cycle(&revision_ids, &parent_edges) {
+            audit.problems.push(LoreError::new(
+                revision_relative(cycle_member),
+                LoreErrorKind::RevisionParentCycle(cycle_member),
+            ));
+        }
+
+        // --- Registration namespace walk ---
         for name in self.files.entry_names(RITUALS_DIRECTORY)? {
             match self.registration_of_entry(&name) {
                 Err(problem) => audit.problems.push(problem),
                 Ok(ritual) => {
                     audit.rituals += 1;
+                    // Resolve the transitional M1 head reference through the
+                    // ordinary trusted revision reader.
                     if let Err(problem) = self.revision(ritual.head) {
                         audit.problems.push(problem);
                     }
                 }
             }
         }
+
+        // --- Snapshot namespace walk ---
+        // Enumerate the snapshot namespace independently so valid orphaned
+        // preserved values are distinguishable from corrupt content-addressed
+        // objects. A preserved snapshot that no revision references is
+        // legitimate preservation residue, not corruption.
+        for name in self.files.entry_names(SNAPSHOTS_DIRECTORY)? {
+            let relative = joined(SNAPSHOTS_DIRECTORY, &name);
+            let digest = match snapshot_digest_of_entry(&name) {
+                Ok(digest) => digest,
+                Err(problem) => {
+                    audit.problems.push(problem);
+                    continue;
+                }
+            };
+            // Skip snapshots already verified by the revision walk.
+            if examined_snapshots.contains(&digest) {
+                continue;
+            }
+            // An unreferenced snapshot: verify its content integrity through
+            // the same shared content-addressed reader.
+            match self.snapshot(digest) {
+                Ok(_) => audit.snapshots += 1,
+                Err(problem) => {
+                    // Distinguish "corrupt orphan" from "missing referenced
+                    // snapshot": this entry exists on disk but fails integrity.
+                    // We report it with its actual location.
+                    let _ = relative; // location already set by self.snapshot
+                    audit.problems.push(problem);
+                }
+            }
+        }
+
         Ok(audit)
     }
 
-    /// One registration, read from an entry the rituals directory named.
+    /// The keyed registration reader: decodes the registration stored under
+    /// `name` and proves that the embedded `lineage` agrees with the storage
+    /// key before returning it.
+    ///
+    /// This is the single trusted path every caller — registration listing,
+    /// lookup, and exhaustive verification — uses to obtain a registration.
     fn registration_of_entry(&self, name: &str) -> LoreResult<RegisteredRitual> {
         let lineage = lineage_id_of_entry(RITUALS_DIRECTORY, name)?;
         let relative = ritual_relative(lineage);
         let bytes = self.files.read_listed(&relative)?;
-        RegisteredRitual::decode(&relative, &bytes)
+        let record = RegisteredRitual::decode(&relative, &bytes)?;
+        if record.lineage != lineage {
+            return Err(LoreError::new(
+                relative,
+                LoreErrorKind::StorageKeyMismatch {
+                    expected: lineage.to_string(),
+                    found: record.lineage.to_string(),
+                },
+            ));
+        }
+        Ok(record)
     }
 
     /// Reports a recovered origin, or preserves the exact revision and marks
@@ -646,6 +733,13 @@ impl LoreStore {
         })
     }
 
+    /// The keyed revision-record reader: decodes the record stored under
+    /// `revision` and proves that the embedded `record.revision` agrees with
+    /// the storage key before returning it.
+    ///
+    /// This is the single trusted path every caller — ordinary point lookup,
+    /// parent resolution, status reads, absorption conflict checks, and
+    /// exhaustive verification — uses to obtain a revision record.
     fn revision_if_present(
         &self,
         revision: DefinitionRevisionId,
@@ -653,7 +747,19 @@ impl LoreStore {
         let relative = revision_relative(revision);
         match self.files.read(&relative)? {
             None => Ok(None),
-            Some(bytes) => DefinitionRevisionRecord::decode(&relative, &bytes).map(Some),
+            Some(bytes) => {
+                let record = DefinitionRevisionRecord::decode(&relative, &bytes)?;
+                if record.revision != revision {
+                    return Err(LoreError::new(
+                        relative,
+                        LoreErrorKind::StorageKeyMismatch {
+                            expected: revision.to_string(),
+                            found: record.revision.to_string(),
+                        },
+                    ));
+                }
+                Ok(Some(record))
+            }
         }
     }
 
@@ -723,17 +829,33 @@ fn revision_record(
     }
 }
 
-/// Recomputes the identity of the definition a copied record names and refuses
-/// the record if any identity it declares disagrees.
+/// The shared `DefinitionRevision` semantic validator: recomputes every
+/// derivable identity the record declares and refuses any disagreement.
 ///
-/// The snapshot digest alone is not enough to trust a record that arrived from
-/// elsewhere: a record carrying the right bytes but fabricated normalized
-/// identities would be absorbed intact and would then answer every later
-/// divergence comparison with a lie. Every one of those identities is
-/// derivable from the definition, so the store derives them rather than
-/// believing them.
-fn verify_recorded_identity(record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
+/// This is the single implementation of derivable-identity verification.
+/// Both `absorb_revision` and exhaustive verification call this function
+/// directly — there is no parallel `audit_*` validator.
+///
+/// The snapshot digest alone is not enough to trust a record: a record
+/// carrying the right bytes but fabricated normalized identities would be
+/// absorbed intact and would then answer every later divergence comparison
+/// with a lie. Every one of those identities is derivable from the
+/// definition, so the store derives them rather than believing them.
+///
+/// Accepts raw definition bytes (as returned by the snapshot reader) so
+/// that the audit path does not need to convert back from `Vec<u8>` to
+/// `&str`; the definition must be valid UTF-8 to have an identity at all.
+fn verify_recorded_identity(record: &DefinitionRevisionRecord, bytes: &[u8]) -> LoreResult<()> {
     let located = revision_relative(record.revision);
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        LoreError::new(
+            located.clone(),
+            LoreErrorKind::UnidentifiableDocument(
+                giwri_definition::DocumentIdentity::compute("")
+                    .expect_err("empty text has no identity"),
+            ),
+        )
+    })?;
     let identity = identity_of(&located, text)?;
     let claims = [
         (
@@ -823,6 +945,89 @@ fn lineage_id_of_entry(directory: &str, name: &str) -> LoreResult<WorkflowLineag
     record_stem(directory, name)?
         .parse()
         .map_err(|_| unexpected_entry(directory, name))
+}
+
+/// Parses the bare hex of a snapshot filename back into a `ContentDigest`.
+fn snapshot_digest_of_entry(name: &str) -> LoreResult<ContentDigest> {
+    // Snapshot filenames are bare hex of a definition-text domain digest.
+    // Reconstruct the canonical `domain:algorithm:hex` string so
+    // ContentDigest::parse can do domain/algorithm/hex validation.
+    let canonical = format!(
+        "{}:{}:{name}",
+        giwri_core::DigestDomain::DefinitionText,
+        giwri_core::DigestAlgorithm::Blake3,
+    );
+    canonical
+        .parse()
+        .map_err(|_| unexpected_entry(SNAPSHOTS_DIRECTORY, name))
+}
+
+/// Returns the identity of a revision that participates in a parent-reference
+/// cycle among the `revision_ids` connected by `parent_edges`, or `None` when
+/// the graph is acyclic.
+///
+/// Only edges between revisions that are both present in the store are
+/// considered — a missing parent is already a separate reported problem.
+fn detect_cycle(
+    revision_ids: &[DefinitionRevisionId],
+    parent_edges: &[(DefinitionRevisionId, DefinitionRevisionId)],
+) -> Option<DefinitionRevisionId> {
+    use std::collections::{HashMap, HashSet};
+
+    // DFS three-color marking: white (unvisited), gray (on stack),
+    // black (finished).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Color {
+        White,
+        Gray,
+        Black,
+    }
+
+    // Build adjacency: child -> parents (only those present in the store).
+    let present: HashSet<DefinitionRevisionId> = revision_ids.iter().copied().collect();
+    let mut children: HashMap<DefinitionRevisionId, Vec<DefinitionRevisionId>> = HashMap::new();
+    for &(child, parent) in parent_edges {
+        if present.contains(&parent) {
+            children.entry(child).or_default().push(parent);
+        }
+    }
+
+    let mut color: HashMap<DefinitionRevisionId, Color> =
+        revision_ids.iter().map(|&id| (id, Color::White)).collect();
+
+    for &start in revision_ids {
+        if color[&start] != Color::White {
+            continue;
+        }
+        let mut stack: Vec<(DefinitionRevisionId, bool)> = vec![(start, false)];
+        while let Some((node, returning)) = stack.pop() {
+            if returning {
+                color.insert(node, Color::Black);
+                continue;
+            }
+            if color[&node] == Color::Gray {
+                // Already on the stack — we have completed a cycle.
+                return Some(node);
+            }
+            if color[&node] == Color::Black {
+                continue;
+            }
+            color.insert(node, Color::Gray);
+            // Push a return marker, then push children.
+            stack.push((node, true));
+            if let Some(parents) = children.get(&node) {
+                for &parent in parents {
+                    if color.get(&parent) == Some(&Color::Gray) {
+                        return Some(parent);
+                    }
+                    if color.get(&parent) == Some(&Color::White) {
+                        stack.push((parent, false));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

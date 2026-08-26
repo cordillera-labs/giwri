@@ -65,6 +65,11 @@ pub enum LoreErrorKind {
     MalformedTrackedPath(LogicalPathError),
     /// A provenance note holds text the store cannot preserve exactly.
     MalformedProvenanceNote(ProvenanceNoteError),
+    /// A keyed record's embedded identity does not agree with the storage key
+    /// that located it. A revision record stored under key `R1` must carry
+    /// `revision == R1`; a registration stored under key `L1` must carry
+    /// `lineage == L1`. Disagreement is a storage integrity failure.
+    StorageKeyMismatch { expected: String, found: String },
     /// The bytes stored under a snapshot digest are not the bytes that digest
     /// names. Content-addressed storage that fails to verify is an integrity
     /// failure, never ordinary convergence.
@@ -95,6 +100,9 @@ pub enum LoreErrorKind {
     UnknownParentRevision(DefinitionRevisionId),
     /// A pointer names a revision record that is not in the store.
     MissingRevisionRecord(DefinitionRevisionId),
+    /// A revision participates in a parent-reference cycle. History must be
+    /// acyclic: a revision cannot be its own ancestor.
+    RevisionParentCycle(DefinitionRevisionId),
     /// The working text is byte-identical to the head revision. An authoring
     /// event for identical content is legal, but it must be deliberate.
     IdenticalContent,
@@ -148,6 +156,10 @@ impl fmt::Display for LoreErrorKind {
             Self::MalformedRitualName(error) => write!(f, "{error}"),
             Self::MalformedTrackedPath(error) => write!(f, "{error}"),
             Self::MalformedProvenanceNote(error) => write!(f, "{error}"),
+            Self::StorageKeyMismatch { expected, found } => write!(
+                f,
+                "the record's embedded identity ({found}) does not match its storage key ({expected})"
+            ),
             Self::SnapshotDigestMismatch => f.write_str(
                 "the preserved snapshot bytes are not the bytes their content digest names",
             ),
@@ -175,6 +187,10 @@ impl fmt::Display for LoreErrorKind {
             Self::MissingRevisionRecord(revision) => {
                 write!(f, "the store holds no record for revision {revision}")
             }
+            Self::RevisionParentCycle(revision) => write!(
+                f,
+                "revision {revision} participates in a parent-reference cycle; history must be acyclic"
+            ),
             Self::IdenticalContent => f.write_str(
                 "the working definition is byte-identical to the head revision; recording an authoring event for identical content must be explicit",
             ),
@@ -363,6 +379,14 @@ mod tests {
                 malformed_note().to_string(),
             ),
             (
+                LoreErrorKind::StorageKeyMismatch {
+                    expected: "abc".to_owned(),
+                    found: "xyz".to_owned(),
+                },
+                "the record's embedded identity (xyz) does not match its storage key (abc)"
+                    .to_owned(),
+            ),
+            (
                 LoreErrorKind::SnapshotDigestMismatch,
                 "the preserved snapshot bytes are not the bytes their content digest names"
                     .to_owned(),
@@ -400,6 +424,12 @@ mod tests {
             (
                 LoreErrorKind::MissingRevisionRecord(expected),
                 format!("the store holds no record for revision {expected}"),
+            ),
+            (
+                LoreErrorKind::RevisionParentCycle(expected),
+                format!(
+                    "revision {expected} participates in a parent-reference cycle; history must be acyclic"
+                ),
             ),
             (
                 LoreErrorKind::IdenticalContent,
