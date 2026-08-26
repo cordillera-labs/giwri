@@ -1,11 +1,11 @@
 # Gather population record encoding
 
-> **DRAFT FREEZE — submitted for human review, not yet accepted.**
-> This document proposes the exact canonical runtime `GatherPopulation` record
-> encoding. Once accepted it is normative and changing any decision in it
-> requires a new digest derivation context, never a silent reuse of
-> `giwri:v1:gather-population`. It must be accepted before Milestone 4 persists
-> any population bytes. It supersedes the earlier non-normative sketch.
+> **ACCEPTED FREEZE — accepted 2026-08-25.**
+> This document defines the exact canonical runtime `GatherPopulation` record
+> encoding. It is normative; changing any frozen decision requires a new digest
+> derivation context, never a silent reuse of `giwri:v1:gather-population`.
+> Milestone 4 may persist population bytes only under this accepted contract.
+> It supersedes the earlier non-normative sketch.
 
 The semantics this encoding serves are settled elsewhere and are not reopened
 here: the ontology is in
@@ -25,15 +25,14 @@ Every decision below is marked:
 
 - **[Derived]** — the decision follows from a settled document or from the
   implemented encoder conventions, and is stated here rather than chosen here.
-- **[Proposed]** — the settled documents constrain but do not determine the
-  decision; this document chooses, and the choice is open to reviewer
-  reversal. Every **[Proposed]** decision that a reviewer could reasonably
-  decide differently is also listed under
-  [Settled decisions](#settled-decisions-formerly-open-before-freeze).
-- **[Settled]** — a decision that was open in an earlier draft and has since
-  been accepted by project review; the date of acceptance is recorded with the
-  marker. A settled decision is no longer open to drive-by reversal and changes
-  only the way any other frozen decision changes.
+- **[Settled]** — the decision is part of this accepted freeze; the date of
+  acceptance is recorded with the marker where the decision originated in the
+  review process.
+
+Earlier drafts used **[Proposed]** for choices awaiting project review. All such
+choices were accepted on 2026-08-25 and are now marked **[Settled 2026-08-25]**.
+A settled decision is no longer open to drive-by reversal and changes only the
+way any other frozen decision changes.
 
 Nothing in this document is a silent invention: an unmarked statement is
 descriptive prose about a marked decision.
@@ -95,7 +94,7 @@ same value `1`. Record families must be able to move layout versions
 independently; sharing one constant would renumber every population record
 whenever a definition record's layout changed.
 
-**[Proposed]** `member` is always present, including for a zero-cardinality
+**[Settled 2026-08-25]** `member` is always present, including for a zero-cardinality
 population, which encodes as `{"member":[],"schema":1}`. This deliberately
 diverges from the definition-normalization rule that empty collections are
 absent. That rule exists so that an author's omission stays distinguishable
@@ -153,7 +152,7 @@ coerced to a string at encoding time.
 Activation. The total population must retain enough semantic item information
 to identify what was evaluated even when no successful output exists.
 
-**[Proposed]** The item is **inlined as its canonical JSON value**, not
+**[Settled 2026-08-25]** The item is **inlined as its canonical JSON value**, not
 referenced by digest. This follows from the frozen domain list rather than from
 preference: a collection element is not itself a value of any reserved digest
 domain. `collection-value` identifies a whole recorded collection, and no
@@ -196,7 +195,7 @@ provenance.
 every non-`resolved` disposition carries a structured detail record with a
 registered detail code and typed terminal evidence where applicable.
 
-**[Proposed]** The detail envelope is fixed as exactly two always-present
+**[Settled 2026-08-25]** The detail envelope is fixed as exactly two always-present
 members:
 
 | Member | Type | Meaning |
@@ -343,7 +342,7 @@ declared kind in [`authored-surface-schema.md`](authored-surface-schema.md):
 | `tree` | `tree` |
 | `collection` | `collection-value` |
 
-**[Proposed]** A value whose rendered domain does not match its slot's declared
+**[Settled 2026-08-25]** A value whose rendered domain does not match its slot's declared
 kind is a malformed record, not a record with a surprising value. Encoders must
 refuse it and readers must reject it.
 
@@ -366,7 +365,7 @@ state, not retroactive semantic absence.
 double representation and is refused at construction rather than silently
 rounded.
 
-**[Proposed]** Every number this record can contain is an integer and must be
+**[Settled 2026-08-25]** Every number this record can contain is an integer and must be
 constructed through the exact-integer path. The only numbers the pinned layout
 admits are `schema` and whatever integers a registered `terminal_evidence`
 shape declares (for example a process exit code). Non-integer numbers may
@@ -451,7 +450,7 @@ encoding of the domain and therefore requires a **new digest derivation
 context**, never a silent reuse of `giwri:v1:gather-population`. The `v1`
 component of a context string versions that domain's canonicalization contract.
 
-**[Proposed]** A second population record layout is introduced append-only, by
+**[Settled 2026-08-25]** A second population record layout is introduced append-only, by
 the same posture the `giwri_schema` discussion takes for authored surfaces:
 
 - the new layout is written under a new derivation context — `giwri:v2:gather-population`
@@ -471,7 +470,7 @@ the same posture the `giwri_schema` discussion takes for authored surfaces:
   layout participates in identity and skipping one would silently accept a
   record it cannot verify.
 
-**[Proposed]** Adding a member, removing a member, changing the member array's
+**[Settled 2026-08-25]** Adding a member, removing a member, changing the member array's
 sort rule, changing a slot map's exhaustiveness, adding a disposition class, or
 changing the digest rendering are all layout changes in this sense. Adding a
 **detail code** to the registered `disposition_detail` registry is not, provided
@@ -594,8 +593,8 @@ readiness criterion 23:
 
 ## What this freeze does not decide
 
-This document fixes bytes. It decides none of the following, and a reviewer
-should not read any of it into the encoding:
+This document fixes bytes. It decides none of the following, and none of these
+concerns should be read into the encoding:
 
 - **No join or acceptance policy.** Whether a population is acceptable — all
   resolved, a threshold, top-k, a quality gate — is ordinary downstream Summon
