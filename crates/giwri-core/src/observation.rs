@@ -31,7 +31,8 @@ impl fmt::Display for ObservationIdError {
 
 impl std::error::Error for ObservationIdError {}
 
-fn validate_observation_uuid(value: Uuid) -> Result<Uuid, ObservationIdError> {
+/// Canonical `UUIDv7` check shared by every durable identity in the crate.
+pub(crate) fn validate_observation_uuid(value: Uuid) -> Result<Uuid, ObservationIdError> {
     if value.get_version_num() == 7 {
         Ok(value)
     } else {
@@ -39,7 +40,8 @@ fn validate_observation_uuid(value: Uuid) -> Result<Uuid, ObservationIdError> {
     }
 }
 
-fn parse_observation_uuid(value: &str) -> Result<Uuid, ObservationIdError> {
+/// Canonical textual `UUIDv7` parse shared by every durable identity.
+pub(crate) fn parse_observation_uuid(value: &str) -> Result<Uuid, ObservationIdError> {
     let parsed = Uuid::parse_str(value).map_err(|_| ObservationIdError::MalformedUuid)?;
     validate_observation_uuid(parsed)
 }

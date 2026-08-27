@@ -100,6 +100,7 @@ macro_rules! define_id {
 define_id!(GraphDefinitionId);
 define_id!(ExpansionSiteId);
 define_id!(StorageObjectId);
+define_id!(PrincipalId);
 
 #[cfg(test)]
 mod tests {
