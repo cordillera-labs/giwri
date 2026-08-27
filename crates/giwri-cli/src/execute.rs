@@ -44,7 +44,7 @@ use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, Machin
 use serde::Serialize;
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const EXIT_SUCCESS: u8 = 0;
@@ -145,6 +145,56 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                     } else {
                         EXIT_FAILURE
                     })
+                }
+                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+            };
+        }
+        Command::Awaken {
+            path,
+            entry,
+            events,
+            unsandboxed,
+        } => {
+            if cli.json && *events {
+                let _ = writeln!(err, "--json and --events cannot both be given");
+                return ExitCode::from(EXIT_USAGE);
+            }
+            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            let render_json = cli.json || *events;
+            let events_sink: Option<&mut dyn Write> = if *events { Some(&mut *out) } else { None };
+            return match crate::awaken_command::run(
+                &project_root,
+                path,
+                entry,
+                *unsandboxed,
+                events_sink,
+            ) {
+                Ok((payload, sound)) => {
+                    let rendered = render_success(render_json, Vec::new(), payload, |payload| {
+                        crate::awaken_command::render_summary(payload)
+                    });
+                    let _ = writeln!(out, "{rendered}");
+                    ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+                }
+                Err(error) => report_error(&error, render_json, Vec::new(), out, err),
+            };
+        }
+        Command::Capture => {
+            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            return match crate::capture_command::run(cli.json, &project_root) {
+                Ok(rendered) => {
+                    let _ = writeln!(out, "{rendered}");
+                    ExitCode::from(EXIT_SUCCESS)
+                }
+                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+            };
+        }
+        Command::Publish { tree_digest, to } => {
+            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            return match crate::publish_command::run(cli.json, &project_root, tree_digest, to) {
+                Ok((rendered, sound)) => {
+                    let _ = writeln!(out, "{rendered}");
+                    ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
                 }
                 Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
             };
@@ -706,5 +756,266 @@ mod tests {
             assert_eq!(error.location(), "argv[1]");
             assert_eq!(error.kind(), &CliErrorKind::NonUtf8Argument);
         }
+    }
+
+    /// A project set up the way an author's would be: a `giwri.toml` and a
+    /// tiny two-Summon Ritual document, both used by `awaken`/`capture`.
+    fn awaken_project() -> (tempfile::TempDir, String) {
+        let directory = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            directory.path().join("giwri.toml"),
+            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        let ritual = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        );
+        let path = directory.path().join("r.toml");
+        std::fs::write(&path, ritual).unwrap();
+        (directory, path.to_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn awaken_reports_a_human_summary_and_exits_success() {
+        let (project, ritual) = awaken_project();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn awaken_streams_ndjson_events_and_ends_with_the_terminal_envelope() {
+        let (project, ritual) = awaken_project();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+            "--events",
+        ]);
+        // Exactly one NDJSON event line, then the pretty-printed terminal
+        // envelope: `--events` uses the same `--json`-shaped envelope for
+        // its last line, and a pretty envelope spans several lines.
+        let (first_line, rest) = stdout.split_once('\n').expect("at least two lines");
+        let event: serde_json::Value = serde_json::from_str(first_line).unwrap();
+        assert_eq!(event["kind"], "waking_terminal");
+        let envelope: serde_json::Value = serde_json::from_str(rest).unwrap();
+        assert_eq!(envelope["protocol_version"], 1);
+        assert_eq!(envelope["payload"]["visits"][0]["disposition"], "resolved");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn awaken_refuses_json_and_events_together_as_a_usage_error() {
+        let (project, ritual) = awaken_project();
+        assert_usage_error(
+            &[
+                "giwri",
+                "--project",
+                project.path().to_str().unwrap(),
+                "--json",
+                "awaken",
+                &ritual,
+                "--events",
+            ],
+            "--json and --events",
+        );
+    }
+
+    #[test]
+    fn awaken_reports_a_machine_error_envelope_and_exits_failure_when_a_summon_does_not_resolve() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        let ritual = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"false\"]\n",
+        );
+        let path = project.path().join("r.toml");
+        std::fs::write(&path, ritual).unwrap();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            path.to_str().unwrap(),
+            "--unsandboxed",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            value["payload"]["visits"][0]["disposition"],
+            "execution_failed"
+        );
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn awaken_reports_a_located_error_for_an_unreadable_document() {
+        let (project, _) = awaken_project();
+        let missing = project.path().join("absent.toml");
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            missing.to_str().unwrap(),
+        ]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("could not read the file"));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn capture_reports_a_human_summary_and_exits_success() {
+        let (project, _) = awaken_project();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        assert!(stdout.starts_with("captured:"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn capture_reports_a_machine_error_envelope_when_the_project_configuration_is_unreadable() {
+        let project = tempfile::TempDir::new().unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        assert!(stderr.is_empty());
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "unreadable_file");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn publish_reports_a_human_summary_and_exits_success_when_created() {
+        let (project, _) = awaken_project();
+        let (capture_stdout, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        let tree =
+            serde_json::from_str::<serde_json::Value>(&capture_stdout).unwrap()["payload"]["tree"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        let destination = tempfile::TempDir::new().unwrap();
+        let target = destination.path().join("out");
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "publish",
+            &tree,
+            "--to",
+            target.to_str().unwrap(),
+        ]);
+        assert!(stdout.starts_with("published: created"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn publish_exits_failure_when_the_destination_collides_without_erroring() {
+        let (project, _) = awaken_project();
+        let (capture_stdout, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        let tree =
+            serde_json::from_str::<serde_json::Value>(&capture_stdout).unwrap()["payload"]["tree"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        let destination = tempfile::TempDir::new().unwrap();
+        std::fs::write(destination.path().join("giwri.toml"), "occupied").unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "publish",
+            &tree,
+            "--to",
+            destination.path().to_str().unwrap(),
+        ]);
+        assert!(stdout.starts_with("refused:"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn publish_exits_failure_on_a_malformed_tree_digest() {
+        let (project, _) = awaken_project();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "publish",
+            "not-a-digest",
+            "--to",
+            "out",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "malformed_tree_digest");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
     }
 }

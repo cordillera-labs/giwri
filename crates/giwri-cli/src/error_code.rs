@@ -10,6 +10,7 @@
 //! their codes exactly the same way.
 
 use crate::cli_error::{CliErrorKind, GiwriError};
+use crate::exec_error::ExecErrorKind;
 use giwri_definition::{
     CanonicalJsonError, CaptureWarningKind, DefinitionErrorKind, GraphErrorKind,
     NormalizationErrorKind,
@@ -26,6 +27,7 @@ pub fn code(error: &GiwriError) -> &'static str {
         GiwriError::Normalization(error) => normalization_code(error.kind()),
         GiwriError::Cli(error) => cli_code(error.kind()),
         GiwriError::Lore(error) => lore_code(error.kind()),
+        GiwriError::Exec(error) => exec_code(error.kind()),
     }
 }
 
@@ -139,6 +141,34 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
         CliErrorKind::InvalidRitualName(_) => "invalid_ritual_name",
         CliErrorKind::InvalidProvenanceNote(_) => "invalid_provenance_note",
+    }
+}
+
+fn exec_code(kind: &ExecErrorKind) -> &'static str {
+    match kind {
+        ExecErrorKind::UndeclaredEntry(_) => "undeclared_entry",
+        ExecErrorKind::NoEntrySelected(_) => "no_entry_selected",
+        ExecErrorKind::InvalidEntryName(_) => "invalid_entry_name",
+        ExecErrorKind::UndecidableProducer(_) => "undecidable_producer",
+        ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
+        ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
+        ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
+        ExecErrorKind::UnsupportedProjectCaptureInput { .. } => "unsupported_project_capture_input",
+        ExecErrorKind::InputResolution(_) => "input_resolution_failed",
+        ExecErrorKind::InputConflicted(_) => "input_conflicted",
+        ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
+        ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
+        ExecErrorKind::ExecutionUnobserved(_) => "execution_unobserved",
+        ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
+        ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
+        ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
+        ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
+        ExecErrorKind::PublishSource(_) => "publish_source_failed",
+        ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
+        ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
+        ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
+        ExecErrorKind::MalformedTreeDigest(_) => "malformed_tree_digest",
+        ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
     }
 }
 
@@ -680,6 +710,130 @@ mod tests {
             LoreErrorKind::StoreNotInitialized,
         ));
         assert_eq!(code(&error), "store_not_initialized");
+    }
+
+    #[test]
+    fn every_entry_selection_and_dataflow_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::UndeclaredEntry(String::new()),
+                "undeclared_entry",
+            ),
+            (
+                ExecErrorKind::NoEntrySelected(Vec::new()),
+                "no_entry_selected",
+            ),
+            (
+                ExecErrorKind::InvalidEntryName(String::new()),
+                "invalid_entry_name",
+            ),
+            (
+                ExecErrorKind::UndecidableProducer(String::new()),
+                "undecidable_producer",
+            ),
+            (
+                ExecErrorKind::GraphUnorderable(String::new()),
+                "graph_unorderable",
+            ),
+            (
+                ExecErrorKind::UnsupportedEvidenceInput {
+                    producer: String::new(),
+                    consumer: String::new(),
+                },
+                "unsupported_evidence_input",
+            ),
+            (
+                ExecErrorKind::UnsupportedCollectionInput {
+                    producer: String::new(),
+                    slot: String::new(),
+                },
+                "unsupported_collection_input",
+            ),
+            (
+                ExecErrorKind::UnsupportedProjectCaptureInput {
+                    consumer: String::new(),
+                },
+                "unsupported_project_capture_input",
+            ),
+            (
+                ExecErrorKind::InputResolution(String::new()),
+                "input_resolution_failed",
+            ),
+            (
+                ExecErrorKind::InputConflicted(String::new()),
+                "input_conflicted",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_execution_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::ExecutionStaging(String::new()),
+                "execution_staging_failed",
+            ),
+            (
+                ExecErrorKind::ExecutionAuthorization(String::new()),
+                "execution_authorization_failed",
+            ),
+            (
+                ExecErrorKind::ExecutionUnobserved(String::new()),
+                "execution_unobserved",
+            ),
+            (
+                ExecErrorKind::SandboxUnavailable(String::new()),
+                "sandbox_unavailable",
+            ),
+            (
+                ExecErrorKind::CaptureObservation(String::new()),
+                "capture_observation_failed",
+            ),
+            (
+                ExecErrorKind::CaptureEncoding(String::new()),
+                "capture_encoding_failed",
+            ),
+            (
+                ExecErrorKind::CaptureStorage(String::new()),
+                "capture_storage_failed",
+            ),
+            (
+                ExecErrorKind::PublishSource(String::new()),
+                "publish_source_failed",
+            ),
+            (
+                ExecErrorKind::PublishDestination(String::new()),
+                "publish_destination_failed",
+            ),
+            (
+                ExecErrorKind::PublishEncoding(String::new()),
+                "publish_encoding_failed",
+            ),
+            (
+                ExecErrorKind::PublishStorage(String::new()),
+                "publish_storage_failed",
+            ),
+            (
+                ExecErrorKind::MalformedTreeDigest(String::new()),
+                "malformed_tree_digest",
+            ),
+            (
+                ExecErrorKind::Storage(String::new()),
+                "unwritable_engine_substrate",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
     }
 
     #[test]

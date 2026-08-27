@@ -65,7 +65,7 @@ pub fn load_project(path: &Path) -> Result<ProjectConfig, GiwriError> {
 
 /// The Ritual document path named either positionally or with `--file`,
 /// exactly one of the two.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct FileArgs {
     /// The Ritual root document to read.
     path: Option<PathBuf>,
@@ -141,6 +141,7 @@ mod tests {
             GiwriError::Normalization(_) => "normalization",
             GiwriError::Cli(_) => "cli",
             GiwriError::Lore(_) => "lore",
+            GiwriError::Exec(_) => "exec",
         }
     }
 
@@ -151,6 +152,15 @@ mod tests {
             giwri_lore::LoreErrorKind::StoreNotInitialized,
         ));
         assert_eq!(layer(&error), "lore");
+    }
+
+    #[test]
+    fn an_exec_rejection_is_its_own_layer() {
+        let error = GiwriError::Exec(crate::exec_error::ExecError::new(
+            "--entry",
+            crate::exec_error::ExecErrorKind::UndeclaredEntry("build".to_owned()),
+        ));
+        assert_eq!(layer(&error), "exec");
     }
 
     #[test]

@@ -15,9 +15,12 @@ path = "src/main.rs"
 clap = { workspace = true }
 giwri-core = { path = "../giwri-core" }
 giwri-definition = { path = "../giwri-definition" }
+giwri-exec = { path = "../giwri-exec" }
 giwri-history = { path = "../giwri-history" }
 giwri-lore = { path = "../giwri-lore" }
 giwri-protocol = { path = "../giwri-protocol" }
+giwri-sandbox = { path = "../giwri-sandbox" }
+giwri-store = { path = "../giwri-store" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
