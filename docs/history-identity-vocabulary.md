@@ -197,9 +197,11 @@ where does that Chronicle currently point? -> Quill
 
 ## Current M1 implementation and later surface migration
 
-PR #16 predates this accepted vocabulary and deliberately exposes an unstable authoring/history surface. Its current names remain accurate descriptions of the as-built implementation, not the final conceptual model.
+**Status as of M2 slice S7: this migration has landed.** The section below records what was intended and is kept because it names the reasoning; it no longer describes the implementation. `giwri-core` no longer defines `WorkflowLineageId` or `DefinitionRevisionId`, and `RegisteredRitual.head` does not exist — selection is derived from `BloodlineAdvance` history, exactly as the paragraph below requires.
 
-The intended implementation terminology migration is:
+PR #16 predates this accepted vocabulary and deliberately exposed an unstable authoring/history surface. Its names were accurate descriptions of the as-built implementation, not the final conceptual model.
+
+The implementation terminology migration was:
 
 ```text
 WorkflowLineageId    -> GrimoireId

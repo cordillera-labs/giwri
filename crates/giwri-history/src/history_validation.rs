@@ -277,6 +277,15 @@ impl HistoryClosure {
             .unwrap_or_default()
     }
 
+    /// Every revision this history holds, in identity order.
+    ///
+    /// Revision identity is Grimoire-independent, so a caller asking "where else
+    /// have these exact bytes been observed?" asks across every Grimoire at
+    /// once — content correspondence is not a Grimoire-scoped question.
+    pub fn revisions(&self) -> impl Iterator<Item = &RitualRevision> {
+        self.revisions.values()
+    }
+
     /// Every revision of one Grimoire, in identity order.
     #[must_use]
     pub fn revisions_of(&self, grimoire: GrimoireId) -> Vec<&RitualRevision> {
@@ -305,7 +314,15 @@ impl HistoryClosure {
     }
 
     /// Whether this history already holds `id` with exactly this body.
-    fn converges(&self, record: &HistoryRecord) -> HistoryResult<bool> {
+    ///
+    /// Absent is `false`; held with exactly this body is `true`; held with a
+    /// different body is the integrity failure, because one identity naming two
+    /// bodies is never ordinary convergence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryErrorKind::DivergentRecordBody`].
+    pub fn converges(&self, record: &HistoryRecord) -> HistoryResult<bool> {
         let existing = match record {
             HistoryRecord::Grimoire(new) => self.grimoires.get(&new.id()).map(|held| held == new),
             HistoryRecord::RitualRevision(new) => {
@@ -703,7 +720,10 @@ pub fn preserve_record<P: PhysicalObjectStore>(
 /// # Errors
 ///
 /// Returns the domain rejection when `record` would contradict `history`, or the
-/// storage failure that prevented the observation from becoming durable.
+/// storage failure that prevented the observation from becoming durable. On any
+/// failure `history` is left untouched: an in-memory history that claimed a
+/// record the registry never admitted would validate the *next* operation
+/// against something that is not there.
 pub fn record_observation<P, R>(
     content: &ContentStore<P>,
     registry: &R,
@@ -714,11 +734,14 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    history.absorb(record.clone())?;
+    let mut proposed = history.clone();
+    proposed.absorb(record.clone())?;
     let body = preserve_record(content, record)?;
     let mut transaction = registry.begin()?;
     transaction.admit(record.id(), body)?;
-    Ok(transaction.finalize()?)
+    let finalized = transaction.finalize()?;
+    *history = proposed;
+    Ok(finalized)
 }
 
 /// Establishes a Grimoire and its initial Root revision in one transaction.
@@ -1606,6 +1629,59 @@ mod tests {
         assert_eq!(history.len(), 2);
         assert_eq!(registry.len(), 2);
         assert!(verify_history(&content, &registry).is_clean());
+    }
+
+    /// An observation whose *storage* failed never reaches the history either.
+    ///
+    /// The domain refusal above is the easy half. The dangerous half is a record
+    /// the validator accepted and the substrate then could not make durable: a
+    /// closure that kept it would go on validating later operations against a
+    /// record the registry never admitted, and would report it as history on the
+    /// next read.
+    #[test]
+    fn an_observation_whose_storage_failed_never_reaches_the_history() {
+        let content = ContentStore::new(MemoryObjectStore::new());
+        let registry = MemoryRecordRegistry::observed_by(giwri_store::DurabilityObservation::by(
+            std::sync::Arc::new(StopAtFinalization),
+        ));
+        let mut history = HistoryClosure::new();
+        history
+            .absorb(fixture::grimoire(GRIMOIRE).into())
+            .expect("the Grimoire is absorbed directly for this fixture");
+
+        let refused = record_observation(
+            &content,
+            &registry,
+            &mut history,
+            &fixture::root(R1, grimoire()).into(),
+        )
+        .expect_err("the transaction is stopped at its finalization barrier");
+        assert!(matches!(refused, HistoryOperationError::Storage(_)));
+        assert_eq!(
+            history.len(),
+            1,
+            "the history holds exactly what it held before the failed write"
+        );
+        assert!(history.revision(revision(R1)).is_none());
+        assert_eq!(
+            registry.len(),
+            0,
+            "and the registry admitted nothing either"
+        );
+    }
+
+    /// An observer that stops every transaction at its finalization barrier,
+    /// which is exactly what a crash there would leave.
+    struct StopAtFinalization;
+
+    impl giwri_store::DurabilityObserver for StopAtFinalization {
+        fn reach_registry(&self, point: giwri_store::RegistryFailPoint) -> giwri_store::Continue {
+            if point == giwri_store::RegistryFailPoint::BeforeFinalizationBarrier {
+                giwri_store::Continue::Abort
+            } else {
+                giwri_store::Continue::Proceed
+            }
+        }
     }
 
     /// Verification consumes the same decoder and the same validator ordinary

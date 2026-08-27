@@ -122,8 +122,10 @@ define_observation_id!(MappedOccurrenceId);
 define_observation_id!(GateId);
 define_observation_id!(AttentionId);
 define_observation_id!(ExecutorInstanceId);
-define_observation_id!(WorkflowLineageId);
-define_observation_id!(DefinitionRevisionId);
+// The transitional `WorkflowLineageId` and `DefinitionRevisionId` are gone.
+// Workflow-definition history is now named by `GrimoireId` and
+// `RitualRevisionId` over `RecordId`, whose identity is a record family plus a
+// UUIDv7 — see `docs/history-identity-vocabulary.md`.
 define_observation_id!(CaptureObservationId);
 define_observation_id!(PromotionEventId);
 define_observation_id!(IntermentEventId);
@@ -243,11 +245,6 @@ mod tests {
         assert_eq!(AttentionId::generate().as_uuid().get_version_num(), 7);
         assert_eq!(
             ExecutorInstanceId::generate().as_uuid().get_version_num(),
-            7
-        );
-        assert_eq!(WorkflowLineageId::generate().as_uuid().get_version_num(), 7);
-        assert_eq!(
-            DefinitionRevisionId::generate().as_uuid().get_version_num(),
             7
         );
         assert_eq!(
