@@ -32,8 +32,7 @@ use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
 use crate::record_body::{
     AuthorshipEvidence, BodyReader, BodyWriter, GrimoireId, RitualRevisionId, SourceEvidence,
     canonical_order, read_authority, read_authorship, read_digest, read_identity,
-    read_schema_version, read_source, strictly_ascending, write_authority, write_authorship,
-    write_source,
+    read_schema_version, read_source, strictly_ascending, write_authorship, write_source,
 };
 use giwri_core::{AuthorityContext, ContentDigest, DigestDomain};
 use giwri_definition::SchemaVersion;
@@ -352,10 +351,7 @@ impl RitualRevision {
             "normalization_schema",
             self.normalization_schema.to_string(),
         );
-        writer.nest(
-            "authority",
-            write_authority(&format!("{location}:authority"), &self.authority),
-        );
+        writer.authority("authority", &self.authority);
         writer.optional_nest(
             "authorship",
             self.authorship

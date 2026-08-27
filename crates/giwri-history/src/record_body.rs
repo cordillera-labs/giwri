@@ -39,12 +39,14 @@
 
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
 use giwri_core::{
-    ActivationId, Assurance, AuthorityContext, ClockQuality, ContentDigest, DigestDomain,
-    ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
-    OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, RecordId, RecordKind,
-    SelectionSource, WakingId,
+    ActivationId, Assurance, AuthorityContext, ContentDigest, DigestDomain, ExecutorInstanceId,
+    GraphInstanceId, InvocationCause, ObservationTimestamp, OperationMessage, PrincipalId,
+    PrincipalRef, PrincipalUse, RecordId, RecordKind, WakingId,
 };
-use giwri_definition::{CANONICAL_RECORD_SCHEMA, CanonicalJson, SchemaVersion};
+use giwri_definition::{
+    ASSURANCES, CANONICAL_RECORD_SCHEMA, CLOCK_QUALITIES, CanonicalJson, INTERFACES,
+    PRINCIPAL_KINDS, SELECTION_SOURCES, SchemaVersion, authority_envelope, principal_ref_value,
+};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -333,17 +335,26 @@ impl BodyWriter {
         );
     }
 
-    /// Writes a wall-clock reading, refusing one outside the range IEEE-754
-    /// doubles represent exactly.
-    pub(crate) fn millis(&mut self, name: &str, value: i64) {
-        if let Ok(number) = CanonicalJson::exact_integer(value) {
-            self.members.insert(name.to_owned(), number);
-        } else {
-            let location = format!("{}:{name}", self.location);
-            self.record_fault(HistoryError::new(
-                location,
-                HistoryErrorKind::UnencodableTimestamp(value),
-            ));
+    /// Writes the provenance envelope every authority-bearing observation
+    /// carries.
+    ///
+    /// The bytes are settled by [`giwri_definition::authority_envelope`], the
+    /// one canonicalization of this envelope in the workspace — the Capture
+    /// observation above the execution layer digests exactly the same shape,
+    /// and two hand-written encoders of one provenance could disagree. What is
+    /// added here is location: the single failure that encoder can report, a
+    /// wall-clock reading with no exact JCS number, is placed at the member it
+    /// is about in this record's own coordinates.
+    pub(crate) fn authority(&mut self, name: &str, authority: &AuthorityContext) {
+        match authority_envelope(authority) {
+            Ok(envelope) => self.adopt(name, envelope),
+            Err(error) => {
+                let location = format!("{}:{name}:timestamp:utc_ms", self.location);
+                self.record_fault(HistoryError::new(
+                    location,
+                    HistoryErrorKind::UnencodableTimestamp(error.utc_ms()),
+                ));
+            }
         }
     }
 
@@ -375,6 +386,12 @@ impl BodyWriter {
                 self.members.into_iter().collect(),
             )),
         }
+    }
+
+    /// Writes a value another canonical encoder already produced, for the
+    /// shapes whose bytes are settled outside this module.
+    pub(crate) fn adopt(&mut self, name: &str, value: CanonicalJson) {
+        self.members.insert(name.to_owned(), value);
     }
 
     /// The canonical RFC 8785 bytes of the collected record.
@@ -724,46 +741,6 @@ fn from_keyword<T: Copy>(
         })
 }
 
-const CLOCK_QUALITIES: [(ClockQuality, &str); 3] = [
-    (ClockQuality::Synchronized, "synchronized"),
-    (ClockQuality::Unsynchronized, "unsynchronized"),
-    (ClockQuality::Unknown, "unknown"),
-];
-
-const PRINCIPAL_KINDS: [(PrincipalKind, &str); 4] = [
-    (PrincipalKind::Human, "human"),
-    (PrincipalKind::Agent, "agent"),
-    (PrincipalKind::Service, "service"),
-    (PrincipalKind::Unknown, "unknown"),
-];
-
-const SELECTION_SOURCES: [(SelectionSource, &str); 4] = [
-    (SelectionSource::InvocationOverride, "invocation_override"),
-    (SelectionSource::SessionContext, "session_context"),
-    (SelectionSource::ConfiguredDefault, "configured_default"),
-    (SelectionSource::Unknown, "unknown"),
-];
-
-const ASSURANCES: [(Assurance, &str); 2] = [
-    (Assurance::Asserted, "asserted"),
-    (Assurance::Authenticated, "authenticated"),
-];
-
-const INTERFACES: [(Interface, &str); 3] = [
-    (Interface::Cli, "cli"),
-    (Interface::Api, "api"),
-    (Interface::Other, "other"),
-];
-
-/// Writes the principal reference an authorship or authority envelope carries.
-fn write_principal_ref(location: &str, principal: &PrincipalRef) -> BodyWriter {
-    let mut writer = BodyWriter::nested(location);
-    writer.text("kind", keyword(&PRINCIPAL_KINDS, principal.kind()));
-    writer.optional_text("stable_id", principal.stable_id().map(ToString::to_string));
-    writer.optional_text("label", principal.label().map(ToOwned::to_owned));
-    writer
-}
-
 fn read_principal_ref(reader: &mut BodyReader, name: &str) -> HistoryResult<PrincipalRef> {
     let mut actor = reader.nested(name)?;
     let kind_text = actor.text("kind")?;
@@ -780,55 +757,6 @@ fn read_principal_ref(reader: &mut BodyReader, name: &str) -> HistoryResult<Prin
     let label = actor.optional_text("label")?;
     actor.finish()?;
     Ok(PrincipalRef::new(kind, stable_id, label))
-}
-
-/// Writes the provenance envelope every authority-bearing observation carries.
-pub(crate) fn write_authority(location: &str, authority: &AuthorityContext) -> BodyWriter {
-    let mut writer = BodyWriter::nested(location);
-
-    let mut timestamp = BodyWriter::nested(format!("{location}:timestamp"));
-    timestamp.millis("utc_ms", authority.timestamp().utc_ms());
-    timestamp.text(
-        "clock",
-        keyword(&CLOCK_QUALITIES, authority.timestamp().clock()),
-    );
-    writer.nest("timestamp", timestamp);
-
-    let used = authority.principal();
-    let mut principal = BodyWriter::nested(format!("{location}:principal"));
-    principal.nest(
-        "principal",
-        write_principal_ref(&format!("{location}:principal:principal"), used.principal()),
-    );
-    principal.text(
-        "selection_source",
-        keyword(&SELECTION_SOURCES, used.selection_source()),
-    );
-    principal.text("assurance", keyword(&ASSURANCES, used.assurance()));
-    writer.nest("principal", principal);
-
-    let mut invocation = BodyWriter::nested(format!("{location}:invocation"));
-    match authority.invocation() {
-        InvocationCause::Direct { interface } => {
-            invocation.text("cause", "direct");
-            invocation.text("interface", keyword(&INTERFACES, *interface));
-        }
-        InvocationCause::Workflow {
-            graph_instance,
-            activation,
-            waking,
-        } => {
-            invocation.text("cause", "workflow");
-            invocation.text("graph_instance", graph_instance.to_string());
-            invocation.text("activation", activation.to_string());
-            invocation.text("waking", waking.to_string());
-        }
-    }
-    writer.nest("invocation", invocation);
-
-    writer.optional_text("executor", authority.executor().map(|id| id.to_string()));
-    writer.optional_text("message", authority.message().map(ToString::to_string));
-    writer
 }
 
 /// Reads the provenance envelope back.
@@ -922,10 +850,7 @@ pub(crate) fn read_authority(
 /// Writes the optional authorship evidence a revision may carry.
 pub(crate) fn write_authorship(location: &str, evidence: &AuthorshipEvidence) -> BodyWriter {
     let mut writer = BodyWriter::nested(location);
-    writer.nest(
-        "author",
-        write_principal_ref(&format!("{location}:author"), evidence.author()),
-    );
+    writer.adopt("author", principal_ref_value(evidence.author()));
     writer.text("assurance", keyword(&ASSURANCES, evidence.assurance()));
     writer
 }
@@ -1049,6 +974,7 @@ mod tests {
     use super::*;
     use crate::history_fixture::{authority, identity_at, rich_authority, uuid_at};
     use giwri_core::RecordId;
+    use giwri_core::{ClockQuality, PrincipalKind};
 
     fn read(bytes: &[u8]) -> HistoryResult<BodyReader> {
         BodyReader::body("grimoire:one", bytes)
@@ -1073,7 +999,10 @@ mod tests {
         writer.optional_text("note", Some("copied from \"elsewhere\\here\"".to_owned()));
         writer.optional_text("absent", None);
         writer.list("parents", ["one".to_owned(), "two".to_owned()]);
-        writer.millis("utc_ms", -1_000);
+        writer.adopt(
+            "utc_ms",
+            CanonicalJson::exact_integer(-1_000).expect("an exact JCS number"),
+        );
         let mut inner = BodyWriter::nested("grimoire:one:inner");
         inner.text("deep", "value");
         writer.nest("inner", inner);
@@ -1113,10 +1042,21 @@ mod tests {
 
     #[test]
     fn a_reading_the_layout_cannot_number_is_refused_before_anything_is_written() {
+        let unencodable = |utc_ms| {
+            AuthorityContext::new(
+                ObservationTimestamp::new(utc_ms, ClockQuality::Unknown),
+                authority().principal().clone(),
+                authority().invocation().clone(),
+            )
+        };
+
         let mut writer = BodyWriter::body("grimoire:one");
-        writer.millis("utc_ms", i64::MAX);
+        writer.authority("authority", &unencodable(i64::MAX));
         let refused = writer.finish().expect_err("2^63-1 has no exact JCS number");
-        assert_eq!(refused.location(), "grimoire:one:utc_ms");
+        assert_eq!(
+            refused.location(),
+            "grimoire:one:authority:timestamp:utc_ms"
+        );
         assert_eq!(
             refused.kind(),
             &HistoryErrorKind::UnencodableTimestamp(i64::MAX)
@@ -1125,22 +1065,33 @@ mod tests {
         // The first fault is the one reported, and a later good member does not
         // clear it.
         let mut writer = BodyWriter::body("grimoire:one");
-        writer.millis("first", i64::MAX);
-        writer.millis("second", i64::MIN);
+        writer.authority("first", &unencodable(i64::MAX));
+        writer.authority("second", &unencodable(i64::MIN));
         writer.text("later", "fine");
+        let refused = writer.finish().expect_err("still refused");
+        assert_eq!(refused.location(), "grimoire:one:first:timestamp:utc_ms");
         assert_eq!(
-            writer.finish().expect_err("still refused").location(),
-            "grimoire:one:first"
+            refused.kind(),
+            &HistoryErrorKind::UnencodableTimestamp(i64::MAX)
         );
 
         // A fault inside a nested object propagates to the record that nests it.
         let mut outer = BodyWriter::body("grimoire:one");
-        let mut inner = BodyWriter::nested("grimoire:one:timestamp");
-        inner.millis("utc_ms", i64::MIN);
-        outer.nest("timestamp", inner);
+        let mut inner = BodyWriter::nested("grimoire:one:inner");
+        inner.authority("authority", &unencodable(i64::MIN));
+        outer.nest("inner", inner);
         assert_eq!(
             outer.finish().expect_err("refused").location(),
-            "grimoire:one:timestamp:utc_ms"
+            "grimoire:one:inner:authority:timestamp:utc_ms"
+        );
+
+        // An encodable envelope writes the member and leaves no fault behind.
+        let mut writer = BodyWriter::body("grimoire:one");
+        writer.authority("authority", &authority());
+        assert!(
+            String::from_utf8(writer.finish().expect("encodes"))
+                .expect("UTF-8")
+                .contains(r#""authority":{"#)
         );
     }
 
@@ -1463,10 +1414,7 @@ mod tests {
 
     fn enveloped(authority: &AuthorityContext) -> String {
         let mut writer = BodyWriter::body("grimoire:one");
-        writer.nest(
-            "authority",
-            write_authority("grimoire:one:authority", authority),
-        );
+        writer.authority("authority", authority);
         String::from_utf8(writer.finish().expect("encodes")).expect("UTF-8")
     }
 

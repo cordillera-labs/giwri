@@ -292,6 +292,23 @@ impl TreeEntry {
         Ok(Self { name, kind, child })
     }
 
+    /// Whether `name` can name an entry of a canonical tree.
+    ///
+    /// A walk that observes a mutable filesystem needs this answer *before* it
+    /// has a child digest to bind — an entry it cannot name is one it must
+    /// refuse rather than read, since reading it first would preserve bytes for
+    /// a tree that can never contain them. The rule itself lives once, in the
+    /// validation [`TreeEntry::new`] already performs; this is the same check
+    /// asked without an entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError`] when `name` is empty, contains `/`, a NUL byte, or
+    /// a control character, or is `.` or `..`.
+    pub fn check_name(name: &str) -> Result<(), TreeError> {
+        validate_name(name)
+    }
+
     /// Binds `name` to a symbolic link pointing at `target`.
     ///
     /// The link's identity is the digest of the raw, unresolved target-path
@@ -797,6 +814,15 @@ mod tests {
     fn entry_names_must_be_able_to_name_a_filesystem_entry() {
         let child = file_digest(b"x");
         let reject = |name: &str| TreeEntry::new(name, TreeEntryKind::File, child).unwrap_err();
+
+        // The same rule, asked without an entry to bind, is the same rule.
+        for name in ["", "a/b", "a\u{0}b", "a\u{7f}b", ".", ".."] {
+            assert_eq!(
+                TreeEntry::check_name(name).expect_err("no entry can be named this"),
+                reject(name)
+            );
+        }
+        assert_eq!(TreeEntry::check_name("README.md"), Ok(()));
 
         assert_eq!(reject(""), TreeError::EmptyName);
         assert_eq!(reject("a/b"), TreeError::NameSeparator("a/b".to_owned()));

@@ -26,7 +26,6 @@
 use crate::history_error::HistoryResult;
 use crate::record_body::{
     BodyReader, BodyWriter, RitualRevisionId, TetherResolutionId, read_authority, read_identity,
-    write_authority,
 };
 use crate::ritual_revision::ParentSet;
 use giwri_core::{AuthorityContext, DigestDomain};
@@ -92,10 +91,7 @@ impl TetherResolution {
         writer.text("id", location.clone());
         writer.text("subject", self.subject.to_string());
         writer.list("parents", self.parents().iter().map(ToString::to_string));
-        writer.nest(
-            "authority",
-            write_authority(&format!("{location}:authority"), &self.authority),
-        );
+        writer.authority("authority", &self.authority);
         writer.finish()
     }
 

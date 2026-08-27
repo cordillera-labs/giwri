@@ -26,7 +26,7 @@
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
 use crate::record_body::{
     BloodlineAdvanceId, BloodlineId, BodyReader, BodyWriter, RitualRevisionId, canonical_order,
-    read_authority, read_identity, strictly_ascending, write_authority,
+    read_authority, read_identity, strictly_ascending,
 };
 use giwri_core::{AuthorityContext, DigestDomain};
 
@@ -164,10 +164,7 @@ impl BloodlineAdvance {
                 .iter()
                 .map(ToString::to_string),
         );
-        writer.nest(
-            "authority",
-            write_authority(&format!("{location}:authority"), &self.authority),
-        );
+        writer.authority("authority", &self.authority);
         writer.finish()
     }
 

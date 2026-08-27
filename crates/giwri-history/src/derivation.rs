@@ -24,7 +24,6 @@
 use crate::history_error::HistoryResult;
 use crate::record_body::{
     BodyReader, BodyWriter, GrimoireDerivationId, RitualRevisionId, read_authority, read_identity,
-    write_authority,
 };
 use giwri_core::{AuthorityContext, DigestDomain};
 
@@ -88,10 +87,7 @@ impl GrimoireDerivation {
         writer.text("id", location.clone());
         writer.text("source_revision", self.source_revision.to_string());
         writer.text("destination_root", self.destination_root.to_string());
-        writer.nest(
-            "authority",
-            write_authority(&format!("{location}:authority"), &self.authority),
-        );
+        writer.authority("authority", &self.authority);
         writer.finish()
     }
 

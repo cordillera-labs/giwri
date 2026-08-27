@@ -22,7 +22,6 @@
 use crate::history_error::HistoryResult;
 use crate::record_body::{
     BloodlineId, BodyReader, BodyWriter, GrimoireId, HistoryName, read_authority, read_identity,
-    write_authority,
 };
 use giwri_core::{AuthorityContext, DigestDomain};
 
@@ -88,10 +87,7 @@ impl Bloodline {
         writer.text("id", location.clone());
         writer.text("grimoire", self.grimoire.to_string());
         writer.text("name", self.name.as_str());
-        writer.nest(
-            "authority",
-            write_authority(&format!("{location}:authority"), &self.authority),
-        );
+        writer.authority("authority", &self.authority);
         writer.finish()
     }
 

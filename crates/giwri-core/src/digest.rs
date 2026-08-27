@@ -60,10 +60,17 @@ pub enum DigestDomain {
     /// Canonical terminal-disposition record bodies: the semantic fate of one
     /// Activation, with or without a Waking behind it.
     TerminalDisposition,
+    /// Canonical Capture observation record bodies: one crossing of the
+    /// mutable-to-immutable boundary, naming the tree it preserved and the
+    /// external root it observed. The preserved tree's own identity is a
+    /// [`Self::Tree`] digest; this domain carries the observation *about* that
+    /// tree, which is why two Captures of identical content share a tree digest
+    /// and never share a body.
+    Capture,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -83,6 +90,7 @@ impl DigestDomain {
         Self::ResolvedInputSet,
         Self::InputConflict,
         Self::TerminalDisposition,
+        Self::Capture,
     ];
 
     #[must_use]
@@ -107,6 +115,7 @@ impl DigestDomain {
             Self::ResolvedInputSet => "resolved-input-set",
             Self::InputConflict => "input-conflict",
             Self::TerminalDisposition => "terminal-disposition",
+            Self::Capture => "capture",
         }
     }
 
@@ -137,6 +146,7 @@ impl DigestDomain {
             Self::ResolvedInputSet => "giwri:v1:resolved-input-set",
             Self::InputConflict => "giwri:v1:input-conflict",
             Self::TerminalDisposition => "giwri:v1:terminal-disposition",
+            Self::Capture => "giwri:v1:capture",
         }
     }
 }
@@ -433,6 +443,7 @@ mod tests {
             (DigestDomain::ResolvedInputSet, "resolved-input-set"),
             (DigestDomain::InputConflict, "input-conflict"),
             (DigestDomain::TerminalDisposition, "terminal-disposition"),
+            (DigestDomain::Capture, "capture"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {

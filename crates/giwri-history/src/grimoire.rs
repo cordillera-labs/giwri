@@ -13,7 +13,7 @@
 
 use crate::history_error::HistoryResult;
 use crate::record_body::{
-    BodyReader, BodyWriter, GrimoireId, HistoryName, read_authority, read_identity, write_authority,
+    BodyReader, BodyWriter, GrimoireId, HistoryName, read_authority, read_identity,
 };
 use giwri_core::{AuthorityContext, DigestDomain};
 
@@ -68,10 +68,7 @@ impl Grimoire {
         let location = self.id.to_string();
         let mut writer = BodyWriter::body(&location);
         writer.text("id", location.clone());
-        writer.nest(
-            "authority",
-            write_authority(&format!("{location}:authority"), &self.authority),
-        );
+        writer.authority("authority", &self.authority);
         writer.optional_text("label", self.label.as_ref().map(ToString::to_string));
         writer.finish()
     }

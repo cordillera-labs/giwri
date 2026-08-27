@@ -66,7 +66,29 @@
 //! layer answers only the question that must be settled first: *what immutable
 //! values does this Activation execute against, and can they all be true?*
 
+//! # And before *that*: how anything becomes immutable at all
+//!
+//! One more group sits ahead of the inputs, at the boundary
+//! `docs/storage-and-execution-view-semantics.md` §15 places above this whole
+//! layer — where the ordinary mutable project root, which is not a
+//! materialization and not authoritative execution state, crosses into GIWRI:
+//!
+//! - [`capture_walk`] is the canonical filesystem walk and the durable Preserve
+//!   of what it observed, bounded by `giwri.toml` and nothing else.
+//! - [`git_provenance`] observes what Git says about where that state came from.
+//!   Annotation, always optional, never content identity.
+//! - [`capture`] composes them into the one operation that preserves the
+//!   content and then records one observation of it — with no `GraphInstance`,
+//!   Activation, or Waking anywhere in its signature, because §11 requires a
+//!   standalone Capture to be possible without inventing any.
+//!
+//! Capture is the only direction implemented here. Publish, which crosses back
+//! outward and is an explicit effect, is not.
+
+mod capture;
+mod capture_walk;
 mod execution_view;
+mod git_provenance;
 mod harvest;
 mod input_conflict;
 mod input_resolution;
@@ -78,9 +100,12 @@ mod view_assembly;
 #[cfg(test)]
 mod dataflow_fixture;
 
+pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
+pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
 };
+pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
