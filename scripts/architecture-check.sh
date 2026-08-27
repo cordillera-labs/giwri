@@ -38,7 +38,8 @@ while IFS= read -r occurrence; do
 done < <(
     git -C "${repo_root}" grep -n -i "${legacy_vcs_verb}" -- \
         'README.md' 'DEFERRED.md' 'docs/*.md' 'crates/**/*.rs' \
-        'scripts/*.sh' ':!scripts/architecture-check.sh' 2>/dev/null \
+        'scripts/*.sh' ':!scripts/architecture-check.sh' \
+        ':!docs/git-interoperability-and-lifecycle-hooks.md' 2>/dev/null \
     | grep -viE "${legacy_vcs_verb}ments?|pre-${legacy_vcs_verb}" \
     || true
 )
