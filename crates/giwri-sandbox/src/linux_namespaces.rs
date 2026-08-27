@@ -17,7 +17,7 @@
 //! helper's own report arrives first and is what gets recorded.
 
 use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
-use crate::failure::{SandboxError, SetupStage, Unavailability, UnavailableReason};
+use crate::failure::{SandboxError, SetupStage};
 use crate::protocol::encode_request;
 use crate::spec::SandboxSpec;
 use crate::supervision::Supervised;
@@ -80,10 +80,7 @@ impl Sandbox for LinuxNamespaceSandbox {
             .env_clear();
         let supervised =
             Supervised::start(&mut command, spec.timeout() + BACKSTOP_GRACE).map_err(|error| {
-                SandboxError::Unavailable(Unavailability::new(
-                    UnavailableReason::HelperMissing,
-                    format!("{}: {error}", self.helper.display()),
-                ))
+                SandboxError::unstartable(&self.helper.display().to_string(), &error)
             })?;
         Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
     }
@@ -93,7 +90,7 @@ impl Sandbox for LinuxNamespaceSandbox {
 pub(crate) mod tests {
     use super::*;
     use crate::boundary::TerminalOutcome;
-    use crate::failure::SetupStep;
+    use crate::failure::{SetupStep, UnavailableReason};
     use crate::protocol::{HelperReport, encode_report};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
@@ -102,13 +99,18 @@ pub(crate) mod tests {
     /// reached exactly the way an installed one is. Nothing about the engine
     /// side is bypassed, so these tests exercise the real launch path.
     ///
-    /// The script is written into a directory shared by every stand-in of this
-    /// test binary, and written exactly once per distinct script, because a
-    /// freshly written executable races `ETXTBSY` against forks happening on
-    /// other test threads. Writing each script under a lock, once, and then
-    /// never touching the file again closes that window without any retry.
+    /// Writing an executable and then running it races `ETXTBSY` against every
+    /// other thread's forks, so three things keep this honest. Each distinct
+    /// script is written exactly once, under a lock, which shrinks the window to
+    /// one write per script rather than one per test. The file handle is closed
+    /// explicitly before the path is ever handed to a launcher, so this thread
+    /// is never itself the writer holding it open. And the residual race — a
+    /// descriptor another thread's fork inherited and has not yet `exec`ed past
+    /// — is waited out by [`crate::supervision`], in the product path, because
+    /// the engine can lose exactly the same race when it materializes a payload.
     pub(crate) fn stand_in(script: &str) -> LinuxNamespaceSandbox {
         use std::collections::BTreeMap;
+        use std::io::Write as _;
         use std::sync::{Mutex, OnceLock};
 
         static SCRIPTS: OnceLock<Mutex<BTreeMap<String, PathBuf>>> = OnceLock::new();
@@ -126,7 +128,14 @@ pub(crate) mod tests {
                 let helper = directory
                     .path()
                     .join(format!("giwri-sandbox-helper-{next}"));
-                fs::write(&helper, format!("#!/bin/sh\n{script}\n")).unwrap();
+                let mut writer = fs::File::create(&helper).unwrap();
+                writer
+                    .write_all(format!("#!/bin/sh\n{script}\n").as_bytes())
+                    .unwrap();
+                writer.flush().unwrap();
+                // Closed before anybody can try to execute it: this thread must
+                // never be the writer that makes its own file unexecutable.
+                drop(writer);
                 fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
                 helper
             })

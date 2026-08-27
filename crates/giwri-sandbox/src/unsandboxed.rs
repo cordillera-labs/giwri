@@ -22,7 +22,7 @@
 //! why [`crate::SandboxKind`] is recorded on the Waking rather than assumed.
 
 use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
-use crate::failure::{SandboxError, Unavailability, UnavailableReason};
+use crate::failure::SandboxError;
 use crate::spec::{OutputRouting, SandboxSpec};
 use crate::supervision::Supervised;
 use std::fs::File;
@@ -76,12 +76,8 @@ impl Sandbox for Unsandboxed {
             .env_clear()
             .envs(spec.environment());
 
-        let supervised = Supervised::start(&mut command, spec.timeout()).map_err(|error| {
-            SandboxError::Unavailable(Unavailability::new(
-                UnavailableReason::HelperMissing,
-                format!("{program}: {error}"),
-            ))
-        })?;
+        let supervised = Supervised::start(&mut command, spec.timeout())
+            .map_err(|error| SandboxError::unstartable(program, &error))?;
         Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
     }
 }

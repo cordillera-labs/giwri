@@ -32,6 +32,18 @@ use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 /// Waking does not spin a core waiting for it.
 const POLL_INTERVAL: Duration = Duration::from_millis(2);
 
+/// How long a spawn refused with `ETXTBSY` keeps being retried.
+///
+/// The kernel refuses to execute a file any process still holds open for
+/// writing. That is a race rather than a fault: an engine writes a helper or a
+/// payload, closes it, and another thread that forked in between has not yet
+/// reached its own `exec`, where the descriptor's close-on-exec flag finally
+/// clears it. The window is microseconds, so a short bounded wait covers it,
+/// and a bound rather than a spin means a file genuinely held open by a writer
+/// is still reported instead of hanging.
+const BUSY_ATTEMPTS: u32 = 25;
+const BUSY_INTERVAL: Duration = Duration::from_millis(4);
+
 /// How a supervised child ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RunOutcome {
@@ -64,6 +76,30 @@ impl RunOutcome {
     }
 }
 
+/// Spawns `command`, waiting out a transient `ETXTBSY`.
+///
+/// This sits here, in the one primitive both sandbox implementations start
+/// their children through, rather than at either call site. Anything that
+/// writes an executable and then runs it can lose this race — the engine
+/// materializing a payload into an execution view every bit as much as a test
+/// writing a stand-in helper — so a mitigation at one call site would leave the
+/// other exposed.
+///
+/// It is bounded rather than indefinite. A file some process is genuinely
+/// holding open for writing is a real fault, and it has to be reported as the
+/// errno the kernel gave rather than waited on forever.
+fn spawn_past_transient_busy(command: &mut Command) -> io::Result<Child> {
+    for _ in 0..BUSY_ATTEMPTS {
+        match command.spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(BUSY_INTERVAL);
+            }
+            settled => return settled,
+        }
+    }
+    command.spawn()
+}
+
 /// A running child, its process group, and the ceiling it runs under.
 #[derive(Debug)]
 pub(crate) struct Supervised {
@@ -84,7 +120,7 @@ impl Supervised {
         // A group of its own, so the timeout kill can address the payload's
         // descendants without ever being able to address the engine's.
         command.process_group(0);
-        let child = command.spawn()?;
+        let child = spawn_past_transient_busy(command)?;
         let pid = child.id();
         Ok(Self { child, pid, limit })
     }
@@ -151,6 +187,7 @@ impl Supervised {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
     use std::process::Stdio;
 
     fn shell(script: &str, limit: Duration) -> Supervised {
@@ -217,6 +254,73 @@ mod tests {
                 captured: String::new()
             }
         );
+    }
+
+    /// An executable still held open for writing, which is the exact condition
+    /// the kernel refuses with `ETXTBSY`. Holding the handle makes it
+    /// deterministic rather than a race to be hoped for.
+    fn written_but_still_open(directory: &Path) -> (PathBuf, std::fs::File) {
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let path = directory.join("payload");
+        let mut writer = std::fs::File::create(&path).unwrap();
+        writer.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
+        writer.flush().unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (path, writer)
+    }
+
+    fn starting(path: &Path) -> io::Result<Supervised> {
+        let mut command = Command::new(path);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Supervised::start(&mut command, Duration::from_secs(30))
+    }
+
+    /// The race the retry exists for: the writer lets go while the supervisor
+    /// is still waiting, and the child starts normally.
+    #[test]
+    fn a_transiently_busy_executable_is_waited_out_rather_than_refused() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (path, writer) = written_but_still_open(scratch.path());
+
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            drop(writer);
+        });
+
+        let outcome = starting(&path)
+            .expect("a file somebody is about to stop writing is not an unstartable one")
+            .wait()
+            .unwrap();
+        assert_eq!(
+            outcome,
+            RunOutcome::Exited {
+                code: 0,
+                captured: String::new()
+            }
+        );
+    }
+
+    /// The bound: a file genuinely held open for writing is reported as the
+    /// errno the kernel gave, not waited on forever and not renamed into some
+    /// other fault.
+    #[test]
+    fn a_persistently_busy_executable_is_reported_as_busy() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (path, writer) = written_but_still_open(scratch.path());
+
+        let error = starting(&path).expect_err("the file is still open for writing");
+        assert_eq!(error.kind(), io::ErrorKind::ExecutableFileBusy);
+
+        drop(writer);
+        starting(&path)
+            .expect("and it starts once the writer lets go")
+            .wait()
+            .unwrap();
     }
 
     #[test]

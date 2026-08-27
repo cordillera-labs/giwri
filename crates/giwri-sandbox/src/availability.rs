@@ -221,7 +221,7 @@ mod tests {
                 .unavailability()
                 .unwrap()
                 .diagnosis()
-                .contains("payload could not be started")
+                .contains("image could not be started")
         );
 
         let nonzero = probed(&HelperReport::Exited { code: 1 });

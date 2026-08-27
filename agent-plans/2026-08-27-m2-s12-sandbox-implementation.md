@@ -104,3 +104,50 @@ sandboxed launch 12.8ms, against the spike's 9.6ms. Criterion 2 reports
 Container evidence is mechanism evidence, not host evidence. Re-validating
 natively and unprivileged remains open, and depends on the `AppArmor` profile
 recorded in `DEFERRED.md`.
+
+---
+
+## Follow-up: `ETXTBSY` flake, and the misclassification behind it (2026-08-27)
+
+Repeated whole-workspace runs on the integration branch flaked roughly one run
+in three, in two `giwri-sandbox` library tests. Both were the same condition:
+a test writes a stand-in helper and executes it while other test threads are
+forking, and between another thread's `fork` and its `exec` the writable
+descriptor is still transiently held, so the kernel refuses the execute with
+`ETXTBSY`.
+
+The flake was the symptom. The defect it exposed was a **wrong classification**:
+`launch` mapped every spawn failure to
+`Unavailable { reason: HelperMissing }`, so a helper that was present and
+momentarily busy was reported as one that had never been installed. That would
+send an operator to check an installation that is fine.
+
+Both halves are fixed, and the product half is the one that mattered:
+
+- `SandboxError::unstartable` now distinguishes them. `ErrorKind::ExecutableFileBusy`
+  becomes `SpawnFailed` carrying the errno the kernel gave; everything else —
+  absent, unreadable, not executable — stays `HelperMissing`. Both
+  implementations classify through it, so neither keeps its own opinion.
+- `supervision::spawn_past_transient_busy` waits the race out with a bounded
+  retry (25 attempts, 4ms apart) in the one primitive both implementations start
+  children through. That is deliberately not at either call site: the engine can
+  lose exactly the same race when it materializes a payload into an execution
+  view, so a mitigation at one call site would leave the other exposed.
+- The test fixture writes through an explicit `File`, flushes, and drops the
+  handle before the path reaches any launcher, so a test thread is never itself
+  the writer holding its own file open.
+
+Both retry branches are covered deterministically rather than by hoping for a
+race: holding a writer open reproduces `ETXTBSY` exactly, and dropping it from a
+background thread after 20ms reproduces the transient case.
+
+`SpawnFailed`'s rendering changed from `payload could not be started` to
+`image could not be started`, since it now also covers a helper that is present
+and unexecutable.
+
+| Verification | Result |
+| --- | --- |
+| `cargo test -p giwri-sandbox --lib` x15, default parallelism | 15/15 ok, 68 tests each |
+| `cargo test --workspace` x8, default parallelism | 8/8 ok |
+| ten kernel criteria, privileged container | 11/11 ok, median launch 13.7ms |
+| full gate | architecture, fmt, clippy, workspace tests, coverage all clean |
