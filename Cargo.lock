@@ -304,6 +304,18 @@ name = "giwri-fault"
 version = "0.1.0"
 
 [[package]]
+name = "giwri-history"
+version = "0.1.0"
+dependencies = [
+ "giwri-core",
+ "giwri-definition",
+ "giwri-store",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "giwri-lore"
 version = "0.1.0"
 dependencies = [
