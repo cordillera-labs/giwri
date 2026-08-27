@@ -292,6 +292,12 @@ dependencies = [
 [[package]]
 name = "giwri-exec"
 version = "0.1.0"
+dependencies = [
+ "giwri-core",
+ "giwri-definition",
+ "giwri-store",
+ "tempfile",
+]
 
 [[package]]
 name = "giwri-fault"

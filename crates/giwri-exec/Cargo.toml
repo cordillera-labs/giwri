@@ -7,5 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+giwri-core = { path = "../giwri-core" }
+giwri-definition = { path = "../giwri-definition" }
+giwri-store = { path = "../giwri-store" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true
