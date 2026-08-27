@@ -292,7 +292,7 @@ The following behavior is frozen:
 - any selected Bloodline change is a separate immutable advancement observation governed by `bloodline-advancement-semantics.md`;
 - failure to record that advancement does not roll back the already-recorded tether.
 
-Interactive porcelain may present a selector after the tether commits. Machine-readable/non-interactive surfaces should instead report the available explicit follow-up actions, including enough structured information for a caller to construct or select a complete valid invocation, while refusing to choose among them automatically. Exact command spelling and JSON field names remain unfrozen.
+Interactive porcelain may present a selector after the tether finalizes. Machine-readable/non-interactive surfaces should instead report the available explicit follow-up actions, including enough structured information for a caller to construct or select a complete valid invocation, while refusing to choose among them automatically. Exact command spelling and JSON field names remain unfrozen.
 
 This separation allows tethering to serve both ordinary continuation recovery and purely archaeological history repair. Recovering where a component belongs does not mean that a maintained Bloodline should necessarily adopt it.
 

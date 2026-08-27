@@ -138,13 +138,13 @@ The semantic durability contract is no longer an open architecture question.
 The accepted contract is:
 
 - successful CAS Preserve means the named immutable content is durable and verifiable after supported crash/reset/power-loss recovery;
-- successful RecordRegistry commit means all admissions in that transaction are durable and atomically visible;
-- every CAS value referenced by newly authoritative records completes durable Preserve before the registry transaction may commit;
-- authority that must precede an external action, especially Waking before process spawn, commits durably before that action may occur;
+- successful RecordRegistry finalization means all admissions in that transaction are durable and atomically visible;
+- every CAS value referenced by newly authoritative records completes durable Preserve before the registry transaction may finalize;
+- authority that must precede an external action, especially Waking before process spawn, finalizes durably before that action may occur;
 - Grimoire + initial Root is an explicit atomic record group;
 - terminal `WakingResult` + the terminal Activation fact it determines are atomic where required by execution semantics;
 - ordinary porcelain composition otherwise preserves truthful partial completion;
-- lack of a returned acknowledgement does not prove non-commit; recovery inspects durable identity and retries idempotently;
+- lack of a returned acknowledgement does not prove non-completion; recovery inspects durable identity and retries idempotently;
 - CAS residue without RecordRegistry admission is valid; registered authority whose required CAS content is unavailable is an integrity/durability failure.
 
 What remains is **implementation conformance**, not architecture design.

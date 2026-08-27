@@ -159,7 +159,7 @@ Preserve body in CAS
         v
 RecordRegistry admission
         |
-        | durable transaction commit
+        | durable transaction finalization
         v
 authoritative recorded fact
 ```
@@ -208,14 +208,14 @@ Preserve initial RitualRevision Root R1  -> digest RD
 BEGIN RecordRegistry transaction
     register G  -> GD
     register R1 -> RD
-COMMIT
+FINALIZE
 ```
 
-After interruption, either neither admission is authoritative or both are authoritative. CAS residue from a failed pre-commit attempt is harmless.
+After interruption, either neither admission is authoritative or both are authoritative. CAS residue from a failed pre-finalization attempt is harmless.
 
 The same pattern applies to execution-side atomic record groups already required by the architecture, such as a terminal `WakingResult` together with the semantic terminal fact it determines.
 
-Most user-facing porcelain operations remain compositions of separately committed primitive observations. A later optional `BloodlineAdvance` must not be folded into the transaction that records a truthful `RitualRevision` or `TetherResolution` merely because one backend makes a larger transaction convenient.
+Most user-facing porcelain operations remain compositions of separately finalized primitive observations. A later optional `BloodlineAdvance` must not be folded into the transaction that records a truthful `RitualRevision` or `TetherResolution` merely because one backend makes a larger transaction convenient.
 
 ---
 

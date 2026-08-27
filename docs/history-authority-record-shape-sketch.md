@@ -175,7 +175,7 @@ The exact shared-machine service/database layout, admission policy, synchronizat
 
 ### Root establishment and direct-authoring invariant
 
-Ordinary Grimoire creation must establish the Grimoire and its first `RitualRevision{ancestry = Root}` in one local atomic creation transaction. They remain distinct semantic records, but ordinary creation must not commit a Grimoire with no usable root solely because the command failed between those writes.
+Ordinary Grimoire creation must establish the Grimoire and its first `RitualRevision{ancestry = Root}` in one local atomic creation transaction. They remain distinct semantic records, but ordinary creation must not finalize a Grimoire with no usable root solely because the command failed between those writes.
 
 Root authority exists only on the RitualRevision; `Grimoire` does not persist a redundant `root_revision` field.
 
@@ -835,11 +835,11 @@ create Bloodline
     -> optionally record first Advance
 ```
 
-If a composite operation fails after an earlier primitive commits, the earlier truthful record remains valid history. A revision with no later Advance, a tether with no post-tether Advance, or a newly created Bloodline with no selection is not corruption.
+If a composite operation fails after an earlier primitive finalizes, the earlier truthful record remains valid history. A revision with no later Advance, a tether with no post-tether Advance, or a newly created Bloodline with no selection is not corruption.
 
 The UI should surface incomplete porcelain compositions where further action is useful, but absence of the later operation is itself a valid semantic state.
 
-Grimoire creation is the deliberate exception to ordinary porcelain partial completion: the Grimoire creation record and its first `RitualRevision{Root}` must commit atomically under the local durability contract. They remain separate semantic facts, but ordinary creation must never leave a committed rootless Grimoire because of an interrupted command.
+Grimoire creation is the deliberate exception to ordinary porcelain partial completion: the Grimoire creation record and its first `RitualRevision{Root}` must finalize atomically under the local durability contract. They remain separate semantic facts, but ordinary creation must never leave a finalized rootless Grimoire because of an interrupted command.
 
 ---
 
@@ -940,7 +940,7 @@ Indexes, caches, materialized views, ordinary project configuration, or query ac
 The inclusion-model exploration and subsequent architecture review exposed several useful decisions that now form the proposed V1 history-authority shape:
 
 1. **RitualRevision ancestry variant:** retain `Root | Parents | Unresolved`, with no `known_parents` on `Unresolved`.
-2. **Root authority:** root authority lives only on `RitualRevision.ancestry = Root`; `Grimoire` has no redundant `root_revision` field. Ordinary Grimoire creation atomically commits the Grimoire plus its initial Root revision.
+2. **Root authority:** root authority lives only on `RitualRevision.ancestry = Root`; `Grimoire` has no redundant `root_revision` field. Ordinary Grimoire creation atomically finalizes the Grimoire plus its initial Root revision.
 3. **TetherResolution:** retain the minimal `subject + parents + authority` proposal; tether parent assertions are additive ancestry edges and independently asserted parents compose by set union.
 4. **Entity/creation identity co-identity:** retain the proposal that `GrimoireId` and `BloodlineId` are the identities of their creation observations rather than introducing redundant `CreatedId` records.
 5. **Authority context:** retain inline per-observation authority context.
@@ -970,6 +970,6 @@ The logical history-authority record shape is now substantially settled. Additiv
 
 One freeze blocker remains:
 
-1. **Crash/power-loss conformance.** The persistence implementation must define and prove the local durability contract. Kill-point tests must demonstrate atomic primitive authority commits, durability ordering for preserved content before authority records that reference it, the stronger atomic Grimoire-plus-initial-Root creation boundary, and the intentionally valid partial states of ordinary multi-record porcelain composition.
+1. **Crash/power-loss conformance.** The persistence implementation must define and prove the local durability contract. Kill-point tests must demonstrate atomic primitive authority finalization, durability ordering for preserved content before authority records that reference it, the stronger atomic Grimoire-plus-initial-Root creation boundary, and the intentionally valid partial states of ordinary multi-record porcelain composition.
 
 The exact backend may remain an implementation choice, but the durability behavior must be frozen and verified before the history authority family becomes a durable-schema commitment.

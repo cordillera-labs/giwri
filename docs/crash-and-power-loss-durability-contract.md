@@ -14,7 +14,7 @@ This document closes the crash/power-loss durability question left open by the p
 
 The central contract is:
 
-> **Successful Preserve means the immutable content is durable. Successful RecordRegistry commit means the admitted authority is durable and atomically visible. Preserve completes before Record may name content, and authority that must precede an external action commits before that action may occur.**
+> **Successful Preserve means the immutable content is durable. Successful RecordRegistry finalization means the admitted authority is durable and atomically visible. Preserve completes before Record may name content, and authority that must precede an external action finalizes before that action may occur.**
 
 The contract freezes semantic guarantees and ordering. It does not freeze SQLite, filesystem layout, WAL mode, fsync call sequences, object packing, or another backend-specific implementation strategy.
 
@@ -37,9 +37,9 @@ A backend must not report success before its own required durability barrier has
 
 The converse is deliberately asymmetric:
 
-> **Lack of a returned success does not prove that the operation did not commit.**
+> **Lack of a returned success does not prove that the operation did not finalize.**
 
-A crash may occur after the durability barrier but before the caller receives the acknowledgement. Therefore recovery must inspect durable identities and retry idempotently rather than infer non-commit from an interrupted call.
+A crash may occur after the durability barrier but before the caller receives the acknowledgement. Therefore recovery must inspect durable identities and retry idempotently rather than infer non-completion from an interrupted call.
 
 For an operation identified by a stable record identity:
 
@@ -52,7 +52,7 @@ A7 absent
     -> operation did not become authoritative; retry may register it
 
 A7 -> X
-    -> operation committed; retry converges idempotently
+    -> operation finalized; retry converges idempotently
 
 A7 -> Y
     -> integrity failure; never overwrite or guess
@@ -94,7 +94,7 @@ GIWRI must surface such a condition as storage/integrity failure and must not re
 
 ---
 
-## 3. RecordRegistry commit guarantee
+## 3. RecordRegistry finalization guarantee
 
 The RecordRegistry establishes authoritative durable record identity over immutable CAS-resident record bodies.
 
@@ -106,7 +106,7 @@ RecordId -> ContentDigest<canonical-record-body>
 
 The RecordRegistry durability contract is:
 
-> **After a RecordRegistry transaction successfully acknowledges commit, every admission in that transaction must survive recovery and become visible atomically.**
+> **After a RecordRegistry transaction successfully acknowledges finalization, every admission in that transaction must survive recovery and become visible atomically.**
 
 For one transaction, recovery must expose either:
 
@@ -136,9 +136,9 @@ A7 -> Y
 
 The registry is not the canonical home of immutable record bytes. A backend may physically cache record fields or maintain indexes, but canonical record bodies remain CAS values and authoritative record identity remains the registered `RecordId -> ContentDigest` admission.
 
-### Read-after-commit
+### Read-after-finalization
 
-After successful commit, a subsequent registry read in the recovered local authority state must observe the committed admission unless an explicit later semantic operation changes a separate mutable configuration/index concept. Immutable record admissions themselves do not disappear through ordinary mutation.
+After successful finalization, a subsequent registry read in the recovered local authority state must observe the finalized admission unless an explicit later semantic operation changes a separate mutable configuration/index concept. Immutable record admissions themselves do not disappear through ordinary mutation.
 
 ---
 
@@ -146,7 +146,7 @@ After successful commit, a subsequent registry read in the recovered local autho
 
 The ordering law is:
 
-> **Every immutable CAS value directly referenced by a newly authoritative record must complete durable Preserve before the RecordRegistry transaction that makes that reference authoritative may commit.**
+> **Every immutable CAS value directly referenced by a newly authoritative record must complete durable Preserve before the RecordRegistry transaction that makes that reference authoritative may finalize.**
 
 This includes the canonical record body itself.
 
@@ -163,7 +163,7 @@ Preserve any newly referenced immutable values
         v
 BEGIN RecordRegistry transaction
     register A7 -> AD
-COMMIT
+FINALIZE
 ```
 
 The RecordRegistry and CAS therefore do **not** require one distributed transaction.
@@ -199,9 +199,9 @@ The load-bearing V1 case is Waking:
 ```text
 construct Waking record
 Preserve Waking record body
-RecordRegistry commit Waking
+RecordRegistry finalize Waking
         |
-        | durable commit completed
+        | durable finalization completed
         v
 user code may be spawned
 ```
@@ -215,7 +215,7 @@ Waking exists
 WakingResult absent
 ```
 
-It means the attempt **may have executed**. A crash may have occurred after Waking commit but before spawn, during spawn, or during execution. GIWRI must not infer that the process definitely did not run.
+It means the attempt **may have executed**. A crash may have occurred after Waking finalization but before spawn, during spawn, or during execution. GIWRI must not infer that the process definitely did not run.
 
 Retry behavior for this ambiguity follows the accepted `ambiguous_retry` semantics rather than attempting to close an inherently non-transactional boundary between GIWRI's durable authority state and arbitrary external execution.
 
@@ -225,9 +225,9 @@ The same ordering principle applies to other effect attempts where their semanti
 
 ## 6. Terminal execution recording
 
-When a Waking terminates, any immutable output, retained evidence, or other CAS value that the resulting authority records will reference must complete Preserve before those records may commit.
+When a Waking terminates, any immutable output, retained evidence, or other CAS value that the resulting authority records will reference must complete Preserve before those records may finalize.
 
-When one terminal Waking determines the final semantic fate of its Activation, the following authority records commit atomically in one RecordRegistry transaction:
+When one terminal Waking determines the final semantic fate of its Activation, the following authority records finalize atomically in one RecordRegistry transaction:
 
 ```text
 WakingResult
@@ -251,7 +251,7 @@ Preserve canonical terminal record bodies
 BEGIN RecordRegistry transaction
     register WakingResult
     register ActivationResolution / terminal disposition
-COMMIT
+FINALIZE
 ```
 
 A retryable WakingResult may validly leave its Activation unresolved where the execution semantics permit another Waking.
@@ -289,7 +289,7 @@ Then one RecordRegistry transaction admits both:
 BEGIN
     register G  -> GD
     register R1 -> RD
-COMMIT
+FINALIZE
 ```
 
 After recovery from interruption, ordinary local creation exposes either:
@@ -305,48 +305,48 @@ G authoritative
 R1 authoritative as G's Root RitualRevision
 ```
 
-An interrupted ordinary create operation must never leave a committed rootless Grimoire solely because the process failed between two record admissions.
+An interrupted ordinary create operation must never leave a finalized rootless Grimoire solely because the process failed between two record admissions.
 
 This does not alter the separate fail-closed rule for malformed/imported authority that later presents multiple affirmative roots for one Grimoire.
 
 ---
 
-## 8. Primitive commits and truthful porcelain partial completion
+## 8. Primitive finalization and truthful porcelain partial completion
 
 Atomicity must follow semantic truth boundaries, not the size of a user-facing command.
 
-Except for explicitly defined atomic record groups, independently meaningful authority observations commit independently.
+Except for explicitly defined atomic record groups, independently meaningful authority observations finalize independently.
 
 Examples:
 
 ```text
 record RitualRevision
-COMMIT
+FINALIZE
 
 optionally later:
 record BloodlineAdvance
-COMMIT
+FINALIZE
 ```
 
 ```text
 record TetherResolution
-COMMIT
+FINALIZE
 
 optionally later:
 record BloodlineAdvance
-COMMIT
+FINALIZE
 ```
 
 ```text
 create Bloodline
-COMMIT
+FINALIZE
 
 optionally later:
 record first BloodlineAdvance
-COMMIT
+FINALIZE
 ```
 
-A crash between those commits leaves the earlier truthful observation authoritative and the later optional observation absent.
+A crash between those finalizations leaves the earlier truthful observation authoritative and the later optional observation absent.
 
 These are valid states, not transactions that must be rolled back:
 
@@ -402,7 +402,7 @@ WakingResult absent
 ```text
 operation returned no acknowledgement
 registered identity is present after restart
-    -> commit may have completed before interruption; treat as committed
+    -> finalization may have completed before interruption; treat as finalized
 ```
 
 ### Invalid recovered states
@@ -426,7 +426,7 @@ acknowledged CAS value disappeared or verifies incorrectly
 ```
 
 ```text
-RecordRegistry commit returned success
+RecordRegistry finalization returned success
 acknowledged admission disappeared after recovery
 ```
 
@@ -461,8 +461,8 @@ RecordRegistry tests should interrupt around:
 ```text
 before transaction
 mid transaction
-before commit durability barrier
-immediately after commit durability barrier
+before finalization durability barrier
+immediately after finalization durability barrier
 before acknowledgement
 ```
 
@@ -470,12 +470,12 @@ Cross-layer tests should interrupt around:
 
 ```text
 after CAS Preserve / before RecordRegistry transaction
-after registry commit / before external action
+after registry finalization / before external action
 while preserving terminal outputs/evidence
 before terminal record transaction
 mid atomic terminal record transaction
-after terminal commit / before acknowledgement
-between separately committed porcelain primitives
+after terminal finalization / before acknowledgement
+between separately finalized porcelain primitives
 ```
 
 Recovery must reopen the actual persisted state and run the ordinary integrity verifier over the same trusted primitives used by normal reads.
@@ -561,7 +561,7 @@ CAS Preserve
         v
 RecordRegistry transaction
         |
-        | durable atomic commit
+        | durable atomic finalization
         v
 authoritative history
         |
@@ -571,12 +571,12 @@ authoritative history
 The frozen laws are:
 
 1. **Successful Preserve is durable.**
-2. **Successful RecordRegistry commit is durable and transactionally atomic.**
+2. **Successful RecordRegistry finalization is durable and transactionally atomic.**
 3. **Preserve precedes Record for every immutable value an authoritative record directly names.**
-4. **Required authority commits before external action may occur.**
+4. **Required authority finalizes before external action may occur.**
 5. **A Waking without WakingResult remains potentially executed.**
 6. **Only semantically defined record groups are atomic; truthful porcelain partial completion is preserved.**
-7. **No acknowledgement is evidence of non-commit; recovery is identity-based and idempotent.**
+7. **No acknowledgement is evidence of non-completion; recovery is identity-based and idempotent.**
 8. **CAS residue without registry authority is valid; registry authority without required durable CAS content is invalid.**
 9. **Backend choice is replaceable and must prove conformance to these semantics.**
 
