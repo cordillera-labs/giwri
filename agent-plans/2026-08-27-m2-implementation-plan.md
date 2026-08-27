@@ -561,14 +561,14 @@ Git provenance (starting revision, ref or detached state, dirty summary) is reco
 
 **Deliberately unfinished.** No sandbox (S12) — this slice produces a directory tree, not a namespace. No terminal harvesting *records* (S13). No Linux read-only projection optimization.
 
-- [ ] 10.1 Write the binding-algebra view tests first (the eight §17 execution-view cases), red against a non-existent assembler.
-- [ ] 10.2 Write the no-alias test first: walk the assembled view and fail on any path resolving into `.giwri`.
-- [ ] 10.3 Write the reflink/copy equivalence test first (canonical tree digest of the view identical under both paths).
-- [ ] 10.4 Write the staging-failure test first: an unretrievable input prevents execution and is classified as infrastructure failure.
-- [ ] 10.5 Implement `materialization_cache` with reflink attempt and ordinary-copy fallback.
-- [ ] 10.6 Implement `view_assembly` over the existing `path_overlap` algebra and `ViewPath`.
-- [ ] 10.7 Implement `harvest_candidates` (observation only; scratch excluded structurally, not by policy).
-- [ ] 10.8 Run the full validation gate.
+- [x] 10.1 Write the binding-algebra view tests first (the eight §17 execution-view cases), red against a non-existent assembler.
+- [x] 10.2 Write the no-alias test first: walk the assembled view and fail on any path resolving into `.giwri`.
+- [x] 10.3 Write the reflink/copy equivalence test first (canonical tree digest of the view identical under both paths).
+- [x] 10.4 Write the staging-failure test first: an unretrievable input prevents execution and is classified as infrastructure failure.
+- [x] 10.5 Implement `materialization_cache` with reflink attempt and ordinary-copy fallback.
+- [x] 10.6 Implement `view_assembly` over the existing `path_overlap` algebra and `ViewPath`.
+- [x] 10.7 Implement `harvest_candidates` (observation only; scratch excluded structurally, not by policy).
+- [x] 10.8 Run the full validation gate.
 
 ---
 
