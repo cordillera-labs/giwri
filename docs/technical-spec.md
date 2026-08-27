@@ -67,27 +67,37 @@ Detailed evidence does not mean indiscriminate environment capture. Secrets and 
 
 Workflow authoring and workflow execution are separate responsibilities.
 
-For a tracked Ritual, GIWRI's authoritative workflow-definition history should record immutable revisions and longitudinal entity correspondence. The human-readable workflow file remains important, but it should be treated as a **working projection of tracked definition state**, not as the only authority for historical meaning.
+A **Grimoire** is the enduring history identity envelope for one evolving workflow. A **RitualRevision** is one immutable authoring observation within exactly one Grimoire. Its historical UUIDv7 identity is distinct from the immutable content identities it references, including the exact authored document snapshot and normalized Ritual content.
 
-The intended editing path is therefore through GIWRI's workflow-authoring commands. Those commands may add, remove, rename, split, merge, reconnect, or otherwise modify graph structures while recording lineage intent at the same time. The exact CLI vocabulary is not frozen.
+RitualRevision ancestry is strictly intra-Grimoire and is recorded intrinsically as one of:
 
-A later GUI editor should call the same structured authoring/history operations rather than maintaining a parallel model.
+```text
+Root
+Parents([...])
+Unresolved
+```
 
-Raw text editing remains supported. If the parsed/normalized working definition differs from the registered tracked revision, GIWRI should report **unregistered workflow changes** and offer reconciliation rather than guessing ancestry from names or textual similarity. Reconciliation may ask whether a newly observed Summon is new, a rename/continuation, a split, a replacement, or intentionally unrelated to existing entities.
+Later placement of an intrinsically unresolved revision is additive through `TetherResolution`; the original RitualRevision is never rewritten. Tethered/Untethered is therefore a derived ancestry-placement classification rather than mutable revision state.
 
-Automatic similarity heuristics may suggest likely lineage relationships, but ambiguous correspondence must not silently become authoritative history.
+A **Bloodline** is a named maintained continuation through tethered RitualRevision history. Bloodline selection is separate authority from revision authoring: immutable `BloodlineAdvance` observations select revisions against an exact observed selection frontier, while the current Scion is derived from that history. Concurrent advancement may create rival Scion claimants; named-Bloodline invocation then fails closed until succession is explicitly reconciled.
 
-If execution proceeds before those relationships are reconciled, GIWRI still creates or preserves an exact immutable definition revision. Its lineage is **unbound**: the graph that ran is known exactly, while some longitudinal correspondence remains unresolved.
+The human-readable Ritual file remains an important working projection, but it is not the sole authority for historical meaning. Project configuration references authoritative `GrimoireId` and, where desired, a default `BloodlineId`; human-readable names remain aliases/display affordances rather than history identity.
 
-A complete Ritual arriving with no verifiable prior lineage may be reported as **apocryphal** without implying invalidity or unsafe code. It may execute, become a new lineage root, or later be attached to recovered provenance. Copy/paste is not inherently apocryphal: exact content identity may recover a known recorded or exported origin regardless of transport.
+The intended editing path is through GIWRI's workflow-authoring operations so ancestry and selection intent can be recorded when known. The exact CLI vocabulary remains unfrozen. A later GUI editor should call the same structured history operations rather than maintaining a parallel model.
 
-> **Execution may proceed with unbound lineage. It should not proceed without preserving the definition.**
+Raw text editing and import remain supported. GIWRI must preserve the exact authored definition before execution and must not manufacture ancestry or provenance from textual or semantic similarity. Exact-content equality establishes correspondence only. When the Grimoire is known but ancestry placement is not, GIWRI records an Untethered RitualRevision with intrinsic `Unresolved` ancestry; later evidence may tether it additively.
 
-> **Capture lineage intent when the workflow changes, not months later when analysis needs it.**
+An exact Untethered RitualRevision may be invoked directly when explicitly selected and otherwise valid, because the workflow that runs is still pinned exactly. An Untethered revision cannot participate in a Bloodline, so ordinary named-Bloodline invocation cannot reach it until ancestry placement is resolved.
 
-The execution kernel does not need to understand authoring operations or lineage reconciliation. It consumes a pinned normalized definition revision and records what happens. Bound, unbound, and apocryphal status belong to the authoring/definition-history layer; they do not change the kernel's requirement to pin and preserve the exact definition that executed.
+Cross-Grimoire derivation is never represented through RitualRevision parent edges. V1 represents an explicit fork through `GrimoireDerivation`, linking a source revision to the Root revision of a distinct destination Grimoire.
 
-See [`workflow-definition-lineage.md`](workflow-definition-lineage.md) for the detailed model.
+> **Execution may proceed from an exact pinned revision without pretending unresolved ancestry is known. It may not proceed without preserving the definition.**
+
+> **Capture history intent when the workflow changes, not months later when analysis needs it.**
+
+The execution kernel does not need to interpret Grimoire authoring or Bloodline reconciliation. It consumes a pinned normalized RitualRevision and records what happens.
+
+See [`history-identity-vocabulary.md`](history-identity-vocabulary.md), [`ritual-revision-tethering-semantics.md`](ritual-revision-tethering-semantics.md), [`bloodline-advancement-semantics.md`](bloodline-advancement-semantics.md), and [`history-authority-record-shape-sketch.md`](history-authority-record-shape-sketch.md) for the accepted model.
 
 ## Core state law
 
@@ -160,28 +170,27 @@ A direct symlink, hardlink, writable mount, or other alias from a workflow-visib
 
 ## Storage, materialization, and authority boundaries
 
-The storage architecture separates logical identity, physical representation, authoritative execution facts, and sandbox materialization.
+The storage architecture separates logical identity, physical representation, authoritative record admission, and sandbox materialization without creating two immutable-content models.
 
-> **GIWRI owns logical content identity and execution-view semantics. Storage backends own physical durability and retrieval. Materializers own how logical state becomes ordinary process-visible files.**
+> **GIWRI has one logical universe of immutable content: the CAS. RecordRegistry establishes authoritative historical standing for CAS-resident canonical record bodies under stable record identities.**
 
 Logical semantic content identity is separate from physical storage representation:
 
-- `ContentDigest` identifies semantic bytes/state used by graph, provenance, and reuse semantics.
+- `ContentDigest` identifies semantic bytes/state used by graph, provenance, reuse, and canonical record-body semantics.
 - `StorageObjectId` identifies an immutable physical representation.
 - directory/project states use Merkle-style trees so unchanged files and subtrees can be shared among descendants;
-- a logical file may move among whole-blob, chunked, compressed, packed, local, LAN, or remote immutable physical representations without changing its `ContentDigest`;
+- canonical serialized authority-record bodies are ordinary immutable CAS content;
+- a logical value may move among whole-blob, chunked, compressed, packed, local, LAN, or remote immutable physical representations without changing its `ContentDigest`;
 - content-defined chunking, delta packing, whole-file thresholds, and similar representation choices remain implementation decisions to be benchmarked rather than workflow semantics.
 
-The storage system has separate conceptual roles even if one implementation initially backs more than one of them:
+The storage system has four conceptual roles even if one physical implementation backs more than one:
 
-1. **Logical CAS layer** — owns `ContentDigest`, Merkle structure, integrity verification, reachability/retention references, and logical-to-physical representation mapping.
+1. **Logical CAS layer** — owns `ContentDigest`, Merkle structure, integrity verification, reachability/retention references, canonical immutable record bodies, and logical-to-physical representation mapping.
 2. **Physical object-store adapter** — stores and retrieves immutable physical objects through a deliberately narrow backend-neutral contract.
-3. **Authority store** — persists authoritative execution facts such as Waking results, activation resolutions, continuation records, retained-artifact references, lifecycle/retention history, Capture/Publish observations, and provenance roots.
+3. **RecordRegistry** — provides transactional authoritative `RecordId -> ContentDigest<canonical-record-body>` admission and rebuildable query indexes; it is not a second canonical byte store.
 4. **Materialization layer** — reconstructs ordinary files/directories from logical state for a Waking without exposing authoritative storage directly.
 
-A physical object-store adapter must support the role's required guarantees rather than hiding backend differences behind a dishonest abstraction. In particular, immutable insertion must converge safely with an identical concurrent write and must never replace different existing bytes under the same identity.
-
-> **An object existing in physical storage does not mean GIWRI recorded it as an authoritative execution result. Record requires an authoritative immutable reference from project history.**
+Physical CAS object presence does not establish authoritative history. Preserve makes content durably available; Record establishes authority through RecordRegistry admission. Every immutable CAS value directly referenced by newly authoritative records must become durably preserved before that Record may succeed.
 
 This allows interrupted object insertion or pre-materialization to leave unreachable immutable objects without creating a half-recorded semantic result. Reclamation may later remove unreachable physical storage through dedicated administrative authority.
 
@@ -194,6 +203,8 @@ And, in Stash terminology:
 > **“Seven hundred references to the femur remain. There is still only one femur.”**
 >
 > — Stash reconciliation report
+
+See [`record-registry-semantics.md`](record-registry-semantics.md), [`crash-and-power-loss-durability-contract.md`](crash-and-power-loss-durability-contract.md), and [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md).
 
 ### Process materialization
 
@@ -379,7 +390,7 @@ giwri.toml
 
 The directory containing `giwri.toml` is the GIWRI project root unless an explicit invocation selects another root.
 
-Runtime and historical state belongs to one local **project instance** and lives under an untracked engine-owned directory at that root:
+Runtime and project-instance administrative state lives under an untracked engine-owned directory at that root:
 
 ```text
 project/
@@ -390,33 +401,29 @@ project/
 │   ├── provenance/
 │   ├── retention/
 │   └── admin/
-├── giwri.toml        # tracked project configuration, including Capture boundaries
+├── giwri.toml        # tracked project configuration, including Capture boundaries and Grimoire/Bloodline bindings
 └── ...
 ```
 
 The exact `.giwri/` internal layout is engine-private and may evolve. Workflows may not address these paths merely because they are physically below the project root.
 
-A clone or Git worktree may share the same tracked `giwri.toml` while having a distinct `.giwri/` instance identity, run history, retention roots, and reclamation authority. Persistent project-instance identity must therefore not depend only on filesystem path, Git remote URL, or current branch name.
+A clone or Git worktree may share the same tracked `giwri.toml` while having a distinct local GIWRI project-instance identity, execution history, residency state, and administrative context. Persistent project-instance identity must therefore not depend only on filesystem path, Git remote URL, or current branch name.
 
-### Project-local authoritative storage
+### Portable/local V1 and later shared-machine storage
 
-The default authoritative CAS, provenance, run history, retention roots, and administrative state are **project-instance local** under `.giwri/`.
+V1 is **portable/local**. A project carries the CAS and RecordRegistry authority closure needed to interpret and execute its configured state without requiring a machine service. A Grimoire is portable history identity consumed by projects; it is not owned by the project merely because one project currently carries a local copy of its observations.
 
-This is an authority decision, not a claim that every immutable byte must remain physically duplicated forever.
+Portable/local operation means:
 
-Project-local ownership means:
+- cloning/exporting the required GIWRI state can produce a self-contained project history closure;
+- local reclamation and residency policy do not require a machine-global authority service;
+- copied authoritative observations reconverge by stable record identity;
+- project configuration continues to reference authoritative Grimoire/Bloodline IDs rather than storage paths;
+- a project remains interpretable when moved to another machine with its required portable closure.
 
-- deleting or moving one project's `.giwri/` does not invalidate another project's history;
-- reclamation for one project instance does not require consulting unrelated projects on the machine;
-- one experiment cannot silently create retention dependencies on another project's history;
-- copying a project together with its `.giwri/` state copies that local GIWRI history;
-- restoring or deleting one checkout does not require repairing a machine-wide retention database.
+A later optional **shared-machine replica/cache** may synchronize participating projects, share indexes, and deduplicate physical content across one machine. That mode is a deployment/storage topology over the same logical CAS and RecordRegistry semantics, not a new authority model. Projects must remain independently exportable/materializable, and GIWRI must never make Grimoire identity depend on whichever machine currently hosts a shared replica.
 
-A future user- or machine-scoped immutable object cache may deduplicate identical physical content across projects. Such a cache is **non-authoritative and opportunistic**. It may act as an object donor for copies, hardlinks, reflinks, or equivalent immutable sharing when safe, but project retention authority remains local.
-
-A project must not become unable to interpret its retained history merely because a global cache entry was evicted or another project was reclaimed.
-
-The same principle applies to future remote CAS tiers: remote storage may optimize transfer, sharing, or capacity without silently centralizing project retention authority unless a later explicit storage model says otherwise.
+The exact machine service/database topology, admission protocol, synchronization behavior, and shared-index/cache implementation are deliberately deferred until the portable/local implementation is working and measured.
 
 ### Capture boundaries
 
@@ -494,7 +501,7 @@ Commands that intentionally mutate live Git state—such as record, reset, check
 
 Git worktrees fit the project/project-instance model naturally. Multiple worktrees may share Git history while each maintains independent `.giwri/` run history and retention roots.
 
-A future global immutable GIWRI object cache can then deduplicate common content across those project instances without coupling their administrative histories. Shared physical bytes do not imply shared reclamation authority.
+GIWRI may use shared immutable physical content across project instances without coupling their logical identities or administrative histories. This may occur through the later shared-machine storage mode or through implementation-specific immutable sharing. Shared physical bytes never imply that one project owns another project's history.
 
 GIWRI may also use Git worktrees as one execution-view or Publish backend where they are a good fit. This must remain an implementation choice rather than the semantic definition of branching, identity, or history inside GIWRI.
 
@@ -595,7 +602,9 @@ Process exit is not necessarily action completion. Child processes, sockets, mou
 
 Crash evidence must never masquerade as successful state. Core dumps are disabled by default because they are large and sensitive; later policies may opt into metadata, minidump, or core capture.
 
-A GIWRI crash before an authoritative terminal result is recorded leaves the Waking unresolved/interrupted rather than half-successful. Physical immutable objects written during an interrupted harvest may remain unreachable and reclaimable; their mere presence does not establish record. If the Waking had authority over external mutable reality, recovery treats the missing result as ambiguous and applies the effective `ambiguous_retry` policy rather than inferring whether the command's effects occurred.
+A GIWRI crash before an authoritative terminal result is recorded leaves the Waking unresolved/interrupted rather than half-successful. Physical immutable objects written during an interrupted harvest may remain unreachable and reclaimable; their mere presence does not establish Record. If the Waking had authority over external mutable reality, recovery treats the missing result as ambiguous and applies the effective `ambiguous_retry` policy rather than inferring whether the command's effects occurred.
+
+Durability follows the frozen ordering: required immutable content is Preserved durably before authoritative records may name it; a Waking is durably Recorded before user code may spawn; explicitly atomic authority groups are visible all-or-nothing through RecordRegistry recovery. See [`crash-and-power-loss-durability-contract.md`](crash-and-power-loss-durability-contract.md).
 
 ## V1 boundary
 
@@ -609,23 +618,24 @@ Minimal V1 is the release after Milestone 4 in [`roadmap.md`](roadmap.md). It pr
 - resolved `read/edit/create/scratch/effect` execution-view semantics;
 - exact-file and recursive-directory binding scopes with deterministic overlap validation;
 - private execution views;
-- storage-system-agnostic logical CAS/Merkle identity;
+- one logical CAS/Merkle identity model for all immutable content, including canonical authority-record bodies;
 - at least one simple immutable physical object-store adapter behind the storage abstraction;
-- project-local authoritative `.giwri/` instance state under a tracked root-level `giwri.toml` project configuration, which is the single authority for Capture boundaries;
+- a backend-neutral `RecordRegistry` with one conforming portable/local adapter;
+- portable/local authority closure under tracked root-level `giwri.toml` project configuration, including authoritative Grimoire/default-Bloodline bindings and Capture boundaries;
 - ordinary workflow execution cannot mutate the live project root;
 - Git metadata, when present, is captured as provenance rather than used as GIWRI content identity;
 - portable local materialization with reflink/clone fast path and ordinary-copy fallback;
 - standalone Capture of mutable project state into immutable history;
 - explicit Publish of selected immutable state to a mutable project root, including preimage/divergence checks and preservation-first safe/merge/force behavior at the semantic boundary;
 - ungrantable engine-private namespaces, including lifecycle/retention/reclamation administration;
-- terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result record;
+- terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result Record;
 - deterministic provenance/events and `--why`;
 - basic resource ceilings;
 - conservative dedicated local reclamation with retention logic separate from Interment;
 - preserved finite collection values, declared mapped expansion, authoritative membership, per-occurrence mapped Activations, and gather/completion semantics using the ordinary Activation/Waking/reuse machinery.
 
-A static-only executable bootstrap is acceptable during implementation, but it is not the V1 release boundary. The durable schema must reserve mapped collection/occurrence/gather identity before being declared stable; those semantics are now frozen in [`control-execution-semantics.md`](control-execution-semantics.md) and [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md), while runtime mapped expansion is deliberately implemented late as Milestone 4.
+A static-only executable bootstrap is acceptable during implementation, but it is not the V1 release boundary. The mapped collection/occurrence/gather semantics are frozen in [`control-execution-semantics.md`](control-execution-semantics.md), [`gather-population-record-encoding.md`](gather-population-record-encoding.md), and [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md), while runtime mapped expansion is deliberately implemented late as Milestone 4.
 
-Minimal V1 does **not** require general cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, a global cross-project object cache, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
+Minimal V1 does **not** require general cyclic control, graph composition, human gates, escalation, Bell Tower delivery, a daemon, rich residue enforcement, core dumps, writable globs, content-defined chunking, delta packing, remote/LAN/cloud object-store adapters, shared-machine synchronization, rich private Git-repository emulation for every execution view, GIWRI-native replacement of Git, Archive/Hydrate, Embalm/Exhume, distributed retention claims, hosted synchronization, a Linux read-only mount backend, lineage-aware statistics, fault injection, or Woundkeeping decay scheduling.
 
 The Linux read-only execution-view backend is nevertheless an early post-baseline optimization target because it can make broad immutable trees cheap to share while mechanically enforcing narrow declared writable scopes.

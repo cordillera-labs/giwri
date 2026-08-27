@@ -1,8 +1,8 @@
 # Storage and execution-view semantic commitments
 
 **Status:** normative architecture freeze for storage abstraction and process-visible filesystem views  
-**Scope:** logical CAS identity, physical storage adapters, materialization, execution views, binding/path scope, terminal harvesting, and V1 portability guarantees  
-**Non-goals:** choosing a permanent physical CAS backend, choosing a permanent chunking/delta scheme, defining hosted synchronization, or duplicating the graph dataflow / mutable-project transition model frozen in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md)
+**Scope:** logical CAS identity, physical storage adapters, authoritative record admission, materialization, execution views, binding/path scope, terminal harvesting, and V1 portability guarantees  
+**Non-goals:** choosing a permanent physical CAS backend, choosing a permanent RecordRegistry backend, choosing a permanent chunking/delta scheme, defining hosted synchronization, or duplicating the graph dataflow / mutable-project transition model frozen in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md)
 
 This document freezes the storage and execution-view boundaries required before GIWRI records to durable persistence implementation details.
 
@@ -41,42 +41,51 @@ GIWRI does not freeze content-defined chunking, delta packing, whole-file-only s
 
 ---
 
-## 2. Storage roles are separate
+## 2. Storage roles are separate without creating a second immutable-content model
 
-GIWRI separates:
+GIWRI has one logical universe of immutable content: the logical CAS. Files, trees, normalized definitions, retained evidence, population values, and canonical serialized authority-record bodies are all immutable CAS content addressed by `ContentDigest`.
+
+The separate `RecordRegistry` role establishes which CAS-resident record bodies have authoritative historical standing under stable record identities:
 
 ```text
-logical artifact / ContentDigest
-            |
-            v
-      logical CAS layer
-            |
-            v
-     PhysicalObjectStore
-            |
-  SQLite / filesystem / LAN / remote
+                     logical CAS
+                all immutable content
+                       |
+                       v
+              PhysicalObjectStore
+         filesystem / SQLite / LAN / remote
 
-and separately:
-
-authoritative immutable execution/history records
-            |
-            v
-       AuthorityStore
+RecordId
+   |
+   v
+RecordRegistry
+   |
+   +----> ContentDigest<canonical-record-body>
+                 |
+                 +----> same logical CAS
 ```
 
-The object store and authoritative history store are separate roles even if one implementation, such as SQLite, initially provides both.
+The distinction is semantic:
+
+- the **CAS** answers which immutable value a `ContentDigest` names and how that value can be retrieved and verified;
+- the **RecordRegistry** answers which immutable record body is authoritatively admitted under a stable historical `RecordId`, including atomic visibility where several records form one semantic authority boundary.
+
+The RecordRegistry is not a second canonical byte store. A physical implementation may use one database or several mechanisms underneath these roles, but canonical immutable record bodies remain CAS values.
 
 ### 2.1 Logical CAS layer
 
 The GIWRI-owned logical CAS layer is responsible for:
 
 - `ContentDigest` semantics;
+- immutable canonical record bodies as well as ordinary artifacts and semantic values;
 - Merkle tree structure;
 - logical file manifests where required;
 - integrity verification;
 - reachability and retention references;
 - mapping logical content to one or more physical representations;
 - any future chunking or packing policy.
+
+Preserve is complete only when the backend-specific durability contract for the named immutable value has been satisfied.
 
 ### 2.2 Physical object-store adapter
 
@@ -96,15 +105,37 @@ The critical invariant is:
 
 Concurrent execution may race to add identical immutable information. It must never race to clobber existing authoritative information.
 
-### 2.3 Authority store
+### 2.3 RecordRegistry
 
-Authoritative facts such as Waking results, Activation resolutions, resolved-input records, continuation records, Capture records, Publish/effect attempts, retained-artifact references, and provenance roots require a separate persistence contract.
+Authoritative facts such as Waking results, Activation resolutions, resolved-input records, continuation records, Capture records, Publish/effect attempts, retained-artifact references, history observations, and provenance roots are represented by immutable canonical record bodies in the CAS and authoritative registry admissions.
 
-Physical object presence alone does not establish authoritative history.
+The irreducible durable relation is conceptually:
 
-> **Object presence alone proves neither preservation nor an authoritative result. Preserve requires the durability contract; Record requires an authoritative historical reference.**
+```text
+RecordId -> ContentDigest<canonical-record-body>
+```
+
+A registry may maintain rebuildable secondary indexes for efficient queries, but those indexes do not become canonical record identity.
+
+The stable identity law is:
+
+```text
+same RecordId + same record-body digest
+    -> idempotent convergence
+
+same RecordId + different record-body digest
+    -> integrity failure
+```
+
+Physical CAS object presence alone does not establish authoritative history.
+
+> **Object presence alone proves neither preservation nor an authoritative result. Preserve requires the durability contract; Record requires RecordRegistry admission.**
 
 This permits interrupted object insertion or pre-materialization to leave unreachable objects without producing a half-recorded semantic result. Unreferenced immutable objects may later be reclaimed by administrative storage maintenance.
+
+Every immutable CAS value directly referenced by newly authoritative records must complete durable Preserve before the RecordRegistry transaction that admits those records may succeed. CAS residue without registry admission is therefore valid; registered authority whose required CAS content is unavailable is an integrity/durability failure.
+
+The normative registry and durability details are in [`record-registry-semantics.md`](record-registry-semantics.md) and [`crash-and-power-loss-durability-contract.md`](crash-and-power-loss-durability-contract.md).
 
 ### 2.4 Backend guarantees are explicit
 
@@ -120,9 +151,11 @@ The storage abstraction must not pretend every backend has identical guarantees.
 - practical object-size limits;
 - locality and transport constraints;
 - consistency model;
-- reclamation/delete support.
+- reclamation/delete support;
+- atomic RecordRegistry transactions for semantic authority groups;
+- idempotent registry admission by stable record identity.
 
-A backend suitable for immutable artifact bytes is not automatically suitable for authoritative transactional records.
+A backend suitable for immutable physical objects is not automatically suitable for transactional RecordRegistry admission.
 
 ---
 
@@ -496,14 +529,18 @@ The complete rules, including standalone Capture, immutable-value graph routing,
 
 1. storage-system-agnostic logical CAS abstraction;
 2. simple physical object-store adapter(s);
-3. ordinary local materialization cache;
-4. reflink-if-available, ordinary-copy fallback;
-5. slash-insensitive node-and-descendant path scopes;
-6. binding overlap validation;
-7. terminal harvesting and immutable record;
-8. resolved immutable-value dataflow between Activations;
-9. standalone Capture;
-10. preservation-first Publish boundary.
+3. backend-neutral `RecordRegistry` abstraction and first portable/local adapter;
+4. Preserve-before-Record durability ordering and registry transaction conformance;
+5. ordinary local materialization cache;
+6. reflink-if-available, ordinary-copy fallback;
+7. slash-insensitive node-and-descendant path scopes;
+8. binding overlap validation;
+9. terminal harvesting, Preserve, and authoritative Record;
+10. resolved immutable-value dataflow between Activations;
+11. standalone Capture;
+12. preservation-first Publish boundary.
+
+The V1 storage substrate should prove the local durability contract before richer execution semantics accumulate on top of it. Backend mechanics remain replaceable as long as CAS identity, RecordRegistry authority, and acknowledgement behavior satisfy the normative contracts.
 
 ### Early Linux optimization
 
@@ -529,16 +566,19 @@ At minimum, implementation conformance should prove:
 1. identical logical content retains the same `ContentDigest` across physical representations;
 2. concurrent `put_if_absent` of identical content converges without clobbering;
 3. different bytes cannot replace an existing immutable physical identity;
-4. object presence without an authoritative history reference does not count as record;
-5. materialization failure prevents user execution from starting with incomplete declared inputs;
-6. reflink and ordinary-copy materialization produce equivalent process-visible content;
-7. `read /app/` plus `edit /app/src/` permits creation under `/app/src/` and rejects writes elsewhere;
-8. equal-scope `read /app/` plus `edit /app/` materializes the inherited tree as one private writable scope and permits creation anywhere beneath it;
-9. `create` begins fresh even when a broader read contains content at the same path;
-10. scratch is never harvested, including on failure with maximal failure-evidence retention;
-11. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
-12. physical storage/materialization backend changes do not alter semantic execution identity;
-13. Record and Publish remain distinguishable in persisted history and `--why` output;
-14. Publish cannot obtain workflow-authoritative CAS access merely through filesystem aliasing.
+4. canonical authority-record bodies are ordinary CAS values and RecordRegistry admission, not physical object presence, establishes authoritative history;
+5. a RecordRegistry retry with the same `RecordId` and same record-body digest converges idempotently, while the same `RecordId` with a different digest fails integrity validation;
+6. every required CAS value becomes durably preserved before a new authoritative registry admission may succeed;
+7. an explicitly atomic multi-record authority group is either wholly visible after recovery or wholly absent;
+8. materialization failure prevents user execution from starting with incomplete declared inputs;
+9. reflink and ordinary-copy materialization produce equivalent process-visible content;
+10. `read /app/` plus `edit /app/src/` permits creation under `/app/src/` and rejects writes elsewhere;
+11. equal-scope `read /app/` plus `edit /app/` materializes the inherited tree as one private writable scope and permits creation anywhere beneath it;
+12. `create` begins fresh even when a broader read contains content at the same path;
+13. scratch is never harvested, including on failure with maximal failure-evidence retention;
+14. invalid overlaps are rejected deterministically, with trailing-slash variants treated as the same path scope;
+15. physical storage/materialization backend changes do not alter semantic execution identity;
+16. Record and Publish remain distinguishable in persisted history and `--why` output;
+17. Publish cannot obtain workflow-authoritative CAS or RecordRegistry access merely through filesystem aliasing.
 
 The broader dataflow/Capture/Publish conformance cases live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
