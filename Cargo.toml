@@ -16,8 +16,11 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# 1.89 stabilized `std::fs::File::lock`, which the definition-revision store's
-# cross-process mutation lock is built on (crates/giwri-lore/src/store_files.rs).
+# 1.88 stabilized let-chains in the 2024 edition, which the shared history
+# validation path uses (crates/giwri-history/src/history_validation.rs). The
+# floor stays at 1.89, the version this workspace has been built and gated
+# against; lowering it is a change that needs its own evidence, not a side
+# effect of the store-wide mutation lock that used to justify it being deleted.
 rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/cordillera-labs/giwri"

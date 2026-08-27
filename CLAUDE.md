@@ -29,7 +29,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/storage-and-execution-view-semantics.md` — CAS, execution views, storage boundaries
 - `docs/storage-validation-and-verification.md` — DRY verification law, shared-primitive architecture
 - `docs/persistence-schema-freeze-requirements.md` — schema freeze criteria and policy
-- `docs/definition-revision-store.md` — `giwri-lore` M1 store: revisions, registrations, snapshots, verify
+- `docs/definition-revision-store.md` — `giwri-lore` Ritual-history facade: project binding, derived selection, verify, one-way migration
 
 **History and identity:**
 - `docs/workflow-definition-lineage.md` — revision history, lineage, provenance

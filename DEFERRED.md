@@ -31,6 +31,15 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
   - move canonical history record bodies into the ordinary logical CAS and register them through the backend-neutral `RecordRegistry`.
 - **CLI/API surface:** The current `giwri ritual {track,status,record,snapshot,import,verify}` surface remains transitional. Exact Grimoire/Bloodline-oriented CLI spelling should be decided after the accepted authority split is implemented and exercised.
 - **Why deferred:** PR #16 intentionally proved the M1 history invariants with a smaller file-backed substrate before the final authority and storage seams were settled.
+- **Completed by:** M2 slice S7. `giwri-lore` is now a domain facade over `giwri-history`; every listed item above landed, `RegisteredRitual.head` and the store-wide `mutation.lock` are gone, the `.giwri/lore/` JSON topology survives only as the one-way `legacy_import`, and `WorkflowLineageId` / `DefinitionRevisionId` were removed from `giwri-core`. The `TetherResolution` authoring surface and the cross-Grimoire fork operation remain deferred under their own entries below: S7 implements and exercises their storage, validation, and derived queries, but adds no CLI or facade operation that records one.
+- **Status:** Completed
+
+## Removal of the retired M1 layout importer (2026-08-27)
+- **Deferred from:** M2 slice S7; plan in `agent-plans/2026-08-27-m2-s7-lore-history-migration.md`.
+- **Architecture decision:** `.giwri/lore/{revisions,rituals,snapshots}` is not part of durable semantic identity. Nothing writes it. `crates/giwri-lore/src/legacy_import.rs` reads it once and records an equivalent history through the ordinary substrate, deriving every identity it creates from the retired layout so two replicas importing one past converge instead of minting two histories for it.
+- **What remains:** Delete `legacy_import.rs`, the `giwri ritual migrate` command, and the legacy branches of `LoreErrorKind` (`LegacyStoreAbsent`, `UnreadableLegacyStore`, `UnexpectedLegacyEntry`, `MalformedLegacyRecord`, `LegacyStorageKeyMismatch`, `MissingLegacyDefinition`, `LegacyDefinitionDigestMismatch`).
+- **Trigger:** No pre-M2 project state remains in use. Until then the importer is the only way a project created before M2 keeps its history, and deleting it would strand that history rather than migrating it.
+- **Known unrepresentable case:** a retired revision recorded `unbound` while naming parents has no faithful expression. The accepted `Unresolved` ancestry carries no partial parent set by construction, so the importer refuses such a record rather than truncating its parentage into a claim the old record never made. No M1 authoring path produced that shape; only a hand-built or absorbed record could.
 - **Status:** Pending
 
 ## RecordRegistry and CAS durability conformance (2026-08-27)
@@ -52,7 +61,8 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Architecture decision:** RitualRevision parentage is strictly intra-Grimoire. Cross-Grimoire derivation never appears in `RitualRevision.parents`.
 - **What remains:** Enforce the invariant through the same trusted validation primitives used by ordinary access, absorption/replication, and exhaustive verification once explicit `GrimoireId` ownership replaces the transitional lineage representation. A forged cross-Grimoire parent relation must fail closed.
 - **Why deferred:** This belongs in the bounded history-model migration rather than as another special case in the transitional M1 file layout.
-- **Status:** Pending
+- **Completed by:** M2 slices S6 and S7. `HistoryClosure::check_asserted_parents` is the single implementation, reached by ordinary recording, by the one-way legacy import, and by exhaustive verification alike; a forged cross-Grimoire parent fails closed through each door.
+- **Status:** Completed
 
 ## RitualRevision tether-resolution implementation (2026-08-26; reconciled 2026-08-27)
 - **Deferred from:** `docs/ritual-revision-tethering-semantics.md` and `docs/history-authority-record-shape-sketch.md`.

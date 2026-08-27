@@ -84,6 +84,34 @@ pub enum StoreErrorKind {
     MalformedTreeRecord(String),
 }
 
+impl StoreErrorKind {
+    /// The stable machine name of this rejection.
+    ///
+    /// It lives beside the variant rather than in a consumer's lookup table so
+    /// one storage invariant has exactly one code, whichever traversal — an
+    /// ordinary read, absorption, or exhaustive verification — discovered it.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UnreadableObjectStore(_) => "unreadable_object_store",
+            Self::UnwritableObjectStore(_) => "unwritable_object_store",
+            Self::UnsafeObjectIdentity => "unsafe_object_identity",
+            Self::UnexpectedStoreEntry(_) => "unexpected_store_entry",
+            Self::ObjectIdentityConflict => "object_identity_conflict",
+            Self::DurabilityInterrupted(_) => "durability_interrupted",
+            Self::MissingContent => "missing_content",
+            Self::ContentDigestMismatch => "content_digest_mismatch",
+            Self::TransactionInterrupted(_) => "transaction_interrupted",
+            Self::UnreadableRecordRegistry(_) => "unreadable_record_registry",
+            Self::UnwritableRecordRegistry(_) => "unwritable_record_registry",
+            Self::RecordIdentityConflict => "record_identity_conflict",
+            Self::UnpreservedRecordBody => "unpreserved_record_body",
+            Self::UnexpectedRegistryEntry(_) => "unexpected_registry_entry",
+            Self::MalformedTreeRecord(_) => "malformed_tree_record",
+        }
+    }
+}
+
 impl fmt::Display for StoreErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -162,6 +190,12 @@ impl StoreError {
     #[must_use]
     pub fn location(&self) -> &str {
         &self.location
+    }
+
+    /// The stable machine name of the rejection.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
     }
 
     #[must_use]
@@ -269,6 +303,79 @@ pub(crate) fn assert_kind(error: &StoreError, expected: &StoreErrorKind) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One storage invariant, one machine code, stated once here rather than in
+    /// each consumer that has to branch on it.
+    #[test]
+    fn every_storage_invariant_has_a_stable_machine_code() {
+        let cases = [
+            (
+                StoreErrorKind::UnreadableObjectStore(String::new()),
+                "unreadable_object_store",
+            ),
+            (
+                StoreErrorKind::UnwritableObjectStore(String::new()),
+                "unwritable_object_store",
+            ),
+            (
+                StoreErrorKind::UnsafeObjectIdentity,
+                "unsafe_object_identity",
+            ),
+            (
+                StoreErrorKind::UnexpectedStoreEntry(String::new()),
+                "unexpected_store_entry",
+            ),
+            (
+                StoreErrorKind::ObjectIdentityConflict,
+                "object_identity_conflict",
+            ),
+            (
+                StoreErrorKind::DurabilityInterrupted(FailPoint::BeforePhysicalWrite),
+                "durability_interrupted",
+            ),
+            (StoreErrorKind::MissingContent, "missing_content"),
+            (
+                StoreErrorKind::ContentDigestMismatch,
+                "content_digest_mismatch",
+            ),
+            (
+                StoreErrorKind::TransactionInterrupted(RegistryFailPoint::MidTransaction),
+                "transaction_interrupted",
+            ),
+            (
+                StoreErrorKind::UnreadableRecordRegistry(String::new()),
+                "unreadable_record_registry",
+            ),
+            (
+                StoreErrorKind::UnwritableRecordRegistry(String::new()),
+                "unwritable_record_registry",
+            ),
+            (
+                StoreErrorKind::RecordIdentityConflict,
+                "record_identity_conflict",
+            ),
+            (
+                StoreErrorKind::UnpreservedRecordBody,
+                "unpreserved_record_body",
+            ),
+            (
+                StoreErrorKind::UnexpectedRegistryEntry(String::new()),
+                "unexpected_registry_entry",
+            ),
+            (
+                StoreErrorKind::MalformedTreeRecord(String::new()),
+                "malformed_tree_record",
+            ),
+        ];
+        for (kind, code) in cases {
+            assert_eq!((kind.code(), &kind), (code, &kind));
+        }
+        assert_eq!(
+            StoreError::new("anywhere", StoreErrorKind::MissingContent).code(),
+            "missing_content",
+            "a located rejection delegates to its kind"
+        );
+    }
 
     #[test]
     fn every_storage_invariant_has_a_stable_message() {

@@ -85,37 +85,47 @@ pub enum Command {
 /// whole store, which the `--project` root already identifies.
 #[derive(Debug, Subcommand)]
 pub enum RitualCommand {
-    /// Register a Ritual's current definition and start its lineage.
+    /// Establish a Ritual's history and a maintained continuation through it.
     Track {
         /// The Ritual root document to track.
         path: PathBuf,
-        /// The name to register the tracked Ritual under.
+        /// The label to establish the Ritual history under.
         #[arg(long)]
         name: String,
+        /// What is known about this operation.
+        #[arg(long)]
+        note: Option<String>,
     },
-    /// Show whether the working definition matches its last recorded
-    /// revision.
+    /// Show whether the working definition matches the revision its
+    /// continuation currently selects.
     Status {
         /// The Ritual root document to report on.
         path: PathBuf,
     },
-    /// Record a new definition revision and its relationship to its
-    /// parent(s).
+    /// Record a new revision and, separately, select it.
     Record {
         /// The Ritual root document to record.
         path: PathBuf,
-        /// The exact revision expected at the current head. Defaults to the
-        /// head read when this command starts; a stale value is refused
-        /// rather than silently overwritten.
+        /// The exact revision the author observed as selected. Defaults to
+        /// whatever is selected when this command starts. A stale value still
+        /// records the revision — the authoring observation is true either
+        /// way — and governs only the selection.
         #[arg(long = "expect-head", value_name = "REVISION_ID")]
         expect_head: Option<String>,
         /// Record an authoring event even when nothing about the definition
-        /// changed since the head revision.
+        /// changed since the selected revision.
         #[arg(long)]
         allow_identical: bool,
+        /// Proceed from a stale observed selection, knowingly leaving the
+        /// continuation with rival claimants to settle.
+        #[arg(long = "accept-rival")]
+        accept_rival: bool,
+        /// What is known about this operation.
+        #[arg(long)]
+        note: Option<String>,
     },
-    /// Preserve the exact working definition as an unbound revision:
-    /// raw-edited history kept, head unmoved.
+    /// Preserve the exact working definition as a revision whose placement in
+    /// history is unresolved: raw-edited history kept, nothing selected.
     Snapshot {
         /// The Ritual root document to preserve.
         path: PathBuf,
@@ -128,11 +138,11 @@ pub enum RitualCommand {
     Import {
         /// The definition to import.
         path: PathBuf,
-        /// Establish the definition as the root of a new local lineage
-        /// instead of preserving it apocryphal.
+        /// Establish the definition as the root of a new history with a
+        /// maintained continuation, instead of preserving it apocryphal.
         #[arg(long = "new-root", requires = "name")]
         new_root: bool,
-        /// The name to register the new lineage under. Required with
+        /// The label to establish the new history under. Required with
         /// `--new-root`.
         #[arg(long)]
         name: Option<String>,
@@ -140,8 +150,10 @@ pub enum RitualCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Audit the store: every revision decodable, every preserved definition
-    /// present and byte-true.
+    /// Read the retired pre-M2 layout once and record an equivalent history.
+    Migrate,
+    /// Verify everything the project holds: every admission's content present
+    /// and byte-true, every record decodable, every history invariant intact.
     Verify,
 }
 
@@ -185,10 +197,19 @@ mod tests {
                     RitualCommand::Record { .. } => "record",
                     RitualCommand::Snapshot { .. } => "snapshot",
                     RitualCommand::Import { .. } => "import",
+                    RitualCommand::Migrate => "migrate",
                     RitualCommand::Verify => "verify",
                 }
             ),
         }
+    }
+
+    /// The one-way migration names no document: it reads whatever retired
+    /// layout the project root already has.
+    #[test]
+    fn ritual_migrate_names_no_document() {
+        let cli = Cli::try_parse_from(["giwri", "ritual", "migrate"]).unwrap();
+        assert_eq!(shape(&cli.command), "ritual.migrate");
     }
 
     #[test]

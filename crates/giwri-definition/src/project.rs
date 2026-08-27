@@ -20,10 +20,12 @@
 //! them without failing the parse.
 
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
-use crate::error::DefinitionError;
+use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::path_overlap::{Containment, capture_containment};
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
+use giwri_core::{LogicalPath, RecordId, RecordKind};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// The human project label. It is a description, not a GIWRI identity, so it
@@ -240,6 +242,50 @@ fn read_optional_patterns(
     Ok(Some(patterns))
 }
 
+/// One project-facing Ritual alias, binding a tracked document to the durable
+/// history identities that carry its authority.
+///
+/// A Grimoire is a portable historical entity that floats across projects: a
+/// project *consumes* one and never owns its identity. That is why binding is
+/// ordinary project configuration rather than a history-authority record —
+/// `history-authority-record-shape-sketch.md`, "Project binding is ordinary
+/// `giwri.toml` configuration".
+///
+/// The `GrimoireId` and `BloodlineId` are the durable references; the alias and
+/// the name of any Bloodline are display affordances that carry no identity.
+/// `default_bloodline` is optional because a Grimoire may be consumed for
+/// inspection without the project maintaining a continuation through it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RitualBinding {
+    /// The tracked document's project-root-relative path.
+    pub path: LogicalPath,
+    /// The authoritative Grimoire this alias consumes.
+    pub grimoire: RecordId,
+    /// The Bloodline ordinary operations select through, when the project
+    /// maintains one.
+    pub default_bloodline: Option<RecordId>,
+}
+
+impl RitualBinding {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let path = reader.required("path")?.logical_path()?;
+        let grimoire = reader
+            .required("grimoire")?
+            .record_reference(RecordKind::Grimoire)?;
+        let default_bloodline = reader
+            .optional("default_bloodline")
+            .map(|entry| entry.record_reference(RecordKind::Bloodline))
+            .transpose()?;
+        reader.finish()?;
+        Ok(Self {
+            path,
+            grimoire,
+            default_bloodline,
+        })
+    }
+}
+
 /// A parsed `giwri.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectConfig {
@@ -253,6 +299,25 @@ pub struct ProjectConfig {
     pub project: Project,
     /// Authored Capture narrowing. Omission preserves the whole-root default.
     pub capture: Capture,
+    /// Project-facing Ritual aliases, by alias. A project that consumes no
+    /// Grimoire declares none, which is an ordinary state rather than a
+    /// missing one.
+    pub rituals: BTreeMap<String, RitualBinding>,
+}
+
+impl ProjectConfig {
+    /// The alias whose binding tracks `path`, if the project declares one.
+    ///
+    /// A path is bound at most once: [`Self::parse`] refuses a second alias
+    /// naming the same document, because two aliases claiming one file would
+    /// make every path-addressed operation ambiguous.
+    #[must_use]
+    pub fn binding_for_path(&self, path: &LogicalPath) -> Option<(&str, &RitualBinding)> {
+        self.rituals
+            .iter()
+            .find(|(_, binding)| &binding.path == path)
+            .map(|(alias, binding)| (alias.as_str(), binding))
+    }
 }
 
 impl ProjectConfig {
@@ -272,14 +337,37 @@ impl ProjectConfig {
             Some(entry) => Capture::parse(&entry)?,
             None => Capture::default(),
         };
+        let rituals = match reader.optional("ritual") {
+            Some(entry) => read_bindings(&entry)?,
+            None => BTreeMap::new(),
+        };
         reader.finish()?;
         Ok(Self {
             schema_version,
             schemas,
             project,
             capture,
+            rituals,
         })
     }
+}
+
+/// Reads the `[ritual.<alias>]` binding tables, refusing two aliases that claim
+/// one document.
+fn read_bindings(value: &ValueReader<'_>) -> Result<BTreeMap<String, RitualBinding>> {
+    let table = value.table()?;
+    let mut bindings: BTreeMap<String, RitualBinding> = BTreeMap::new();
+    for (alias, entry) in table.entries() {
+        let binding = RitualBinding::parse(&entry)?;
+        if let Some((claimed, _)) = bindings.iter().find(|(_, held)| held.path == binding.path) {
+            return Err(entry.error(DefinitionErrorKind::DuplicateTrackedPath {
+                path: binding.path.as_str().to_owned(),
+                claimed: claimed.clone(),
+            }));
+        }
+        bindings.insert(alias.to_owned(), binding);
+    }
+    Ok(bindings)
 }
 
 #[cfg(test)]
@@ -309,6 +397,214 @@ exclude = [
 
     fn pattern(value: &str) -> CapturePattern {
         CapturePattern::new(value).unwrap()
+    }
+
+    fn generated(kind: RecordKind) -> String {
+        RecordId::generate(kind).to_string()
+    }
+
+    fn bound(bindings: &str) -> String {
+        format!("giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n\n{bindings}")
+    }
+
+    /// A project consumes a Grimoire through an ordinary configuration alias.
+    /// The IDs are the durable references; the alias is a display affordance.
+    #[test]
+    fn a_project_binds_a_tracked_document_to_the_identities_that_carry_its_authority() {
+        let grimoire = generated(RecordKind::Grimoire);
+        let bloodline = generated(RecordKind::Bloodline);
+        let config = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"rituals/review.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{bloodline}\"\n"
+        )))
+        .unwrap();
+
+        let binding = &config.rituals["review"];
+        assert_eq!(binding.path.as_str(), "rituals/review.toml");
+        assert_eq!(binding.grimoire.to_string(), grimoire);
+        assert_eq!(
+            binding.default_bloodline.map(|id| id.to_string()),
+            Some(bloodline)
+        );
+        assert_eq!(
+            config
+                .binding_for_path(&LogicalPath::new("rituals/review.toml").unwrap())
+                .map(|(alias, _)| alias),
+            Some("review"),
+            "a path-addressed command resolves its binding by the path it was given"
+        );
+        assert_eq!(
+            config.binding_for_path(&LogicalPath::new("rituals/other.toml").unwrap()),
+            None
+        );
+    }
+
+    /// A Grimoire may be consumed without the project maintaining a
+    /// continuation through it, so the default Bloodline is genuinely optional
+    /// rather than an empty value.
+    #[test]
+    fn a_binding_may_name_a_grimoire_without_naming_a_default_bloodline() {
+        let grimoire = generated(RecordKind::Grimoire);
+        let config = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\n"
+        )))
+        .unwrap();
+        assert_eq!(config.rituals["review"].default_bloodline, None);
+    }
+
+    /// Declaring no binding is an ordinary state: not every project consumes a
+    /// Grimoire, and the documented example above declares none.
+    #[test]
+    fn a_project_that_consumes_no_grimoire_declares_no_binding() {
+        assert!(ProjectConfig::parse(EXAMPLE).unwrap().rituals.is_empty());
+        assert_eq!(
+            ProjectConfig::parse(EXAMPLE)
+                .unwrap()
+                .binding_for_path(&LogicalPath::new("anything.toml").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_project_may_bind_several_rituals() {
+        let one = generated(RecordKind::Grimoire);
+        let two = generated(RecordKind::Grimoire);
+        let config = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"a.toml\"\ngrimoire = \"{one}\"\n\n[ritual.deploy]\npath = \"b.toml\"\ngrimoire = \"{two}\"\n"
+        )))
+        .unwrap();
+        assert_eq!(
+            config.rituals.keys().collect::<Vec<_>>(),
+            vec!["deploy", "review"],
+            "aliases are held in one canonical order"
+        );
+    }
+
+    /// The binding surface is closed like every other authored surface.
+    #[test]
+    fn a_binding_refuses_a_key_it_does_not_define() {
+        let grimoire = generated(RecordKind::Grimoire);
+        let error = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\nhead = \"whatever\"\n"
+        )))
+        .unwrap_err();
+        assert_eq!(error.location(), "ritual.review.head");
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::UnknownKey("head".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_binding_requires_the_path_and_the_grimoire_it_consumes() {
+        let grimoire = generated(RecordKind::Grimoire);
+        for (body, missing) in [
+            (format!("grimoire = \"{grimoire}\"\n"), "ritual.review.path"),
+            ("path = \"r.toml\"\n".to_owned(), "ritual.review.grimoire"),
+        ] {
+            let error =
+                ProjectConfig::parse(&bound(&format!("[ritual.review]\n{body}"))).unwrap_err();
+            assert_eq!(error.location(), missing);
+            assert_eq!(error.kind(), &DefinitionErrorKind::MissingKey);
+        }
+    }
+
+    /// A binding reference is durable authority, so the record family it names
+    /// is checked rather than assumed: a Bloodline where the Grimoire belongs
+    /// would otherwise be discovered only when history refused it.
+    #[test]
+    fn a_binding_reference_must_name_a_record_of_the_family_its_key_declares() {
+        let grimoire = generated(RecordKind::Grimoire);
+        let bloodline = generated(RecordKind::Bloodline);
+
+        let swapped = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"r.toml\"\ngrimoire = \"{bloodline}\"\n"
+        )))
+        .unwrap_err();
+        assert_eq!(swapped.location(), "ritual.review.grimoire");
+        assert_eq!(
+            swapped.kind(),
+            &DefinitionErrorKind::UnexpectedRecordKind {
+                expected: RecordKind::Grimoire,
+                found: RecordKind::Bloodline,
+            }
+        );
+
+        let other = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{grimoire}\"\n"
+        )))
+        .unwrap_err();
+        assert_eq!(other.location(), "ritual.review.default_bloodline");
+        assert_eq!(
+            other.kind(),
+            &DefinitionErrorKind::UnexpectedRecordKind {
+                expected: RecordKind::Bloodline,
+                found: RecordKind::Grimoire,
+            }
+        );
+    }
+
+    #[test]
+    fn a_binding_reference_must_be_a_record_identity_at_all() {
+        let error = ProjectConfig::parse(&bound(
+            "[ritual.review]\npath = \"r.toml\"\ngrimoire = \"not-an-identity\"\n",
+        ))
+        .unwrap_err();
+        assert_eq!(error.location(), "ritual.review.grimoire");
+        assert!(matches!(
+            error.kind(),
+            DefinitionErrorKind::MalformedRecordReference(_)
+        ));
+    }
+
+    #[test]
+    fn a_binding_path_must_be_portable() {
+        let grimoire = generated(RecordKind::Grimoire);
+        let error = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"/absolute.toml\"\ngrimoire = \"{grimoire}\"\n"
+        )))
+        .unwrap_err();
+        assert_eq!(error.location(), "ritual.review.path");
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::InvalidTrackedPath(LogicalPathError::Absolute)
+        );
+    }
+
+    /// One tracked path resolves to one binding or every path-addressed
+    /// operation becomes ambiguous. This is the new expression of the M1
+    /// store's "one path is tracked at most once".
+    #[test]
+    fn one_document_is_bound_at_most_once() {
+        let one = generated(RecordKind::Grimoire);
+        let two = generated(RecordKind::Grimoire);
+        let error = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"r.toml\"\ngrimoire = \"{one}\"\n\n[ritual.second]\npath = \"r.toml\"\ngrimoire = \"{two}\"\n"
+        )))
+        .unwrap_err();
+        assert_eq!(error.location(), "ritual.second");
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::DuplicateTrackedPath {
+                path: "r.toml".to_owned(),
+                claimed: "review".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn the_binding_table_must_be_a_table_of_tables() {
+        assert!(matches!(
+            ProjectConfig::parse("giwri_schema = \"0.1.0\"\nritual = 3\n[project]\nname = \"p\"\n")
+                .unwrap_err()
+                .kind(),
+            DefinitionErrorKind::UnexpectedType { .. }
+        ));
+        assert!(matches!(
+            ProjectConfig::parse(&bound("[ritual]\nreview = 3\n"))
+                .unwrap_err()
+                .kind(),
+            DefinitionErrorKind::UnexpectedType { .. }
+        ));
     }
 
     #[test]
@@ -615,14 +911,19 @@ exclude = [
             &DefinitionErrorKind::UnknownKey("ignore".to_owned())
         );
 
-        let rituals = ProjectConfig::parse(
-            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n[ritual]\nname = \"r\"\n",
-        )
+        // `[ritual]` now holds project-facing binding aliases. It still never
+        // holds Ritual definitions: an authored Ritual fragment reaches the
+        // binding reader, which requires the keys a binding declares.
+        let definition_fragment = ProjectConfig::parse(concat!(
+            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n",
+            "[ritual.summon.build]\ncommand = [\"make\"]\n"
+        ))
         .err()
         .unwrap();
+        assert_eq!(definition_fragment.location(), "ritual.summon.path");
         assert_eq!(
-            rituals.kind(),
-            &DefinitionErrorKind::UnknownKey("ritual".to_owned()),
+            definition_fragment.kind(),
+            &DefinitionErrorKind::MissingKey,
             "giwri.toml never contains Ritual definitions"
         );
 

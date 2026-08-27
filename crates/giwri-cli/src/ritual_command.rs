@@ -1,23 +1,56 @@
-//! `giwri ritual …`: registration, status, and revision creation against the
-//! definition-revision store.
+//! `giwri ritual …`: establishing, inspecting, and recording Ritual history.
 //!
-//! Every subcommand here but `verify` takes exactly one plain positional
-//! Ritual document path (no `--file` alternative), and all of them read the
-//! global `--project` flag as the project root the store is rooted under,
-//! defaulting to the current directory. The command spelling is deliberately
-//! transitional; the semantic distinction between content correspondence and
-//! provenance is not.
+//! Every subcommand but `verify` and `migrate` takes exactly one plain
+//! positional Ritual document path (no `--file` alternative), and all of them
+//! read the global `--project` flag as the project root, defaulting to the
+//! current directory. The command spelling is deliberately transitional; the
+//! semantics beneath it are not.
+//!
+//! # Porcelain composes primitives; it never fuses them
+//!
+//! Recording an immutable revision and advancing a maintained continuation onto
+//! it are separate authorities, and this layer keeps them separate even while
+//! offering them as one convenient action. `track` establishes a Grimoire and
+//! its Root in one atomic pair, then a Bloodline, then its first selection —
+//! three finalizations, truthfully partially completable. `record` records a
+//! `RitualRevision` and then, separately, attempts the advancement. When the
+//! advancement is refused the revision still stands, because refusing to select
+//! something has never made the authoring observation false. A command whose
+//! composition only partly completed says so and exits nonzero; it never
+//! pretends the whole thing happened, and never rolls back a truthful fact to
+//! tidy the report.
+//!
+//! # Where a project says which history it consumes
+//!
+//! A Grimoire is portable and floats across projects, so a project *consumes*
+//! one through ordinary configuration rather than owning it. The binding lives
+//! in `giwri.toml`:
+//!
+//! ```toml
+//! [ritual.ci]
+//! path = "rituals/ci.toml"
+//! grimoire = "grimoire:…"
+//! default_bloodline = "bloodline:…"
+//! ```
+//!
+//! `track` therefore *reports* the stanza to add rather than writing it. The
+//! alternative would be for a history command to edit the author's own source
+//! file, discarding its comments and formatting to save one paste.
 
 use crate::cli::RitualCommand;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::error_code;
 use crate::execute::render_success;
-use giwri_core::{DefinitionRevisionId, LogicalPath};
-use giwri_definition::{DocumentIdentity, Name, ValidatedRitual};
+use giwri_core::{
+    Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, LogicalPath,
+    ObservationTimestamp, OperationMessage, PrincipalRef, PrincipalUse, SelectionSource,
+};
+use giwri_definition::{DocumentIdentity, Name, ProjectConfig, RitualBinding, ValidatedRitual};
+use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
-    DefinitionRevisionRecord, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
-    ImportPlan, LoreError, LoreErrorKind, LoreStore, ProvenanceNote, RitualRegistration,
-    RitualStatus, StoreAudit,
+    AdvanceOutcome, BoundRitual, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
+    ImportPlan, LegacyImport, LoreError, LoreErrorKind, LoreStore, RecordIntent,
+    RitualRegistration, RitualStatus, RivalPolicy, StoreAudit, import_legacy_layout,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -34,44 +67,125 @@ pub struct RevisionIdentityPayload {
     pub normalized_run_metadata: Option<String>,
 }
 
-fn revision_identity_payload(record: &DefinitionRevisionRecord) -> RevisionIdentityPayload {
+fn revision_identity_payload(revision: &RitualRevision) -> RevisionIdentityPayload {
+    let normalized = revision.normalized();
     RevisionIdentityPayload {
-        definition_text: record.definition_text.to_string(),
-        normalized_definition: record.normalized_definition.to_string(),
-        normalized_fault_overlay: record
-            .normalized_fault_overlay
-            .map(|digest| digest.to_string()),
-        normalized_run_metadata: record
-            .normalized_run_metadata
-            .map(|digest| digest.to_string()),
+        definition_text: revision.document_snapshot().to_string(),
+        normalized_definition: normalized.ritual().to_string(),
+        normalized_fault_overlay: normalized.fault_overlay().map(|digest| digest.to_string()),
+        normalized_run_metadata: normalized.run_metadata().map(|digest| digest.to_string()),
+    }
+}
+
+/// The `giwri.toml` stanza a project must declare to consume what an operation
+/// established.
+///
+/// It is reported rather than written: a history command that edited the
+/// author's own configuration would be discarding their comments and formatting
+/// to save a paste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingPayload {
+    pub alias: String,
+    pub path: String,
+    pub grimoire: String,
+    pub default_bloodline: Option<String>,
+    /// The exact TOML to add to `giwri.toml`.
+    pub toml: String,
+}
+
+fn binding_payload(
+    alias: &str,
+    tracked_path: &LogicalPath,
+    registration: &RitualRegistration,
+) -> BindingPayload {
+    let grimoire = registration.grimoire.to_string();
+    let bloodline = registration
+        .continuation
+        .as_ref()
+        .map(|continuation| continuation.bloodline.to_string());
+    let mut toml = format!(
+        "[ritual.{alias}]\npath = \"{}\"\ngrimoire = \"{grimoire}\"\n",
+        tracked_path.as_str()
+    );
+    if let Some(bloodline) = &bloodline {
+        let _ = writeln!(toml, "default_bloodline = \"{bloodline}\"");
+    }
+    BindingPayload {
+        alias: alias.to_owned(),
+        path: tracked_path.as_str().to_owned(),
+        grimoire,
+        default_bloodline: bloodline,
+        toml,
     }
 }
 
 /// The `--json` payload of a successful `ritual track`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RitualTrackPayload {
-    pub lineage: String,
-    pub name: String,
-    pub tracked_path: String,
+    pub grimoire: String,
     pub root_revision: String,
+    pub bloodline: Option<String>,
+    pub first_advance: Option<String>,
+    /// Why no maintained continuation was established, when none was.
+    pub incomplete: Option<StoreProblemPayload>,
     pub identity: RevisionIdentityPayload,
+    pub binding: BindingPayload,
 }
 
-fn track_payload(registration: &RitualRegistration) -> RitualTrackPayload {
+fn track_payload(
+    alias: &str,
+    tracked_path: &LogicalPath,
+    registration: &RitualRegistration,
+) -> RitualTrackPayload {
     RitualTrackPayload {
-        lineage: registration.ritual.lineage.to_string(),
-        name: registration.ritual.name.as_str().to_owned(),
-        tracked_path: registration.ritual.tracked_path.as_str().to_owned(),
-        root_revision: registration.root_revision.revision.to_string(),
+        grimoire: registration.grimoire.to_string(),
+        root_revision: registration.root_revision.id().to_string(),
+        bloodline: registration
+            .continuation
+            .as_ref()
+            .map(|continuation| continuation.bloodline.to_string()),
+        first_advance: registration
+            .continuation
+            .as_ref()
+            .map(|continuation| continuation.advance.to_string()),
+        incomplete: registration.incomplete.as_ref().map(problem_payload),
         identity: revision_identity_payload(&registration.root_revision),
+        binding: binding_payload(alias, tracked_path, registration),
     }
 }
 
-fn track_summary_line(registration: &RitualRegistration) -> String {
-    format!(
-        "tracked: {} ({}) at {}",
-        registration.ritual.name, registration.ritual.lineage, registration.root_revision.revision
-    )
+fn track_summary_line(payload: &RitualTrackPayload) -> String {
+    let mut rendered = format!(
+        "tracked: {} at {}",
+        payload.binding.alias, payload.root_revision
+    );
+    match &payload.incomplete {
+        None => {
+            let _ = write!(
+                rendered,
+                "\n  add this to giwri.toml:\n{}",
+                indented(&payload.binding.toml)
+            );
+        }
+        Some(problem) => {
+            let _ = write!(
+                rendered,
+                "\n  no continuation was established: {}: {}\n  add this to giwri.toml:\n{}",
+                problem.code,
+                problem.message,
+                indented(&payload.binding.toml)
+            );
+        }
+    }
+    rendered
+}
+
+fn indented(block: &str) -> String {
+    block
+        .lines()
+        .map(|line| format!("    {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Two-level semantic divergence of one tracked working definition.
@@ -105,9 +219,15 @@ fn divergence_payload(divergence: &Divergence) -> DivergencePayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RitualStatusPayload {
     pub tracked: bool,
-    pub name: Option<String>,
-    pub lineage: Option<String>,
-    pub head_revision: Option<String>,
+    pub alias: Option<String>,
+    pub grimoire: Option<String>,
+    pub bloodline: Option<String>,
+    /// What the continuation resolves to: `scion`, `unselected`, or `rival`.
+    pub selection: Option<String>,
+    pub scion: Option<String>,
+    /// The rival claimants, when the succession has diverged. Valid preserved
+    /// history, not corruption: it must be settled before invocation.
+    pub claimants: Vec<String>,
     pub divergence: Option<DivergencePayload>,
     /// Revision observations carrying exactly the same authored bytes.
     /// Equality is correspondence only and does not claim provenance.
@@ -116,54 +236,70 @@ pub struct RitualStatusPayload {
 }
 
 fn status_payload(status: &RitualStatus) -> RitualStatusPayload {
+    let empty = RitualStatusPayload {
+        tracked: true,
+        alias: None,
+        grimoire: None,
+        bloodline: None,
+        selection: None,
+        scion: None,
+        claimants: Vec::new(),
+        divergence: None,
+        content_matches: Vec::new(),
+        definition_text: None,
+    };
     match status {
         RitualStatus::Tracked {
-            ritual,
-            head: _,
+            bound,
+            scion,
             divergence,
         } => RitualStatusPayload {
-            tracked: true,
-            name: Some(ritual.name.as_str().to_owned()),
-            lineage: Some(ritual.lineage.to_string()),
-            head_revision: Some(ritual.head.to_string()),
+            selection: Some("scion".to_owned()),
+            scion: Some(scion.id().to_string()),
             divergence: Some(divergence_payload(divergence)),
-            content_matches: Vec::new(),
-            definition_text: None,
+            definition_text: Some(scion.document_snapshot().to_string()),
+            ..bound_fields(bound, empty)
+        },
+        RitualStatus::Unselected {
+            bound,
+            definition_text,
+        } => RitualStatusPayload {
+            selection: Some("unselected".to_owned()),
+            definition_text: Some(definition_text.to_string()),
+            ..bound_fields(bound, empty)
+        },
+        RitualStatus::RivalScions { bound, claimants } => RitualStatusPayload {
+            selection: Some("rival".to_owned()),
+            claimants: claimants.iter().map(ToString::to_string).collect(),
+            ..bound_fields(bound, empty)
         },
         RitualStatus::Untracked {
             content_matches,
             definition_text,
         } => RitualStatusPayload {
             tracked: false,
-            name: None,
-            lineage: None,
-            head_revision: None,
-            divergence: None,
-            content_matches: content_matches
-                .iter()
-                .map(|record| record.revision.to_string())
-                .collect(),
+            content_matches: content_matches.iter().map(ToString::to_string).collect(),
             definition_text: Some(definition_text.to_string()),
+            ..empty
         },
     }
 }
 
-fn render_match_ids(matches: &[DefinitionRevisionRecord]) -> String {
-    matches
-        .iter()
-        .map(|record| record.revision.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
+fn bound_fields(bound: &BoundRitual, payload: RitualStatusPayload) -> RitualStatusPayload {
+    RitualStatusPayload {
+        alias: Some(bound.alias.clone()),
+        grimoire: Some(bound.grimoire.to_string()),
+        bloodline: Some(bound.bloodline.to_string()),
+        ..payload
+    }
 }
 
 fn status_summary_line(status: &RitualStatus) -> String {
     match status {
         RitualStatus::Tracked {
-            ritual,
-            head: _,
-            divergence,
+            bound, divergence, ..
         } => {
-            let base = format!("tracked: {} ({})", ritual.name, ritual.lineage);
+            let base = format!("tracked: {} ({})", bound.alias, bound.grimoire);
             match divergence {
                 Divergence::Clean => format!("{base} -- clean"),
                 Divergence::TextuallyDiverged => {
@@ -176,13 +312,22 @@ fn status_summary_line(status: &RitualStatus) -> String {
                         .collect::<Vec<_>>()
                         .join(", ");
                     if domains.contains(&DivergedDomain::Ritual) {
-                        format!("{base} -- unregistered workflow changes: {names}")
+                        format!("{base} -- unrecorded workflow changes: {names}")
                     } else {
-                        format!("{base} -- registered identity changed: {names}")
+                        format!("{base} -- recorded identity changed: {names}")
                     }
                 }
             }
         }
+        RitualStatus::Unselected { bound, .. } => format!(
+            "tracked: {} -- the bloodline has selected nothing yet",
+            bound.alias
+        ),
+        RitualStatus::RivalScions { bound, claimants } => format!(
+            "tracked: {} -- the bloodline has rival scions; its succession must be settled before invocation: {}",
+            bound.alias,
+            render_ids(claimants)
+        ),
         RitualStatus::Untracked {
             content_matches, ..
         } if content_matches.is_empty() => {
@@ -193,8 +338,40 @@ fn status_summary_line(status: &RitualStatus) -> String {
         } => format!(
             "untracked -- exact content matches {} recorded revision(s): {}",
             content_matches.len(),
-            render_match_ids(content_matches)
+            render_ids(content_matches)
         ),
+    }
+}
+
+fn render_ids(ids: &[RitualRevisionId]) -> String {
+    ids.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What the selection half of a composed `ritual record` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum AdvancePayload {
+    /// The continuation advanced onto the newly recorded revision.
+    Advanced { advance: String },
+    /// The author knowingly proceeded from a stale observed selection, so this
+    /// continuation now has rival claimants.
+    RivalCreated { advance: String },
+    /// The advancement was refused. The recorded revision remains history.
+    Refused(StoreProblemPayload),
+}
+
+fn advance_payload(advance: &AdvanceOutcome) -> AdvancePayload {
+    match advance {
+        AdvanceOutcome::Advanced(id) => AdvancePayload::Advanced {
+            advance: id.to_string(),
+        },
+        AdvanceOutcome::RivalCreated(id) => AdvancePayload::RivalCreated {
+            advance: id.to_string(),
+        },
+        AdvanceOutcome::Refused(error) => AdvancePayload::Refused(problem_payload(error)),
     }
 }
 
@@ -202,122 +379,127 @@ fn status_summary_line(status: &RitualStatus) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RitualRecordPayload {
     pub revision: String,
-    pub lineage: String,
+    pub grimoire: String,
     pub parents: Vec<String>,
     pub identity: RevisionIdentityPayload,
+    pub advance: AdvancePayload,
 }
 
-fn record_payload(record: &DefinitionRevisionRecord) -> RitualRecordPayload {
+fn record_payload(outcome: &giwri_lore::RecordOutcome) -> RitualRecordPayload {
+    let revision = &outcome.revision;
     RitualRecordPayload {
-        revision: record.revision.to_string(),
-        lineage: record.lineage.to_string(),
-        parents: record.parents.iter().map(ToString::to_string).collect(),
-        identity: revision_identity_payload(record),
+        revision: revision.id().to_string(),
+        grimoire: revision.grimoire().to_string(),
+        parents: revision
+            .ancestry()
+            .intrinsic_parents()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        identity: revision_identity_payload(revision),
+        advance: advance_payload(&outcome.advance),
     }
 }
 
-fn record_summary_line(record: &DefinitionRevisionRecord) -> String {
-    format!(
+fn record_summary_line(payload: &RitualRecordPayload) -> String {
+    let recorded = format!(
         "recorded: {} ({} parent(s))",
-        record.revision,
-        record.parents.len()
-    )
+        payload.revision,
+        payload.parents.len()
+    );
+    match &payload.advance {
+        AdvancePayload::Advanced { .. } => format!("{recorded} -- selected"),
+        AdvancePayload::RivalCreated { .. } => format!(
+            "{recorded} -- selected from a stale frontier; the bloodline now has rival scions"
+        ),
+        AdvancePayload::Refused(problem) => format!(
+            "{recorded} -- recorded, not selected: {}: {}",
+            problem.code, problem.message
+        ),
+    }
 }
 
 /// The `--json` payload of a successful `ritual snapshot`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RitualSnapshotPayload {
     pub revision: String,
-    pub lineage: String,
-    pub binding: String,
+    pub grimoire: String,
+    pub ancestry: String,
     pub identity: RevisionIdentityPayload,
     pub note: Option<String>,
 }
 
-fn snapshot_payload(record: &DefinitionRevisionRecord) -> RitualSnapshotPayload {
+fn snapshot_payload(revision: &RitualRevision) -> RitualSnapshotPayload {
     RitualSnapshotPayload {
-        revision: record.revision.to_string(),
-        lineage: record.lineage.to_string(),
-        binding: "unbound".to_owned(),
-        identity: revision_identity_payload(record),
-        note: record
-            .provenance_note
-            .as_ref()
-            .map(|note| note.as_str().to_owned()),
+        revision: revision.id().to_string(),
+        grimoire: revision.grimoire().to_string(),
+        ancestry: revision.ancestry().placement().to_owned(),
+        identity: revision_identity_payload(revision),
+        note: revision.authority().message().map(ToString::to_string),
     }
 }
 
-fn snapshot_summary_line(record: &DefinitionRevisionRecord) -> String {
-    match &record.provenance_note {
-        Some(note) => format!("snapshot: {} (unbound) -- {note}", record.revision),
-        None => format!("snapshot: {} (unbound)", record.revision),
+fn snapshot_summary_line(payload: &RitualSnapshotPayload) -> String {
+    match &payload.note {
+        Some(note) => format!("snapshot: {} (unresolved) -- {note}", payload.revision),
+        None => format!("snapshot: {} (unresolved)", payload.revision),
     }
 }
 
-/// The `--json` payload of a successful `ritual import`, discriminated by
-/// what the import did.
+/// The `--json` payload of a successful `ritual import`, discriminated by what
+/// the import did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum RitualImportPayload {
     /// Exact authored bytes already occur in these revision observations.
     /// This reports content correspondence, not origin.
     ContentMatched { revisions: Vec<String> },
-    /// The definition was established as the root of a new local lineage.
-    NewRoot {
-        lineage: String,
-        name: String,
-        tracked_path: String,
-        revision: String,
-        identity: RevisionIdentityPayload,
-    },
-    /// A provenance-incomplete revision was preserved.
+    /// The definition was established as the root of a new history with a
+    /// maintained continuation.
+    NewRoot(Box<RitualTrackPayload>),
+    /// A provenance-incomplete revision was preserved as the root of a history
+    /// nothing continues.
     Apocryphal {
+        grimoire: String,
         revision: String,
         identity: RevisionIdentityPayload,
     },
 }
 
-fn import_payload(outcome: &ImportOutcome) -> RitualImportPayload {
+fn import_payload(
+    alias: &str,
+    tracked_path: &LogicalPath,
+    outcome: &ImportOutcome,
+) -> RitualImportPayload {
     match outcome {
         ImportOutcome::ContentMatched(matches) => RitualImportPayload::ContentMatched {
-            revisions: matches
-                .iter()
-                .map(|record| record.revision.to_string())
-                .collect(),
+            revisions: matches.iter().map(ToString::to_string).collect(),
         },
-        ImportOutcome::RootEstablished(registration) => RitualImportPayload::NewRoot {
-            lineage: registration.ritual.lineage.to_string(),
-            name: registration.ritual.name.as_str().to_owned(),
-            tracked_path: registration.ritual.tracked_path.as_str().to_owned(),
-            revision: registration.root_revision.revision.to_string(),
+        ImportOutcome::RootEstablished(registration) => {
+            RitualImportPayload::NewRoot(Box::new(track_payload(alias, tracked_path, registration)))
+        }
+        ImportOutcome::ApocryphalPreserved(registration) => RitualImportPayload::Apocryphal {
+            grimoire: registration.grimoire.to_string(),
+            revision: registration.root_revision.id().to_string(),
             identity: revision_identity_payload(&registration.root_revision),
         },
-        ImportOutcome::ApocryphalPreserved(record) => RitualImportPayload::Apocryphal {
-            revision: record.revision.to_string(),
-            identity: revision_identity_payload(record),
-        },
     }
 }
 
-fn import_summary_line(outcome: &ImportOutcome) -> String {
-    match outcome {
-        ImportOutcome::ContentMatched(matches) => format!(
+fn import_summary_line(payload: &RitualImportPayload) -> String {
+    match payload {
+        RitualImportPayload::ContentMatched { revisions } => format!(
             "exact content matches {} recorded revision(s): {}",
-            matches.len(),
-            render_match_ids(matches)
+            revisions.len(),
+            revisions.join(", ")
         ),
-        ImportOutcome::RootEstablished(registration) => format!(
-            "new root: {} ({}) at {}",
-            registration.ritual.name,
-            registration.ritual.lineage,
-            registration.root_revision.revision
-        ),
-        ImportOutcome::ApocryphalPreserved(record) => format!("apocryphal: {}", record.revision),
+        RitualImportPayload::NewRoot(track) => track_summary_line(track),
+        RitualImportPayload::Apocryphal { revision, .. } => format!("apocryphal: {revision}"),
     }
 }
 
-/// One thing `ritual verify` found wrong, carrying the same stable machine
-/// code the equivalent command failure would have carried.
+/// One thing an operation found wrong, carrying the same stable machine code
+/// the equivalent command failure would have carried.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreProblemPayload {
     pub code: String,
@@ -325,41 +507,38 @@ pub struct StoreProblemPayload {
     pub message: String,
 }
 
+fn problem_payload(error: &LoreError) -> StoreProblemPayload {
+    StoreProblemPayload {
+        code: error_code::code(&GiwriError::from(error.clone())).to_owned(),
+        location: error.location().to_owned(),
+        message: error.kind().to_string(),
+    }
+}
+
 /// The `--json` payload of `ritual verify`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RitualVerifyPayload {
     pub sound: bool,
+    pub admissions: usize,
+    pub records: usize,
     pub revisions: usize,
-    pub rituals: usize,
-    pub snapshots: usize,
     pub problems: Vec<StoreProblemPayload>,
 }
 
 fn verify_payload(audit: &StoreAudit) -> RitualVerifyPayload {
     RitualVerifyPayload {
         sound: audit.is_clean(),
+        admissions: audit.admissions,
+        records: audit.records,
         revisions: audit.revisions,
-        rituals: audit.rituals,
-        snapshots: audit.snapshots,
-        problems: audit
-            .problems
-            .iter()
-            .map(|problem| {
-                let error = GiwriError::from(problem.clone());
-                StoreProblemPayload {
-                    code: error_code::code(&error).to_owned(),
-                    location: problem.location().to_owned(),
-                    message: problem.kind().to_string(),
-                }
-            })
-            .collect(),
+        problems: audit.problems.iter().map(problem_payload).collect(),
     }
 }
 
 fn verify_summary_line(payload: &RitualVerifyPayload) -> String {
     let counted = format!(
-        "audited: {} revision(s), {} tracked Ritual(s), {} preserved definition(s)",
-        payload.revisions, payload.rituals, payload.snapshots
+        "verified: {} admission(s), {} history record(s), {} revision identity claim(s)",
+        payload.admissions, payload.records, payload.revisions
     );
     if payload.problems.is_empty() {
         return format!("{counted} -- sound");
@@ -373,6 +552,40 @@ fn verify_summary_line(payload: &RitualVerifyPayload) -> String {
         );
     }
     rendered
+}
+
+/// The `--json` payload of `ritual migrate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RitualMigratePayload {
+    pub grimoires: usize,
+    pub revisions: usize,
+    pub bloodlines: usize,
+    pub advances: usize,
+    pub definitions: usize,
+    pub reconverged: usize,
+}
+
+fn migrate_payload(summary: &LegacyImport) -> RitualMigratePayload {
+    RitualMigratePayload {
+        grimoires: summary.grimoires,
+        revisions: summary.revisions,
+        bloodlines: summary.bloodlines,
+        advances: summary.advances,
+        definitions: summary.definitions,
+        reconverged: summary.reconverged,
+    }
+}
+
+fn migrate_summary_line(payload: &RitualMigratePayload) -> String {
+    format!(
+        "migrated: {} Grimoire(s), {} revision(s), {} continuation(s), {} selection(s), {} preserved definition(s); {} already held",
+        payload.grimoires,
+        payload.revisions,
+        payload.bloodlines,
+        payload.advances,
+        payload.definitions,
+        payload.reconverged
+    )
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -442,38 +655,94 @@ fn parse_name(location: &str, value: &str) -> Result<Name, GiwriError> {
         .map_err(GiwriError::from)
 }
 
-fn parse_note(value: Option<&str>) -> Result<Option<ProvenanceNote>, GiwriError> {
-    value
+fn parse_revision_id(value: &str) -> Result<RitualRevisionId, GiwriError> {
+    let id = value
+        .parse()
+        .map_err(|source| CliError::new("--expect-head", CliErrorKind::MalformedRevisionId(source)))
+        .map_err(GiwriError::from)?;
+    RitualRevisionId::adopt("--expect-head", id)
+        .map_err(LoreError::from)
+        .map_err(GiwriError::from)
+}
+
+/// The provenance envelope every authority-bearing observation this invocation
+/// records will carry.
+///
+/// The principal is recorded as unknown because it *is* unknown: stable local
+/// principal profiles are separate deferred work, and GIWRI never infers
+/// human-versus-agent identity from process heuristics.
+fn invocation_authority(note: Option<&str>) -> Result<AuthorityContext, GiwriError> {
+    let message = note
         .map(|text| {
-            ProvenanceNote::new(text)
+            OperationMessage::new(text)
                 .map_err(|source| {
                     CliError::new("--note", CliErrorKind::InvalidProvenanceNote(source))
                 })
                 .map_err(GiwriError::from)
         })
-        .transpose()
+        .transpose()?;
+    Ok(AuthorityContext::new(
+        ObservationTimestamp::observe(ClockQuality::Unknown),
+        PrincipalUse::new(
+            PrincipalRef::unknown(),
+            SelectionSource::Unknown,
+            Assurance::Asserted,
+        ),
+        InvocationCause::Direct {
+            interface: Interface::Cli,
+        },
+    )
+    .with_message(message))
 }
 
-fn parse_revision_id(value: &str) -> Result<DefinitionRevisionId, GiwriError> {
-    value
-        .parse()
-        .map_err(|source| CliError::new("--expect-head", CliErrorKind::MalformedRevisionId(source)))
-        .map_err(GiwriError::from)
+/// The project's declared bindings, or none when it declares no configuration.
+///
+/// A project with no `giwri.toml` consumes no Grimoire, which is an ordinary
+/// state: `status` on such a path reports content correspondence rather than
+/// failing.
+fn project_bindings(project_root: &Path) -> Result<Option<ProjectConfig>, GiwriError> {
+    let path = project_root.join("giwri.toml");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = read_text(&path)?;
+    Ok(Some(ProjectConfig::parse(&text)?))
 }
 
-fn current_head(
-    store: &LoreStore,
+fn binding_for<'a>(
+    config: Option<&'a ProjectConfig>,
     tracked_path: &LogicalPath,
-) -> Result<DefinitionRevisionId, GiwriError> {
-    let ritual = store.registered_ritual(tracked_path)?.ok_or_else(|| {
+) -> Option<(&'a str, &'a RitualBinding)> {
+    config.and_then(|config| config.binding_for_path(tracked_path))
+}
+
+fn require_binding<'a>(
+    config: Option<&'a ProjectConfig>,
+    tracked_path: &LogicalPath,
+) -> Result<(&'a str, &'a RitualBinding), GiwriError> {
+    binding_for(config, tracked_path).ok_or_else(|| {
         GiwriError::from(LoreError::new(
             tracked_path.as_str().to_owned(),
             LoreErrorKind::RitualNotTracked(tracked_path.as_str().to_owned()),
         ))
-    })?;
-    Ok(ritual.head)
+    })
 }
 
+fn require_bound(
+    store: &LoreStore,
+    config: Option<&ProjectConfig>,
+    tracked_path: &LogicalPath,
+) -> Result<BoundRitual, GiwriError> {
+    let (alias, binding) = require_binding(config, tracked_path)?;
+    Ok(store.resolve(alias, binding)?)
+}
+
+/// One `ritual` action's already-rendered report.
+///
+/// `sound` is what the exit code reads. It is false for a verification that
+/// found problems *and* for a composition that only truthfully partly
+/// completed, because a caller must be able to tell "the revision is recorded
+/// but nothing selected it" from "everything you asked for happened".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RitualReport {
     pub rendered: String,
@@ -504,8 +773,8 @@ fn require_project_root(project_root: &Path) -> Result<(), GiwriError> {
 ///
 /// # Errors
 ///
-/// Returns a located CLI or store error when the requested operation cannot
-/// be completed.
+/// Returns a located CLI, definition, or history error when the requested
+/// operation cannot be completed.
 pub fn run(
     json: bool,
     project: Option<&Path>,
@@ -514,13 +783,25 @@ pub fn run(
     let root = project.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     require_project_root(&root)?;
     match action {
-        RitualCommand::Track { path, name } => run_track(json, &root, path, name),
+        RitualCommand::Track { path, name, note } => {
+            run_track(json, &root, path, name, note.as_deref())
+        }
         RitualCommand::Status { path } => run_status(json, &root, path),
         RitualCommand::Record {
             path,
             expect_head,
             allow_identical,
-        } => run_record(json, &root, path, expect_head.as_deref(), *allow_identical),
+            accept_rival,
+            note,
+        } => run_record(
+            json,
+            &root,
+            path,
+            expect_head.as_deref(),
+            *allow_identical,
+            *accept_rival,
+            note.as_deref(),
+        ),
         RitualCommand::Snapshot { path, note } => run_snapshot(json, &root, path, note.as_deref()),
         RitualCommand::Import {
             path,
@@ -535,6 +816,7 @@ pub fn run(
             name.as_deref(),
             note.as_deref(),
         ),
+        RitualCommand::Migrate => run_migrate(json, &root),
         RitualCommand::Verify => run_verify(json, &root),
     }
 }
@@ -544,26 +826,34 @@ fn run_track(
     project_root: &Path,
     path: &Path,
     name: &str,
+    note: Option<&str>,
 ) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
     let name = parse_name("--name", name)?;
     let text = read_and_validate(path)?;
-    let store = LoreStore::initialize_project(project_root)?;
-    let registration = store.track(&tracked_path, &name, &text)?;
-    let payload = track_payload(&registration);
-    Ok(RitualReport::sound(render_success(
-        json,
-        Vec::new(),
-        payload,
-        |_| track_summary_line(&registration),
-    )))
+    let authority = invocation_authority(note)?;
+    let mut store = LoreStore::initialize(project_root)?;
+    let registration = store.track(&authority, &name, tracked_path.as_str(), &text)?;
+    let payload = track_payload(name.as_str(), &tracked_path, &registration);
+    let sound = registration.is_complete();
+    Ok(RitualReport {
+        rendered: render_success(json, Vec::new(), payload.clone(), |_| {
+            track_summary_line(&payload)
+        }),
+        sound,
+    })
 }
 
 fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_text(path)?;
-    let store = LoreStore::open_project(project_root)?;
-    let status = store.status(&tracked_path, &text)?;
+    let config = project_bindings(project_root)?;
+    let store = LoreStore::open(project_root)?;
+    let status = store.status(
+        binding_for(config.as_ref(), &tracked_path),
+        tracked_path.as_str(),
+        &text,
+    )?;
     let payload = status_payload(&status);
     Ok(RitualReport::sound(render_success(
         json,
@@ -579,27 +869,43 @@ fn run_record(
     path: &Path,
     expect_head: Option<&str>,
     allow_identical: bool,
+    accept_rival: bool,
+    note: Option<&str>,
 ) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_and_validate(path)?;
-    let store = LoreStore::open_project(project_root)?;
-    let expected_head = match expect_head {
-        Some(raw) => parse_revision_id(raw)?,
-        None => current_head(&store, &tracked_path)?,
-    };
-    let policy = if allow_identical {
-        IdenticalContentPolicy::Record
-    } else {
-        IdenticalContentPolicy::Refuse
-    };
-    let record = store.record_revision(&tracked_path, &text, expected_head, policy)?;
-    let payload = record_payload(&record);
-    Ok(RitualReport::sound(render_success(
-        json,
-        Vec::new(),
-        payload,
-        |_| record_summary_line(&record),
-    )))
+    let expected = expect_head.map(parse_revision_id).transpose()?;
+    let authority = invocation_authority(note)?;
+    let config = project_bindings(project_root)?;
+    let mut store = LoreStore::open(project_root)?;
+    let bound = require_bound(&store, config.as_ref(), &tracked_path)?;
+    let outcome = store.record(
+        &authority,
+        &bound,
+        tracked_path.as_str(),
+        &text,
+        &RecordIntent {
+            expected,
+            identical: if allow_identical {
+                IdenticalContentPolicy::Record
+            } else {
+                IdenticalContentPolicy::Refuse
+            },
+            rivals: if accept_rival {
+                RivalPolicy::Accept
+            } else {
+                RivalPolicy::Refuse
+            },
+        },
+    )?;
+    let payload = record_payload(&outcome);
+    let sound = outcome.is_complete();
+    Ok(RitualReport {
+        rendered: render_success(json, Vec::new(), payload.clone(), |_| {
+            record_summary_line(&payload)
+        }),
+        sound,
+    })
 }
 
 fn run_snapshot(
@@ -610,15 +916,18 @@ fn run_snapshot(
 ) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_text(path)?;
-    let store = LoreStore::open_project(project_root)?;
-    let note = parse_note(note)?;
-    let record = store.snapshot_unbound(&tracked_path, &text, note.as_ref())?;
-    let payload = snapshot_payload(&record);
+    let authority = invocation_authority(note)?;
+    let config = project_bindings(project_root)?;
+    let mut store = LoreStore::open(project_root)?;
+    let (alias, binding) = require_binding(config.as_ref(), &tracked_path)?;
+    let grimoire = store.resolve_grimoire(alias, binding)?;
+    let revision = store.snapshot_unresolved(&authority, grimoire, tracked_path.as_str(), &text)?;
+    let payload = snapshot_payload(&revision);
     Ok(RitualReport::sound(render_success(
         json,
         Vec::new(),
-        payload,
-        |_| snapshot_summary_line(&record),
+        payload.clone(),
+        |_| snapshot_summary_line(&payload),
     )))
 }
 
@@ -631,31 +940,51 @@ fn run_import(
     note: Option<&str>,
 ) -> Result<RitualReport, GiwriError> {
     let text = read_text(path)?;
-    let store = LoreStore::initialize_project(project_root)?;
-    let note = parse_note(note)?;
-    let plan = if new_root {
+    let authority = invocation_authority(note)?;
+    let mut store = LoreStore::initialize(project_root)?;
+    let (alias, tracked_path, plan) = if new_root {
         let tracked_path = tracked_path_of(project_root, path)?;
         let name = parse_name(
             "--name",
             name.expect("clap requires --name whenever --new-root is given"),
         )?;
-        ImportPlan::EstablishNewRoot { tracked_path, name }
+        (
+            name.as_str().to_owned(),
+            tracked_path,
+            ImportPlan::EstablishNewRoot { name },
+        )
     } else {
-        ImportPlan::PreserveApocryphal
+        (
+            "imported".to_owned(),
+            LogicalPath::new("imported.toml").expect("a portable literal path"),
+            ImportPlan::PreserveApocryphal,
+        )
     };
-    let outcome = store.import(&text, &plan, note.as_ref())?;
-    let payload = import_payload(&outcome);
+    let outcome = store.import(&authority, "import", &text, &plan)?;
+    let payload = import_payload(&alias, &tracked_path, &outcome);
     Ok(RitualReport::sound(render_success(
         json,
         Vec::new(),
-        payload,
-        |_| import_summary_line(&outcome),
+        payload.clone(),
+        |_| import_summary_line(&payload),
+    )))
+}
+
+fn run_migrate(json: bool, project_root: &Path) -> Result<RitualReport, GiwriError> {
+    let mut store = LoreStore::initialize(project_root)?;
+    let summary = import_legacy_layout(&mut store, project_root)?;
+    let payload = migrate_payload(&summary);
+    Ok(RitualReport::sound(render_success(
+        json,
+        Vec::new(),
+        payload.clone(),
+        |_| migrate_summary_line(&payload),
     )))
 }
 
 fn run_verify(json: bool, project_root: &Path) -> Result<RitualReport, GiwriError> {
-    let store = LoreStore::open_project(project_root)?;
-    let payload = verify_payload(&store.audit()?);
+    let store = LoreStore::open(project_root)?;
+    let payload = verify_payload(&store.verify());
     let sound = payload.sound;
     Ok(RitualReport {
         rendered: render_success(json, Vec::new(), payload, verify_summary_line),
@@ -667,7 +996,7 @@ fn run_verify(json: bool, project_root: &Path) -> Result<RitualReport, GiwriErro
 mod tests {
     use super::*;
     use crate::execute::execute;
-    use std::fs;
+    use serde_json::Value;
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
@@ -711,703 +1040,898 @@ mod tests {
         full
     }
 
-    #[test]
-    fn tracked_lifecycle_exercises_clean_textual_semantic_and_record_paths() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let file = write(project.path(), "ci.toml", BASE);
-        let path = file.to_str().unwrap();
-
-        let (track_out, track_err) = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            path,
-            "--name",
-            "ci",
-        ]);
-        assert!(track_err.is_empty());
-        assert!(track_out.starts_with("tracked: ci ("));
-
-        let clean = run_args(&["giwri", "--project", root, "ritual", "status", path]).0;
-        assert!(clean.contains("clean"));
-
-        fs::write(&file, format!("# comment\n{BASE}")).unwrap();
-        let textual = run_args(&["giwri", "--project", root, "ritual", "status", path]).0;
-        assert!(textual.contains("textually diverged, semantically identical"));
-
-        fs::write(&file, EDITED).unwrap();
-        let semantic = run_args(&["giwri", "--project", root, "ritual", "status", path]).0;
-        assert!(semantic.contains("unregistered workflow changes: ritual"));
-
-        let recorded = run_args(&["giwri", "--project", root, "ritual", "record", path]).0;
-        assert!(recorded.starts_with("recorded: "));
-
-        let identical_refused = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "record",
-            path,
-        ])
-        .0;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&identical_refused).unwrap()["error"]["code"],
-            "identical_content"
-        );
-        let allowed = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "record",
-            path,
-            "--allow-identical",
-        ])
-        .0;
-        assert!(allowed.starts_with("recorded: "));
+    fn json(rendered: &str) -> Value {
+        serde_json::from_str(rendered).unwrap()
     }
 
-    #[test]
-    fn metadata_divergence_uses_non_workflow_wording_and_json_payload() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let file = write(project.path(), "ci.toml", BASE);
-        let path = file.to_str().unwrap();
-        run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            path,
-            "--name",
-            "ci",
-        ]);
-        fs::write(&file, format!("{BASE}\n[metadata]\nowner = \"platform\"\n")).unwrap();
-
-        let human = run_args(&["giwri", "--project", root, "ritual", "status", path]).0;
-        assert!(human.contains("registered identity changed: run_metadata"));
-        let json = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "status",
-            path,
-        ])
-        .0;
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(
-            value["payload"]["divergence"]["level"],
-            "semantically_diverged"
-        );
+    /// A project set up the way an author's would be: a document, and a
+    /// `giwri.toml` that does not yet consume anything.
+    struct Project {
+        directory: TempDir,
     }
 
-    #[test]
-    fn untracked_status_reports_content_correspondence_not_origin() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let tracked = write(project.path(), "ci.toml", BASE);
-        run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            tracked.to_str().unwrap(),
-            "--name",
-            "ci",
-        ]);
-        let copy = write(project.path(), "copy.toml", BASE);
+    impl Project {
+        fn new() -> Self {
+            let directory = TempDir::new().unwrap();
+            write(directory.path(), "ci.toml", BASE);
+            write(
+                directory.path(),
+                "giwri.toml",
+                "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+            );
+            Self { directory }
+        }
 
-        let human = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "status",
-            copy.to_str().unwrap(),
-        ])
-        .0;
-        assert!(human.contains("exact content matches 1 recorded revision(s)"));
-        assert!(!human.contains("origin"));
+        fn root(&self) -> &str {
+            self.directory.path().to_str().unwrap()
+        }
 
-        let json = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "status",
-            copy.to_str().unwrap(),
-        ])
-        .0;
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(
-            value["payload"]["content_matches"]
-                .as_array()
+        fn file(&self) -> String {
+            self.directory
+                .path()
+                .join("ci.toml")
+                .to_str()
                 .unwrap()
-                .len(),
-            1
+                .to_owned()
+        }
+
+        fn edit(&self, text: &str) {
+            fs::write(self.directory.path().join("ci.toml"), text).unwrap();
+        }
+
+        fn ritual(&self, args: &[&str]) -> (String, String) {
+            let mut all = vec!["giwri", "--project", self.root(), "ritual"];
+            all.extend_from_slice(args);
+            run_args(&all)
+        }
+
+        fn ritual_json(&self, args: &[&str]) -> Value {
+            let mut all = vec!["giwri", "--json", "--project", self.root(), "ritual"];
+            all.extend_from_slice(args);
+            json(&run_args(&all).0)
+        }
+
+        /// Tracks the document and declares the binding `track` reported, which
+        /// is the whole round trip a real author performs.
+        fn track(&self) -> Value {
+            let file = self.file();
+            let payload = self.ritual_json(&["track", &file, "--name", "ci"])["payload"].clone();
+            self.declare(payload["binding"]["toml"].as_str().unwrap());
+            payload
+        }
+
+        fn declare(&self, stanza: &str) {
+            write(
+                self.directory.path(),
+                "giwri.toml",
+                &format!("giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
+            );
+        }
+    }
+
+    /// `track` establishes the history and *reports* the configuration a
+    /// project needs to consume it. It never edits `giwri.toml` itself: a
+    /// history command that rewrote the author's own source would discard their
+    /// comments and formatting to save a paste.
+    #[test]
+    fn tracking_establishes_a_history_and_reports_the_binding_to_declare() {
+        let project = Project::new();
+        let file = project.file();
+        let (rendered, stderr) = project.ritual(&["track", &file, "--name", "ci"]);
+        assert!(stderr.is_empty());
+        assert!(rendered.starts_with("tracked: ci at ritual_revision:"));
+        assert!(
+            rendered.contains("add this to giwri.toml:"),
+            "the stanza is reported: {rendered}"
+        );
+        assert!(rendered.contains("[ritual.ci]"));
+
+        let payload = project.ritual_json(&["track", &file, "--name", "ci"])["payload"].clone();
+        assert!(
+            payload["grimoire"]
+                .as_str()
+                .unwrap()
+                .starts_with("grimoire:")
+        );
+        assert!(
+            payload["root_revision"]
+                .as_str()
+                .unwrap()
+                .starts_with("ritual_revision:")
+        );
+        assert!(
+            payload["bloodline"]
+                .as_str()
+                .unwrap()
+                .starts_with("bloodline:")
+        );
+        assert!(
+            payload["first_advance"]
+                .as_str()
+                .unwrap()
+                .starts_with("bloodline_advance:")
+        );
+        assert!(payload["incomplete"].is_null());
+        assert_eq!(payload["binding"]["path"], "ci.toml");
+        assert_eq!(payload["binding"]["alias"], "ci");
+        assert_eq!(
+            payload["identity"]["definition_text"]
+                .as_str()
+                .unwrap()
+                .split(':')
+                .next(),
+            Some("definition-text")
+        );
+    }
+
+    #[test]
+    fn a_tracked_lifecycle_exercises_clean_textual_and_semantic_divergence() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+
+        assert!(project.ritual(&["status", &file]).0.contains("clean"));
+
+        project.edit(&format!("# comment\n{BASE}"));
+        assert!(
+            project
+                .ritual(&["status", &file])
+                .0
+                .contains("textually diverged, semantically identical")
         );
 
-        fs::write(&copy, EDITED).unwrap();
-        let unknown = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "status",
-            copy.to_str().unwrap(),
-        ])
-        .0;
-        assert!(unknown.contains("no exact-content correspondence"));
+        project.edit(EDITED);
+        assert!(
+            project
+                .ritual(&["status", &file])
+                .0
+                .contains("unrecorded workflow changes: ritual")
+        );
+
+        let recorded = project.ritual(&["record", &file]).0;
+        assert!(recorded.starts_with("recorded: "));
+        assert!(recorded.contains("-- selected"), "{recorded}");
+        assert!(project.ritual(&["status", &file]).0.contains("clean"));
     }
 
     #[test]
-    fn import_reports_correspondence_and_new_roots_never_infer_provenance() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let tracked = write(project.path(), "ci.toml", BASE);
-        run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            tracked.to_str().unwrap(),
-            "--name",
-            "ci",
-        ]);
-        let copy = write(project.path(), "copy.toml", BASE);
+    fn recording_identical_content_must_be_deliberate() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
 
-        let json = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "import",
-            copy.to_str().unwrap(),
-        ])
-        .0;
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["payload"]["outcome"], "content_matched");
-        assert_eq!(value["payload"]["revisions"].as_array().unwrap().len(), 1);
+        let refused = project.ritual_json(&["record", &file]);
+        assert_eq!(refused["error"]["code"], "identical_content");
 
-        let human = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "import",
-            copy.to_str().unwrap(),
-        ])
-        .0;
-        assert!(human.starts_with("exact content matches 1 recorded revision(s): "));
-        assert!(!human.contains("origin"));
-
-        let second = write(project.path(), "second.toml", BASE);
-        let new_root = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "import",
-            second.to_str().unwrap(),
-            "--new-root",
-            "--name",
-            "second",
-        ])
-        .0;
-        let value: serde_json::Value = serde_json::from_str(&new_root).unwrap();
-        assert_eq!(value["payload"]["outcome"], "new_root");
-        assert_eq!(value["payload"]["name"], "second");
+        let allowed = project.ritual_json(&["record", &file, "--allow-identical"]);
+        assert_eq!(allowed["payload"]["advance"]["outcome"], "advanced");
     }
 
+    /// The composed action's two halves are reported separately, and a refused
+    /// selection never erases the truthful authoring observation.
     #[test]
-    fn unknown_import_snapshot_and_notes_cover_apocryphal_paths() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let unknown = write(project.path(), "unknown.toml", EDITED);
+    fn a_stale_expectation_records_the_revision_and_refuses_only_the_selection() {
+        let project = Project::new();
+        let file = project.file();
+        let tracked = project.track();
+        let stale = tracked["root_revision"].as_str().unwrap().to_owned();
 
-        let imported = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "import",
-            unknown.to_str().unwrap(),
-            "--note",
-            "pasted from elsewhere",
-        ])
-        .0;
-        assert!(imported.starts_with("apocryphal: "));
+        project.edit(EDITED);
+        project.ritual(&["record", &file]);
 
-        let tracked = write(project.path(), "tracked.toml", BASE);
-        run_args(&[
+        project.edit(&format!("# a third author\n{BASE}"));
+        let (rendered, _, status) = run_args_with_status(&[
             "giwri",
             "--project",
-            root,
-            "ritual",
-            "track",
-            tracked.to_str().unwrap(),
-            "--name",
-            "tracked",
-        ]);
-        fs::write(&tracked, EDITED).unwrap();
-        let noted = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "snapshot",
-            tracked.to_str().unwrap(),
-            "--note",
-            "raw edit",
-        ])
-        .0;
-        assert!(noted.contains("(unbound) -- raw edit"));
-        let plain = run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "snapshot",
-            tracked.to_str().unwrap(),
-        ])
-        .0;
-        assert!(plain.contains("(unbound)"));
-    }
-
-    #[test]
-    fn verify_reports_sound_and_broken_stores() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let file = write(project.path(), "ci.toml", BASE);
-        run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            file.to_str().unwrap(),
-            "--name",
-            "ci",
-        ]);
-
-        let (sound, _, sound_status) =
-            run_args_with_status(&["giwri", "--project", root, "ritual", "verify"]);
-        assert!(sound.contains("-- sound"));
-        assert_eq!(sound_status, std::process::ExitCode::from(0));
-
-        let lore = project
-            .path()
-            .join(giwri_lore::ENGINE_STATE_DIRECTORY)
-            .join("lore");
-        let snapshot = fs::read_dir(lore.join("snapshots"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        fs::write(snapshot, b"corrupt").unwrap();
-        let (broken, _, broken_status) =
-            run_args_with_status(&["giwri", "--json", "--project", root, "ritual", "verify"]);
-        let value: serde_json::Value = serde_json::from_str(&broken).unwrap();
-        assert_eq!(value["payload"]["sound"], false);
-        assert_eq!(broken_status, std::process::ExitCode::from(1));
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn stale_head_invalid_inputs_and_missing_project_are_typed_failures() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let file = write(project.path(), "ci.toml", BASE);
-        let path = file.to_str().unwrap();
-        let tracked = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            path,
-            "--name",
-            "ci",
-        ])
-        .0;
-        let tracked_value: serde_json::Value = serde_json::from_str(&tracked).unwrap();
-        let stale = tracked_value["payload"]["root_revision"].as_str().unwrap();
-        fs::write(&file, EDITED).unwrap();
-        run_args(&["giwri", "--project", root, "ritual", "record", path]);
-        fs::write(&file, BASE).unwrap();
-        let stale_result = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
+            project.root(),
             "ritual",
             "record",
-            path,
+            &file,
             "--expect-head",
-            stale,
-        ])
-        .0;
+            &stale,
+        ]);
+        assert!(rendered.contains("recorded, not selected: stale_observed_frontier"));
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&stale_result).unwrap()["error"]["code"],
+            format!("{status:?}"),
+            format!("{:?}", std::process::ExitCode::from(1)),
+            "a composition that only partly completed does not report success"
+        );
+
+        let payload = project.ritual_json(&["status", &file])["payload"].clone();
+        assert_eq!(
+            payload["selection"], "scion",
+            "a refused selection moved nothing"
+        );
+    }
+
+    /// Proceeding from a known stale frontier is a legitimate explicit choice,
+    /// and the divergence it creates is reported in the documented words.
+    #[test]
+    fn an_accepted_stale_expectation_leaves_the_bloodline_with_rival_scions() {
+        let project = Project::new();
+        let file = project.file();
+        let tracked = project.track();
+        let stale = tracked["root_revision"].as_str().unwrap().to_owned();
+
+        project.edit(EDITED);
+        project.ritual(&["record", &file]);
+
+        project.edit(&format!("# a rival\n{BASE}"));
+        let rendered = project
+            .ritual(&["record", &file, "--expect-head", &stale, "--accept-rival"])
+            .0;
+        assert!(rendered.contains("the bloodline now has rival scions"));
+
+        let status = project.ritual(&["status", &file]).0;
+        assert!(
+            status.contains(
+                "the bloodline has rival scions; its succession must be settled before invocation"
+            ),
+            "{status}"
+        );
+        let payload = project.ritual_json(&["status", &file])["payload"].clone();
+        assert_eq!(payload["selection"], "rival");
+        assert_eq!(payload["claimants"].as_array().unwrap().len(), 2);
+
+        // Ordinary advancement is unavailable until the succession is settled.
+        project.edit(&format!("# another\n{BASE}"));
+        assert_eq!(
+            project.ritual_json(&["record", &file])["error"]["code"],
+            "divergent_bloodline"
+        );
+    }
+
+    #[test]
+    fn an_expectation_that_names_nothing_this_bloodline_selected_is_refused() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+        project.edit(EDITED);
+
+        let foreign = giwri_history::RitualRevisionId::generate().to_string();
+        assert_eq!(
+            project.ritual_json(&["record", &file, "--expect-head", &foreign])["error"]["code"],
             "expected_head_mismatch"
         );
-
-        let malformed = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "record",
-            path,
-            "--expect-head",
-            "nope",
-        ])
-        .0;
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&malformed).unwrap()["error"]["code"],
+            project.ritual_json(&["record", &file, "--expect-head", "not-an-identity"])["error"]["code"],
             "malformed_revision_id"
         );
-
-        let invalid_name = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "import",
-            path,
-            "--new-root",
-            "--name",
-            "not a name",
-        ])
-        .0;
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&invalid_name).unwrap()["error"]["code"],
-            "invalid_ritual_name"
+            project.ritual_json(&[
+                "record",
+                &file,
+                "--expect-head",
+                &giwri_history::BloodlineId::generate().to_string()
+            ])["error"]["code"],
+            "record_kind_mismatch",
+            "an --expect-head naming another record family is refused, not adopted"
         );
+    }
 
-        let invalid_note = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "snapshot",
-            path,
-            "--note",
-            "",
-        ])
-        .0;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&invalid_note).unwrap()["error"]["code"],
-            "invalid_provenance_note"
-        );
+    /// An unbound path is not an error: `status` reports what it can, which is
+    /// exact-content correspondence and never origin.
+    #[test]
+    fn an_unbound_path_reports_content_correspondence_rather_than_failing() {
+        let project = Project::new();
+        project.track();
+        // A document the project declares no binding for.
+        let other = write(project.directory.path(), "other.toml", BASE);
+        let other = other.to_str().unwrap();
 
-        let absent = project.path().join("absent-project");
-        let absent_root = absent.to_str().unwrap();
-        let missing_project = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            absent_root,
-            "ritual",
-            "verify",
-        ])
-        .0;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&missing_project).unwrap()["error"]["code"],
-            "project_root_missing"
+        let rendered = project.ritual(&["status", other]).0;
+        assert!(rendered.starts_with("untracked -- exact content matches 1 recorded revision(s)"));
+        let payload = project.ritual_json(&["status", other])["payload"].clone();
+        assert_eq!(payload["tracked"], false);
+        assert_eq!(payload["content_matches"].as_array().unwrap().len(), 1);
+
+        write(project.directory.path(), "novel.toml", EDITED);
+        let novel = project.directory.path().join("novel.toml");
+        assert!(
+            project
+                .ritual(&["status", novel.to_str().unwrap()])
+                .0
+                .contains("no exact-content correspondence")
         );
     }
 
     #[test]
-    fn file_and_graph_failures_and_untracked_record_are_preserved() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let missing = project.path().join("missing.toml");
-        let unreadable = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "status",
-            missing.to_str().unwrap(),
-        ])
-        .0;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&unreadable).unwrap()["error"]["code"],
-            "unreadable_file"
+    fn recording_and_snapshotting_require_a_declared_binding() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+        // Undeclare it again.
+        write(
+            project.directory.path(),
+            "giwri.toml",
+            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+        );
+        for action in [
+            vec!["record", file.as_str()],
+            vec!["snapshot", file.as_str()],
+        ] {
+            assert_eq!(
+                project.ritual_json(&action)["error"]["code"],
+                "ritual_not_tracked"
+            );
+        }
+    }
+
+    /// A raw edit is preserved with its placement unresolved, and nothing is
+    /// selected. Unlike `record`, it does not require a valid graph: preserving
+    /// what was actually written matters more here than judging it.
+    #[test]
+    fn a_snapshot_preserves_an_unresolved_revision_without_selecting_it() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+        project.edit(INVALID_GRAPH);
+
+        let rendered = project
+            .ritual(&["snapshot", &file, "--note", "raw edit, unreconciled"])
+            .0;
+        assert!(rendered.starts_with("snapshot: ritual_revision:"));
+        assert!(
+            rendered.contains("(unresolved) -- raw edit, unreconciled"),
+            "{rendered}"
         );
 
-        let invalid = write(project.path(), "invalid.toml", INVALID_GRAPH);
-        let invalid_result = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            invalid.to_str().unwrap(),
-            "--name",
-            "invalid",
-        ])
-        .0;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&invalid_result).unwrap()["error"]["code"],
-            "entry_has_incoming_edge"
-        );
+        let payload = project.ritual_json(&["snapshot", &file])["payload"].clone();
+        assert_eq!(payload["ancestry"], "unresolved");
+        assert!(payload["note"].is_null());
 
-        let plain = write(project.path(), "plain.toml", BASE);
-        LoreStore::initialize_project(project.path()).unwrap();
-        let untracked_record = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "record",
-            plain.to_str().unwrap(),
-        ])
-        .0;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&untracked_record).unwrap()["error"]["code"],
-            "ritual_not_tracked"
+        project.edit(BASE);
+        assert!(
+            project.ritual(&["status", &file]).0.contains("clean"),
+            "a snapshot records history; it does not resolve divergence"
         );
     }
 
     #[test]
-    fn paths_outside_project_and_parent_components_are_handled() {
-        let project = TempDir::new().unwrap();
-        let outside = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let outside_file = write(outside.path(), "ci.toml", BASE);
-        let rejected = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "status",
-            outside_file.to_str().unwrap(),
-        ])
-        .0;
+    fn an_import_reports_correspondence_or_establishes_a_new_history() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+
+        let matched = project.ritual(&["import", &file]).0;
+        assert!(matched.starts_with("exact content matches 1 recorded revision(s)"));
+
+        let borrowed = write(project.directory.path(), "borrowed.toml", EDITED);
+        let borrowed = borrowed.to_str().unwrap();
+        let apocryphal = project.ritual(&["import", borrowed]).0;
+        assert!(apocryphal.starts_with("apocryphal: ritual_revision:"));
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&rejected).unwrap()["error"]["code"],
-            "path_outside_project"
+            project.ritual_json(&["import", borrowed])["payload"]["outcome"],
+            "content_matched",
+            "the second import of those bytes reports correspondence"
         );
 
-        write(project.path(), "sub/marker.toml", BASE);
-        let file = write(project.path(), "ci.toml", BASE);
-        let spelled = project.path().join("sub/../ci.toml");
-        let tracked = run_args(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            spelled.to_str().unwrap(),
-            "--name",
-            "ci",
-        ])
-        .0;
-        let value: serde_json::Value = serde_json::from_str(&tracked).unwrap();
-        assert_eq!(value["payload"]["tracked_path"], "ci.toml");
+        let novel = write(
+            project.directory.path(),
+            "novel.toml",
+            &format!("# novel\n{EDITED}"),
+        );
+        let novel = novel.to_str().unwrap();
+        let rooted = project.ritual_json(&["import", novel, "--new-root", "--name", "borrowed-ci"]);
+        assert_eq!(rooted["payload"]["outcome"], "new_root");
+        assert_eq!(rooted["payload"]["binding"]["alias"], "borrowed-ci");
+        assert!(
+            project
+                .ritual(&["import", novel, "--new-root", "--name", "borrowed-ci"])
+                .0
+                .contains("add this to giwri.toml:")
+        );
+    }
+
+    /// `verify` is the one command whose report decides its exit code: 0 for a
+    /// sound project, 1 for one with problems, the way a linter reports lint.
+    #[test]
+    fn verify_reports_what_it_found_and_its_verdict_is_the_exit_code() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+
+        let (rendered, stderr, status) =
+            run_args_with_status(&["giwri", "--project", project.root(), "ritual", "verify"]);
+        assert!(stderr.is_empty());
+        assert!(rendered.contains("-- sound"), "{rendered}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", std::process::ExitCode::SUCCESS)
+        );
+
+        let payload = project.ritual_json(&["verify"])["payload"].clone();
+        assert_eq!(payload["sound"], true);
+        assert_eq!(payload["records"], 4);
+        assert_eq!(payload["revisions"], 1);
+        assert!(payload["problems"].as_array().unwrap().is_empty());
+
+        // Damage one preserved definition and the verdict flips.
+        corrupt_one_object(project.directory.path(), BASE.as_bytes());
+        let (rendered, _, status) =
+            run_args_with_status(&["giwri", "--project", project.root(), "ritual", "verify"]);
+        assert!(rendered.contains("problem(s)"), "{rendered}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", std::process::ExitCode::from(1))
+        );
+        let payload = project.ritual_json(&["verify"])["payload"].clone();
+        assert_eq!(payload["sound"], false);
+        assert!(!payload["problems"].as_array().unwrap().is_empty());
+        assert_eq!(payload["problems"][0]["code"], "content_digest_mismatch");
         let _ = file;
     }
 
+    fn corrupt_one_object(project_root: &Path, original: &[u8]) {
+        let mut pending = vec![
+            project_root
+                .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+                .join("store")
+                .join("objects"),
+        ];
+        let mut holding = None;
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if fs::read(&path).unwrap() == original {
+                    holding = Some(path);
+                }
+            }
+        }
+        let holding = holding.expect("the object holding those bytes is stored somewhere");
+        fs::write(holding, b"not the definition").unwrap();
+    }
+
     #[test]
-    fn payload_helpers_round_trip_all_shapes() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let file = write(project.path(), "ci.toml", giwri_definition::WORKED_EXAMPLE);
-        run_args(&[
+    fn commands_that_need_a_project_refuse_one_that_is_not_there() {
+        let project = Project::new();
+        let file = project.file();
+        let missing = project.directory.path().join("absent");
+        let missing = missing.to_str().unwrap();
+        let error = run_args(&[
             "giwri",
+            "--json",
             "--project",
-            root,
+            missing,
             "ritual",
-            "track",
-            file.to_str().unwrap(),
-            "--name",
-            "ci",
-        ]);
-        let store = LoreStore::open_project(project.path()).unwrap();
-        let ritual = store
-            .registered_ritual(&LogicalPath::new("ci.toml").unwrap())
-            .unwrap()
-            .unwrap();
-        let record = store.revision(ritual.head).unwrap();
+            "status",
+            &file,
+        ])
+        .0;
+        assert_eq!(json(&error)["error"]["code"], "project_root_missing");
 
-        let track = track_payload(&RitualRegistration {
-            ritual: ritual.clone(),
-            root_revision: record.clone(),
-        });
-        assert_eq!(
-            serde_json::from_str::<RitualTrackPayload>(&serde_json::to_string(&track).unwrap())
-                .unwrap(),
-            track
-        );
-        let record_payload_value = record_payload(&record);
-        assert_eq!(
-            serde_json::from_str::<RitualRecordPayload>(
-                &serde_json::to_string(&record_payload_value).unwrap()
-            )
-            .unwrap(),
-            record_payload_value
-        );
-        let snapshot = snapshot_payload(&record);
-        assert_eq!(
-            serde_json::from_str::<RitualSnapshotPayload>(
-                &serde_json::to_string(&snapshot).unwrap()
-            )
-            .unwrap(),
-            snapshot
-        );
-        let tracked_status = status_payload(&RitualStatus::Tracked {
-            ritual: ritual.clone(),
-            head: Box::new(record.clone()),
-            divergence: Divergence::SemanticallyDiverged(vec![DivergedDomain::FaultOverlay]),
-        });
-        assert_eq!(
-            serde_json::from_str::<RitualStatusPayload>(
-                &serde_json::to_string(&tracked_status).unwrap()
-            )
-            .unwrap(),
-            tracked_status
-        );
-        let untracked_status = status_payload(&RitualStatus::Untracked {
-            content_matches: vec![record.clone()],
-            definition_text: record.definition_text,
-        });
-        assert_eq!(untracked_status.content_matches.len(), 1);
-
-        for import in [
-            import_payload(&ImportOutcome::ContentMatched(vec![record.clone()])),
-            import_payload(&ImportOutcome::RootEstablished(Box::new(
-                RitualRegistration {
-                    ritual,
-                    root_revision: record.clone(),
-                },
-            ))),
-            import_payload(&ImportOutcome::ApocryphalPreserved(Box::new(record))),
-        ] {
+        // A project root with no substrate has nothing to report on or verify.
+        let bare = TempDir::new().unwrap();
+        write(bare.path(), "ci.toml", BASE);
+        for action in ["status", "verify"] {
+            let mut args = vec![
+                "giwri",
+                "--json",
+                "--project",
+                bare.path().to_str().unwrap(),
+                "ritual",
+                action,
+            ];
+            let owned = bare.path().join("ci.toml");
+            if action == "status" {
+                args.push(owned.to_str().unwrap());
+            }
             assert_eq!(
-                serde_json::from_str::<RitualImportPayload>(
-                    &serde_json::to_string(&import).unwrap()
-                )
-                .unwrap(),
-                import
+                json(&run_args(&args).0)["error"]["code"],
+                "store_not_initialized"
             );
         }
     }
 
     #[test]
-    fn import_summary_renders_root_established() {
-        let project = TempDir::new().unwrap();
-        let root = project.path().to_str().unwrap();
-        let file = write(project.path(), "ci.toml", giwri_definition::WORKED_EXAMPLE);
-        run_args(&[
-            "giwri",
-            "--project",
-            root,
-            "ritual",
-            "track",
-            file.to_str().unwrap(),
-            "--name",
-            "ci",
-        ]);
-        let store = LoreStore::open_project(project.path()).unwrap();
-        let ritual = store
-            .registered_ritual(&LogicalPath::new("ci.toml").unwrap())
-            .unwrap()
-            .unwrap();
-        let record = store.revision(ritual.head).unwrap();
-        let outcome = ImportOutcome::RootEstablished(Box::new(RitualRegistration {
-            ritual,
-            root_revision: record,
-        }));
-        let line = import_summary_line(&outcome);
-        assert!(line.starts_with("new root: "));
+    fn a_document_outside_the_project_has_no_portable_path_to_track_it_under() {
+        let project = Project::new();
+        let elsewhere = TempDir::new().unwrap();
+        let outside = write(elsewhere.path(), "ci.toml", BASE);
+        let outside = outside.to_str().unwrap();
+        assert_eq!(
+            project.ritual_json(&["track", outside, "--name", "ci"])["error"]["code"],
+            "path_outside_project"
+        );
     }
 
     #[test]
-    fn verify_summary_renders_problems() {
-        let payload = RitualVerifyPayload {
-            sound: false,
-            revisions: 3,
-            rituals: 1,
-            snapshots: 2,
-            problems: vec![StoreProblemPayload {
-                code: "test_code".to_owned(),
-                location: "test.toml".to_owned(),
-                message: "something wrong".to_owned(),
-            }],
+    fn arguments_that_cannot_be_resolved_are_refused_before_the_substrate_is_touched() {
+        let project = Project::new();
+        let file = project.file();
+        assert_eq!(
+            project.ritual_json(&["track", &file, "--name", "not a name"])["error"]["code"],
+            "invalid_ritual_name"
+        );
+        assert_eq!(
+            project.ritual_json(&["track", &file, "--name", "ci", "--note", ""])["error"]["code"],
+            "invalid_provenance_note"
+        );
+        let absent = project.directory.path().join("absent.toml");
+        assert_eq!(
+            project.ritual_json(&["status", absent.to_str().unwrap()])["error"]["code"],
+            "unreadable_file"
+        );
+    }
+
+    /// `track` and `record` fully graph-validate; an invalid Ritual is never
+    /// established or recorded.
+    #[test]
+    fn tracking_and_recording_refuse_a_ritual_whose_graph_is_invalid() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+        project.edit(INVALID_GRAPH);
+        assert_eq!(
+            project.ritual_json(&["record", &file])["error"]["code"],
+            "entry_has_incoming_edge"
+        );
+
+        let broken = Project::new();
+        broken.edit(INVALID_GRAPH);
+        let broken_file = broken.file();
+        assert_eq!(
+            broken.ritual_json(&["track", &broken_file, "--name", "ci"])["error"]["code"],
+            "entry_has_incoming_edge"
+        );
+    }
+
+    #[test]
+    fn a_malformed_project_configuration_is_reported_as_the_definition_error_it_is() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+        write(
+            project.directory.path(),
+            "giwri.toml",
+            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
+        );
+        assert_eq!(
+            project.ritual_json(&["status", &file])["error"]["code"],
+            "unexpected_type"
+        );
+    }
+
+    /// A binding whose Grimoire this project's history does not hold fails
+    /// closed rather than being adopted.
+    #[test]
+    fn a_binding_naming_a_history_this_project_does_not_hold_is_refused() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+        project.declare(&format!(
+            "[ritual.ci]\npath = \"ci.toml\"\ngrimoire = \"{}\"\ndefault_bloodline = \"{}\"\n",
+            giwri_history::GrimoireId::generate(),
+            giwri_history::BloodlineId::generate()
+        ));
+        project.edit(EDITED);
+        assert_eq!(
+            project.ritual_json(&["record", &file])["error"]["code"],
+            "unknown_referent"
+        );
+    }
+
+    /// A binding that names no maintained continuation can still preserve an
+    /// unresolved revision — `snapshot` needs a Grimoire, not a Bloodline.
+    #[test]
+    fn a_binding_without_a_continuation_can_still_preserve_but_not_record() {
+        let project = Project::new();
+        let file = project.file();
+        let tracked = project.track();
+        project.declare(&format!(
+            "[ritual.ci]\npath = \"ci.toml\"\ngrimoire = \"{}\"\n",
+            tracked["grimoire"].as_str().unwrap()
+        ));
+        project.edit(EDITED);
+        assert_eq!(
+            project.ritual_json(&["record", &file])["error"]["code"],
+            "no_default_bloodline"
+        );
+        assert_eq!(
+            project.ritual_json(&["snapshot", &file])["payload"]["ancestry"],
+            "unresolved"
+        );
+        assert_eq!(
+            project.ritual_json(&["status", &file])["error"]["code"],
+            "no_default_bloodline"
+        );
+    }
+
+    /// The one-way migration is reachable, reports what it brought across, and
+    /// says so plainly when there is nothing to migrate.
+    #[test]
+    fn migrate_reports_an_absent_retired_layout_rather_than_assuming_one() {
+        let project = Project::new();
+        assert_eq!(
+            project.ritual_json(&["migrate"])["error"]["code"],
+            "legacy_store_absent"
+        );
+    }
+
+    #[test]
+    fn migrate_records_an_equivalent_history_from_a_retired_layout() {
+        let project = Project::new();
+        let lore = project
+            .directory
+            .path()
+            .join(giwri_lore::ENGINE_STATE_DIRECTORY)
+            .join("lore");
+        for relative in ["revisions", "rituals", "snapshots"] {
+            fs::create_dir_all(lore.join(relative)).unwrap();
+        }
+
+        // One retired lineage with one root revision and its head pointer.
+        let lineage = "0198f2c4-0000-7000-8000-00000000a1b2";
+        let revision = "0198f2c4-0000-7000-8000-00000000c3d4";
+        let identity = giwri_definition::DocumentIdentity::compute(BASE).unwrap().0;
+        let digest = identity.definition_text();
+        let mut hex = String::new();
+        for byte in digest.bytes() {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        fs::write(lore.join("snapshots").join(&hex), BASE).unwrap();
+        fs::write(
+            lore.join("revisions").join(format!("{revision}.json")),
+            format!(
+                concat!(
+                    "{{\"binding\":\"bound\",\"definition_schema_version\":\"0.1.0\",",
+                    "\"definition_text\":\"{}\",\"lineage\":\"{}\",",
+                    "\"normalized_definition\":\"{}\",\"origin\":\"registered\",",
+                    "\"parents\":[],\"record_schema\":\"giwri.lore.definition-revision/v1\",",
+                    "\"revision\":\"{}\"}}"
+                ),
+                digest,
+                lineage,
+                identity.normalized_definition(),
+                revision
+            ),
+        )
+        .unwrap();
+        fs::write(
+            lore.join("rituals").join(format!("{lineage}.json")),
+            format!(
+                concat!(
+                    "{{\"head\":\"{}\",\"lineage\":\"{}\",\"name\":\"ci\",",
+                    "\"record_schema\":\"giwri.lore.registered-ritual/v1\",",
+                    "\"tracked_path\":\"ci.toml\"}}"
+                ),
+                revision, lineage
+            ),
+        )
+        .unwrap();
+
+        let rendered = project.ritual(&["migrate"]).0;
+        assert!(
+            rendered.starts_with(
+                "migrated: 1 Grimoire(s), 1 revision(s), 1 continuation(s), 1 selection(s), 1 preserved definition(s); 0 already held"
+            ),
+            "{rendered}"
+        );
+
+        let payload = project.ritual_json(&["migrate"])["payload"].clone();
+        assert_eq!(
+            payload["reconverged"], 4,
+            "a second migration of one past reconverges rather than duplicating it"
+        );
+        assert_eq!(
+            project.ritual_json(&["verify"])["payload"]["sound"],
+            true,
+            "the migrated history verifies through the ordinary walk"
+        );
+
+        // The derived identities are exactly the retired ones, re-familied.
+        project.declare(&format!(
+            "[ritual.ci]\npath = \"ci.toml\"\ngrimoire = \"grimoire:{lineage}\"\ndefault_bloodline = \"bloodline:{lineage}\"\n"
+        ));
+        let status = project.ritual_json(&["status", &project.file()])["payload"].clone();
+        assert_eq!(status["scion"], format!("ritual_revision:{revision}"));
+        assert_eq!(status["divergence"]["level"], "clean");
+    }
+
+    /// The renderers are pure functions over the facade's outcomes, so the
+    /// states the CLI cannot itself provoke — an interrupted continuation, a
+    /// Bloodline that has selected nothing — are still rendered and pinned here
+    /// rather than left to be discovered in the field.
+    #[test]
+    fn every_report_state_the_facade_can_return_renders() {
+        let probe_bound = BoundRitual {
+            alias: "ci".to_owned(),
+            grimoire: giwri_history::GrimoireId::generate(),
+            bloodline: giwri_history::BloodlineId::generate(),
         };
-        let line = verify_summary_line(&payload);
-        assert!(line.contains("1 problem(s)"));
-        assert!(line.contains("test_code"));
-        assert!(line.contains("test.toml"));
-        assert!(line.contains("something wrong"));
+        let digest = giwri_definition::DocumentIdentity::compute(BASE)
+            .unwrap()
+            .0
+            .definition_text();
+
+        // A Bloodline that has recorded no selection.
+        let unselected = RitualStatus::Unselected {
+            bound: probe_bound.clone(),
+            definition_text: digest,
+        };
+        let payload = status_payload(&unselected);
+        assert_eq!(payload.selection.as_deref(), Some("unselected"));
+        assert_eq!(payload.alias.as_deref(), Some("ci"));
+        assert_eq!(payload.definition_text, Some(digest.to_string()));
+        assert!(
+            status_summary_line(&unselected).contains("the bloodline has selected nothing yet")
+        );
+
+        // A divergence in a domain other than the workflow itself.
+        let overlay_only = RitualStatus::Tracked {
+            bound: probe_bound,
+            scion: Box::new(scion_fixture()),
+            divergence: Divergence::SemanticallyDiverged(vec![DivergedDomain::FaultOverlay]),
+        };
+        assert!(
+            status_summary_line(&overlay_only).contains("recorded identity changed: fault_overlay"),
+            "only a `ritual` divergence is an unrecorded *workflow* change"
+        );
+        assert_eq!(
+            status_payload(&overlay_only).divergence.unwrap(),
+            DivergencePayload {
+                level: "semantically_diverged".to_owned(),
+                diverged_domains: vec!["fault_overlay".to_owned()],
+            }
+        );
+
+        // A `track` whose continuation did not finalize still reports the
+        // Grimoire it established, because the author needs it to bind.
+        let root = scion_fixture();
+        let registration = RitualRegistration {
+            grimoire: root.grimoire(),
+            root_revision: Box::new(root),
+            continuation: None,
+            incomplete: Some(giwri_lore::LoreError::new(
+                "store/registry.giwri",
+                giwri_lore::LoreErrorKind::StoreNotInitialized,
+            )),
+        };
+        let payload = track_payload("ci", &LogicalPath::new("ci.toml").unwrap(), &registration);
+        assert!(payload.bloodline.is_none());
+        assert!(payload.first_advance.is_none());
+        assert!(
+            !payload.binding.toml.contains("default_bloodline"),
+            "a binding with no continuation names none"
+        );
+        assert_eq!(payload.binding.default_bloodline, None);
+        let rendered = track_summary_line(&payload);
+        assert!(rendered.contains("no continuation was established: store_not_initialized"));
+        assert!(
+            rendered.contains("add this to giwri.toml:"),
+            "the Grimoire it did establish is still reported: {rendered}"
+        );
     }
 
-    #[test]
-    fn tracked_path_rejects_outside_and_malformed_paths() {
-        let project = TempDir::new().unwrap();
-        let root = project.path();
-        let outside = root.join("sub").join("..").join("..").join("escape");
-        let error = tracked_path_of(root, &outside).unwrap_err();
-        assert_eq!(error_code::code(&error), "path_outside_project");
-
-        let error = tracked_path_of(root, root).unwrap_err();
-        assert_eq!(error_code::code(&error), "malformed_tracked_path");
+    /// One `RitualRevision` to render a status against.
+    fn scion_fixture() -> giwri_history::RitualRevision {
+        let project = Project::new();
+        let mut store = giwri_lore::LoreStore::initialize(project.directory.path()).unwrap();
+        let authority = giwri_core::AuthorityContext::new(
+            giwri_core::ObservationTimestamp::new(0, giwri_core::ClockQuality::Unknown),
+            giwri_core::PrincipalUse::new(
+                giwri_core::PrincipalRef::unknown(),
+                giwri_core::SelectionSource::Unknown,
+                giwri_core::Assurance::Asserted,
+            ),
+            giwri_core::InvocationCause::Direct {
+                interface: giwri_core::Interface::Cli,
+            },
+        );
+        *store
+            .track(&authority, &Name::new("ci").unwrap(), "ci.toml", BASE)
+            .unwrap()
+            .root_revision
     }
 
+    /// A Ritual that declares a fault overlay and run metadata pins those
+    /// domains too, and the report carries all four identities rather than the
+    /// one that is always present.
     #[test]
-    fn run_without_project_uses_current_directory_as_fallback() {
-        let nowhere = TempDir::new().unwrap();
-        let _guard = std::env::set_current_dir(nowhere.path());
-        let action = RitualCommand::Verify;
-        let error = run(false, None, &action).unwrap_err();
+    fn a_ritual_with_every_optional_domain_reports_every_identity() {
+        let project = Project::new();
+        project.edit(giwri_definition::WORKED_EXAMPLE);
+        let file = project.file();
+        let identity =
+            project.ritual_json(&["track", &file, "--name", "ci"])["payload"]["identity"].clone();
+        for domain in [
+            "definition_text",
+            "normalized_definition",
+            "normalized_fault_overlay",
+            "normalized_run_metadata",
+        ] {
+            assert!(
+                identity[domain].is_string(),
+                "{domain} is pinned by this document"
+            );
+        }
+    }
+
+    /// `--project` is optional: omitting it means the current directory, which
+    /// is where an author standing in their project already is.
+    #[test]
+    fn omitting_the_project_root_means_the_current_directory() {
+        // The crate directory this test runs in is a directory but holds no
+        // substrate, so the default resolves and the operation says so.
+        let error = run(false, None, &RitualCommand::Verify)
+            .expect_err("this directory holds no Ritual history");
         assert_eq!(error_code::code(&error), "store_not_initialized");
     }
 
     #[test]
-    fn report_and_helper_error_branches_are_exercised() {
-        let report = RitualReport::sound("ok".to_owned());
-        assert!(report.sound);
-        assert_eq!(report.rendered, "ok");
-        assert_eq!(report.clone(), report);
-        assert!(format!("{report:?}").contains("RitualReport"));
+    fn a_snapshot_with_nothing_known_about_its_provenance_still_renders() {
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+        project.edit(EDITED);
+        let rendered = project.ritual(&["snapshot", &file]).0;
+        assert!(rendered.contains("(unresolved)"), "{rendered}");
+        assert!(!rendered.contains(" -- "), "no note, so nothing after it");
+    }
 
-        let project = TempDir::new().unwrap();
-        let root = project.path();
-        let missing_inside = root.join("missing/../ci.toml");
+    /// A path spelled with `..` resolves lexically before it is made
+    /// project-relative, so the tracked path is the one the file actually has.
+    #[test]
+    fn a_path_spelled_with_a_parent_component_resolves_before_it_is_tracked() {
+        let project = Project::new();
+        let spelled = project
+            .directory
+            .path()
+            .join("nested")
+            .join("..")
+            .join("ci.toml");
         assert_eq!(
-            canonicalize_for_containment(&missing_inside),
-            absolute(&missing_inside)
+            tracked_path_of(project.directory.path(), &spelled)
+                .unwrap()
+                .as_str(),
+            "ci.toml"
         );
-        assert!(parse_note(None).unwrap().is_none());
-        assert!(parse_name("name", "ci").is_ok());
+    }
 
-        let store = LoreStore::initialize_project(root).unwrap();
-        let error = current_head(&store, &LogicalPath::new("none.toml").unwrap()).unwrap_err();
-        assert_eq!(error_code::code(&error), "ritual_not_tracked");
+    /// The project root is not a document, and naming it leaves nothing for a
+    /// tracked path to be.
+    #[test]
+    fn the_project_root_itself_has_no_portable_tracked_path() {
+        let project = Project::new();
+        let error =
+            tracked_path_of(project.directory.path(), project.directory.path()).unwrap_err();
+        assert_eq!(error_code::code(&error), "malformed_tracked_path");
+    }
+
+    #[test]
+    fn an_import_that_establishes_a_new_root_still_checks_the_name_it_was_given() {
+        let project = Project::new();
+        let file = project.file();
+        assert_eq!(
+            project.ritual_json(&["import", &file, "--new-root", "--name", "not a name"])["error"]
+                ["code"],
+            "invalid_ritual_name"
+        );
+    }
+
+    #[test]
+    fn every_report_payload_round_trips_and_renders() {
+        let project = Project::new();
+        let file = project.file();
+        let tracked = project.track();
+        project.edit(EDITED);
+        project.ritual(&["record", &file]);
+
+        for action in [
+            vec!["status", file.as_str()],
+            vec!["snapshot", file.as_str()],
+            vec!["verify"],
+        ] {
+            let payload = project.ritual_json(&action);
+            assert!(payload["payload"].is_object(), "{action:?}");
+        }
+        assert!(tracked["binding"]["toml"].as_str().unwrap().ends_with('\n'));
+        assert!(
+            RitualReport::sound("x".to_owned()).sound,
+            "a plain report is sound"
+        );
+        assert!(format!("{:?}", RitualReport::sound("x".to_owned())).contains("RitualReport"));
     }
 }

@@ -61,7 +61,9 @@ pub use name::{
     Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
 };
 pub use path_overlap::{Containment, capture_containment, containment, equal_scope_join, refines};
-pub use project::{Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig};
+pub use project::{
+    Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
+};
 pub use ritual::{
     AccessMode, AmbiguousRetry, Binding, BindingKind, Capability, CapabilityClass, Disposition,
     Expansion, Gather, GatherSlot, InputEntry, InputSource, ItemBinding, OutputPolicy, ReusePolicy,

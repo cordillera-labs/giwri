@@ -9,6 +9,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::{Name, SlotRef};
 use crate::scope::{CapturePattern, ViewPath};
+use giwri_core::{LogicalPath, RecordId, RecordKind};
 
 pub(crate) type Result<T> = std::result::Result<T, DefinitionError>;
 
@@ -113,6 +114,29 @@ impl<'a> ValueReader<'a> {
     pub(crate) fn view_path(&self) -> Result<ViewPath> {
         ViewPath::new(self.string()?)
             .map_err(|error| self.error(DefinitionErrorKind::InvalidViewPath(error)))
+    }
+
+    pub(crate) fn logical_path(&self) -> Result<LogicalPath> {
+        LogicalPath::new(self.string()?)
+            .map_err(|error| self.error(DefinitionErrorKind::InvalidTrackedPath(error)))
+    }
+
+    /// One durable record reference, checked against the family the authored
+    /// key names. A binding carries authority, so the family is verified here
+    /// rather than trusted downstream.
+    pub(crate) fn record_reference(&self, expected: RecordKind) -> Result<RecordId> {
+        let id: RecordId = self
+            .string()?
+            .parse()
+            .map_err(|error| self.error(DefinitionErrorKind::MalformedRecordReference(error)))?;
+        if id.kind() == expected {
+            Ok(id)
+        } else {
+            Err(self.error(DefinitionErrorKind::UnexpectedRecordKind {
+                expected,
+                found: id.kind(),
+            }))
+        }
     }
 
     pub(crate) fn capture_pattern(&self) -> Result<CapturePattern> {
