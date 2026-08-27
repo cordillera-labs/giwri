@@ -51,10 +51,19 @@ pub enum DigestDomain {
     HistoryBloodlineAdvance,
     /// Canonical `GrimoireDerivation` history-authority record bodies.
     HistoryGrimoireDerivation,
+    /// Canonical `ResolvedInputSet` record bodies: the exact immutable inputs
+    /// one Activation and every retry of it execute against.
+    ResolvedInputSet,
+    /// Canonical input-resolution conflict record bodies, carrying the
+    /// deterministic overlap witness of projections that could not coexist.
+    InputConflict,
+    /// Canonical terminal-disposition record bodies: the semantic fate of one
+    /// Activation, with or without a Waking behind it.
+    TerminalDisposition,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -71,6 +80,9 @@ impl DigestDomain {
         Self::HistoryBloodline,
         Self::HistoryBloodlineAdvance,
         Self::HistoryGrimoireDerivation,
+        Self::ResolvedInputSet,
+        Self::InputConflict,
+        Self::TerminalDisposition,
     ];
 
     #[must_use]
@@ -92,6 +104,9 @@ impl DigestDomain {
             Self::HistoryBloodline => "history-bloodline",
             Self::HistoryBloodlineAdvance => "history-bloodline-advance",
             Self::HistoryGrimoireDerivation => "history-grimoire-derivation",
+            Self::ResolvedInputSet => "resolved-input-set",
+            Self::InputConflict => "input-conflict",
+            Self::TerminalDisposition => "terminal-disposition",
         }
     }
 
@@ -119,6 +134,9 @@ impl DigestDomain {
             Self::HistoryBloodline => "giwri:v1:history-bloodline",
             Self::HistoryBloodlineAdvance => "giwri:v1:history-bloodline-advance",
             Self::HistoryGrimoireDerivation => "giwri:v1:history-grimoire-derivation",
+            Self::ResolvedInputSet => "giwri:v1:resolved-input-set",
+            Self::InputConflict => "giwri:v1:input-conflict",
+            Self::TerminalDisposition => "giwri:v1:terminal-disposition",
         }
     }
 }
@@ -412,6 +430,9 @@ mod tests {
                 DigestDomain::HistoryGrimoireDerivation,
                 "history-grimoire-derivation",
             ),
+            (DigestDomain::ResolvedInputSet, "resolved-input-set"),
+            (DigestDomain::InputConflict, "input-conflict"),
+            (DigestDomain::TerminalDisposition, "terminal-disposition"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {
