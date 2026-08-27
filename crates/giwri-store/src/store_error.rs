@@ -333,6 +333,8 @@ mod tests {
                 StoreErrorKind::UnexpectedRegistryEntry("grimoire:nonsense".to_owned()),
                 "the registry encoding does not define an admission written as 'grimoire:nonsense'"
                     .to_owned(),
+            ),
+            (
                 StoreErrorKind::MalformedTreeRecord("bad news".to_owned()),
                 "the stored bytes are not a valid tree record: bad news".to_owned(),
             ),
