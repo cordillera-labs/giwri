@@ -1319,6 +1319,76 @@ mod tests {
     }
 
     #[test]
+    fn import_summary_renders_root_established() {
+        let project = TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        let file = write(project.path(), "ci.toml", giwri_definition::WORKED_EXAMPLE);
+        run_args(&[
+            "giwri",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            file.to_str().unwrap(),
+            "--name",
+            "ci",
+        ]);
+        let store = LoreStore::open_project(project.path()).unwrap();
+        let ritual = store
+            .registered_ritual(&LogicalPath::new("ci.toml").unwrap())
+            .unwrap()
+            .unwrap();
+        let record = store.revision(ritual.head).unwrap();
+        let outcome = ImportOutcome::RootEstablished(Box::new(RitualRegistration {
+            ritual,
+            root_revision: record,
+        }));
+        let line = import_summary_line(&outcome);
+        assert!(line.starts_with("new root: "));
+    }
+
+    #[test]
+    fn verify_summary_renders_problems() {
+        let payload = RitualVerifyPayload {
+            sound: false,
+            revisions: 3,
+            rituals: 1,
+            snapshots: 2,
+            problems: vec![StoreProblemPayload {
+                code: "test_code".to_owned(),
+                location: "test.toml".to_owned(),
+                message: "something wrong".to_owned(),
+            }],
+        };
+        let line = verify_summary_line(&payload);
+        assert!(line.contains("1 problem(s)"));
+        assert!(line.contains("test_code"));
+        assert!(line.contains("test.toml"));
+        assert!(line.contains("something wrong"));
+    }
+
+    #[test]
+    fn tracked_path_rejects_outside_and_malformed_paths() {
+        let project = TempDir::new().unwrap();
+        let root = project.path();
+        let outside = root.join("sub").join("..").join("..").join("escape");
+        let error = tracked_path_of(root, &outside).unwrap_err();
+        assert_eq!(error_code::code(&error), "path_outside_project");
+
+        let error = tracked_path_of(root, root).unwrap_err();
+        assert_eq!(error_code::code(&error), "malformed_tracked_path");
+    }
+
+    #[test]
+    fn run_without_project_uses_current_directory_as_fallback() {
+        let nowhere = TempDir::new().unwrap();
+        let _guard = std::env::set_current_dir(nowhere.path());
+        let action = RitualCommand::Verify;
+        let error = run(false, None, &action).unwrap_err();
+        assert_eq!(error_code::code(&error), "store_not_initialized");
+    }
+
+    #[test]
     fn report_and_helper_error_branches_are_exercised() {
         let report = RitualReport::sound("ok".to_owned());
         assert!(report.sound);
