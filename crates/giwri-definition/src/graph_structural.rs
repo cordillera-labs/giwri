@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum ProducerKind {
     /// A Summon: it reaches a terminal disposition and routes activation.
     Summon,
-    /// A gather: its projection commits, with no terminal disposition to
+    /// A gather: its projection is recorded, with no terminal disposition to
     /// route on.
     Gather,
 }
@@ -38,7 +38,7 @@ pub enum ProducerKind {
 /// Which durable source class supplies one edge binding's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ValueSource {
-    /// The producer's committed `ActivationResolution` output.
+    /// The producer's recorded `ActivationResolution` output.
     Resolution,
     /// The retained candidate slot evidence of the triggering Waking.
     Evidence,

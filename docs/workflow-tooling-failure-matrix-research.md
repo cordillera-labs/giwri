@@ -19,15 +19,15 @@ The most important finding is that mature workflow systems buy reliability by pl
 
 GIWRI's proposed trade is therefore defensible and distinctive:
 
-> **Do not require arbitrary agentic work to become pure or replay-deterministic. Instead, make semantic activation boundaries, attempts, committed outputs, effects, reuse claims, and execution evidence explicit and durable.**
+> **Do not require arbitrary agentic work to become pure or replay-deterministic. Instead, make semantic activation boundaries, attempts, recorded outputs, effects, reuse claims, and execution evidence explicit and durable.**
 
-That trade does *not* eliminate hard problems. It moves them. In particular, GIWRI must be unusually precise about transactional publication, external-effect uncertainty, retry safety, stable attempt identity, exact versus evidentiary reuse, and the difference between “process exited” and “semantic activation committed.”
+That trade does *not* eliminate hard problems. It moves them. In particular, GIWRI must be unusually precise about transactional publication, external-effect uncertainty, retry safety, stable attempt identity, exact versus evidentiary reuse, and the difference between “process exited” and “semantic activation recorded.”
 
 The architecture should **retain** its current separation of static authored topology from realized traversal, retries from revenance, exact substitution from evidence availability, immutable state from explicit shared effects, and raw evidence from derived interpretation. The principal architecture changes recommended here are:
 
-1. add an explicit **effect-attempt / effect-commit evidence model** capable of representing unknown or ambiguous external-effect completion;
+1. add an explicit **effect-attempt / effect-record evidence model** capable of representing unknown or ambiguous external-effect completion;
 2. make **idempotency / deduplication strategy** part of declared effect/retry contracts rather than a prose recommendation;
-3. explicitly represent **commit phases** so crash recovery can distinguish process completion, output validation, durable artifact publication, provenance commit, and unresolved external effects;
+3. explicitly represent **record phases** so crash recovery can distinguish process completion, output validation, durable artifact publication, provenance record, and unresolved external effects;
 4. keep static-topology/dynamic-traversal as the default research law, but preserve a future **bounded dynamic elaboration escape hatch** rather than claiming runtime graph generation is universally wrong;
 5. add an **execution-definition compatibility/migration record** for explicit continuation under a newer definition rather than relying only on a new graph-instance parent pointer;
 6. record enough cache/reuse explanation state that `--why` can distinguish declared-input identity, environment/runtime identity, policy bypass, treatment/fault bypass, and evidence-vs-exact reuse.
@@ -94,13 +94,13 @@ This is an architecture-freeze pass, not an exhaustive product review. CWL/WDL/C
 | Undeclared input makes reuse unsound | Bazel declared inputs + sandbox; Nix derivation inputs; Snakemake rerun metadata | Stronger reuse requires stronger modeled-world boundary | **ADAPT** — exact reuse only under declared contract; private view + optional restriction/audit; never imply universal hermeticity |
 | Purity discipline becomes costlier than work | Nix/Bazel favor constrained action worlds; agent/API work violates them naturally | Purity improves substitution but can make LLM/network/hardware workflows unnatural | **REJECT universal purity**; retain explicit capabilities/effects + `reuse=never/evidence/exact` |
 | Durable replay requires deterministic control code | Temporal event-sourced replay; nondeterminism moved to Activities | Excellent durable control, but workflow-code evolution and nondeterminism become constrained | **REJECT as kernel model**; preserve arbitrary-action attempt boundaries instead |
-| Crash causes ambiguous success | Temporal persists Commands/Events; Snakemake tracks incomplete outputs; GIWRI proposes transactional publication | Need an authoritative boundary stronger than process exit | **ADOPT/strengthen** explicit multi-phase commit evidence |
+| Crash causes ambiguous success | Temporal persists Commands/Events; Snakemake tracks incomplete outputs; GIWRI proposes transactional publication | Need an authoritative boundary stronger than process exit | **ADOPT/strengthen** explicit multi-phase record evidence |
 | Retry duplicates side effects | Temporal Activities expected idempotent or non-retryable; LangGraph warns pre-interrupt effects must be idempotent; Airflow/Argo retry task/container | At-least-once retry cannot infer whether external effect happened before timeout/crash | **ADAPT** effect contracts must declare dedupe/idempotency/compensation or `retry=unsafe/never`; record ambiguity |
 | Retry and semantic recurrence become conflated | Temporal Activity retry occurs beneath deterministic workflow state; Airflow/Argo retries stay task-local | Retrying physical execution is conceptually different from revisiting logical workflow stage | **ADOPT current GIWRI retry vs revenance split** |
 | Same inputs intentionally need new stochastic result | Build caches assume substitution when identity matches; agent systems rerun LLM nodes | Cache identity is not equivalent to “should execute again” | **ADOPT** substitution policy independent of semantic input identity |
 | Prior failure should inform next attempt without substituting | LangGraph shared/checkpoint state can carry history; conventional caches only substitute | Evidence flow and reuse are orthogonal | **ADOPT current separation**; make selected prior-evidence bindings explicit in provenance |
 | Valid negative result mistaken for execution failure | Airflow/Argo largely expose task status/exit/error classes; graph systems branch on state/result | Domain-negative answer can mean action executed correctly | **ADOPT** execution failure / contract failure / declared semantic outcome layers |
-| Partial wide run repeats completed work | Nextflow `-resume`; LangGraph pending writes; Airflow mapped task instances; Argo retry failed steps | Durable smallest-useful unit determines selective resume quality | **ADOPT** durable per-activation commit and wake-list reconstruction |
+| Partial wide run repeats completed work | Nextflow `-resume`; LangGraph pending writes; Airflow mapped task instances; Argo retry failed steps | Durable smallest-useful unit determines selective resume quality | **ADOPT** durable per-activation record and wake-list reconstruction |
 | Runtime graph mutation damages stable experimental identity | Airflow dynamic mapping creates task instances from upstream output; Buck2/Shake permit bounded dynamic dependency discovery | Dynamic expansion is powerful, but authored “possible graph” becomes data-dependent or partially latent | **ADAPT** keep static elaborated graph for V1/EAGE, but reserve future bounded dynamic elaboration with explicit expansion events |
 | Human wait occupies worker | Airflow deferred operators release worker slot; Argo suspend; LangGraph checkpoint+interrupt | Suspension state should be durable and separate from worker lifetime | **ADOPT** dedicated Vigil; no arbitrary process held open |
 | Definition changes while execution persists | Temporal replay makes many code changes unsafe unless version-compatible; GIWRI pins exact definition | Durable execution must not silently reinterpret old history under new code | **ADOPT pinning** + add explicit migration/fork compatibility record |
@@ -158,11 +158,11 @@ Temporal's own architecture summary states the bargain clearly: workflow code mu
 
 **Agentic suitability:** excellent as orchestration around nondeterministic Activities; less natural as the semantic model for an engine whose *nodes themselves* are heterogeneous arbitrary work and whose research goal requires preserving attempt-level evidence rather than replaying away physical execution boundaries.
 
-**GIWRI decision: REJECT deterministic workflow replay as kernel model.** GIWRI should persist explicit activation/attempt/control facts and reconstruct readiness from committed history instead.
+**GIWRI decision: REJECT deterministic workflow replay as kernel model.** GIWRI should persist explicit activation/attempt/control facts and reconstruct readiness from recorded history instead.
 
 **Required invariant:** recovery never requires re-executing arbitrary node code merely to rediscover scheduler state.
 
-**Design pressure:** GIWRI must compensate for rejecting replay by recording enough explicit control state and commit facts to resume without ambiguity.
+**Design pressure:** GIWRI must compensate for rejecting replay by recording enough explicit control state and record facts to resume without ambiguity.
 
 ### 3.4 Retry, idempotency, and ambiguous effects — Temporal, Airflow, Argo, LangGraph
 
@@ -212,11 +212,11 @@ These exact enum names need not be frozen, but the record shape must represent t
 
 **Secondary failure:** physical cache/work-directory cleanup can destroy resumability in Nextflow; mutable output timestamps and metadata policies can complicate causal explanation in file-oriented systems.
 
-**GIWRI decision: ADOPT current activation-level durability.** A committed semantic activation should survive scheduler/process interruption independent of a live continuation. Replanning reconstructs unresolved work.
+**GIWRI decision: ADOPT current activation-level durability.** A recorded semantic activation should survive scheduler/process interruption independent of a live continuation. Replanning reconstructs unresolved work.
 
-**Required invariant:** a physical Waking that dies before authoritative commit cannot appear as a resolved activation merely because files exist.
+**Required invariant:** a physical Waking that dies before authoritative record cannot appear as a resolved activation merely because files exist.
 
-**Required provenance:** distinguish `executed-and-committed`, `exactly-reused`, `evidence-reused`, `attempt-failed`, and `attempt-interrupted/unresolved`.
+**Required provenance:** distinguish `executed-and-recorded`, `exactly-reused`, `evidence-reused`, `attempt-failed`, and `attempt-interrupted/unresolved`.
 
 ### 3.6 Static versus dynamically elaborated topology — Airflow, Buck2, Shake
 
@@ -258,7 +258,7 @@ This is a deliberate ergonomics trade: GIWRI gives up some “one mutable state 
 
 **Mechanisms:** Airflow deferrable operators release worker slots during long waits; Argo supports suspend templates; LangGraph checkpoints state on interrupt and resumes later.
 
-**GIWRI decision: ADOPT dedicated Vigil semantics.** Human waiting should commit upstream state and release execution resources. GIWRI should *not* emulate LangGraph's “resume inside arbitrary node function” because that brings node-reexecution/idempotency semantics into the generic shell-action model.
+**GIWRI decision: ADOPT dedicated Vigil semantics.** Human waiting should record upstream state and release execution resources. GIWRI should *not* emulate LangGraph's “resume inside arbitrary node function” because that brings node-reexecution/idempotency semantics into the generic shell-action model.
 
 ### 3.9 Definition evolution during durable execution — Temporal and GIWRI
 
@@ -313,7 +313,7 @@ The engine need not define semantic equivalence. It must preserve that this was 
 2. **Caching:** exact substitution only when contract justifies it; stochastic nodes may intentionally execute on identical semantic input.
 3. **Dynamic dependencies/mapping:** keep outside V1 execution topology, but reserve future explicit, provenance-bearing bounded expansion.
 4. **Retry policy:** make failure classification configurable while adding effect-safety/idempotency evidence.
-5. **Resume:** reconstruct from committed semantic activation records, not solely filesystem presence/work-directory cache.
+5. **Resume:** reconstruct from recorded semantic activation records, not solely filesystem presence/work-directory cache.
 6. **Definition migration:** explicit fork/migration event rather than replay-compatible hot replacement.
 
 ### Reject
@@ -329,7 +329,7 @@ The engine need not define semantic equivalence. It must preserve that this was 
 
 1. Exact durable representation for effect-attempt/effect-confirmation/ambiguity evidence.
 2. Whether V1 effect contracts should expose idempotency key material directly or a generic deduplication-strategy reference.
-3. Exact commit protocol between artifact-store publication and execution/provenance record commit.
+3. Exact record protocol between artifact-store publication and execution/provenance record record.
 4. Whether future dynamic expansion may create only new activation instances of predeclared templates or also new dependency/control edges.
 5. How much best-effort access tracing belongs in V1 versus a later contract-audit tool.
 6. Whether successful exact-reuse records should materialize a new activation-resolution fact every time or reference a reusable substitution observation through a lighter record.
@@ -342,7 +342,7 @@ The engine need not define semantic equivalence. It must preserve that this was 
 
 Every physical Waking/attempt belongs to one semantic activation. Retries create new attempts, not new semantic activations. Revenance creates a new activation, which may or may not create a physical Waking.
 
-### I2 — Process completion is not commit
+### I2 — Process completion is not record
 
 The durable model must distinguish at least:
 
@@ -352,7 +352,7 @@ execution process ended
 result contract validated
 outputs prepared
 outputs durably published
-activation resolution committed
+activation resolution recorded
 external effect status known/unknown
 ```
 
@@ -374,9 +374,9 @@ Equivalent declared semantic inputs do not force exact substitution. `reuse=neve
 
 Fault/treatment identity is part of the reasoned execution context. A treatment may modify reuse identity or force execution; either choice must be observable.
 
-### I7 — Resume is derived from authoritative commits
+### I7 — Resume is derived from authoritative records
 
-Filesystem debris is evidence, not completion. Wake-list reconstruction uses committed activation-resolution history under the pinned graph instance.
+Filesystem debris is evidence, not completion. Wake-list reconstruction uses recorded activation-resolution history under the pinned graph instance.
 
 ### I8 — Definition pinning is immutable
 
@@ -427,8 +427,8 @@ ReuseDecision
   Rejected(input_change | runtime_change | policy | treatment | age | audit)
   Bypassed(reuse_never | forced_execution | fault_treatment)
 
-CommitState
-  Running | ProcessEnded | ContractValidated | Publishing | Committed | Abandoned
+AuthorityState
+  Running | ProcessEnded | ContractValidated | Publishing | Recorded | Abandoned
 
 EffectEvidence
   None | Attempted | Confirmed | Failed | Unknown
@@ -468,7 +468,7 @@ Nextflow and Snakemake demonstrate the enormous practical value of reuse/resume,
 
 Recommended direction: explicitly promise **at-most-once physical attempt only where configured**, **at-least-once retry where safe**, and no generic exactly-once external-world guarantee. Expose effect ambiguity and deduplication/idempotency evidence.
 
-### Q2 — What is the atomic commit unit?
+### Q2 — What is the atomic record unit?
 
 The storage architecture needs one precise answer for the relationship among:
 
@@ -476,7 +476,7 @@ The storage architecture needs one precise answer for the relationship among:
 - artifact-tree publication;
 - attempt outcome;
 - activation resolution;
-- event/provenance commit.
+- event/provenance record.
 
 A crash at every boundary should have a defined recovery interpretation.
 
@@ -502,9 +502,9 @@ A migration should be more informative than “new graph instance happened after
 
 The existing plan's reference workflows remain appropriate. The comparison suggests adding or sharpening the following fixtures before architecture freeze:
 
-1. **Ambiguous external effect** — remote endpoint commits mutation then connection dies before response; GIWRI records `unknown` rather than blindly retrying.
+1. **Ambiguous external effect** — remote endpoint records mutation then connection dies before response; GIWRI records `unknown` rather than blindly retrying.
 2. **Idempotency-key retry** — same case with declared dedupe key; retry safely resolves same external operation.
-3. **Crash matrix** — inject crash after process exit, after validation, during CAS publication, after publication before activation commit, and after commit; each state has one defined resume interpretation.
+3. **Crash matrix** — inject crash after process exit, after validation, during CAS publication, after publication before activation record, and after record; each state has one defined resume interpretation.
 4. **Treatment reuse bypass** — exact-compatible clean result exists but fault treatment requires execution; `--why` names the treatment.
 5. **Definition migration** — suspended instance is explicitly forked onto a newer Ritual revision, preserving old frontier and migration reason.
 6. **Runtime expansion placeholder** — a conformance fixture for the *absence* of execution-time expansion in V1 plus reserved protocol compatibility test ensuring future expansion records would not collide with activation identity.
@@ -526,7 +526,7 @@ The primary-source comparison strongly supports these existing GIWRI commitments
 - exact / evidence / never reuse distinction;
 - immutable shared state, private mutable descendants, explicit shared mutable effects;
 - graph instance pinned to exact definition revision and elaborated graph;
-- partial resume as reconstruction from committed history;
+- partial resume as reconstruction from recorded history;
 - dedicated durable human gates rather than suspended arbitrary worker processes;
 - fault campaigns/treatments as execution overlays with provenance;
 - engine-private CAS/provenance/reclamation authority;
@@ -540,9 +540,9 @@ Current `effect` semantics correctly mark shared mutable external reality, but t
 
 **Freeze impact: HIGH.** Record-shape issue.
 
-#### B. Define the activation commit protocol explicitly
+#### B. Define the activation record protocol explicitly
 
-“Transactional output publication” is not yet enough. The architecture should specify the crash interpretation across execution completion, validation, CAS publication, and activation/provenance commit.
+“Transactional output publication” is not yet enough. The architecture should specify the crash interpretation across execution completion, validation, CAS publication, and activation/provenance record.
 
 **Freeze impact: HIGH.** Direct persistence/recovery issue.
 
@@ -584,7 +584,7 @@ Before freeze, reconcile the existing persistence checklist with five additional
 
 1. effect attempt/confirmation/ambiguity evidence;
 2. retry idempotency/deduplication/compensation contract representation;
-3. explicit activation/output/provenance commit-phase recovery semantics;
+3. explicit activation/output/provenance record-phase recovery semantics;
 4. future-compatible provenance-bearing dynamic-expansion reservation;
 5. explicit definition-migration and structured reuse-decision causality.
 

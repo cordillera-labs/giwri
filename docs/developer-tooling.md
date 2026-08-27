@@ -198,7 +198,7 @@ rule_changed
 rule_retired
 ```
 
-The live ledger should not be committed as ordinary source state. A Git-common-dir location is attractive because multiple worktrees can contribute to one local history without manufacturing merge conflicts. CI may later emit equivalent evidence as artifacts or into a dedicated evidence store.
+The live ledger should not be recorded as ordinary source state. A Git-common-dir location is attractive because multiple worktrees can contribute to one local history without manufacturing merge conflicts. CI may later emit equivalent evidence as artifacts or into a dedicated evidence store.
 
 No single "rule vitality score" is required. A rule that has zero field witnesses may be an excellent deterrent, irrelevant, or broken. The purpose of the ledger is to preserve enough evidence to distinguish those possibilities later.
 

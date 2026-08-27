@@ -239,7 +239,7 @@ The exact fan-out cardinality is input-dependent.
 
 ### Phase 0: target acquisition and scope identity
 
-`setup-review.py` resolves a current branch, explicitly named branch, or PR head. For remote branch/PR review it resolves a target commit SHA and avoids assuming the checked-out working tree is the reviewed state. It computes:
+`setup-review.py` resolves a current branch, explicitly named branch, or PR head. For remote branch/PR review it resolves a target revision SHA and avoids assuming the checked-out working tree is the reviewed state. It computes:
 
 - `branch_name`
 - `base_branch`
@@ -331,7 +331,7 @@ For each subsystem, the orchestrator constructs a list of auditor task specifica
 
 These are best modeled as **mapped activations of a declared operation**, not newly authored Summons.
 
-The map is finite and explicit after the decomposition result commits.
+The map is finite and explicit after the decomposition result is recorded.
 
 ### Phase 2 gather and failure handling
 
@@ -391,7 +391,7 @@ The workflow already approximates an evidence graph through files. Important art
 | Artifact | Meaning | GIWRI-relevant interpretation |
 |---|---|---|
 | setup JSON / `review-metadata.json` | exact scope/config needed for later phases | graph-instance input/config snapshot |
-| `subsystems.json` | semantic decomposition plus rationale | committed collection/routing artifact |
+| `subsystems.json` | semantic decomposition plus rationale | recorded collection/routing artifact |
 | `review-routing.json` | per-subsystem routing branch, thresholds, fan-out signals, planner status/plan | expansion/routing observation |
 | `planner-attempts/.../*.json` | failed planner executions or accepted plan | attempt-level failure evidence and final structured result |
 | subsystem auditor JSON | findings/summary from one mapped review operation | activation result artifact |
@@ -399,7 +399,7 @@ The workflow already approximates an evidence graph through files. Important art
 | `review-limitations.json` | known coverage/context/execution limitations | explicit incompleteness evidence |
 | claim provenance | harness/model/mode associated with generated findings | activation runtime provenance |
 | staged validator JSON / raw output | attempted validation result | attempt/contract evidence |
-| canonical validator verdict files | committed normalized validation outcomes | validated structured outcomes |
+| canonical validator verdict files | recorded normalized validation outcomes | validated structured outcomes |
 | `validation-summary.json` | validation/routing/failure aggregate | derived run summary; should be recomputable in GIWRI where practical |
 | `validator-usage.json`, `token-usage.json` | model usage, costs, phase timings | resource observations / derived aggregates |
 | `review.log` | detailed operational narrative | diagnostic supplement, not sufficient authoritative provenance |
@@ -520,7 +520,7 @@ The Corpbook specimen demonstrates a useful case that does not fit that absolute
 
 Recommended refinement for architecture discussion:
 
-> **The workflow definition declares semantic topology, expansion sites, templates, and permitted connectivity. Runtime execution may instantiate finite mapped activations from committed collection values and may traverse declared control, but may not invent undeclared connectivity or arbitrary new action definitions.**
+> **The workflow definition declares semantic topology, expansion sites, templates, and permitted connectivity. Runtime execution may instantiate finite mapped activations from preserved collection values and may traverse declared control, but may not invent undeclared connectivity or arbitrary new action definitions.**
 
 A shorter formulation:
 
@@ -719,7 +719,7 @@ GIWRI implication: **RETAIN** explicit shared/external effects and avoid making 
 
 It is **not** a general task-level wake-list reconstruction system. Auditor interruption/resume appears to depend primarily on filesystem artifacts and phase-specific recovery rather than a durable generic activation scheduler.
 
-GIWRI implication: the Corpbook workaround supports, rather than weakens, GIWRI's planned stronger model of activation-level committed history and wake-list reconstruction.
+GIWRI implication: the Corpbook workaround supports, rather than weakens, GIWRI's planned stronger model of activation-level recorded history and wake-list reconstruction.
 
 ### 10. Historical retention is coarse but clearly valuable
 
@@ -739,7 +739,7 @@ GIWRI implication: **RETAIN** successful publication, failed-attempt evidence, s
 | Surveyor semantic subsystem grouping | domain-specific policy implemented using generic primitive | stochastic collection-producing action |
 | deterministic file reference graph | useful implementation mechanism | deterministic preprocessing/action can feed same map primitive |
 | hybrid semantic + structural partitioning | domain-specific current hypothesis | GIWRI must allow composition and preserve enough evidence to compare alternatives |
-| runtime shard list | generic graph-engine requirement | declared dynamic fan-out over committed finite collection |
+| runtime shard list | generic graph-engine requirement | declared dynamic fan-out over preserved finite collection |
 | split auditors | domain-specific replication policy | generic N-fold mapped/replicated execution policy |
 | pre-read versus read-on-demand | useful implementation mechanism and domain policy | generic differences in bindings/capabilities must be provenance |
 | full-context validator fallback | domain policy using generic branch | structured outcome can route to richer declared node |
@@ -763,7 +763,7 @@ GIWRI implication: **RETAIN** successful publication, failed-attempt evidence, s
 |---|---|
 | reviewed branch/PR + merge base + target SHA | immutable project/input state + graph-instance configuration |
 | Surveyor | ordinary stochastic Summon producing structured collection artifact |
-| `subsystems.json` | committed collection result with item identities and provenance |
+| `subsystems.json` | recorded collection result with item identities and provenance |
 | file-connectivity analysis | deterministic Summon/action eligible for exact reuse when contract permits |
 | size/hub routing thresholds | declared deterministic routing policy/configuration |
 | shard planner | stochastic collection-transforming Summon with structured output contract |
@@ -807,7 +807,7 @@ Corpbook strongly favors option 3.
 
 Recommended semantic boundary:
 
-> Declared topology includes a map/expansion site and its downstream action template. A committed finite collection may instantiate mapped activations and their item bindings at runtime. Runtime expansion cannot introduce undeclared node kinds, undeclared connectivity, or unconstrained executable graph definitions.
+> Declared topology includes a map/expansion site and its downstream action template. A preserved finite collection may instantiate mapped activations and their item bindings at runtime. Runtime expansion cannot introduce undeclared node kinds, undeclared connectivity, or unconstrained executable graph definitions.
 
 This is a **REFINE**, not a rejection, of the inspectability goal.
 
@@ -844,7 +844,7 @@ Suggested conceptual records:
 ```text
 ExpansionSiteId          stable definition entity
 ExpansionInstanceId      one runtime expansion observation
-CollectionResultId       committed upstream collection
+CollectionResultId       recorded upstream collection
 MappedItemId             item identity within/derived from collection
 ActivationId             semantic execution observation
 WakingId                 physical attempt
@@ -873,7 +873,7 @@ Examples from Corpbook:
 - stochastic semantic subsystem decomposition;
 - stochastic shard planner constrained by deterministic graph data.
 
-GIWRI needs a clear generic rule for exact reuse of a committed collection result and for whether reusing the collection also reuses the exact mapped-item set. The answer should follow ordinary action reuse contracts, not special “dynamic graph” semantics.
+GIWRI needs a clear generic rule for exact reuse of a recorded collection result and for whether reusing the collection also reuses the exact mapped-item set. The answer should follow ordinary action reuse contracts, not special “dynamic graph” semantics.
 
 A reused deterministic collection should be able to recreate the same expansion without rerunning its producer. A stochastic collection with `reuse=never` should produce a new expansion observation even if its declared inputs match.
 
@@ -894,9 +894,9 @@ Otherwise longitudinal analysis may pool observations that were not given compar
 
 Corpbook distinguishes “no findings” from “this shard was never successfully reviewed.” GIWRI should ensure gather/reduce logic can reason over unresolved/failed mapped items without requiring domain-specific interpretation.
 
-A gather should be able to receive both committed successful child outcomes and explicit incomplete/failure metadata under declared policy.
+A gather should be able to receive both recorded successful child outcomes and explicit incomplete/failure metadata under declared policy.
 
-## RETAIN — partial resume via committed activation history
+## RETAIN — partial resume via recorded activation history
 
 Corpbook's phase-specific `--resume-validation-only` is useful but coarse. It illustrates why GIWRI should implement the stronger generic wake-list reconstruction model instead of a collection of subsystem-specific `--resume-X` modes.
 
@@ -966,7 +966,7 @@ Do not make the kernel decide whether two mapped activations are valid exchangea
 
 **Mechanisms:** cache keys, memoization, forced execution, seed identity.
 
-**GIWRI decision target:** ordinary action reuse policy governs collection producers; expansion consumes the committed result without inventing special purity assumptions.
+**GIWRI decision target:** ordinary action reuse policy governs collection producers; expansion consumes the recorded result without inventing special purity assumptions.
 
 ---
 
@@ -1002,7 +1002,7 @@ One mapped process exits 0 without its required structured output. Verify it is 
 
 ### Map expansion + interruption + resume
 
-A 20-item collection expands; 11 activations commit; execution stops. Resume should reconstruct the remaining 9 without rerunning the 11 or requiring a live scheduler continuation.
+A 20-item collection expands; 11 activations are recorded; execution stops. Resume should reconstruct the remaining 9 without rerunning the 11 or requiring a live scheduler continuation.
 
 ### Stochastic partition rerun
 
@@ -1091,13 +1091,13 @@ The generic lessons are:
 4. **Visibility is part of the effective input contract.** If routing restricts read scope, that fact belongs in provenance and comparability analysis.
 5. **Mapped activations are legitimate observations.** They can be compared within one graph instance and across runs as long as the evidence hierarchy and relevant covariates are preserved.
 6. **A missing result is not a negative result.** Corpbook learned this through a real silent-failure mode; GIWRI should encode the distinction structurally.
-7. **Partial fan-out success must not erase incomplete regions.** A gather needs explicit policy over committed, failed, unresolved, reused, and skipped children.
+7. **Partial fan-out success must not erase incomplete regions.** A gather needs explicit policy over recorded, failed, unresolved, reused, and skipped children.
 8. **Retries are attempts; richer semantic fallbacks are graph traversal.** Do not collapse them.
 9. **Ad hoc artifact directories are a prototype of a provenance store, not a model to copy.** GIWRI can make the same evidence queryable, immutable, identity-preserving, and longitudinal.
 10. **The routing algorithm belongs outside the engine.** GIWRI should make Corpbook's semantic partitioner, connectivity analysis, planner, auditors, and validators expressible as ordinary nodes. It should never acquire special concepts called “auditor,” “claim,” “subsystem,” or “validator.”
 
 The most consequential architecture change suggested by this specimen is therefore narrow:
 
-> **Keep declared semantic topology, but allow declared finite map/fan-out sites to instantiate runtime activations from committed collection values. Preserve the expansion, item bindings, effective visibility, and activation outcomes as immutable evidence.**
+> **Keep declared semantic topology, but allow declared finite map/fan-out sites to instantiate runtime activations from preserved collection values. Preserve the expansion, item bindings, effective visibility, and activation outcomes as immutable evidence.**
 
 That appears sufficient to capture the real workflow without opening the door to opaque self-modifying runtime graphs, and it strengthens rather than weakens EAGE: the authored map site remains a stable experimental object, while realized cardinality becomes another measurable property of execution.

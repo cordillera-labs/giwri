@@ -10,6 +10,20 @@ This document records the design direction before the exact storage format or au
 
 See [`decentralized-project-state.md`](decentralized-project-state.md) for the replication model that makes this history portable across machines while preserving branch structure and mergeable execution evidence.
 
+### Current implementation
+
+The M1 `giwri-lore` store and `giwri ritual` CLI implement the settled
+portions of this design: immutable revision records with observation
+identity, compare-and-set heads, two-level (textual/semantic) divergence
+reporting, unbound lineage, apocryphal imports, and exact-content
+correspondence reporting that does not claim historical origin. Cross-replica
+reconciliation and entity-lineage correspondence remain unimplemented,
+matching the open questions below. The CLI subcommand vocabulary
+(`track`/`status`/`record`/`snapshot`/`import`) is intentionally unstable and
+not a claim about the eventual reconciliation surface. See
+[`definition-revision-store.md`](definition-revision-store.md) for the
+as-built guide.
+
 ## A separate authoritative state domain
 
 Workflow-definition history should be a distinct engine-authoritative state domain, separate from ordinary workflow artifacts and outside workflow capabilities.
@@ -77,7 +91,7 @@ referenced definition revisions
 entity-lineage correspondence
 source origin metadata
 human/agent authoring provenance where known
-commit annotation/message where supplied
+record annotation/message where supplied
 ```
 
 Versions should form a history graph rather than assuming a single linear sequence. Experimental workflow development may branch, compare alternatives, and later merge decisions just as software source control does.
@@ -86,7 +100,7 @@ Versions should form a history graph rather than assuming a single linear sequen
 
 The identity scheme for definition revisions is settled. It follows the uniform durable identity law and the observation/content split already realized in `giwri-core`.
 
-**A definition revision is an independently created durable historical fact.** Creating one is an authoring event, and it receives its own opaque UUIDv7 observation identity, `DefinitionRevisionId`, joining the reserved observation namespaces. Two authors independently committing byte-identical content remain two distinct historical events; the revision record is not content-addressed.
+**A definition revision is an independently created durable historical fact.** Creating one is an authoring event, and it receives its own opaque UUIDv7 observation identity, `DefinitionRevisionId`, joining the reserved observation namespaces. Two authors independently recording byte-identical content remain two distinct historical events; the revision record is not content-addressed.
 
 **Parent pointers name revision observation identities.** Creating a revision against exact expected parent identities compares `DefinitionRevisionId` values. Concurrent authors working from the same parent naturally produce sibling revisions rather than last-writer-wins updates.
 
@@ -95,7 +109,9 @@ The identity scheme for definition revisions is settled. It follows the uniform 
 - the exact authored **document snapshot** digest — the whole root document's raw bytes under the `definition-text` domain;
 - the per-domain normalized digests — the Ritual under `normalized-definition`, and the fault overlay and run metadata each under their own reserved domains.
 
-**The document snapshot and the domain revisions are different identities.** The raw-bytes digest identifies the exact bytes the author had; it is provenance evidence and execution-pinning material. A domain revision's content identity is its normalized digest. A change confined to descriptive metadata or to formatting therefore produces a new document snapshot without producing a new Ritual content identity, exactly as DB-INV-01/DB-INV-02 in [`definition-bundling-and-continuation-semantics.md`](definition-bundling-and-continuation-semantics.md) require. Divergence reporting is correspondingly two-level: a working file may be textually diverged while semantically identical, and the two conditions are distinguishable by construction.
+**The document snapshot and the domain revisions are different identities.** The raw-bytes digest identifies the exact bytes the author had; it is content evidence and execution-pinning material, but equality with another revision's snapshot does not establish historical provenance between the observations. A domain revision's content identity is its normalized digest. A change confined to descriptive metadata or to formatting therefore produces a new document snapshot without producing a new Ritual content identity, exactly as DB-INV-01/DB-INV-02 in [`definition-bundling-and-continuation-semantics.md`](definition-bundling-and-continuation-semantics.md) require. Divergence reporting is correspondingly two-level: a working file may be textually diverged while semantically identical, and the two conditions are distinguishable by construction.
+
+> **Exact-content equality establishes content correspondence, not causal, authoring, transport, lineage, or historical provenance. Provenance requires an authoritative provenance fact.**
 
 ### Normalization contract — settled
 
@@ -114,7 +130,7 @@ Consequently two definitions differing only in the ordering of an order-free col
 
 Two replicas that independently create revisions from the same parent — or independently author identical content — mint distinct revision observations. That is correct history, not an error, and it converges the same way every observation family does: copied revision records merge idempotently by UUID.
 
-Reconciling *independently created* overlapping histories is an **intentional, explicitly invoked operation whose semantics are deferred**. A normalized-digest index may propose candidate correspondence (including exact-content origin recovery for copy/paste transport), but proposals never silently become authoritative lineage.
+Reconciling *independently created* overlapping histories is an **intentional, explicitly invoked operation whose semantics are deferred**. A normalized- or exact-content digest index may propose candidate correspondence, but content correspondence never silently becomes provenance or authoritative lineage. Replicating a copied revision record is different: the record carries the observation identity and explicit historical claims being replicated, which are then verified through the ordinary trusted storage primitives.
 
 ## GIWRI-mediated authoring is the intended edit path
 
@@ -205,21 +221,24 @@ The user-facing warning term for such a definition may be **apocryphal**.
 
 "Apocryphal" should describe uncertain or unavailable provenance, not invalidity. An apocryphal Ritual may be perfectly valid and executable. GIWRI should still snapshot its exact normalized definition and elaborated graph and may intentionally establish it as the root of a new local lineage.
 
-Import transport alone must not determine provenance quality. Copy/paste is not inherently apocryphal. If a pasted definition normalizes to the exact identity of a known published example, exported revision, registry entry, or otherwise verifiable source, GIWRI may recover that origin by content identity even though the user did not invoke a specialized import command.
+Import transport alone must not determine provenance quality. Copy/paste is provenance-neutral. If pasted bytes exactly match one or more known revisions or published examples, GIWRI may report those observations as **content correspondence**, but it may not claim that any one of them is the source of the paste without separate authoritative provenance evidence.
 
 Conversely, an elaborate workflow imported through a formal command is still provenance-incomplete if the claimed historical lineage cannot actually be established.
 
 Conceptually:
 
 ```text
-known published revision + exact digest match
-    -> known imported origin
+known revision(s) + exact digest match
+    -> exact-content correspondence only
 
-complete definition + no verifiable lineage
+copied authoritative revision/provenance record + verified content
+    -> historical provenance may be established
+
+complete definition + no authoritative lineage/provenance
     -> apocryphal import notice
        -> execute as exact preserved revision
        -> optionally establish new lineage root
-       -> or later bind to recovered evidence
+       -> or later tether/reconcile when authoritative evidence arrives
 ```
 
 GIWRI should avoid implying that apocryphal means unsafe, untrusted code, or semantically suspect. Code/workflow trust and lineage provenance are separate questions.
@@ -352,7 +371,7 @@ This supports controlled before/after studies, treatment branches, workflow abla
 
 ## Definition history is not Git, though Git is useful prior art
 
-An external Git repository can remain a useful authoring origin and GIWRI should record Git commit identity when definitions come from Git-controlled files.
+An external Git repository can remain a useful authoring origin and GIWRI should record Git revision identity when definitions come from Git-controlled files.
 
 But Git alone cannot provide the full longitudinal model GIWRI needs:
 
@@ -399,21 +418,22 @@ Physical deduplication between them is an implementation detail. Semantic author
 
 This direction should be settled before persisted graph identity is difficult to change, but several details remain intentionally open:
 
-- exact CLI command vocabulary for workflow mutation, status, import, binding, reconciliation, clone/fetch/merge, and bundle exchange;
+- exact CLI command vocabulary for workflow mutation, status, import, tethering, reconciliation, clone/fetch/merge, and bundle exchange;
 - whether graph-entity lineage IDs appear in authoring syntax or sidecar/registry metadata;
 - how semantic rename/split/merge correspondence is proposed and confirmed;
 - whether control-edge lineage receives stable identity directly or is derived from endpoint/entity relationships plus edge role;
 - how subgraph extraction/inlining affects entity lineage;
 - how elaboration/configuration identity is represented;
-- how external Git commits, generated definitions, published examples, exported revisions, and imported subgraphs are recorded as origins;
-- how content identity can recover provenance for copied/pasted definitions without requiring special transport tooling;
+- how external Git revisions, generated definitions, published examples, exported revisions, and imported subgraphs are recorded as authoritative provenance;
 - how definition-lineage merge revisions and cross-replica reconciliation are represented (branching by sibling revisions against explicit parents is settled; reconciliation is an intentional explicit operation, deferred);
-- how unbound sequences are bound into established lineage after raw editing;
-- how apocryphal imports are distinguished from intentionally new lineage roots;
+- how untethered sequences are tethered into established Grimoire ancestry after raw editing or ambiguous import;
+- how apocryphal imports are distinguished from intentionally new Grimoire roots in the final authority model;
 - exact replication/packing/transport protocol and trust/attestation model;
 - how divergent continuations of one unfinished graph instance are represented and resolved;
 - how long-lived histories are archived while retaining queryable semantics;
 - how simulator models and empirical cohorts pin the definition revisions from which they were learned.
+
+Exact-content provenance inference is intentionally **not** an open question: content equality provides correspondence only.
 
 These are appropriate subjects for the workflow-tooling failure matrix and the broader literature reviews. Source-control systems, schema/data lineage systems, experiment trackers, process-mining systems, model registries, and workflow platforms may each contain relevant mechanisms.
 

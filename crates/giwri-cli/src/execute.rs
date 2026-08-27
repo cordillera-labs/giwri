@@ -11,6 +11,15 @@
 //! or both ways — is always an exit-2 stderr diagnostic, `--json` or not,
 //! matching how clap itself reports a bad flag.
 //!
+//! `giwri ritual verify` is the one command whose *report* can fail it. An
+//! audit that walks a broken store has done its job; what it found is the
+//! answer, not a failure to produce one. So its full report — counts, and
+//! every problem with its own stable machine code — goes to stdout in either
+//! mode, in the ordinary success envelope under `--json`, and the exit code
+//! alone carries the verdict: 0 for a sound store, 1 for one with problems,
+//! the way a linter reports lint. Every other command's exit-1 failure is an
+//! error envelope as described above.
+//!
 //! A `--project` configuration can also be valid and still carry a Capture
 //! boundary entry that has no effect. That is a warning, never a failure:
 //! exit codes and reported identities are untouched, human mode prints a
@@ -25,6 +34,7 @@ use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
 use crate::error_code;
 use crate::inspect_command::{inspect_payload, render_table as render_inspect_table};
+use crate::ritual_command;
 use crate::validate_command::{summary_line, validate_payload};
 use crate::why_command::{
     explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
@@ -120,11 +130,35 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Err(parse_error) => return report_parse_error(&parse_error, out, err),
     };
 
+    // `ritual` subcommands take one plain positional path and read the
+    // `--project` flag as a store root rather than a `giwri.toml` file, so
+    // they are handled entirely on their own here. Every other subcommand
+    // shares one `FileArgs` and is narrowed to a [`DocumentCommand`], so
+    // nothing downstream of this match ever has to consider `Ritual` again.
+    let (file, document_command) = match &cli.command {
+        Command::Ritual { action } => {
+            return match ritual_command::run(cli.json, cli.project.as_deref(), action) {
+                Ok(report) => {
+                    let _ = writeln!(out, "{}", report.rendered);
+                    ExitCode::from(if report.sound {
+                        EXIT_SUCCESS
+                    } else {
+                        EXIT_FAILURE
+                    })
+                }
+                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+            };
+        }
+        Command::Validate { file } => (file, DocumentCommand::Validate),
+        Command::Inspect { file } => (file, DocumentCommand::Inspect),
+        Command::Why { file, question } => (file, DocumentCommand::Why(question)),
+    };
+
     // The one Ritual document path is resolved here, beside clap's own usage
     // errors and before any file is read: naming neither or both of its two
     // forms is a usage error, and the contract is that a usage error is
     // always an exit-2 stderr diagnostic, `--json` or not.
-    let path = match cli.command.file_args().resolve() {
+    let path = match file.resolve() {
         Ok(path) => path,
         Err(usage_error) => {
             let _ = writeln!(err, "{usage_error}");
@@ -145,13 +179,23 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
     }
 
-    match run_command(&cli, &path, warnings.clone()) {
+    match run_command(&document_command, cli.json, &path, warnings.clone()) {
         Ok(report) => {
             let _ = writeln!(out, "{report}");
             ExitCode::from(EXIT_SUCCESS)
         }
         Err(error) => report_error(&error, cli.json, warnings, out, err),
     }
+}
+
+/// The three document-analysis subcommands, narrowed away from
+/// [`Command::Ritual`] the moment it has been handled and returned from —
+/// downstream code that only ever runs once we already know it is not
+/// `Ritual` should not have to match it again.
+enum DocumentCommand<'a> {
+    Validate,
+    Inspect,
+    Why(&'a WhyQuestion),
 }
 
 fn report_parse_error(
@@ -198,7 +242,7 @@ fn report_error(
 /// `warnings` rides along only in the machine envelope; the human report has
 /// already had them printed to stderr, so that they are visible even when the
 /// command that follows goes on to fail.
-fn render_success<T: Serialize>(
+pub(crate) fn render_success<T: Serialize>(
     json: bool,
     warnings: Vec<MachineWarning>,
     payload: T,
@@ -213,43 +257,44 @@ fn render_success<T: Serialize>(
 }
 
 fn run_command(
-    cli: &Cli,
+    command: &DocumentCommand<'_>,
+    json: bool,
     path: &Path,
     warnings: Vec<MachineWarning>,
 ) -> Result<String, GiwriError> {
-    match &cli.command {
-        Command::Validate { .. } => {
+    match command {
+        DocumentCommand::Validate => {
             let loaded = load(path)?;
             let payload = validate_payload(&loaded);
-            Ok(render_success(cli.json, warnings, payload, |payload| {
+            Ok(render_success(json, warnings, payload, |payload| {
                 summary_line(payload)
             }))
         }
-        Command::Inspect { .. } => {
+        DocumentCommand::Inspect => {
             let loaded = load(path)?;
             let payload = inspect_payload(&loaded);
-            Ok(render_success(cli.json, warnings, payload, |payload| {
+            Ok(render_success(json, warnings, payload, |payload| {
                 render_inspect_table(payload)
             }))
         }
-        Command::Why { question, .. } => {
+        DocumentCommand::Why(question) => {
             let loaded = load(path)?;
             match question {
                 WhyQuestion::Edge { producer, consumer } => {
                     let answer = explain_edge(&loaded.graph, producer, consumer)?;
-                    Ok(render_success(cli.json, warnings, answer, |answer| {
+                    Ok(render_success(json, warnings, answer, |answer| {
                         render_edge(answer)
                     }))
                 }
                 WhyQuestion::Summon { name } => {
                     let answer = explain_summon(&loaded.graph, &loaded.plan, name)?;
-                    Ok(render_success(cli.json, warnings, answer, |answer| {
+                    Ok(render_success(json, warnings, answer, |answer| {
                         render_summon(answer)
                     }))
                 }
                 WhyQuestion::SkippedIf { name } => {
                     let answer = explain_skipped_if(&loaded.graph, name)?;
-                    Ok(render_success(cli.json, warnings, answer, |answer| {
+                    Ok(render_success(json, warnings, answer, |answer| {
                         render_skipped_if(answer)
                     }))
                 }

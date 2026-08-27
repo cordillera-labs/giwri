@@ -6,11 +6,15 @@
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
-use giwri_definition::{DefinitionError, GraphError, IdentityError, NormalizationError};
+use giwri_core::{LogicalPathError, ObservationIdError};
+use giwri_definition::{DefinitionError, GraphError, IdentityError, NameError, NormalizationError};
+use giwri_lore::{LoreError, ProvenanceNoteError};
 use std::fmt;
 
 /// What the CLI itself rejected: an argument shape it cannot resolve to one
-/// file, or a `why` question naming something the graph does not declare.
+/// file, a `why` question naming something the graph does not declare, or a
+/// `ritual` argument that cannot be resolved before the store is ever
+/// touched.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CliErrorKind {
     /// Both the file positional and `--file` were given.
@@ -31,6 +35,25 @@ pub enum CliErrorKind {
     UnknownSummon(String),
     /// An OS-level process argument is not valid UTF-8.
     NonUtf8Argument,
+    /// `ritual --project`: the named project root is not an existing
+    /// directory. Creating a store beneath a path that is not there yet would
+    /// silently found a project's whole definition history in the wrong place.
+    ProjectRootMissing,
+    /// `ritual`: the named document does not sit beneath the project root, so
+    /// it has no project-relative path to track it under.
+    PathOutsideProject,
+    /// `ritual`: the document's path, once made project-relative, is not a
+    /// portable tracked path.
+    MalformedTrackedPath(LogicalPathError),
+    /// `ritual record --expect-head`: the given value does not name a
+    /// revision.
+    MalformedRevisionId(ObservationIdError),
+    /// `ritual track --name` / `ritual import --name`: the given value is not
+    /// a valid authored name.
+    InvalidRitualName(NameError),
+    /// `ritual snapshot --note` / `ritual import --note`: the given value
+    /// cannot be preserved as a provenance note.
+    InvalidProvenanceNote(ProvenanceNoteError),
 }
 
 impl fmt::Display for CliErrorKind {
@@ -56,6 +79,27 @@ impl fmt::Display for CliErrorKind {
             ),
             Self::UnknownSummon(name) => write!(f, "no Summon named '{name}' is declared"),
             Self::NonUtf8Argument => f.write_str("the argument is not valid UTF-8"),
+            Self::ProjectRootMissing => {
+                f.write_str("the project root is not an existing directory")
+            }
+            Self::PathOutsideProject => {
+                f.write_str("the document is outside the project root and cannot be tracked there")
+            }
+            Self::MalformedTrackedPath(error) => {
+                write!(
+                    f,
+                    "the document's project-relative path is invalid: {error}"
+                )
+            }
+            Self::MalformedRevisionId(error) => {
+                write!(f, "'--expect-head' does not name a revision: {error}")
+            }
+            Self::InvalidRitualName(error) => {
+                write!(f, "'--name' is not a valid Ritual name: {error}")
+            }
+            Self::InvalidProvenanceNote(error) => {
+                write!(f, "'--note' cannot be preserved: {error}")
+            }
         }
     }
 }
@@ -97,18 +141,21 @@ impl fmt::Display for CliError {
 impl std::error::Error for CliError {}
 
 /// Every located rejection this binary can report, whichever layer detected
-/// it: reading the file, parsing the document, validating its graph, or
-/// resolving a `why` question against the validated graph.
+/// it: reading the file, parsing the document, validating its graph,
+/// resolving a `why` question against the validated graph, or the
+/// definition-revision store rejecting a `ritual` operation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GiwriError {
     Definition(DefinitionError),
     Graph(GraphError),
     Normalization(NormalizationError),
     Cli(CliError),
+    Lore(LoreError),
 }
 
 impl GiwriError {
-    /// The authored key path, CLI argument, or construct name that failed.
+    /// The authored key path, CLI argument, store path, or construct name
+    /// that failed.
     #[must_use]
     pub fn location(&self) -> &str {
         match self {
@@ -116,6 +163,7 @@ impl GiwriError {
             Self::Graph(error) => error.location(),
             Self::Normalization(error) => error.location(),
             Self::Cli(error) => error.location(),
+            Self::Lore(error) => error.location(),
         }
     }
 }
@@ -127,6 +175,7 @@ impl fmt::Display for GiwriError {
             Self::Graph(error) => write!(f, "{error}"),
             Self::Normalization(error) => write!(f, "{error}"),
             Self::Cli(error) => write!(f, "{error}"),
+            Self::Lore(error) => write!(f, "{error}"),
         }
     }
 }
@@ -142,6 +191,12 @@ impl From<DefinitionError> for GiwriError {
 impl From<GraphError> for GiwriError {
     fn from(error: GraphError) -> Self {
         Self::Graph(error)
+    }
+}
+
+impl From<LoreError> for GiwriError {
+    fn from(error: LoreError) -> Self {
+        Self::Lore(error)
     }
 }
 
@@ -165,6 +220,23 @@ impl From<CliError> for GiwriError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr as _;
+
+    fn malformed_path() -> LogicalPathError {
+        giwri_core::LogicalPath::new("/absolute").expect_err("rejects an absolute path")
+    }
+
+    fn malformed_revision_id() -> ObservationIdError {
+        giwri_core::DefinitionRevisionId::from_str("not-a-uuid").expect_err("rejects a non-UUID")
+    }
+
+    fn malformed_name() -> NameError {
+        NameError::Empty
+    }
+
+    fn malformed_note() -> ProvenanceNoteError {
+        giwri_lore::ProvenanceNote::new("").expect_err("rejects an empty note")
+    }
 
     /// A `NormalizationError` has no public constructor, so tests reach one
     /// the same way production code does: a metadata value with no canonical
@@ -196,41 +268,71 @@ mod tests {
 
     #[test]
     fn every_cli_error_kind_has_a_stable_message() {
-        let cases = [
+        let cases: Vec<(CliErrorKind, String)> = vec![
             (
                 CliErrorKind::ConflictingFileArguments,
-                "the Ritual document was named both positionally and with --file",
+                "the Ritual document was named both positionally and with --file".to_owned(),
             ),
             (
                 CliErrorKind::MissingFileArgument,
-                "no Ritual document was named; pass it positionally or with --file",
+                "no Ritual document was named; pass it positionally or with --file".to_owned(),
             ),
             (
                 CliErrorKind::UnreadableFile("not found".to_owned()),
-                "could not read the file: not found",
+                "could not read the file: not found".to_owned(),
             ),
             (
                 CliErrorKind::UnknownProducer("build".to_owned()),
-                "no Summon, expansion site, or gather named 'build' is declared",
+                "no Summon, expansion site, or gather named 'build' is declared".to_owned(),
             ),
             (
                 CliErrorKind::UnknownConsumer("build".to_owned()),
-                "no Summon named 'build' is declared",
+                "no Summon named 'build' is declared".to_owned(),
             ),
             (
                 CliErrorKind::NoSuchEdge {
                     producer: "a".to_owned(),
                     consumer: "b".to_owned(),
                 },
-                "'a' and 'b' are both declared, but no derived edge connects them",
+                "'a' and 'b' are both declared, but no derived edge connects them".to_owned(),
             ),
             (
                 CliErrorKind::UnknownSummon("report".to_owned()),
-                "no Summon named 'report' is declared",
+                "no Summon named 'report' is declared".to_owned(),
             ),
             (
                 CliErrorKind::NonUtf8Argument,
-                "the argument is not valid UTF-8",
+                "the argument is not valid UTF-8".to_owned(),
+            ),
+            (
+                CliErrorKind::ProjectRootMissing,
+                "the project root is not an existing directory".to_owned(),
+            ),
+            (
+                CliErrorKind::PathOutsideProject,
+                "the document is outside the project root and cannot be tracked there".to_owned(),
+            ),
+            (
+                CliErrorKind::MalformedTrackedPath(malformed_path()),
+                format!(
+                    "the document's project-relative path is invalid: {}",
+                    malformed_path()
+                ),
+            ),
+            (
+                CliErrorKind::MalformedRevisionId(malformed_revision_id()),
+                format!(
+                    "'--expect-head' does not name a revision: {}",
+                    malformed_revision_id()
+                ),
+            ),
+            (
+                CliErrorKind::InvalidRitualName(malformed_name()),
+                format!("'--name' is not a valid Ritual name: {}", malformed_name()),
+            ),
+            (
+                CliErrorKind::InvalidProvenanceNote(malformed_note()),
+                format!("'--note' cannot be preserved: {}", malformed_note()),
             ),
         ];
         for (kind, message) in cases {
@@ -270,6 +372,16 @@ mod tests {
         assert_eq!(
             cli.to_string(),
             "file: no Ritual document was named; pass it positionally or with --file"
+        );
+
+        let lore = GiwriError::from(LoreError::new(
+            "lore/rituals/head",
+            giwri_lore::LoreErrorKind::RitualNotTracked("ci.toml".to_owned()),
+        ));
+        assert_eq!(lore.location(), "lore/rituals/head");
+        assert_eq!(
+            lore.to_string(),
+            "lore/rituals/head: no Ritual is tracked at 'ci.toml'"
         );
 
         let cloned = cli.clone();

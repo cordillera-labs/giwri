@@ -451,7 +451,7 @@ Retention policy may eventually distinguish failure domains/storage classes rath
 
 ## 13. Replication success is evidence, not immortality
 
-A successful archive/replication operation may commit an observation that a provider acknowledged and GIWRI verified the immutable payload.
+A successful archive/replication operation may record an observation that a provider acknowledged and GIWRI verified the immutable payload.
 
 It must not become an eternal logical assertion that the provider can never lose data.
 

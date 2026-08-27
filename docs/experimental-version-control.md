@@ -107,7 +107,7 @@ This is the central philosophical distinction between an ordinary branch-oriente
 
 ## Project-state ancestry is the experimental phylogeny
 
-Committed project states form immutable ancestry:
+Recorded project states form immutable ancestry:
 
 ```text
 R0
@@ -158,7 +158,7 @@ Normative state-lineage semantics live in [`project-state-lineage-and-selection.
 GIWRI distinguishes three acts that ordinary systems often blur:
 
 ```text
-Commit
+Record
     -> this immutable state/evidence exists
 
 Promotion / Advance
@@ -255,8 +255,9 @@ The ordinary mutable project root is a working projection, not GIWRI's authorita
 
 GIWRI uses distinct operations:
 
-- **Commit** — establish authoritative immutable GIWRI state/history;
-- **Capture** — observe mutable filesystem state and commit it as immutable state;
+- **Preserve** — make immutable semantic values durably available;
+- **Record** — establish authoritative historical facts/references;
+- **Capture** — observe mutable filesystem state, preserve it as immutable content, and record the Capture observation;
 - **Promotion / Advance** — select immutable state as the next accepted anchor of a named project-state lineage;
 - **Materialize** — reconstruct immutable state into a private Waking execution view;
 - **Publish** — apply selected immutable state to an external mutable filesystem.
@@ -277,7 +278,7 @@ Publish R23 -> ./debug-reproduction
 
 which materializes historical state externally without declaring it accepted lineage.
 
-> **Committing a result does not select it. Promoting it selects it. Publishing it changes a mutable external projection.**
+> **Recording a result does not select it. Promoting it selects it. Publishing it changes a mutable external projection.**
 
 ### Preservation-first Publish
 
@@ -285,7 +286,7 @@ Publish remains an explicit external effect.
 
 Safe/create-only mode does not overwrite existing conflicting paths.
 
-Merge mode captures the current mutable destination, computes a merge from preserved immutable operands, commits the merge result, and only then mutates the destination.
+Merge mode captures the current mutable destination, computes a merge from preserved immutable operands, records the merge result, and only then mutates the destination.
 
 Force mode bypasses reconciliation but not preservation. Any managed mutable state GIWRI would overwrite/delete must become recoverable immutable GIWRI state before GIWRI makes it unreachable from the live root.
 
@@ -313,7 +314,7 @@ GIWRI should not require Git for its own definition, execution, artifact, projec
 
 If a GIWRI project is copied to a machine that has no `.git` directory, its history should still answer what definitions/project states were executed, which ancestry exists, which states were selected to continue named lineages, what evidence was produced, and how replicas converge.
 
-Git-controlled source may still be imported as an origin and Git commit identities should be retained where available.
+Git-controlled source may still be imported as an origin and Git revision identities should be retained where available.
 
 > **Git may be an origin or interoperability layer. It is not GIWRI's historical authority.**
 
@@ -334,7 +335,7 @@ At minimum the persisted model must represent:
 - Capture observations introducing external mutable state;
 - independent Materialize/Publish selection of historical states;
 - conflict reporting when generic merge cannot reconcile descendants;
-- origin metadata for Git commits/external snapshots without making that origin authoritative.
+- origin metadata for Git revisions/external snapshots without making that origin authoritative.
 
 The exact source-merge UX can remain open. The identity/history shape cannot.
 

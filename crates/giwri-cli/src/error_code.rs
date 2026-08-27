@@ -14,6 +14,7 @@ use giwri_definition::{
     CanonicalJsonError, CaptureWarningKind, DefinitionErrorKind, GraphErrorKind,
     NormalizationErrorKind,
 };
+use giwri_lore::LoreErrorKind;
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
@@ -24,6 +25,7 @@ pub fn code(error: &GiwriError) -> &'static str {
         GiwriError::Graph(error) => graph_code(error.kind()),
         GiwriError::Normalization(error) => normalization_code(error.kind()),
         GiwriError::Cli(error) => cli_code(error.kind()),
+        GiwriError::Lore(error) => lore_code(error.kind()),
     }
 }
 
@@ -125,6 +127,50 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::NoSuchEdge { .. } => "no_such_edge",
         CliErrorKind::UnknownSummon(_) => "unknown_summon",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
+        CliErrorKind::ProjectRootMissing => "project_root_missing",
+        CliErrorKind::PathOutsideProject => "path_outside_project",
+        CliErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path",
+        CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
+        CliErrorKind::InvalidRitualName(_) => "invalid_ritual_name",
+        CliErrorKind::InvalidProvenanceNote(_) => "invalid_provenance_note",
+    }
+}
+
+/// The stable machine code for one [`LoreErrorKind`], whichever store
+/// rejection produced it.
+fn lore_code(kind: &LoreErrorKind) -> &'static str {
+    match kind {
+        LoreErrorKind::StoreNotInitialized => "store_not_initialized",
+        LoreErrorKind::UnreadableStore(_) => "unreadable_store",
+        LoreErrorKind::UnwritableStore(_) => "unwritable_store",
+        LoreErrorKind::UnexpectedStoreEntry(_) => "unexpected_store_entry",
+        LoreErrorKind::MalformedRecordBytes(_) => "malformed_record_bytes",
+        LoreErrorKind::DuplicateRecordMember(_) => "duplicate_record_member",
+        LoreErrorKind::UnknownRecordMember(_) => "unknown_record_member",
+        LoreErrorKind::MissingRecordMember => "missing_record_member",
+        LoreErrorKind::MisplacedRecordMember(_) => "misplaced_record_member",
+        LoreErrorKind::UnexpectedMemberShape { .. } => "unexpected_member_shape",
+        LoreErrorKind::UnsupportedRecordSchema(_) => "unsupported_record_schema",
+        LoreErrorKind::UnknownVocabulary { .. } => "unknown_vocabulary",
+        LoreErrorKind::MalformedObservationIdentity(_) => "malformed_observation_identity",
+        LoreErrorKind::MalformedDigest(_) => "malformed_digest",
+        LoreErrorKind::UnexpectedDigestDomain { .. } => "unexpected_digest_domain",
+        LoreErrorKind::MalformedRitualName(_) => "malformed_ritual_name",
+        LoreErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path_record",
+        LoreErrorKind::MalformedProvenanceNote(_) => "malformed_provenance_note",
+        LoreErrorKind::StorageKeyMismatch { .. } => "storage_key_mismatch",
+        LoreErrorKind::SnapshotDigestMismatch => "snapshot_digest_mismatch",
+        LoreErrorKind::MissingSnapshotPayload => "missing_snapshot_payload",
+        LoreErrorKind::ConflictingRevisionRecord => "conflicting_revision_record",
+        LoreErrorKind::RecordedIdentityMismatch(_) => "recorded_identity_mismatch",
+        LoreErrorKind::RitualAlreadyTracked(_) => "ritual_already_tracked",
+        LoreErrorKind::RitualNotTracked(_) => "ritual_not_tracked",
+        LoreErrorKind::ExpectedHeadMismatch { .. } => "expected_head_mismatch",
+        LoreErrorKind::UnknownParentRevision(_) => "unknown_parent_revision",
+        LoreErrorKind::MissingRevisionRecord(_) => "missing_revision_record",
+        LoreErrorKind::RevisionParentCycle(_) => "revision_parent_cycle",
+        LoreErrorKind::IdenticalContent => "identical_content",
+        LoreErrorKind::UnidentifiableDocument(_) => "unidentifiable_document",
     }
 }
 
@@ -481,10 +527,200 @@ mod tests {
             ),
             (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
+            (CliErrorKind::ProjectRootMissing, "project_root_missing"),
+            (CliErrorKind::PathOutsideProject, "path_outside_project"),
+            (
+                CliErrorKind::MalformedTrackedPath(giwri_core::LogicalPath::new("").unwrap_err()),
+                "malformed_tracked_path",
+            ),
+            (
+                CliErrorKind::MalformedRevisionId(
+                    "not-a-uuid"
+                        .parse::<giwri_core::DefinitionRevisionId>()
+                        .unwrap_err(),
+                ),
+                "malformed_revision_id",
+            ),
+            (
+                CliErrorKind::InvalidRitualName(giwri_definition::Name::new("").unwrap_err()),
+                "invalid_ritual_name",
+            ),
+            (
+                CliErrorKind::InvalidProvenanceNote(
+                    giwri_lore::ProvenanceNote::new("").unwrap_err(),
+                ),
+                "invalid_provenance_note",
+            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_layout_and_record_lore_kind_has_a_stable_code() {
+        let cases: &[(LoreErrorKind, &str)] = &[
+            (LoreErrorKind::StoreNotInitialized, "store_not_initialized"),
+            (
+                LoreErrorKind::UnreadableStore(String::new()),
+                "unreadable_store",
+            ),
+            (
+                LoreErrorKind::UnwritableStore(String::new()),
+                "unwritable_store",
+            ),
+            (
+                LoreErrorKind::UnexpectedStoreEntry(String::new()),
+                "unexpected_store_entry",
+            ),
+            (
+                LoreErrorKind::MalformedRecordBytes(String::new()),
+                "malformed_record_bytes",
+            ),
+            (
+                LoreErrorKind::DuplicateRecordMember(String::new()),
+                "duplicate_record_member",
+            ),
+            (
+                LoreErrorKind::UnknownRecordMember(String::new()),
+                "unknown_record_member",
+            ),
+            (LoreErrorKind::MissingRecordMember, "missing_record_member"),
+            (
+                LoreErrorKind::MisplacedRecordMember(String::new()),
+                "misplaced_record_member",
+            ),
+            (
+                LoreErrorKind::UnexpectedMemberShape {
+                    expected: "a string",
+                    found: "an array",
+                },
+                "unexpected_member_shape",
+            ),
+            (
+                LoreErrorKind::UnsupportedRecordSchema(String::new()),
+                "unsupported_record_schema",
+            ),
+            (
+                LoreErrorKind::UnknownVocabulary {
+                    value: String::new(),
+                    expected: "'bound' or 'unbound'",
+                },
+                "unknown_vocabulary",
+            ),
+        ];
+        for (kind, expected) in cases {
+            assert_eq!((kind, lore_code(kind)), (kind, *expected));
+        }
+
+        let error = GiwriError::Lore(giwri_lore::LoreError::new(
+            "x",
+            LoreErrorKind::StoreNotInitialized,
+        ));
+        assert_eq!(code(&error), "store_not_initialized");
+    }
+
+    #[test]
+    fn every_content_and_operation_lore_kind_has_a_stable_code() {
+        use giwri_core::{ContentDigest, DefinitionRevisionId, DigestDomain};
+        use giwri_definition::DocumentIdentity;
+        use std::str::FromStr as _;
+
+        let revision = DefinitionRevisionId::generate();
+        let malformed_identity = DefinitionRevisionId::from_str("not-a-uuid").unwrap_err();
+        let malformed_digest = ContentDigest::from_str("not-a-digest").unwrap_err();
+        let malformed_name = giwri_definition::Name::new("").unwrap_err();
+        let malformed_path = giwri_core::LogicalPath::new("/absolute").unwrap_err();
+        let malformed_note = giwri_lore::ProvenanceNote::new("").unwrap_err();
+        let unidentifiable = DocumentIdentity::compute("not a document").unwrap_err();
+
+        let cases: &[(LoreErrorKind, &str)] = &[
+            (
+                LoreErrorKind::MalformedObservationIdentity(malformed_identity),
+                "malformed_observation_identity",
+            ),
+            (
+                LoreErrorKind::MalformedDigest(malformed_digest),
+                "malformed_digest",
+            ),
+            (
+                LoreErrorKind::UnexpectedDigestDomain {
+                    expected: DigestDomain::DefinitionText,
+                    found: DigestDomain::NormalizedDefinition,
+                },
+                "unexpected_digest_domain",
+            ),
+            (
+                LoreErrorKind::MalformedRitualName(malformed_name),
+                "malformed_ritual_name",
+            ),
+            (
+                LoreErrorKind::MalformedTrackedPath(malformed_path),
+                "malformed_tracked_path_record",
+            ),
+            (
+                LoreErrorKind::MalformedProvenanceNote(malformed_note),
+                "malformed_provenance_note",
+            ),
+            (
+                LoreErrorKind::StorageKeyMismatch {
+                    expected: String::new(),
+                    found: String::new(),
+                },
+                "storage_key_mismatch",
+            ),
+            (
+                LoreErrorKind::SnapshotDigestMismatch,
+                "snapshot_digest_mismatch",
+            ),
+            (
+                LoreErrorKind::MissingSnapshotPayload,
+                "missing_snapshot_payload",
+            ),
+            (
+                LoreErrorKind::ConflictingRevisionRecord,
+                "conflicting_revision_record",
+            ),
+            (
+                LoreErrorKind::RecordedIdentityMismatch(String::new()),
+                "recorded_identity_mismatch",
+            ),
+            (
+                LoreErrorKind::RitualAlreadyTracked(String::new()),
+                "ritual_already_tracked",
+            ),
+            (
+                LoreErrorKind::RitualNotTracked(String::new()),
+                "ritual_not_tracked",
+            ),
+            (
+                LoreErrorKind::ExpectedHeadMismatch {
+                    expected: revision,
+                    found: revision,
+                },
+                "expected_head_mismatch",
+            ),
+            (
+                LoreErrorKind::UnknownParentRevision(revision),
+                "unknown_parent_revision",
+            ),
+            (
+                LoreErrorKind::MissingRevisionRecord(revision),
+                "missing_revision_record",
+            ),
+            (
+                LoreErrorKind::RevisionParentCycle(revision),
+                "revision_parent_cycle",
+            ),
+            (LoreErrorKind::IdenticalContent, "identical_content"),
+            (
+                LoreErrorKind::UnidentifiableDocument(unidentifiable),
+                "unidentifiable_document",
+            ),
+        ];
+        for (kind, expected) in cases {
+            assert_eq!((kind, lore_code(kind)), (kind, *expected));
         }
     }
 

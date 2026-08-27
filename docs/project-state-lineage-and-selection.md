@@ -28,7 +28,7 @@ GIWRI therefore treats immutable project states as an ancestry graph and adds ex
 
 The central laws are:
 
-> **Commit says that a state or observation exists. Promotion says that a selected state advances a named maintained lineage. Publish says that selected immutable state is projected into an external mutable filesystem. None implies another.**
+> **Record says that a state or observation exists. Promotion says that a selected state advances a named maintained lineage. Publish says that selected immutable state is projected into an external mutable filesystem. None implies another.**
 
 > **Historical existence is not lineage membership. Successful execution is not promotion. Promotion is explicit selection.**
 
@@ -42,7 +42,7 @@ The central laws are:
 
 GIWRI already defines immutable project/source states and explicitly rejects a global mutable "latest project tree" inside execution.
 
-A committed project-state result may have one or more immutable parent states:
+A recorded project-state result may have one or more immutable parent states:
 
 ```text
 R0
@@ -131,7 +131,7 @@ An evaluator or policy may recommend a state. **Selection authority must still c
 The separation is:
 
 ```text
-Commit
+Record
     -> this state/evidence exists
 
 Promotion / Advance
@@ -402,7 +402,7 @@ means:
 
 The immutable states that constitute its history remain historical facts.
 
-Interment does not apply a generic live/dead property to every committed `TreeDigest`, retained failure state, or anonymous experimental descendant.
+Interment does not apply a generic live/dead property to every recorded `TreeDigest`, retained failure state, or anonymous experimental descendant.
 
 This corrects an overly broad earlier framing in which arbitrary exact immutable project states could themselves be Interment targets.
 
@@ -662,7 +662,7 @@ The architecture reserves these project-state meanings:
 
 Before durable project-state lineage schema is frozen, tests should demonstrate at least:
 
-1. thousands of committed sibling descendants can exist without creating named lineages;
+1. thousands of recorded sibling descendants can exist without creating named lineages;
 2. Promotion selects exactly one immutable descendant as a named anchor without deleting siblings;
 3. successful execution does not automatically create a Promotion;
 4. an unnamed failed/rejected descendant remains ancestrally queryable;
@@ -684,7 +684,7 @@ Before durable project-state lineage schema is frozen, tests should demonstrate 
 
 GIWRI's experimental history should look less like a queue of temporary feature branches waiting to merge and more like a preserved population evolving under explicit selection.
 
-The vast majority of committed experimental descendants may never enter a maintained lineage. That is expected.
+The vast majority of recorded experimental descendants may never enter a maintained lineage. That is expected.
 
 They remain useful because the historical population explains what was tried, what failed, what was rejected, what alternatives existed, and what accepted states were selected from that variation.
 

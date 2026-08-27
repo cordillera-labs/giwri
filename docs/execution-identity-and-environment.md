@@ -94,7 +94,7 @@ versioned content-derived ID
 
 Neither substitutes for the other. A fresh Activation may have a new UUIDv7 while resolving to content with an already-existing `ContentDigest`; two independent Captures may have different UUIDv7 observation identities while referencing the same immutable tree.
 
-The persistence model need not assign durable identity to ephemeral internal work that never becomes an authoritative historical fact. The precise commit/crash boundary that determines when an attempted operation must already have authoritative durable identity is specified by the commit/result lifecycle semantics rather than by inventing a third identity class.
+The persistence model need not assign durable identity to ephemeral internal work that never becomes an authoritative historical fact. The precise record/crash boundary that determines when an attempted operation must already have authoritative durable identity is specified by the record/result lifecycle semantics rather than by inventing a third identity class.
 
 ## Run fingerprint
 
