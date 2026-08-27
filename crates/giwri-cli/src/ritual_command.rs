@@ -671,17 +671,17 @@ mod tests {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n\n",
+        "giwri_schema = \"0.1.0\"\n\n",
         "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n\n",
+        "giwri_schema = \"0.1.0\"\n\n",
         "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",

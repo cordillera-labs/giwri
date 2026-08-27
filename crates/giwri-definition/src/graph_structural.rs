@@ -1016,7 +1016,7 @@ mod tests {
     }
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
-        let text = format!("giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\n{body}");
+        let text = format!("giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\n{body}");
         ValidatedRitual::validate(document(&text))
     }
 

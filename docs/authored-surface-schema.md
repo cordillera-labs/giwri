@@ -22,7 +22,7 @@ Normalized identity is the canonical identity of what was explicitly authored, m
 ## `giwri.toml`
 
 ```toml
-giwri_schema = "0.0.1"
+giwri_schema = "0.1.0"
 
 [project]
 name = "example-service"        # human label; not a GIWRI identity
@@ -49,7 +49,7 @@ Open, deferred to the tracked-Ritual registration design: whether `giwri.toml` c
 Three top-level domain tables, each independently normalized and digested under its own domain:
 
 ```toml
-giwri_schema = "0.0.1"
+giwri_schema = "0.1.0"
 
 [ritual]        # functional definition — normalized-definition domain
 [fault_overlay] # execution overlay — its own domain; absent when unfaulted
@@ -65,7 +65,7 @@ The **`fault_overlay` 0.0.1 authored surface is closed and versioned**. Its acce
 An author declares **one** version, and only one: `giwri_schema`, a required top-level key of every authored file — Ritual root documents and `giwri.toml` alike.
 
 ```toml
-giwri_schema = "0.0.1"
+giwri_schema = "0.1.0"
 ```
 
 The value is a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes, so every version has exactly one spelling. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
@@ -75,6 +75,9 @@ Underneath, the domains still version separately: the `[ritual]` surface, the `[
 | `giwri_schema` | ritual | fault_overlay | project |
 | --- | --- | --- | --- |
 | `0.0.1` | `0.0.1` | `0.0.1` | `0.0.1` |
+| `0.1.0` | `0.1.0` | `0.0.1` | `0.1.0` |
+
+The second row is the property stated rather than asserted: `0.1.0` moves the `[ritual]` surface (`ambiguous_retry`, the closed capability vocabulary) and the `giwri.toml` surface, and deliberately leaves `fault_overlay` at `0.0.1` because nothing in the overlay surface changed. Every normalized-Ritual identity therefore changes across the bump and every normalized fault-overlay record stays byte-identical, which is what domain isolation is for.
 
 One authored constant therefore cannot name a combination of domain versions the build does not implement — the failure mode a per-domain key invites, where each key is individually valid and the combination is not — and an author has one thing to write and one thing to bump. This is the shape Rust editions and Compose file versions converged on for the same reason. The bookkeeping the table adds is engine-side and pinned by tests.
 
@@ -108,6 +111,7 @@ entries = ["fetch-sources"]
 [ritual.summon.build]
 command = ["make", "build"]
 reuse   = "exact"                    # omitted -> "never"
+ambiguous_retry = "safe"             # omitted -> derived from declared authority
 runtime = { capabilities = [], timeout = "15m" }
 input = [
   { from = "fetch-sources.sources", target = "/workspace/", access = "read" },
@@ -122,7 +126,8 @@ slots.artifacts = { path = "/dist/", kind = "tree" }
 
 - **`command`** — argv array. Shell interpretation only when explicitly spelled (`["sh", "-c", ...]`).
 - **`reuse`** — reuse policy; `"never"` when omitted, per the settled conservative default.
-- **`runtime`** — the runtime/capability contract. The V1 vocabulary is deliberately minimal (`capabilities` string list, `timeout`); the full capability/resource vocabulary is open and additive.
+- **`ambiguous_retry`** — whether replay is permitted after a recorded Waking that never produced an authoritative `WakingResult`. The vocabulary is the closed pair `"safe"` / `"unsafe"`, and the field is optional. Omitted, the effective value is **derived from declared external-effect authority**: `unsafe` when the Summon declares an `effect` binding or any effect-capable capability, `safe` otherwise. An explicit declaration wins in both directions, including the one that merely restates the derived value — the normalized record keeps `ambiguous_retry` only when it was authored, because recovery provenance has to be able to say that an *explicit* declaration authorized or blocked replay. The elaborated graph records the effective value always. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md); this field governs only the missing-result state, never a known terminal outcome.
+- **`runtime`** — the runtime/capability contract. The V1 vocabulary is deliberately minimal: `timeout` (authored text, grammar not yet settled) and `capabilities`, a **closed** set whose V1 membership is exactly `network`. An unknown capability string is a located validation error naming the accepted set rather than an inert declaration, because the `ambiguous_retry` default is derived from what the declared capabilities are classified as, and an open string list could not be classified without guessing what the process would do — exactly what AR-INV-01 forbids. `Capability` says what authority was granted, never what was done with it; widening the set is a `giwri_schema` change. The full capability/resource vocabulary remains open and additive in that sense.
 - **`binding`** — filesystem bindings: `kind` is one of the closed five (`read` / `edit` / `create` / `scratch` / `effect`); `path` **names one node**, and the scope it declares is that node together with everything beneath it — for a node that is a file, that is just the file, because nothing is beneath it. A trailing slash is accepted and insignificant, so `/dist` and `/dist/` are the same declaration. Equal scopes do not establish an arbitrary priority: incompatible equal-mode declarations remain validation errors. The one compositional equal-scope rule is `read + edit = edit`: inherited immutable content and private writable authority over exactly that content form one coherent editable scope. A binding beneath another is an ordinary refinement, permitted or rejected by the settled refinement table for that pair of kinds. Non-filesystem effect addressing is open; V1 `effect` bindings name filesystem paths.
 - **`slots`** — the named semantic outputs of the Summon's result contract (below).
 - **`input`** — consumer-side value bindings (below). A `read` binding for an input target is implied by the input entry itself and is not declared twice. `target` names one node under the same rule as `binding`, and the trailing slash is equally insignificant there: whether the bound value is a file, a tree, or a collection is settled by the **declared kind of the slot it binds**, never by the punctuation of the target. An `edit` binding may name that exact same scope: the input supplies the immutable base and the edit grants private mutable authority over the whole materialized value. This is especially useful for agents that may need to modify or create files anywhere in a workspace and whose eventual edit set cannot be predicted statically. Narrow edit scopes are an authoring convention for least authority and tighter envelopes, not a correctness requirement. Each input entry is stated once: two entries in one `input` list that bind the same value at the same node under the same access are a validation error, because the repetition would derive one binding twice while the elaborated graph carries it once — and, the slash being insignificant, `/in` and `/in/` are the same node for that comparison.
@@ -334,7 +339,7 @@ input = [
 ## Worked example
 
 ```toml
-giwri_schema = "0.0.1"
+giwri_schema = "0.1.0"
 
 [ritual]
 name = "ci-pipeline"
@@ -467,7 +472,7 @@ tags      = ["ci", "demo"]
 ## Deliberately open
 
 - non-filesystem `effect` addressing (network, databases, services);
-- the full runtime/capability/resource vocabulary beyond the minimal V1 set;
+- the full runtime/capability/resource vocabulary beyond the closed V1 `{ network }` capability set and the uninterpreted `timeout` text;
 - the typed result-envelope contract (reserved for future policy predicates);
 - the fault-family vocabulary and Milestone-5 fault execution semantics beyond the closed `fault_overlay` 0.0.1 authored shape;
 - tracked-Ritual registry/default pointer in `giwri.toml`;
