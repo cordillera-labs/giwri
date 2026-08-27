@@ -6,6 +6,7 @@
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
+use crate::exec_error::ExecError;
 use giwri_core::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_definition::{DefinitionError, GraphError, IdentityError, NameError, NormalizationError};
 use giwri_lore::LoreError;
@@ -151,6 +152,7 @@ pub enum GiwriError {
     Normalization(NormalizationError),
     Cli(CliError),
     Lore(LoreError),
+    Exec(ExecError),
 }
 
 impl GiwriError {
@@ -164,6 +166,7 @@ impl GiwriError {
             Self::Normalization(error) => error.location(),
             Self::Cli(error) => error.location(),
             Self::Lore(error) => error.location(),
+            Self::Exec(error) => error.location(),
         }
     }
 }
@@ -176,6 +179,7 @@ impl fmt::Display for GiwriError {
             Self::Normalization(error) => write!(f, "{error}"),
             Self::Cli(error) => write!(f, "{error}"),
             Self::Lore(error) => write!(f, "{error}"),
+            Self::Exec(error) => write!(f, "{error}"),
         }
     }
 }
@@ -214,6 +218,12 @@ impl From<IdentityError> for GiwriError {
 impl From<CliError> for GiwriError {
     fn from(error: CliError) -> Self {
         Self::Cli(error)
+    }
+}
+
+impl From<ExecError> for GiwriError {
+    fn from(error: ExecError) -> Self {
+        Self::Exec(error)
     }
 }
 
@@ -391,5 +401,15 @@ mod tests {
         let cloned = cli.clone();
         assert_eq!(cloned, cli);
         assert!(format!("{cli:?}").contains("Cli"));
+
+        let exec = GiwriError::from(crate::exec_error::ExecError::new(
+            "--entry",
+            crate::exec_error::ExecErrorKind::UndeclaredEntry("build".to_owned()),
+        ));
+        assert_eq!(exec.location(), "--entry");
+        assert_eq!(
+            exec.to_string(),
+            "--entry: 'build' is not a declared entry of this Ritual"
+        );
     }
 }

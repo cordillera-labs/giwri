@@ -56,14 +56,19 @@
 //! on stderr, `--json` or not, matching how `clap` reports its own usage
 //! errors.
 
+mod awaken_command;
+mod capture_command;
 mod capture_warning_report;
 mod cli;
 mod cli_error;
 mod document_loading;
 mod error_code;
+mod exec_error;
 mod execute;
 mod identity_payload;
 mod inspect_command;
+mod provenance;
+mod publish_command;
 mod ritual_command;
 mod validate_command;
 mod why_command;

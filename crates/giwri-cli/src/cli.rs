@@ -46,7 +46,7 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Debug, PartialEq, Subcommand)]
 pub enum Command {
     /// Parse and graph-validate a Ritual root document.
     Validate {
@@ -73,6 +73,37 @@ pub enum Command {
         #[command(subcommand)]
         action: RitualCommand,
     },
+    /// Parse, validate, and execute a Ritual root document's declared
+    /// entries against the project's engine substrate.
+    Awaken {
+        /// The Ritual root document to execute.
+        path: PathBuf,
+        /// The declared entry to activate. Required when the Ritual declares
+        /// more than one; repeatable to select several.
+        #[arg(long = "entry")]
+        entry: Vec<String>,
+        /// Stream one `EventEnvelope` NDJSON line per authoritative
+        /// execution fact as it is recorded, ending with the same terminal
+        /// envelope `--json` alone would print.
+        #[arg(long)]
+        events: bool,
+        /// Run every Waking without kernel-enforced isolation. The default
+        /// is the real sandbox; this is an explicit, recorded fallback.
+        #[arg(long)]
+        unsandboxed: bool,
+    },
+    /// Preserve the mutable project root's current state as one immutable,
+    /// durably recorded observation.
+    Capture,
+    /// Apply an already-preserved immutable tree to an external mutable
+    /// filesystem in safe, create-only mode.
+    Publish {
+        /// The tree to publish.
+        tree_digest: String,
+        /// The external destination to publish to.
+        #[arg(long = "to")]
+        to: PathBuf,
+    },
 }
 
 /// One operation against the definition-revision store for a tracked Ritual.
@@ -83,7 +114,7 @@ pub enum Command {
 /// project* that document lives, and one plain positional path keeps that one
 /// unambiguous. [`Self::Verify`] names no document at all — it audits the
 /// whole store, which the `--project` root already identifies.
-#[derive(Debug, Subcommand)]
+#[derive(Debug, PartialEq, Subcommand)]
 pub enum RitualCommand {
     /// Establish a Ritual's history and a maintained continuation through it.
     Track {
@@ -157,7 +188,7 @@ pub enum RitualCommand {
     Verify,
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Debug, PartialEq, Subcommand)]
 pub enum WhyQuestion {
     /// Why a derived edge exists between two named producers.
     Edge { producer: String, consumer: String },
@@ -201,6 +232,9 @@ mod tests {
                     RitualCommand::Verify => "verify",
                 }
             ),
+            Command::Awaken { .. } => "awaken".to_owned(),
+            Command::Capture => "capture".to_owned(),
+            Command::Publish { .. } => "publish".to_owned(),
         }
     }
 
@@ -326,5 +360,70 @@ mod tests {
     #[test]
     fn ritual_track_requires_a_name() {
         assert!(Cli::try_parse_from(["giwri", "ritual", "track", "r.toml"]).is_err());
+    }
+
+    #[test]
+    fn awaken_parses_a_path_repeated_entries_and_the_unsandboxed_flag() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "awaken",
+            "r.toml",
+            "--entry",
+            "a",
+            "--entry",
+            "b",
+            "--unsandboxed",
+        ])
+        .unwrap();
+        assert_eq!(shape(&cli.command), "awaken");
+        assert_eq!(
+            cli.command,
+            Command::Awaken {
+                path: PathBuf::from("r.toml"),
+                entry: vec!["a".to_owned(), "b".to_owned()],
+                events: false,
+                unsandboxed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn awaken_json_and_events_both_parse_at_the_clap_level() {
+        // `--json` and `--events` sit at different parser levels (global vs.
+        // subcommand-local), so clap cannot express their conflict; `execute`
+        // enforces it instead, as a usage error, the same way `FileArgs`
+        // does for its own two-forms-at-once case.
+        let cli = Cli::try_parse_from(["giwri", "--json", "awaken", "r.toml", "--events"]).unwrap();
+        assert!(cli.json);
+        assert_eq!(
+            cli.command,
+            Command::Awaken {
+                path: PathBuf::from("r.toml"),
+                entry: Vec::new(),
+                events: true,
+                unsandboxed: false,
+            }
+        );
+    }
+
+    #[test]
+    fn capture_parses_with_no_further_arguments() {
+        let cli = Cli::try_parse_from(["giwri", "--project", "p", "capture"]).unwrap();
+        assert_eq!(shape(&cli.command), "capture");
+        assert_eq!(cli.command, Command::Capture);
+    }
+
+    #[test]
+    fn publish_parses_a_tree_digest_and_a_destination() {
+        let cli =
+            Cli::try_parse_from(["giwri", "publish", "tree:blake3:ab", "--to", "out"]).unwrap();
+        assert_eq!(shape(&cli.command), "publish");
+        assert_eq!(
+            cli.command,
+            Command::Publish {
+                tree_digest: "tree:blake3:ab".to_owned(),
+                to: PathBuf::from("out"),
+            }
+        );
     }
 }

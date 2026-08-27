@@ -1,0 +1,1583 @@
+//! `giwri awaken <file> [--entry <name>]...`: parse, graph-validate, and
+//! execute a Ritual root document's declared entries against the project's
+//! shared engine substrate.
+//!
+//! This is the first real caller that composes [`giwri_exec::traverse`],
+//! [`giwri_exec::resolve_inputs`], and the Waking [`giwri_exec::Executor`]
+//! end to end. Composing those into one Activation-by-Activation
+//! [`giwri_exec::ActivationDecider`] is exactly what this module does, and
+//! nothing here duplicates any rule those crates already enforce: entry
+//! selection (one declared entry auto-selects, several require `--entry`,
+//! an unknown name is refused) is [`giwri_exec::traverse`]'s own settled
+//! behavior, reached by passing the selected set straight through.
+//!
+//! # Deliberately not resolved by this slice
+//!
+//! Three declared-input shapes are refused with a located, stably-coded
+//! diagnosis rather than silently mishandled:
+//!
+//! - `evidence-from` inputs — recovery dataflow from retained failure
+//!   evidence is real S13 machinery, but wiring it through this CLI's
+//!   traversal is future work (`why` execution questions and richer
+//!   recovery composition are S16b);
+//! - `collection` slots routed into a downstream input — `ImmutableValue`
+//!   names only file/tree nodes, and collection dataflow needs its own
+//!   adapter;
+//! - `from = "project.capture"` — this Awaken composition performs no
+//!   implicit Capture of its own, so the reserved `project` producer has no
+//!   pinned value to offer. `giwri capture` remains the explicit operation
+//!   that establishes one.
+//!
+//! A Ritual whose *executed* entries never route through one of these three
+//! shapes runs exactly as declared; one that does gets a clear refusal
+//! naming the unsupported edge, never a wrong answer.
+
+use crate::cli_error::GiwriError;
+use crate::exec_error::{ExecError, ExecErrorKind};
+use giwri_core::{ActivationId, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
+use giwri_definition::{Disposition, Name, SlotKind, ValidatedRitual};
+use giwri_exec::{
+    ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
+    ExecutionFailure, Executor, ImmutableValue, MaterializationCache, MaterializationSource,
+    PredecessorValue, Resolution, RoutedInput, TerminalDisposition, Traversal, TraversalError,
+    ViewSpec, record_input_conflict, resolve_inputs, traverse,
+};
+use giwri_protocol::EventEnvelope;
+use giwri_sandbox::{
+    LinuxNamespaceSandbox, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec,
+    Unsandboxed, probe,
+};
+use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
+
+/// The fixed, non-user-writable path a real sandbox's stage-1 helper is
+/// installed at, per `docs/execution-sandbox-isolation.md`.
+const SANDBOX_HELPER_PATH: &str = "/usr/lib/giwri/giwri-sandbox-helper";
+
+/// Either kind of sandbox this CLI may select, behind one [`Sandbox`]
+/// implementation.
+///
+/// [`Executor`] is generic over its sandbox rather than `dyn`-dispatched, so
+/// one execution needs one concrete type whichever kind `--unsandboxed`
+/// selects. This is that one type: a thin, exhaustive delegation, not a
+/// third sandbox mechanism.
+#[derive(Debug)]
+enum AnySandbox {
+    Real(LinuxNamespaceSandbox),
+    None(Unsandboxed),
+}
+
+impl Sandbox for AnySandbox {
+    fn kind(&self) -> SandboxKind {
+        match self {
+            Self::Real(sandbox) => sandbox.kind(),
+            Self::None(sandbox) => sandbox.kind(),
+        }
+    }
+
+    fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
+        match self {
+            Self::Real(sandbox) => sandbox.launch(spec),
+            Self::None(sandbox) => sandbox.launch(spec),
+        }
+    }
+}
+
+/// Selects the sandbox this invocation runs under, refusing with a located
+/// diagnosis when the real sandbox is unavailable and `--unsandboxed` was
+/// not given.
+fn select_sandbox(unsandboxed: bool, workspace: &Path) -> Result<AnySandbox, GiwriError> {
+    if unsandboxed {
+        return Ok(AnySandbox::None(Unsandboxed::new()));
+    }
+    let real = LinuxNamespaceSandbox::at(SANDBOX_HELPER_PATH);
+    let availability = probe(&real, workspace.join("sandbox-probe"));
+    select_real_sandbox(real, &availability)
+}
+
+/// The pure decision half of [`select_sandbox`]'s default (non-`--unsandboxed`)
+/// path, taking an already-established [`Availability`] rather than probing
+/// one itself. Separated out so this module's own choice — select the real
+/// sandbox when available, otherwise a located refusal naming
+/// `--unsandboxed` — is directly testable against both outcomes without
+/// this crate having to stand up a real, installed sandbox helper: whether a
+/// live probe actually reports available on a given host is
+/// `giwri-sandbox`'s own tested boundary, not this one's.
+fn select_real_sandbox(
+    real: LinuxNamespaceSandbox,
+    availability: &giwri_sandbox::Availability,
+) -> Result<AnySandbox, GiwriError> {
+    if availability.is_available() {
+        Ok(AnySandbox::Real(real))
+    } else {
+        Err(GiwriError::from(ExecError::new(
+            "--unsandboxed",
+            ExecErrorKind::SandboxUnavailable(availability.to_string()),
+        )))
+    }
+}
+
+/// One Activation's outcome, as reported to `--json`/`--events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwakenVisit {
+    pub summon: String,
+    pub disposition: String,
+    pub attempted: bool,
+}
+
+fn disposition_keyword(disposition: Disposition) -> &'static str {
+    match disposition {
+        Disposition::Resolved => "resolved",
+        Disposition::ExecutionFailed => "execution_failed",
+        Disposition::ContractFailed => "contract_failed",
+        Disposition::InputConflicted => "input_conflicted",
+        Disposition::Abandoned => "abandoned",
+        Disposition::Skipped => "skipped",
+    }
+}
+
+/// The `--json`/`--events`-terminal payload of an `awaken` invocation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwakenPayload {
+    pub entries: Vec<String>,
+    pub sandbox: String,
+    pub visits: Vec<AwakenVisit>,
+}
+
+fn payload(entries: &[String], sandbox: SandboxKind, traversal: &Traversal) -> AwakenPayload {
+    AwakenPayload {
+        entries: entries.to_vec(),
+        sandbox: sandbox.keyword().to_owned(),
+        visits: traversal
+            .visits()
+            .iter()
+            .map(|visit| AwakenVisit {
+                summon: visit.summon().as_str().to_owned(),
+                disposition: disposition_keyword(visit.disposition()).to_owned(),
+                attempted: visit.attempted(),
+            })
+            .collect(),
+    }
+}
+
+/// Whether every attempted Activation resolved. A visit the AND-join itself
+/// skipped is not a failure; a visit that was attempted and did not resolve
+/// is.
+fn is_sound(payload: &AwakenPayload) -> bool {
+    payload
+        .visits
+        .iter()
+        .filter(|visit| visit.attempted)
+        .all(|visit| visit.disposition == "resolved")
+}
+
+fn summary_line(payload: &AwakenPayload) -> String {
+    let attempted = payload
+        .visits
+        .iter()
+        .filter(|visit| visit.attempted)
+        .count();
+    let resolved = payload
+        .visits
+        .iter()
+        .filter(|visit| visit.attempted && visit.disposition == "resolved")
+        .count();
+    if is_sound(payload) {
+        format!("awakened: {resolved}/{attempted} summon(s) resolved")
+    } else {
+        let failing: Vec<String> = payload
+            .visits
+            .iter()
+            .filter(|visit| visit.attempted && visit.disposition != "resolved")
+            .map(|visit| format!("{} ({})", visit.summon, visit.disposition))
+            .collect();
+        format!(
+            "awakened: {resolved}/{attempted} summon(s) resolved; not resolved: {}",
+            failing.join(", ")
+        )
+    }
+}
+
+/// One authoritative fact this decider reports, before it becomes an
+/// [`EventEnvelope`] line.
+struct EventFact {
+    kind: &'static str,
+    summon: String,
+    activation: ActivationId,
+    disposition: Disposition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct EventDetail {
+    summon: String,
+    activation: String,
+    disposition: String,
+}
+
+fn write_event(out: &mut dyn Write, fact: &EventFact) {
+    let detail = EventDetail {
+        summon: fact.summon.clone(),
+        activation: fact.activation.to_string(),
+        disposition: disposition_keyword(fact.disposition).to_owned(),
+    };
+    let envelope = EventEnvelope::new(fact.kind, detail);
+    let rendered = serde_json::to_string(&envelope).expect("an event envelope always serializes");
+    let _ = writeln!(out, "{rendered}");
+}
+
+/// Composes the settled dataflow, reuse, and Waking machinery into one
+/// [`ActivationDecider`] over a validated graph.
+struct Engine<'engine, 'ev, S: Sandbox> {
+    graph: &'engine ValidatedRitual,
+    executor: Executor<'engine, LocalObjectStore, DurableRecordRegistry, S>,
+    continuation: ExecutionContinuationId,
+    resolutions: BTreeMap<Name, ActivationResolution>,
+    content: &'engine ContentStore<LocalObjectStore>,
+    registry: &'engine DurableRecordRegistry,
+    events: Option<&'ev mut dyn Write>,
+}
+
+impl<S: Sandbox> Engine<'_, '_, S> {
+    /// Builds every declared scope of `summon`'s view: one inheriting `read`
+    /// scope per resolved input, and one fresh scope per declared binding.
+    /// Assembly itself composes an input's `read` scope with an explicit
+    /// `edit` binding at the same node; this never pre-merges them.
+    fn routed_inputs(
+        &self,
+        name: &Name,
+        summon: &giwri_definition::Summon,
+    ) -> Result<Vec<RoutedInput>, ExecError> {
+        summon
+            .inputs
+            .iter()
+            .map(|input| self.route_one_input(name, input))
+            .collect()
+    }
+
+    /// Routes one declared input, refusing the three shapes this slice does
+    /// not resolve (`project.capture`, `evidence-from`, and `collection`
+    /// slots) before ever reaching a stored resolution.
+    ///
+    /// Every `.expect()` below asserts an invariant this module's own
+    /// composition already guarantees rather than something this input could
+    /// violate: [`traverse`] refuses any graph with a non-Summon producer
+    /// before `decide` is ever called, static graph validation already
+    /// proved every declared `from` reference names a real producer slot
+    /// compatible with the disposition that can activate it, this method's
+    /// own `Ok(Disposition::Resolved)` path is the only place a resolution is
+    /// inserted, and `resolution.value`/`ImmutableValue`/`PredecessorValue`/
+    /// `RoutedInput` are all fed values this method derived from that same
+    /// resolution one line above. None of these can actually fail for an
+    /// input this method reaches; each `.expect()` names which upstream
+    /// guarantee is standing behind it.
+    fn route_one_input(
+        &self,
+        name: &Name,
+        input: &giwri_definition::InputEntry,
+    ) -> Result<RoutedInput, ExecError> {
+        let location = format!("ritual.summon.{name}");
+
+        let reference = input.source.slot_ref();
+        let producer = &reference.producer;
+        let slot = &reference.slot;
+
+        if producer.is_reserved_producer() {
+            return Err(ExecError::new(
+                location,
+                ExecErrorKind::UnsupportedProjectCaptureInput {
+                    consumer: name.as_str().to_owned(),
+                },
+            ));
+        }
+        if input.source.is_evidence() {
+            return Err(ExecError::new(
+                location,
+                ExecErrorKind::UnsupportedEvidenceInput {
+                    producer: producer.as_str().to_owned(),
+                    consumer: name.as_str().to_owned(),
+                },
+            ));
+        }
+
+        let producer_summon = self
+            .graph
+            .ritual()
+            .summons
+            .get(producer)
+            .expect("static validation already proved this producer is a declared Summon");
+        let slot_kind = producer_summon
+            .slots
+            .get(slot)
+            .map(|declared| declared.kind)
+            .expect("static validation already proved this producer declares this slot");
+        if slot_kind == SlotKind::Collection {
+            return Err(ExecError::new(
+                location,
+                ExecErrorKind::UnsupportedCollectionInput {
+                    producer: producer.as_str().to_owned(),
+                    slot: slot.as_str().to_owned(),
+                },
+            ));
+        }
+
+        let resolution = self.resolutions.get(producer).expect(
+            "an activated `from` edge is only ever routed on `resolved`, and this decider \
+             records a resolution the moment a Summon reaches it",
+        );
+        let digest = resolution.value(slot).expect(
+            "a Resolved disposition's classification already proved every declared slot has a \
+             satisfied candidate",
+        );
+        // `slot_kind == SlotKind::Collection` already returned above, so only
+        // the two file-system-backed kinds remain here; a boolean choice
+        // between them needs no arm for the case already ruled out.
+        let value = if slot_kind == SlotKind::Tree {
+            ImmutableValue::tree(digest)
+        } else {
+            ImmutableValue::file(digest)
+        }
+        .expect("slot observation already proved this digest's domain matches its declared kind");
+
+        let binding = giwri_definition::EdgeBinding {
+            slot: slot.clone(),
+            source: giwri_definition::ValueSource::Resolution,
+            target: input.target.clone(),
+            access: input.access,
+        };
+        let supply = PredecessorValue::new(
+            giwri_definition::ValueSource::Resolution,
+            resolution.id(),
+            slot.clone(),
+            value,
+        )
+        .expect("the source and its provenance record kind are both fixed to Resolution here");
+        Ok(RoutedInput::new(binding, supply)
+            .expect("the binding and its supply were built from the same source and slot"))
+    }
+
+    fn view_spec(
+        summon: &giwri_definition::Summon,
+        resolved: &giwri_exec::ResolvedInputSet,
+    ) -> ViewSpec {
+        let mut scopes = Vec::new();
+        for input in resolved.inputs() {
+            // This module builds every `ImmutableValue` it resolves itself,
+            // through `ImmutableValue::tree`/`ImmutableValue::file` alone
+            // (see `route_one_input`), so only `Directory`/`File` are ever
+            // actually produced here; a boolean choice between them needs no
+            // arm for the wider Merkle-entry kinds this module never hands
+            // back.
+            let source = if matches!(input.value().kind(), giwri_core::TreeEntryKind::Directory) {
+                MaterializationSource::Tree(input.value().content())
+            } else {
+                MaterializationSource::File {
+                    content: input.value().content(),
+                    executable: false,
+                }
+            };
+            scopes.push(BoundScope::inheriting(
+                giwri_definition::BindingKind::Read,
+                input.target().clone(),
+                source,
+            ));
+        }
+        for binding in &summon.bindings {
+            scopes.push(BoundScope::fresh(binding.kind, binding.path.clone()));
+        }
+        ViewSpec::new(scopes)
+    }
+
+    fn decide_inner(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+    ) -> Result<Disposition, ExecError> {
+        // `traverse` builds its visitation order from this same graph's own
+        // `summons()` (minus expansion templates), so every name it ever
+        // hands `decide` already names a declared Summon.
+        let summon = self
+            .graph
+            .ritual()
+            .summons
+            .get(name)
+            .expect("traverse only ever decides a declared Summon of the same graph");
+
+        let routed = self.routed_inputs(name, summon)?;
+        let resolution = resolve_inputs(self.content, activation, &routed)
+            .map_err(|error| map_input_resolution_error(name, &error))?;
+
+        let resolved_set = match resolution {
+            Resolution::Coherent(set) => set,
+            Resolution::Conflicted(fact) => {
+                let terminal = TerminalDisposition::new(
+                    RecordId::generate(RecordKind::TerminalDisposition),
+                    activation,
+                    Disposition::InputConflicted,
+                );
+                record_input_conflict(self.content, self.registry, &fact, &terminal)
+                    .map_err(|error| map_input_conflict_error(name, &error))?;
+                return Ok(Disposition::InputConflicted);
+            }
+        };
+
+        let view = Self::view_spec(summon, &resolved_set);
+        let plan = ActivationPlan::of_summon(
+            activation,
+            self.continuation,
+            name.clone(),
+            summon,
+            resolved_set.id(),
+            view,
+        );
+
+        let attempt = self.executor.execute(&plan).map_err(|error| match error {
+            ExecutionFailure::Staging(error) => ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::ExecutionStaging(error.to_string()),
+            ),
+            ExecutionFailure::Authorization(error) => ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::ExecutionAuthorization(error.to_string()),
+            ),
+            ExecutionFailure::Unobserved { cause, .. } => ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::ExecutionUnobserved(cause.to_string()),
+            ),
+        })?;
+
+        let disposition = attempt.disposition();
+        if let Some(ActivationFate::Resolved(resolution)) = attempt.fate() {
+            self.resolutions.insert(name.clone(), resolution.clone());
+        }
+        Ok(disposition)
+    }
+}
+
+impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
+    type Error = ExecError;
+
+    fn decide(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+    ) -> Result<Disposition, Self::Error> {
+        let disposition = self.decide_inner(summon, activation)?;
+        if let Some(out) = self.events.as_deref_mut() {
+            write_event(
+                out,
+                &EventFact {
+                    kind: "waking_terminal",
+                    summon: summon.as_str().to_owned(),
+                    activation,
+                    disposition,
+                },
+            );
+        }
+        Ok(disposition)
+    }
+
+    fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
+        if let Some(out) = self.events.as_deref_mut() {
+            write_event(
+                out,
+                &EventFact {
+                    kind: "activation_skipped",
+                    summon: summon.as_str().to_owned(),
+                    activation,
+                    disposition: Disposition::Skipped,
+                },
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Maps a failure to compose one Activation's declared inputs into one
+/// coherent execution view — a genuine infrastructure fault (a store that
+/// cannot answer while a projection is being walked), not a shape this
+/// module's own input construction can provoke by declaring something wrong.
+fn map_input_resolution_error(name: &Name, error: &giwri_exec::InputResolutionError) -> ExecError {
+    ExecError::new(
+        format!("ritual.summon.{name}"),
+        ExecErrorKind::InputResolution(error.to_string()),
+    )
+}
+
+/// Maps a failure to record a witnessed input conflict as the Activation's
+/// terminal disposition — a genuine infrastructure fault in the record path
+/// itself, distinct from the conflict being recorded.
+fn map_input_conflict_error(name: &Name, error: &giwri_exec::ConflictGroupOutcome) -> ExecError {
+    ExecError::new(
+        format!("ritual.summon.{name}"),
+        ExecErrorKind::InputConflicted(error.to_string()),
+    )
+}
+
+fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
+    let exec_error = match error {
+        TraversalError::UndeclaredEntry(name) => {
+            ExecError::new("--entry", ExecErrorKind::UndeclaredEntry(name.to_string()))
+        }
+        TraversalError::NoEntrySelected(declared) => ExecError::new(
+            "--entry",
+            ExecErrorKind::NoEntrySelected(
+                declared
+                    .iter()
+                    .map(Name::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+            ),
+        ),
+        TraversalError::UndecidableProducer(name) => ExecError::new(
+            "ritual",
+            ExecErrorKind::UndecidableProducer(name.to_string()),
+        ),
+        TraversalError::Unorderable(remaining) => ExecError::new(
+            "ritual",
+            ExecErrorKind::GraphUnorderable(
+                remaining
+                    .iter()
+                    .map(Name::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+        ),
+        TraversalError::Decision(error) => error,
+    };
+    GiwriError::from(exec_error)
+}
+
+/// Runs `giwri awaken <path> [--entry ...]` and returns the rendered report
+/// plus whether every attempted Activation resolved.
+///
+/// NDJSON events, when `out` is given, are written as each fact finalizes:
+/// [`Executor::execute`] has already recorded the Waking and its terminal
+/// group synchronously before this function ever writes a line, so nothing
+/// here can emit an event ahead of the record it reports.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the document does not parse/validate, the
+/// entry selection is not one this Ritual offers, the sandbox this
+/// invocation would run under is unavailable, or the engine infrastructure
+/// itself fails.
+pub fn run(
+    project_root: &Path,
+    ritual_path: &Path,
+    entry: &[String],
+    unsandboxed: bool,
+    events_out: Option<&mut dyn Write>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_observed(
+        project_root,
+        ritual_path,
+        entry,
+        unsandboxed,
+        events_out,
+        DurabilityObservation::unobserved(),
+        &default_workspace_root(),
+    )
+}
+
+/// Where [`run`] roots the executor's own private, ephemeral workspace: a
+/// fresh directory per invocation, beneath the system temporary root and
+/// named for no project the engine tracks, so it is never captured as
+/// ordinary project content and never aliases the project's own
+/// `.giwri` engine-private root (see [`run_observed`]'s workspace comment).
+fn default_workspace_root() -> std::path::PathBuf {
+    std::env::temp_dir().join("giwri-awaken")
+}
+
+/// As [`run`], additionally interleaving `observation` with every physical
+/// insertion and registry transaction this invocation performs, and rooting
+/// the executor's private workspace beneath `workspace_root` rather than the
+/// default system temporary location. Both are seams a test uses: the first
+/// to prove NDJSON event ordering against the store's own durability
+/// boundaries rather than a second, parallel notion of "recorded"; the
+/// second to exercise a workspace the engine cannot create, without
+/// disturbing the shared system temporary directory every other test (and
+/// every concurrently running `awaken` invocation) also uses.
+#[allow(clippy::too_many_arguments)]
+fn run_observed(
+    project_root: &Path,
+    ritual_path: &Path,
+    entry: &[String],
+    unsandboxed: bool,
+    events_out: Option<&mut dyn Write>,
+    observation: DurabilityObservation,
+    workspace_root: &Path,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    let loaded = crate::document_loading::load(ritual_path)?;
+
+    let mut selected = std::collections::BTreeSet::new();
+    for name in entry {
+        let parsed = giwri_definition::Name::new(name).map_err(|error| {
+            GiwriError::from(ExecError::new(
+                "--entry",
+                ExecErrorKind::InvalidEntryName(error.to_string()),
+            ))
+        })?;
+        selected.insert(parsed);
+    }
+
+    // Assembly refuses any view that resolves into the project's
+    // engine-private root (the same `.giwri` the CAS and registry live
+    // beneath), so the executor's own private workspace — where attempt
+    // views are actually assembled — must sit *outside* it, not nested
+    // inside it. It is equally not ordinary project content: an ephemeral,
+    // per-invocation directory beneath the system temporary root, keyed by
+    // this invocation's own executor identity, is neither.
+    let executor_instance = ExecutorInstanceId::generate();
+    let workspace = workspace_root.join(executor_instance.to_string());
+    std::fs::create_dir_all(&workspace).map_err(|error| {
+        GiwriError::from(ExecError::new(
+            workspace.display().to_string(),
+            ExecErrorKind::Storage(error.to_string()),
+        ))
+    })?;
+
+    let content = Arc::new(ContentStore::observed_by(
+        LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
+            GiwriError::from(ExecError::new(
+                project_root.display().to_string(),
+                ExecErrorKind::Storage(error.to_string()),
+            ))
+        })?,
+        observation.clone(),
+    ));
+    let registry = DurableRecordRegistry::observed_by(project_root, content.clone(), observation)
+        .map_err(|error| {
+        GiwriError::from(ExecError::new(
+            project_root.display().to_string(),
+            ExecErrorKind::Storage(error.to_string()),
+        ))
+    })?;
+    let cache = MaterializationCache::under(project_root);
+    let sandbox = select_sandbox(unsandboxed, &workspace)?;
+    let sandbox_kind = sandbox.kind();
+
+    let executor = Executor::new(
+        content.as_ref(),
+        &registry,
+        &sandbox,
+        &cache,
+        workspace.join("attempts"),
+        executor_instance,
+    );
+
+    let mut engine = Engine {
+        graph: &loaded.graph,
+        executor,
+        continuation: ExecutionContinuationId::generate(),
+        resolutions: BTreeMap::new(),
+        content: content.as_ref(),
+        registry: &registry,
+        events: events_out,
+    };
+
+    let traversal =
+        traverse(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
+
+    let entries: Vec<String> = entry.to_vec();
+    let rendered_payload = payload(&entries, sandbox_kind, &traversal);
+    let sound = is_sound(&rendered_payload);
+    Ok((rendered_payload, sound))
+}
+
+/// The human-readable summary of a completed `awaken` report.
+#[must_use]
+pub fn render_summary(payload: &AwakenPayload) -> String {
+    summary_line(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use giwri_store::{Continue, DurabilityObserver, RecordingDurability, RegistryFailPoint};
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tempfile::TempDir;
+
+    /// Aborts the registry transaction the `n`th time it reaches `point`,
+    /// letting every earlier occurrence proceed. This is how the two ways
+    /// [`Executor::execute`] can fail *after* a Waking has been authorized —
+    /// authorization itself failing, versus its terminal group failing once
+    /// the Waking already exists — are told apart in a test: the Waking's
+    /// own admission is one registry transaction, and the terminal group's is
+    /// the next.
+    struct StopAtNthTransaction {
+        point: RegistryFailPoint,
+        remaining: AtomicU32,
+    }
+
+    impl StopAtNthTransaction {
+        fn new(point: RegistryFailPoint, n: u32) -> Self {
+            Self {
+                point,
+                remaining: AtomicU32::new(n),
+            }
+        }
+    }
+
+    impl DurabilityObserver for StopAtNthTransaction {
+        fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+            if point == self.point && self.remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
+                Continue::Abort
+            } else {
+                Continue::Proceed
+            }
+        }
+    }
+
+    const LINEAR: &str = concat!(
+        "giwri_schema = \"0.1.0\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        // Unsandboxed sets the payload's working directory to the view
+        // root but does not remap `/`, so `/dist` here would be the real
+        // host root — the command therefore addresses the view through a
+        // path relative to that cwd, exactly as `dist/`.
+        "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
+        "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+        "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
+        "policy.resolved = [\"report\"]\n\n",
+        "[ritual.summon.report]\n",
+        "command = [\"sh\", \"-c\", \"cat in/out.txt > out/report.txt\"]\n",
+        "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.report = { path = \"/out/report.txt\", kind = \"file\" }\n",
+    );
+
+    const TWO_ENTRIES: &str = concat!(
+        "giwri_schema = \"0.1.0\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+        "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
+        "[ritual.summon.b]\ncommand = [\"true\"]\n",
+    );
+
+    fn project() -> TempDir {
+        TempDir::new().unwrap()
+    }
+
+    fn write_ritual(project: &Path, text: &str) -> std::path::PathBuf {
+        let path = project.join("r.toml");
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_linear_ritual_resolves_every_summon_unsandboxed() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let (payload, sound) = run(project.path(), &path, &[], true, None).unwrap();
+        assert!(sound, "{payload:?}");
+        assert_eq!(payload.sandbox, "unsandboxed");
+        assert_eq!(payload.visits.len(), 2);
+        assert!(
+            payload
+                .visits
+                .iter()
+                .all(|visit| visit.disposition == "resolved")
+        );
+        assert!(render_summary(&payload).starts_with("awakened: 2/2"));
+    }
+
+    /// `report`'s `file`-kind slot is produced but never consumed by
+    /// [`LINEAR`]; a third Summon reading it downstream is the only way to
+    /// reach the `file`-kind branch of `view_spec` rather than only its
+    /// `tree`-kind sibling.
+    #[test]
+    fn a_downstream_summon_may_read_a_file_kind_slot() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"produce\"]\n\n",
+            "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
+            "slots.report = { path = \"/work/out.txt\", kind = \"file\" }\n",
+            "policy.resolved = [\"consume\"]\n\n",
+            "[ritual.summon.consume]\ncommand = [\"cat\", \"in.txt\"]\n",
+            "input = [{ from = \"produce.report\", target = \"/in.txt\", access = \"read\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let (payload, sound) = run(project.path(), &path, &[], true, None).unwrap();
+        assert!(sound, "{payload:?}");
+        assert!(
+            payload
+                .visits
+                .iter()
+                .all(|visit| visit.disposition == "resolved")
+        );
+    }
+
+    /// Two entries whose Summons disagree at one shared target contradict:
+    /// the consumer's Activation is `input_conflicted`, recorded rather than
+    /// returned as an error, and its own downstream successor is skipped by
+    /// the ordinary AND-join rather than by a second rule.
+    #[test]
+    fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+            "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
+            "policy.resolved = [\"consume\"]\n\n",
+            "[ritual.summon.b]\ncommand = [\"sh\", \"-c\", \"echo b > out/out.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
+            "policy.resolved = [\"consume\"]\n\n",
+            "[ritual.summon.consume]\ncommand = [\"true\"]\n",
+            "input = [\n",
+            "  { from = \"a.result\", target = \"/shared.txt\", access = \"read\" },\n",
+            "  { from = \"b.result\", target = \"/shared.txt\", access = \"read\" },\n",
+            "]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let (payload, sound) = run(
+            project.path(),
+            &path,
+            &["a".to_owned(), "b".to_owned()],
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(!sound);
+        let consume = payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "consume")
+            .unwrap();
+        assert_eq!(consume.disposition, "input_conflicted");
+        assert!(consume.attempted);
+    }
+
+    /// As above, but the record of the witnessed conflict itself never
+    /// becomes durable: a genuine infrastructure failure in
+    /// `record_input_conflict`, reported as `input_conflicted` in the
+    /// *error* sense rather than recorded as the ordinary terminal
+    /// disposition.
+    #[test]
+    fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+            "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
+            "policy.resolved = [\"consume\"]\n\n",
+            "[ritual.summon.b]\ncommand = [\"sh\", \"-c\", \"echo b > out/out.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
+            "policy.resolved = [\"consume\"]\n\n",
+            "[ritual.summon.consume]\ncommand = [\"true\"]\n",
+            "input = [\n",
+            "  { from = \"a.result\", target = \"/shared.txt\", access = \"read\" },\n",
+            "  { from = \"b.result\", target = \"/shared.txt\", access = \"read\" },\n",
+            "]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        // `a` and `b` each cross the registry's finalization barrier twice
+        // (their Waking, then their terminal group); the fifth crossing is
+        // `consume`'s own conflict record, which this observer aborts.
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            5,
+        ));
+        let error = run_observed(
+            project.path(),
+            &path,
+            &["a".to_owned(), "b".to_owned()],
+            true,
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "input_conflicted");
+    }
+
+    /// A `Write` adapter that, having observed `after` NDJSON event lines,
+    /// makes the project's content-addressed objects unreadable — modelling
+    /// a real storage fault arriving between two producers finishing and a
+    /// downstream consumer trying to compose their outputs, so that
+    /// `decide_inner`'s own call to `resolve_inputs` (not a standalone call
+    /// to it) is what fails.
+    struct LockObjectsAfter {
+        objects_directory: std::path::PathBuf,
+        buffered: String,
+        lines_seen: u32,
+        after_lines: u32,
+        locked: bool,
+    }
+
+    impl std::io::Write for LockObjectsAfter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            // `write_event`'s `writeln!` may split one NDJSON line across
+            // several `write` calls (the formatted content, then the
+            // newline), so this counts *complete lines* rather than calls,
+            // and locks down the object store exactly once, the first
+            // moment the requested number of full events have been seen.
+            self.buffered.push_str(&String::from_utf8_lossy(buf));
+            self.lines_seen = u32::try_from(self.buffered.matches('\n').count()).unwrap();
+            if !self.locked && self.lines_seen >= self.after_lines {
+                self.locked = true;
+                let mut permissions = fs::metadata(&self.objects_directory)?.permissions();
+                permissions.set_mode(0o000);
+                fs::set_permissions(&self.objects_directory, permissions)?;
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// As the conflict-recording infrastructure failure above, but for
+    /// `resolve_inputs` itself: two independent Summons each resolve a real
+    /// `tree` slot, a downstream consumer declares one input nested inside
+    /// the other (a genuine `Contains` overlap, which composing requires
+    /// actually reading the broader tree's content to check), and the
+    /// project's object store is made unreadable the instant both producers
+    /// have finished — before the consumer is ever decided.
+    #[test]
+    fn resolve_inputs_failing_inside_a_real_run_is_a_located_infrastructure_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+            "[ritual.summon.a]\n",
+            "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
+            "policy.resolved = [\"consume\"]\n\n",
+            "[ritual.summon.b]\n",
+            "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
+            "policy.resolved = [\"consume\"]\n\n",
+            "[ritual.summon.consume]\ncommand = [\"true\"]\n",
+            "input = [\n",
+            "  { from = \"a.artifacts\", target = \"/x/\", access = \"read\" },\n",
+            "  { from = \"b.artifacts\", target = \"/x/dir/\", access = \"read\" },\n",
+            "]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let objects_directory = project
+            .path()
+            .join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store")
+            .join("objects");
+        let mut sink = LockObjectsAfter {
+            objects_directory: objects_directory.clone(),
+            buffered: String::new(),
+            lines_seen: 0,
+            after_lines: 2,
+            locked: false,
+        };
+
+        let error = run_observed(
+            project.path(),
+            &path,
+            &["a".to_owned(), "b".to_owned()],
+            true,
+            Some(&mut sink),
+            DurabilityObservation::unobserved(),
+            &default_workspace_root(),
+        )
+        .unwrap_err();
+        std::io::Write::flush(&mut sink).unwrap();
+
+        let mut permissions = fs::metadata(&objects_directory).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&objects_directory, permissions).unwrap();
+
+        assert_eq!(crate::error_code::code(&error), "input_resolution_failed");
+    }
+
+    #[test]
+    fn several_entries_require_explicit_selection() {
+        let project = project();
+        let path = write_ritual(project.path(), TWO_ENTRIES);
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "no_entry_selected");
+
+        let error = run(project.path(), &path, &["nope".to_owned()], true, None).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "undeclared_entry");
+
+        let (payload, sound) = run(
+            project.path(),
+            &path,
+            &["a".to_owned(), "b".to_owned()],
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(sound);
+        assert_eq!(payload.entries, vec!["a".to_owned(), "b".to_owned()]);
+    }
+
+    #[test]
+    fn an_invalid_entry_name_is_a_located_error() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let error = run(
+            project.path(),
+            &path,
+            &["not a name".to_owned()],
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "invalid_entry_name");
+    }
+
+    #[test]
+    fn a_workspace_root_the_engine_cannot_create_beneath_reports_a_storage_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+
+        // A dedicated, per-test workspace root (never the shared system
+        // temporary directory every concurrently running test and every
+        // real `awaken` invocation also uses), locked down before the
+        // executor's own per-invocation subdirectory can be created beneath
+        // it.
+        let workspace_parent = TempDir::new().unwrap();
+        let mut permissions = fs::metadata(workspace_parent.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(workspace_parent.path(), permissions.clone()).unwrap();
+
+        let error = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            None,
+            DurabilityObservation::unobserved(),
+            workspace_parent.path(),
+        )
+        .unwrap_err();
+
+        permissions.set_mode(0o755);
+        fs::set_permissions(workspace_parent.path(), permissions).unwrap();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+    }
+
+    #[test]
+    fn a_project_root_the_engine_cannot_write_beneath_reports_a_storage_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let mut permissions = fs::metadata(project.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(project.path(), permissions.clone()).unwrap();
+
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+
+        permissions.set_mode(0o755);
+        fs::set_permissions(project.path(), permissions).unwrap();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+    }
+
+    #[test]
+    fn a_registry_the_engine_cannot_create_reports_its_own_storage_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        LocalObjectStore::observed_by(project.path(), DurabilityObservation::unobserved()).unwrap();
+
+        let store_directory = project
+            .path()
+            .join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store");
+        let mut permissions = fs::metadata(&store_directory).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(&store_directory, permissions.clone()).unwrap();
+
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+
+        permissions.set_mode(0o755);
+        fs::set_permissions(&store_directory, permissions).unwrap();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+    }
+
+    #[test]
+    fn a_broken_document_fails_before_any_execution() {
+        let project = project();
+        let path = write_ritual(project.path(), "giwri_schema = ");
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "syntax");
+    }
+
+    /// An `edit` binding with no corresponding declared input has no base to
+    /// edit. Static graph validation reasons about scope refinement and
+    /// overlap, never about assembly-time source availability, so this
+    /// Ritual is a legitimate authored document that only fails once
+    /// `awaken` actually tries to stage it — a genuine infrastructure/
+    /// declaration failure this slice reports as `execution_staging_failed`,
+    /// never a silent success.
+    #[test]
+    fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"broken\"]\n\n",
+            "[ritual.summon.broken]\ncommand = [\"true\"]\n",
+            "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "execution_staging_failed");
+    }
+
+    #[test]
+    fn without_unsandboxed_the_real_sandbox_is_refused_when_unavailable() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let error = run(project.path(), &path, &[], false, None).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "sandbox_unavailable");
+    }
+
+    #[test]
+    fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"false\"]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let (payload, sound) = run(project.path(), &path, &[], true, None).unwrap();
+        assert!(!sound);
+        assert_eq!(payload.visits[0].disposition, "execution_failed");
+        assert!(render_summary(&payload).contains("not resolved"));
+    }
+
+    /// A failed producer's default policy activates nothing, so its
+    /// `from`-consuming downstream Summon is `skipped` by the ordinary
+    /// AND-join — reported as `attempted: false`, and (under `--events`) as
+    /// its own `activation_skipped` event, never `decide`d at all.
+    #[test]
+    fn a_downstream_consumer_of_a_failed_producer_is_skipped_not_attempted() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"false\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n\n",
+            "[ritual.summon.report]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let mut events = Vec::new();
+        let (payload, sound) = run(project.path(), &path, &[], true, Some(&mut events)).unwrap();
+        assert!(!sound);
+        let report = payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "report")
+            .unwrap();
+        assert_eq!(report.disposition, "skipped");
+        assert!(!report.attempted);
+
+        let rendered = String::from_utf8(events).unwrap();
+        assert!(
+            rendered.contains("\"kind\":\"activation_skipped\""),
+            "{rendered}"
+        );
+        assert!(rendered.contains("\"summon\":\"report\""), "{rendered}");
+    }
+
+    #[test]
+    fn an_evidence_from_input_is_a_located_refusal() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"false\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
+            "policy.execution_failed = [\"diagnose\"]\n\n",
+            "[ritual.summon.diagnose]\ncommand = [\"true\"]\n",
+            "input = [{ evidence-from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unsupported_evidence_input"
+        );
+    }
+
+    #[test]
+    fn a_project_capture_input_is_a_located_refusal() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unsupported_project_capture_input"
+        );
+    }
+
+    #[test]
+    fn a_collection_input_is_a_located_refusal() {
+        let project = project();
+        let text = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"list\"]\n\n",
+            "[ritual.summon.list]\ncommand = [\"sh\", \"-c\", \"echo '[]' > out/manifest.json\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.items = { path = \"/out/manifest.json\", kind = \"collection\" }\n",
+            "policy.resolved = [\"use-items\"]\n\n",
+            "[ritual.summon.use-items]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"list.items\", target = \"/in/\", access = \"read\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unsupported_collection_input"
+        );
+    }
+
+    /// A `Write` adapter that snapshots how many durability boundaries a
+    /// shared [`RecordingDurability`] had already reached immediately before
+    /// each fragment of an NDJSON line is written.
+    struct Ordered<'a> {
+        buffer: &'a mut Vec<u8>,
+        recorder: Arc<RecordingDurability>,
+        snapshots: Vec<usize>,
+    }
+
+    impl std::io::Write for Ordered<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.snapshots.push(self.recorder.points().len());
+            self.buffer.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_authorization_failure_stops_the_waking_before_it_ever_runs() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            1,
+        ));
+        let error = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "execution_authorization_failed"
+        );
+    }
+
+    #[test]
+    fn an_unobserved_terminal_group_is_distinguished_from_an_authorization_failure() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            2,
+        ));
+        let error = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "execution_unobserved");
+    }
+
+    #[test]
+    fn select_real_sandbox_chooses_by_availability_alone() {
+        let selected = select_real_sandbox(
+            LinuxNamespaceSandbox::at("/nonexistent/helper"),
+            &giwri_sandbox::Availability::Available,
+        )
+        .unwrap();
+        assert_eq!(selected.kind(), SandboxKind::LinuxNamespaces);
+
+        // A representative diagnosis: this environment has no installed
+        // sandbox helper, so a real probe reliably reports `Unavailable`.
+        let scratch = TempDir::new().unwrap();
+        let unavailable = probe(
+            &LinuxNamespaceSandbox::at(SANDBOX_HELPER_PATH),
+            scratch.path().to_path_buf(),
+        );
+        assert!(!unavailable.is_available());
+
+        let refused =
+            select_real_sandbox(LinuxNamespaceSandbox::at(SANDBOX_HELPER_PATH), &unavailable)
+                .unwrap_err();
+        assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
+    }
+
+    #[test]
+    fn any_sandbox_delegates_kind_and_launch_to_the_selected_implementation() {
+        let real = AnySandbox::Real(LinuxNamespaceSandbox::at("/nonexistent/helper"));
+        assert_eq!(real.kind(), SandboxKind::LinuxNamespaces);
+        let scratch = TempDir::new().unwrap();
+        assert!(
+            real.launch(&SandboxSpec::new(
+                scratch.path().to_path_buf(),
+                vec!["true".to_owned()],
+                std::time::Duration::from_secs(1),
+            ))
+            .is_err(),
+            "no helper is installed at this path"
+        );
+
+        let none = AnySandbox::None(Unsandboxed::new());
+        assert_eq!(none.kind(), SandboxKind::Unsandboxed);
+    }
+
+    #[test]
+    fn every_disposition_keyword_is_stable() {
+        assert_eq!(disposition_keyword(Disposition::Resolved), "resolved");
+        assert_eq!(
+            disposition_keyword(Disposition::ExecutionFailed),
+            "execution_failed"
+        );
+        assert_eq!(
+            disposition_keyword(Disposition::ContractFailed),
+            "contract_failed"
+        );
+        assert_eq!(
+            disposition_keyword(Disposition::InputConflicted),
+            "input_conflicted"
+        );
+        assert_eq!(disposition_keyword(Disposition::Abandoned), "abandoned");
+        assert_eq!(disposition_keyword(Disposition::Skipped), "skipped");
+    }
+
+    #[test]
+    fn traversal_errors_the_engine_itself_cannot_reach_still_map_to_stable_codes() {
+        let undecidable = traversal_error_to_giwri(TraversalError::UndecidableProducer(
+            giwri_definition::Name::new("gather").unwrap(),
+        ));
+        assert_eq!(
+            crate::error_code::code(&undecidable),
+            "undecidable_producer"
+        );
+
+        let unorderable = traversal_error_to_giwri(TraversalError::Unorderable(
+            [giwri_definition::Name::new("a").unwrap()].into(),
+        ));
+        assert_eq!(crate::error_code::code(&unorderable), "graph_unorderable");
+    }
+
+    #[test]
+    fn input_resolution_and_conflict_infrastructure_failures_map_to_stable_codes() {
+        let name = giwri_definition::Name::new("build").unwrap();
+
+        let resolution_error = map_input_resolution_error(
+            &name,
+            &giwri_exec::InputResolutionError::Storage(giwri_store::StoreError::new(
+                "somewhere",
+                giwri_store::StoreErrorKind::MissingContent,
+            )),
+        );
+        assert_eq!(
+            crate::error_code::code(&GiwriError::from(resolution_error)),
+            "input_resolution_failed"
+        );
+
+        let conflict_error = map_input_conflict_error(
+            &name,
+            &giwri_exec::ConflictGroupOutcome::Resolution(
+                giwri_exec::InputResolutionError::Storage(giwri_store::StoreError::new(
+                    "somewhere",
+                    giwri_store::StoreErrorKind::MissingContent,
+                )),
+            ),
+        );
+        assert_eq!(
+            crate::error_code::code(&GiwriError::from(conflict_error)),
+            "input_conflicted"
+        );
+    }
+
+    /// Proves `resolve_inputs` itself — not just this module's mapping of
+    /// its error — genuinely fails when composing two declared inputs needs
+    /// to read a tree that was never preserved: two inputs overlap in a
+    /// `Contains` relation, and the broader one's tree digest is real in
+    /// shape but never written to this content store, so descending into it
+    /// to check the narrower one hits an honest `MissingContent` failure.
+    #[test]
+    fn resolve_inputs_itself_fails_when_a_broader_overlapping_tree_is_unavailable() {
+        let content = ContentStore::new(giwri_store::MemoryObjectStore::new());
+        let never_preserved =
+            giwri_core::ContentDigest::compute(giwri_core::DigestDomain::Tree, b"never preserved");
+
+        let broad_value = ImmutableValue::tree(never_preserved).unwrap();
+        let narrow_value = ImmutableValue::tree(never_preserved).unwrap();
+        let provenance =
+            giwri_core::RecordId::generate(giwri_core::RecordKind::ActivationResolution);
+
+        let broad = RoutedInput::new(
+            giwri_definition::EdgeBinding {
+                slot: giwri_definition::Name::new("out").unwrap(),
+                source: giwri_definition::ValueSource::Resolution,
+                target: giwri_definition::ViewPath::new("/a/").unwrap(),
+                access: giwri_definition::AccessMode::Read,
+            },
+            PredecessorValue::new(
+                giwri_definition::ValueSource::Resolution,
+                provenance,
+                giwri_definition::Name::new("out").unwrap(),
+                broad_value,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let narrow = RoutedInput::new(
+            giwri_definition::EdgeBinding {
+                slot: giwri_definition::Name::new("out").unwrap(),
+                source: giwri_definition::ValueSource::Resolution,
+                target: giwri_definition::ViewPath::new("/a/b").unwrap(),
+                access: giwri_definition::AccessMode::Read,
+            },
+            PredecessorValue::new(
+                giwri_definition::ValueSource::Resolution,
+                provenance,
+                giwri_definition::Name::new("out").unwrap(),
+                narrow_value,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        let error = resolve_inputs(&content, ActivationId::generate(), &[broad, narrow])
+            .expect_err("the broader tree was never preserved in this content store");
+        let mapped =
+            map_input_resolution_error(&giwri_definition::Name::new("consume").unwrap(), &error);
+        assert_eq!(
+            crate::error_code::code(&GiwriError::from(mapped)),
+            "input_resolution_failed"
+        );
+    }
+
+    /// Proves the ordering the NDJSON contract requires by interleaving a
+    /// real [`RecordingDurability`] with the exact substrate `awaken` writes
+    /// through: every fragment of every event line is written only after the
+    /// durability observer has already reached at least one boundary, and
+    /// the count of reached boundaries never goes backwards across the
+    /// stream. A version of this module that emitted an event before
+    /// `Executor::execute` finished recording the Waking and its terminal
+    /// group would write its first fragment at snapshot `0`, which this test
+    /// would catch.
+    #[test]
+    fn events_are_emitted_only_after_their_records_finalize() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let recorder = Arc::new(RecordingDurability::watching());
+        let observation = DurabilityObservation::by(recorder.clone());
+        let mut buffer = Vec::new();
+        let mut sink = Ordered {
+            buffer: &mut buffer,
+            recorder: recorder.clone(),
+            snapshots: Vec::new(),
+        };
+
+        let (payload, sound) = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            Some(&mut sink),
+            observation,
+            &default_workspace_root(),
+        )
+        .unwrap();
+        assert!(sound);
+        std::io::Write::flush(&mut sink).unwrap();
+
+        let snapshots = sink.snapshots.clone();
+        drop(sink);
+        assert!(!snapshots.is_empty(), "no event fragments were written");
+        assert!(
+            snapshots.iter().all(|&reached| reached > 0),
+            "an event fragment was written before any durability boundary was reached: \
+             {snapshots:?}"
+        );
+        assert!(
+            snapshots.windows(2).all(|pair| pair[0] <= pair[1]),
+            "durability boundaries reached went backwards across the event stream: {snapshots:?}"
+        );
+        assert!(
+            (recorder.points().len()) >= snapshots.last().copied().unwrap_or(0),
+            "the observer reached fewer boundaries after the run than an event line witnessed"
+        );
+
+        let rendered = String::from_utf8(buffer).unwrap();
+        let lines: Vec<&str> = rendered.lines().collect();
+        assert_eq!(lines.len(), payload.visits.len());
+        for (line, visit) in lines.iter().zip(&payload.visits) {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(value["protocol_version"], 1);
+            assert_eq!(value["kind"], "waking_terminal");
+            assert_eq!(value["detail"]["summon"], visit.summon);
+            assert_eq!(value["detail"]["disposition"], visit.disposition);
+        }
+    }
+}
