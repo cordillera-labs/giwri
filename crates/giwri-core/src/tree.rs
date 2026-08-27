@@ -157,6 +157,28 @@ pub enum TreeError {
     },
     /// Two entries claimed the same name.
     DuplicateName(String),
+    /// Resolving a path revisited a subtree digest already open on the
+    /// current walk.
+    ///
+    /// Under content addressing a genuine cycle requires a forged closure: a
+    /// subtree's digest is derived from its own bytes, so an honestly built
+    /// tree can never embed a not-yet-existing ancestor's digest. This is
+    /// therefore fail-closed hardening against a hostile or malformed `load`
+    /// closure (including one backed by deliberately corrupted storage),
+    /// never a case an honest tree can reach.
+    ResolutionCycle {
+        /// The subtree digest the walk revisited.
+        digest: ContentDigest,
+    },
+    /// Resolving a path would open more than [`TreeRecord::RESOLVE_DEPTH_LIMIT`]
+    /// subtrees. Reachable only from a pathologically long segment list or a
+    /// forged closure, for the same reason [`Self::ResolutionCycle`] is: an
+    /// honest tree of any depth a real filesystem could produce stays
+    /// comfortably under the ceiling.
+    ResolutionDepthExceeded {
+        /// The ceiling that was exceeded.
+        limit: usize,
+    },
 }
 
 impl TreeError {
@@ -197,6 +219,14 @@ impl fmt::Display for TreeError {
             Self::DuplicateName(name) => {
                 write!(f, "tree declares the entry name '{name}' twice")
             }
+            Self::ResolutionCycle { digest } => write!(
+                f,
+                "resolving this path revisited subtree {digest}, which the walk already opened"
+            ),
+            Self::ResolutionDepthExceeded { limit } => write!(
+                f,
+                "resolving this path would open more than {limit} subtrees"
+            ),
         }
     }
 }
@@ -364,6 +394,15 @@ impl TreeRecord {
             .map(|index| &self.entries[index])
     }
 
+    /// The most subtrees one [`TreeRecord::resolve`] walk may open before it
+    /// fails closed with [`TreeError::ResolutionDepthExceeded`].
+    ///
+    /// No directory tree a real filesystem produces approaches this depth;
+    /// the ceiling exists to bound the work a single call does against a
+    /// `segments` slice or `load` closure the caller does not fully control,
+    /// not to accommodate any legitimate deep project.
+    pub const RESOLVE_DEPTH_LIMIT: usize = 4096;
+
     /// Walks `segments` from this record and returns the entry the path
     /// names, or `None` when any segment is missing or an interior segment is
     /// not a directory.
@@ -380,24 +419,50 @@ impl TreeRecord {
     /// `load` is taken as `&mut dyn` rather than as a generic parameter so
     /// that one copy of the walk is compiled and measured no matter how many
     /// loaders a program has.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::ResolutionDepthExceeded`] when `segments` would
+    /// require opening more than [`Self::RESOLVE_DEPTH_LIMIT`] subtrees, and
+    /// [`TreeError::ResolutionCycle`] when the walk would reopen a subtree
+    /// digest it already opened earlier in the same call. Both are fail-closed
+    /// hardening against a hostile or malformed `load` closure — an honest
+    /// digest-addressed tree can never actually cycle — and the guard lives
+    /// here once so every caller of `resolve`, in this crate or above it,
+    /// inherits it rather than re-deriving its own.
     pub fn resolve<'a>(
         &'a self,
         segments: &[&str],
         load: &mut dyn FnMut(&ContentDigest) -> Option<&'a Self>,
-    ) -> Option<&'a TreeEntry> {
+    ) -> Result<Option<&'a TreeEntry>, TreeError> {
+        if segments.len() > Self::RESOLVE_DEPTH_LIMIT {
+            return Err(TreeError::ResolutionDepthExceeded {
+                limit: Self::RESOLVE_DEPTH_LIMIT,
+            });
+        }
         let mut current = self;
         let mut resolved: Option<&'a TreeEntry> = None;
+        let mut opened: std::collections::HashSet<ContentDigest> = std::collections::HashSet::new();
         for segment in segments.iter().copied() {
             if let Some(entry) = resolved {
                 if entry.kind != TreeEntryKind::Directory {
-                    return None;
+                    return Ok(None);
                 }
-                current = load(&entry.child)?;
+                let child = entry.child;
+                if !opened.insert(child) {
+                    return Err(TreeError::ResolutionCycle { digest: child });
+                }
+                let Some(next) = load(&child) else {
+                    return Ok(None);
+                };
+                current = next;
             }
-            resolved = Some(current.lookup(segment)?);
+            let Some(entry) = current.lookup(segment) else {
+                return Ok(None);
+            };
+            resolved = Some(entry);
         }
-        resolved
+        Ok(resolved)
     }
 
     /// The frozen v1 canonical encoding of this record — the exact bytes
@@ -770,28 +835,102 @@ mod tests {
             [(leaf.digest(), leaf.clone())].into_iter().collect();
         let mut load = |digest: &ContentDigest| store.get(digest);
 
-        let resolved = root.resolve(&["docs", "run.sh"], &mut load).unwrap();
+        let resolved = root
+            .resolve(&["docs", "run.sh"], &mut load)
+            .unwrap()
+            .unwrap();
         assert_eq!(resolved.kind(), TreeEntryKind::ExecutableFile);
         assert_eq!(resolved.child(), leaf.lookup("run.sh").unwrap().child());
 
         // A tree slot reads a subtree digest straight off the entry.
-        let subtree = root.resolve(&["docs"], &mut load).unwrap();
+        let subtree = root.resolve(&["docs"], &mut load).unwrap().unwrap();
         assert_eq!(subtree.kind(), TreeEntryKind::Directory);
         assert_eq!(subtree.child().to_string(), SMALL_TREE_DIGEST);
         assert_eq!(
-            root.resolve(&["top.txt"], &mut load).unwrap().name(),
+            root.resolve(&["top.txt"], &mut load)
+                .unwrap()
+                .unwrap()
+                .name(),
             "top.txt"
         );
 
         // No segments names the directory itself, which no entry describes.
-        assert_eq!(root.resolve(&[], &mut load), None);
+        assert_eq!(root.resolve(&[], &mut load), Ok(None));
         // Missing name, non-directory interior segment, and an unavailable
         // subtree each fail closed.
-        assert_eq!(root.resolve(&["absent"], &mut load), None);
-        assert_eq!(root.resolve(&["top.txt", "deeper"], &mut load), None);
+        assert_eq!(root.resolve(&["absent"], &mut load), Ok(None));
+        assert_eq!(root.resolve(&["top.txt", "deeper"], &mut load), Ok(None));
         assert_eq!(
             root.resolve(&["docs", "run.sh"], &mut |_: &ContentDigest| None),
-            None
+            Ok(None)
+        );
+    }
+
+    /// A forged closure that hands back the very record it was asked to open
+    /// creates a directory that (were the guard absent) would let a repeated
+    /// segment name reopen the same subtree indefinitely. Under real content
+    /// addressing this cannot happen honestly — this loader is the forgery
+    /// the doc comment describes.
+    #[test]
+    fn a_forged_cyclic_closure_fails_closed_instead_of_looping() {
+        let cyclic = TreeRecord::new([TreeEntry::new(
+            "self",
+            TreeEntryKind::Directory,
+            small_tree().digest(),
+        )
+        .unwrap()])
+        .unwrap();
+        let mut load = |_: &ContentDigest| Some(&cyclic);
+
+        let error = cyclic
+            .resolve(&["self", "self", "self"], &mut load)
+            .unwrap_err();
+        assert_eq!(
+            error,
+            TreeError::ResolutionCycle {
+                digest: small_tree().digest()
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "resolving this path revisited subtree {}, which the walk already opened",
+                small_tree().digest()
+            )
+        );
+    }
+
+    /// A `segments` slice longer than the ceiling fails closed before any
+    /// lookup happens, regardless of whether the tree or loader are honest.
+    #[test]
+    fn a_path_deeper_than_the_ceiling_fails_closed() {
+        let root = small_tree();
+        let deep: Vec<&str> =
+            std::iter::repeat_n("x", TreeRecord::RESOLVE_DEPTH_LIMIT + 1).collect();
+
+        let error = root
+            .resolve(&deep, &mut |_: &ContentDigest| None)
+            .unwrap_err();
+        assert_eq!(
+            error,
+            TreeError::ResolutionDepthExceeded {
+                limit: TreeRecord::RESOLVE_DEPTH_LIMIT
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "resolving this path would open more than {} subtrees",
+                TreeRecord::RESOLVE_DEPTH_LIMIT
+            )
+        );
+
+        // Exactly at the ceiling is still permitted; only exceeding it fails.
+        let at_limit: Vec<&str> =
+            std::iter::repeat_n("x", TreeRecord::RESOLVE_DEPTH_LIMIT).collect();
+        assert_eq!(
+            root.resolve(&at_limit, &mut |_: &ContentDigest| None),
+            Ok(None)
         );
     }
 

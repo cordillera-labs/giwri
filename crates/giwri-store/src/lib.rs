@@ -61,6 +61,7 @@ mod local_objects;
 mod memory_objects;
 mod object_store;
 mod store_error;
+mod tree_store;
 
 pub use conformance::{
     CaseOutcome, ConformanceCase, ConformanceReport, run_object_store_conformance,

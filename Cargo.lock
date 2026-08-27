@@ -319,6 +319,7 @@ name = "giwri-store"
 version = "0.1.0"
 dependencies = [
  "giwri-core",
+ "serde_json",
  "tempfile",
 ]
 
