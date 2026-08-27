@@ -702,17 +702,17 @@ resolve Activation inputs (S14)
 
 **Deliberately unfinished.** Exact reuse always misses. No retry *budget* policy beyond the recorded relationship. No revenance. No mapped expansion. No `ambiguous_retry` recovery behaviour (S15). No fault injection.
 
-- [ ] 13.1 Write the ordering-invariant tests first: registry finalization failure proves no process was spawned; the Waking record precedes spawn in the observed failpoint sequence.
-- [ ] 13.2 Write the terminal-classification tests first, one per class, including timeout and kill.
-- [ ] 13.3 Write the slot-observation tests first: per-slot independence, file/tree/collection kinds, malformed collection, missing path, wrong kind.
-- [ ] 13.4 Write the harvest tests first: scratch exclusion under maximal retention; `read` not re-preserved; edit/create retention by policy.
-- [ ] 13.5 Write the atomic terminal-group tests first: all-or-nothing across interruption; retryable result leaves the Activation unresolved.
-- [ ] 13.6 Write the cleanup tests first, including the recorded cleanup outcome field.
-- [ ] 13.7 Add the authored `timeout` grammar and its validation tests to `giwri-definition`.
-- [ ] 13.8 Implement the execution record bodies (`Waking`, `WakingResult`, `ActivationResolution`, `TerminalDisposition`) with pinned canonical byte fixtures.
-- [ ] 13.9 Implement the Waking lifecycle, terminal classification, slot observation, harvesting, and the atomic terminal record group.
-- [ ] 13.10 Implement scratch and private-state cleanup with recorded outcome.
-- [ ] 13.11 Run the full validation gate.
+- [x] 13.1 Write the ordering-invariant tests first: registry finalization failure proves no process was spawned; the Waking record precedes spawn in the observed failpoint sequence.
+- [x] 13.2 Write the terminal-classification tests first, one per class, including timeout and kill.
+- [x] 13.3 Write the slot-observation tests first: per-slot independence, file/tree/collection kinds, malformed collection, missing path, wrong kind.
+- [x] 13.4 Write the harvest tests first: scratch exclusion under maximal retention; `read` not re-preserved; edit/create retention by policy.
+- [x] 13.5 Write the atomic terminal-group tests first: all-or-nothing across interruption; retryable result leaves the Activation unresolved.
+- [x] 13.6 Write the cleanup tests first, including the recorded cleanup outcome field.
+- [x] 13.7 Add the authored `timeout` grammar and its validation tests to `giwri-definition`.
+- [x] 13.8 Implement the execution record bodies (`Waking`, `WakingResult`, `ActivationResolution`, `TerminalDisposition`) with pinned canonical byte fixtures.
+- [x] 13.9 Implement the Waking lifecycle, terminal classification, slot observation, harvesting, and the atomic terminal record group.
+- [x] 13.10 Implement scratch and private-state cleanup with recorded outcome.
+- [x] 13.11 Run the full validation gate.
 
 ---
 

@@ -59,6 +59,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
         DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
+        DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
         DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
         DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
@@ -118,6 +119,7 @@ fn canonical_json_code(kind: &CanonicalJsonError) -> &'static str {
         CanonicalJsonError::NonFiniteNumber(_) => "non_finite_number",
         CanonicalJsonError::InexactInteger(_) => "inexact_integer",
         CanonicalJsonError::DuplicateMember(_) => "duplicate_member",
+        CanonicalJsonError::Malformed(_) => "malformed_json",
     }
 }
 
@@ -236,6 +238,12 @@ mod tests {
             (
                 DefinitionErrorKind::UnexpectedSlotPath,
                 "unexpected_slot_path",
+            ),
+            (
+                DefinitionErrorKind::InvalidTimeout(
+                    giwri_definition::AuthoredDurationError::MissingUnit,
+                ),
+                "invalid_timeout",
             ),
             (
                 DefinitionErrorKind::ProbabilityOutOfRange(1.5),
@@ -499,6 +507,12 @@ mod tests {
                     String::new(),
                 )),
                 "duplicate_member",
+            ),
+            (
+                NormalizationErrorKind::Unrepresentable(CanonicalJsonError::Malformed(
+                    String::new(),
+                )),
+                "malformed_json",
             ),
         ];
         let text = concat!(

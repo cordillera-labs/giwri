@@ -13,7 +13,6 @@ path = "src/bin/giwri-sandbox-helper.rs"
 
 [dependencies]
 giwri-definition = { path = "../giwri-definition" }
-giwri-exec = { path = "../giwri-exec" }
 
 # Both crates are Linux-only, and so is every mechanism they provide. Gating
 # them by target keeps a non-Linux workspace build compiling the isolation

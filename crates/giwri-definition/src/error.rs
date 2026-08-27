@@ -40,6 +40,8 @@ pub enum DefinitionErrorKind {
     MissingInputSource,
     MissingSlotPath,
     UnexpectedSlotPath,
+    /// `runtime.timeout` is not an authored duration.
+    InvalidTimeout(crate::authored_duration::AuthoredDurationError),
     /// A gather slot name other than the one V0.0.1 defines.
     UndefinedGatherSlot(Name),
     /// The `population` gather slot declares a kind other than `collection`.
@@ -112,6 +114,7 @@ impl fmt::Display for DefinitionErrorKind {
             Self::UnexpectedSlotPath => f.write_str(
                 "a gather slot is engine-produced and has no filesystem path adapter",
             ),
+            Self::InvalidTimeout(error) => write!(f, "{error}"),
             Self::UndefinedGatherSlot(name) => write!(
                 f,
                 "gather slot '{name}' is not defined; V0.0.1 defines only the 'population' Gather output, and richer projections require a future giwri_schema version"
@@ -331,6 +334,12 @@ mod tests {
             (
                 DefinitionErrorKind::UnexpectedSlotPath,
                 "a gather slot is engine-produced and has no filesystem path adapter",
+            ),
+            (
+                DefinitionErrorKind::InvalidTimeout(
+                    crate::authored_duration::AuthoredDurationError::ZeroCount,
+                ),
+                "duration must be positive; a ceiling of no time is not a ceiling",
             ),
             (
                 DefinitionErrorKind::UndefinedGatherSlot(Name::new("extra").unwrap()),

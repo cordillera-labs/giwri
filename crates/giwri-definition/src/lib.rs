@@ -17,6 +17,7 @@
 //! neither rejected nor silently kept: [`Capture::useless_narrowing`] reports it
 //! as a located [`CaptureWarning`] the caller surfaces without failing.
 
+mod authored_duration;
 mod authority_envelope;
 mod canonical_json;
 mod document;
@@ -36,6 +37,7 @@ mod scope;
 mod static_plan;
 mod worked_example;
 
+pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use authority_envelope::{
     ASSURANCES, AuthorityEnvelopeError, CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS,
     SELECTION_SOURCES, authority_envelope, principal_ref_value,

@@ -57,6 +57,17 @@ pub enum DigestDomain {
     /// Canonical input-resolution conflict record bodies, carrying the
     /// deterministic overlap witness of projections that could not coexist.
     InputConflict,
+    /// Canonical `Waking` record bodies: the durable authorization of one
+    /// physical execution attempt. Recording one is the launch-authorization
+    /// boundary, so this domain names the bytes that must be durable before
+    /// user code may run.
+    Waking,
+    /// Canonical `WakingResult` record bodies: the terminal fact of one
+    /// physical attempt, whatever its classification.
+    WakingResult,
+    /// Canonical `ActivationResolution` record bodies: the semantic values that
+    /// resolve one Activation for downstream dataflow.
+    ActivationResolution,
     /// Canonical terminal-disposition record bodies: the semantic fate of one
     /// Activation, with or without a Waking behind it.
     TerminalDisposition,
@@ -76,7 +87,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -95,6 +106,9 @@ impl DigestDomain {
         Self::HistoryGrimoireDerivation,
         Self::ResolvedInputSet,
         Self::InputConflict,
+        Self::Waking,
+        Self::WakingResult,
+        Self::ActivationResolution,
         Self::TerminalDisposition,
         Self::Capture,
         Self::PublishAttempt,
@@ -121,6 +135,9 @@ impl DigestDomain {
             Self::HistoryGrimoireDerivation => "history-grimoire-derivation",
             Self::ResolvedInputSet => "resolved-input-set",
             Self::InputConflict => "input-conflict",
+            Self::Waking => "waking",
+            Self::WakingResult => "waking-result",
+            Self::ActivationResolution => "activation-resolution",
             Self::TerminalDisposition => "terminal-disposition",
             Self::Capture => "capture",
             Self::PublishAttempt => "publish-attempt",
@@ -153,6 +170,9 @@ impl DigestDomain {
             Self::HistoryGrimoireDerivation => "giwri:v1:history-grimoire-derivation",
             Self::ResolvedInputSet => "giwri:v1:resolved-input-set",
             Self::InputConflict => "giwri:v1:input-conflict",
+            Self::Waking => "giwri:v1:waking",
+            Self::WakingResult => "giwri:v1:waking-result",
+            Self::ActivationResolution => "giwri:v1:activation-resolution",
             Self::TerminalDisposition => "giwri:v1:terminal-disposition",
             Self::Capture => "giwri:v1:capture",
             Self::PublishAttempt => "giwri:v1:publish-attempt",
@@ -451,6 +471,9 @@ mod tests {
             ),
             (DigestDomain::ResolvedInputSet, "resolved-input-set"),
             (DigestDomain::InputConflict, "input-conflict"),
+            (DigestDomain::Waking, "waking"),
+            (DigestDomain::WakingResult, "waking-result"),
+            (DigestDomain::ActivationResolution, "activation-resolution"),
             (DigestDomain::TerminalDisposition, "terminal-disposition"),
             (DigestDomain::Capture, "capture"),
             (DigestDomain::PublishAttempt, "publish-attempt"),

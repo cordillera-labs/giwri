@@ -9,6 +9,13 @@ repository.workspace = true
 
 [dependencies]
 giwri-core = { path = "../giwri-core" }
+
+# Read direction only. The JCS *encoder* is written in this crate, line by line,
+# because the bytes carry identity; what is borrowed here is a scanner for
+# ordinary JSON a producer outside GIWRI wrote, which then becomes a canonical
+# value through that same encoder.
+serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 unicode-normalization.workspace = true
 
