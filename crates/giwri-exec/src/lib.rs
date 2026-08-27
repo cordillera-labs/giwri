@@ -44,10 +44,39 @@
 //! admit a record: §13 splits harvesting into eligibility and retention, and
 //! only eligibility lives here.
 
+//! # Before any of that: what the inputs even are
+//!
+//! Three further modules sit *before* view assembly rather than beneath it, and
+//! implement `docs/state-transition-and-dataflow-semantics.md` §§3–6:
+//!
+//! - [`projection`] is the composition algebra — whether two immutable values
+//!   bound into one view can both be true at once. Agreement composes,
+//!   disagreement is witnessed, and neither case merges anything.
+//! - [`input_resolution`] routes declared bindings to the exact values their
+//!   predecessors' recorded facts supply, and produces either one
+//!   [`ResolvedInputSet`] or the fact that the projections contradict — never a
+//!   partially valid set.
+//! - [`input_conflict`] carries that contradiction as a deterministic witness
+//!   and records it, atomically with the `input_conflicted` terminal
+//!   disposition, with no Waking anywhere in the picture.
+//!
+//! [`record_encoding`] holds the canonical body frame those three share.
+//!
+//! Nothing here plans reuse, authorizes a Waking, or schedules anything. This
+//! layer answers only the question that must be settled first: *what immutable
+//! values does this Activation execute against, and can they all be true?*
+
 mod execution_view;
 mod harvest;
+mod input_conflict;
+mod input_resolution;
 mod materialization_cache;
+mod projection;
+mod record_encoding;
 mod view_assembly;
+
+#[cfg(test)]
+mod dataflow_fixture;
 
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
@@ -55,7 +84,18 @@ pub use execution_view::{
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
+pub use input_conflict::{
+    ConflictGroupError, ConflictGroupOutcome, InputConflictFact, OverlapWitness,
+    TerminalDisposition, WitnessedOverlap, record_input_conflict,
+};
+pub use input_resolution::{
+    InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
+    RoutedInput, resolve_inputs,
+};
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
+pub use projection::{
+    Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
+};
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,
     assemble,
