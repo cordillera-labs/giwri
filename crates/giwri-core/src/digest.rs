@@ -67,10 +67,16 @@ pub enum DigestDomain {
     /// tree, which is why two Captures of identical content share a tree digest
     /// and never share a body.
     Capture,
+    /// Canonical `PublishAttempt` record bodies: one crossing of the
+    /// immutable-to-mutable boundary, naming the tree it published, the
+    /// external destination it wrote to, and what actually happened there.
+    /// Publishing the same tree twice writes two bodies, because an attempt is
+    /// an effect observation rather than a property of the tree.
+    PublishAttempt,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -91,6 +97,7 @@ impl DigestDomain {
         Self::InputConflict,
         Self::TerminalDisposition,
         Self::Capture,
+        Self::PublishAttempt,
     ];
 
     #[must_use]
@@ -116,6 +123,7 @@ impl DigestDomain {
             Self::InputConflict => "input-conflict",
             Self::TerminalDisposition => "terminal-disposition",
             Self::Capture => "capture",
+            Self::PublishAttempt => "publish-attempt",
         }
     }
 
@@ -147,6 +155,7 @@ impl DigestDomain {
             Self::InputConflict => "giwri:v1:input-conflict",
             Self::TerminalDisposition => "giwri:v1:terminal-disposition",
             Self::Capture => "giwri:v1:capture",
+            Self::PublishAttempt => "giwri:v1:publish-attempt",
         }
     }
 }
@@ -444,6 +453,7 @@ mod tests {
             (DigestDomain::InputConflict, "input-conflict"),
             (DigestDomain::TerminalDisposition, "terminal-disposition"),
             (DigestDomain::Capture, "capture"),
+            (DigestDomain::PublishAttempt, "publish-attempt"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {

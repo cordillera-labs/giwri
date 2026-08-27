@@ -82,8 +82,16 @@
 //!   Activation, or Waking anywhere in its signature, because §11 requires a
 //!   standalone Capture to be possible without inventing any.
 //!
-//! Capture is the only direction implemented here. Publish, which crosses back
-//! outward and is an explicit effect, is not.
+//! And one module crosses back outward:
+//!
+//! - [`publish`] applies a preserved tree to an external mutable filesystem in
+//!   §13.1's create-only safe mode, refusing every collision before it writes
+//!   anything and recording one `PublishAttempt` that states what actually
+//!   happened. It is an explicit effect: nothing else in this crate reaches it,
+//!   and no Preserve or Record implies it.
+//!
+//! Merge and force publication, which displace existing destination state and
+//! therefore carry §15's preservation-first obligations, are not implemented.
 
 mod capture;
 mod capture_walk;
@@ -94,6 +102,7 @@ mod input_conflict;
 mod input_resolution;
 mod materialization_cache;
 mod projection;
+mod publish;
 mod record_encoding;
 mod view_assembly;
 
@@ -118,6 +127,11 @@ pub use input_resolution::{
     RoutedInput, resolve_inputs,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
+pub use publish::{
+    AttemptOutcome, Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
+    PublishFailure, PublishOutcome, Refusal, publish_safe,
+};
+
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
 };

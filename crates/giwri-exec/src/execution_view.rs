@@ -412,14 +412,7 @@ impl ExecutionView {
     /// Returns the operating system's refusal when the view cannot be walked or
     /// a present entry cannot be resolved.
     pub fn aliases(&self, engine_root: &Path) -> io::Result<Vec<Alias>> {
-        let resolved_engine_root = match fs::canonicalize(engine_root) {
-            Ok(path) => path,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => engine_root.to_path_buf(),
-            Err(error) => return Err(error),
-        };
-        let mut found = Vec::new();
-        collect_aliases(&self.root, &resolved_engine_root, &mut found)?;
-        Ok(found)
+        aliases_beneath(&self.root, engine_root)
     }
 
     /// Removes the view, restoring write authority first so read scopes cannot
@@ -462,6 +455,29 @@ fn relax(directory: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Every path beneath `root` that aliases into `engine_root`, in walk order.
+///
+/// The ban `docs/storage-and-execution-view-semantics.md` §4 states applies to
+/// every tree GIWRI produces from authoritative storage, not only to an
+/// assembled execution view: Publish's created output must satisfy it too
+/// (§17 case 17). The walk therefore lives here once, and
+/// [`ExecutionView::aliases`] is one caller of it rather than its owner.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal when the tree cannot be walked or a
+/// present entry cannot be resolved.
+pub(crate) fn aliases_beneath(root: &Path, engine_root: &Path) -> io::Result<Vec<Alias>> {
+    let resolved_engine_root = match fs::canonicalize(engine_root) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => engine_root.to_path_buf(),
+        Err(error) => return Err(error),
+    };
+    let mut found = Vec::new();
+    collect_aliases(root, &resolved_engine_root, &mut found)?;
+    Ok(found)
 }
 
 fn collect_aliases(directory: &Path, engine_root: &Path, found: &mut Vec<Alias>) -> io::Result<()> {
