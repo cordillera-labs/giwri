@@ -234,7 +234,7 @@ Importing or recording pre-existing bytes must not silently assign authorship to
 
 ## 5. TetherResolution
 
-Tethering is intentionally minimal. Its authority is only to establish ancestry that was unresolved when an immutable RitualRevision was originally recorded.
+Tethering is intentionally minimal. Its authority is to add authoritative ancestry for a RitualRevision whose intrinsic ancestry was recorded as `Unresolved`.
 
 ### Proposed shape
 
@@ -248,9 +248,9 @@ TetherResolution
 
 The record means conceptually:
 
-> For `subject`, these parent relationships are now authoritatively asserted as the resolved missing ancestry.
+> For `subject`, every listed parent relation is now authoritatively asserted as true ancestry.
 
-It is additive. The original RitualRevision is not rewritten.
+It is additive. The original RitualRevision is not rewritten, and a later TetherResolution may add another true parent relation without invalidating an earlier tether.
 
 Example:
 
@@ -276,33 +276,48 @@ while the original `D43` observation remains unchanged.
 At minimum, an ordinary tether command must reject a write that knowingly violates:
 
 - `subject` and every asserted parent belong to the same Grimoire;
+- `subject` was intrinsically recorded with `ancestry = Unresolved`;
 - the new effective ancestry remains acyclic;
-- `subject` is actually unresolved under the authoritative state the command observed;
 - candidate/correspondence evidence is not silently promoted to ancestry without an explicit authority decision;
-- several parents are legal only when the operator is asserting genuine multiple-parent authored/reconciliation ancestry, not several competing guesses.
+- every listed parent is being explicitly asserted as genuine ancestry rather than merely presented as one of several possible placements.
 
 Copied identical `TetherResolution` observations reconverge by observation identity like other durable facts.
 
 Whether `grimoire: GrimoireId` is redundantly persisted or derived from `subject` is a physical-schema choice.
 
-### Decentralized conflicting tethers remain an explicit edge case
+### Multiple tether assertions compose as ordinary multi-parent ancestry
 
-Two disconnected replicas can legitimately start from the same unresolved boundary and independently assert different placements:
+Two disconnected replicas may independently know different true parent relations for the same historical RitualRevision:
 
 ```text
 T1: D43 -> [R42]
 T2: D43 -> [R39]
 ```
 
-On merge, GIWRI must **not** silently union these into:
+Because both records explicitly exercise ancestry authority over the **same RitualRevision observation**, convergence means that D43 has both authoritative parent edges:
 
 ```text
-D43.parents = [R42, R39]
+R42 ----\
+         D43
+R39 ----/
 ```
 
-unless an explicit later authority actually establishes that both were true parents. Competing tether assertions are a conflict in ancestry authority, not automatically a multi-parent merge.
+This is ordinary reticulate/multi-parent RitualRevision ancestry, not a second-order tether conflict. It is particularly natural when divergent histories later converge on one historical revision—for example when work from one branch is adopted while preserving truthful descent from the other branch as well.
 
-V1 does not need to turn ordinary tethering into a Bloodline-like frontier protocol merely to handle this rare convergence case, but the final schema/verification rules must preserve enough information to detect the conflict and fail closed until it is explicitly reconciled.
+This does **not** collapse candidate ambiguity into ancestry. The following remains only evidence:
+
+```text
+D43 might descend from R42
+D43 might descend from R39
+```
+
+and creates no parent edge until an explicit authority operation asserts one or both relationships as true ancestry.
+
+The stopping rule is:
+
+> **Before inventing a reconciliation layer, ask whether the underlying authority relation already has a lawful composition.**
+
+RitualRevision ancestry does: explicitly asserted parent edges compose by set union, subject to same-Grimoire and acyclicity invariants. Bloodline selection does not: rival Scion selections cannot be unioned into one resolved selection, which is why Bloodline reconciliation genuinely needs frontier-aware authority.
 
 ### Deliberately absent
 
@@ -324,16 +339,18 @@ If that later interaction is declined, cancelled, exited, fails, or is omitted i
 
 ## 6. Effective ancestry and derived tetheredness
 
-Conceptually, effective ancestry combines intrinsic ancestry from a RitualRevision with non-conflicting later tether authority.
+For a RitualRevision intrinsically recorded with `Parents`, those parent edges remain its authoritative ancestry. For a revision intrinsically recorded as `Unresolved`, later tether authority supplies additive parent edges:
 
 ```text
 effective_parents(R)
-    = intrinsic Parents of R
-      plus
-      resolved additive tether authority for an originally Unresolved R
+    = intrinsic Parents(R)
+      union
+      all explicitly asserted TetherResolution parent edges for R
 ```
 
-This is intentionally **not** defined as unconditional union over every tether record targeting `R`. If distinct tether observations disagree after decentralized history convergence, ancestry for that boundary is conflicted until reconciliation establishes one authoritative interpretation.
+A `TetherResolution` may target only a RitualRevision whose intrinsic ancestry variant is `Unresolved`, so ordinary `Parents` revisions do not need a second ancestry-amendment path in V1.
+
+Multiple TetherResolution records targeting the same revision compose monotonically by set union. A second independently asserted parent does not make the revision untethered again and does not require a reconciliation-of-reconciliation layer.
 
 Tetheredness is a derived graph predicate:
 
@@ -341,7 +358,7 @@ Tetheredness is a derived graph predicate:
 tethered(R)
     = R is the affirmative Grimoire Root
       or
-      R has non-conflicted authoritative root-connected ancestry
+      R has authoritative root-connected ancestry through effective_parents
 ```
 
 No persistent `tethered` boolean is proposed.
@@ -487,7 +504,7 @@ At minimum, ordinary direct authoring of an Advance must establish that:
 
 - the `bloodline` exists;
 - `target` belongs to the same Grimoire as the Bloodline;
-- `target` is tethered under non-conflicted authoritative ancestry;
+- `target` is tethered under authoritative ancestry;
 - every `observed_frontier` item is an Advance for the same Bloodline;
 - the observed frontier is exactly the frontier the operation claims to act against;
 - ordinary advancement is ancestry-monotonic according to the accepted Bloodline semantics;
@@ -865,6 +882,7 @@ Grimoire.latest_revision
 RitualRevision.tethered
 UntetheredComponentId
 TetherResolution.bloodline
+TetherReconciliation
 Grimoire.project
 GrimoireOwnership
 BloodlineHistoricalCorridorRecord
@@ -879,7 +897,7 @@ Indexes, caches, materialized views, or query accelerators may represent some of
 The inclusion-model exploration exposed several useful decisions that survive its rejection:
 
 1. **RitualRevision ancestry variant:** retain `Root | Parents | Unresolved`, with no `known_parents` on `Unresolved`.
-2. **TetherResolution ordinary shape:** retain the minimal `subject + parents + authority` proposal; do not add Bloodline fields or candidate correspondence to ordinary tether authority.
+2. **TetherResolution ordinary shape:** retain the minimal `subject + parents + authority` proposal; tether parent assertions are additive ancestry edges and independently asserted parents compose by set union.
 3. **Entity/creation identity co-identity:** retain the proposal that `GrimoireId` and `BloodlineId` are the identities of their creation observations rather than introducing redundant `CreatedId` records.
 4. **Authority context:** retain inline per-observation authority context.
 5. **Primitive crash atomicity:** retain individually atomic primitive authority observations and truthful partial completion of multi-record porcelain.
@@ -901,14 +919,13 @@ The following parts of the inclusion-model pass are **not** retained as semantic
 
 ## 17. Remaining review questions before history schema freeze
 
-The record family is now considerably narrower, but several decentralized or physical-schema questions remain intentionally open rather than being papered over:
+The record family is now considerably narrower, but several decentralized or physical-schema questions remain intentionally open rather than being papered over. Additive tether ancestry is no longer one of them: explicit parent assertions compose in the ancestry relation itself and require no second-order reconciliation object.
 
 1. **Grimoire/root creation shape.** Should the Grimoire creation record directly name its singular Root RitualRevision, or is an atomic creation transaction over separate records sufficient? Whatever the choice, ordinary authoring must not produce multiple roots and merged multiple-root authority must fail closed.
-2. **Conflicting TetherResolution convergence.** What is the minimal additive reconciliation representation when independent replicas tether one unresolved boundary differently? Ordinary tethering should remain simple; disagreement must not silently become multi-parent ancestry.
-3. **Bloodline name collisions after merge.** Direct creation rejects duplicate names locally, but two distinct same-name Bloodlines may converge from disconnected replicas. Exact rename/alias/conflict-resolution machinery remains to be chosen.
-4. **Exact BloodlineAdvance encoding.** Confirm canonical ordering/encoding of `observed_frontier`, first-selection representation, and whether any redundant Grimoire reference is useful for validation/indexing.
-5. **Project-to-Grimoire/Bloodline binding surface.** The semantic ownership boundary is clear, but the exact durable project-state/configuration representation and human-facing qualification rules remain open.
-6. **Physical Grimoire storage/materialization.** A machine-local shared store plus clone materialization is a strong implementation candidate, but admission/trust, synchronization, and portable materialization belong to storage design rather than the logical history schema itself.
-7. **Crash/power-loss conformance.** After the record shapes freeze, kill-point tests must prove the intended primitive atomicity and the valid partial states of porcelain composition.
+2. **Bloodline name collisions after merge.** Direct creation rejects duplicate names locally, but two distinct same-name Bloodlines may converge from disconnected replicas. Exact rename/alias/conflict-resolution machinery remains to be chosen.
+3. **Exact BloodlineAdvance encoding.** Confirm canonical ordering/encoding of `observed_frontier`, first-selection representation, and whether any redundant Grimoire reference is useful for validation/indexing.
+4. **Project-to-Grimoire/Bloodline binding surface.** The semantic ownership boundary is clear, but the exact durable project-state/configuration representation and human-facing qualification rules remain open.
+5. **Physical Grimoire storage/materialization.** A machine-local shared store plus clone materialization is a strong implementation candidate, but admission/trust, synchronization, and portable materialization belong to storage design rather than the logical history schema itself.
+6. **Crash/power-loss conformance.** After the record shapes freeze, kill-point tests must prove the intended primitive atomicity and the valid partial states of porcelain composition.
 
 These questions should be reconciled against the persistence requirements before the history authority family becomes a durable-schema commitment.
