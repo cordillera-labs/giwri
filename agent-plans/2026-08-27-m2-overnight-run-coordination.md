@@ -1,7 +1,7 @@
 # Plan: M2 overnight autonomous run — coordination
 
 **Date:** 2026-08-27
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Coordination protocol for an autonomous overnight run implementing the Milestone 2 persistence-substrate and execution foundation. This document governs orchestration (planning, dispatch, review, and landing policy); the substantive M2 implementation sequence lives in the companion plan produced in Phase A.
 **Consumes:** frozen semantics on `main` at `af99149` (post-PR-#19 reconciliation).
 **Unblocks:** M2 implementation slices as stacked draft PRs.
@@ -30,7 +30,7 @@
 - [x] 3. Dispatch slices in dependency order per the Phase A plan, ≤2 in flight, worktree-isolated, model per slice profile. _(S0–S5, S8, S10, S11 dispatched and landed; S6, S12 resumed after the 5-hour usage-window reset at 6:20; S7, S9, S13–S17 remain)_
 - [x] 4. Review each returning slice through the full gate; rework or accept. _(Rework rounds: S1 convergence-path durability barrier; S2 canonical-encoding check + absence/unavailability doc fix. Coordinator-authored fixes: S1 ancestor-directory barrier from S5's fsync analysis; integration merge conflict repair.)_
 - [x] 5. Land each accepted slice: commit, push, draft PR. _(PRs #20 S0, #21 S3, #22 S8, #23 S1, #24 S11 spike report, #25 S4, #26 S2, #27 S5, #28 S10 — CI green on all. Wave-1 PRs base main; later PRs base `feat/m2-integration`.)_
-- [ ] 6. Keep `DEFERRED.md` and plan statuses current as slices complete or defer.
+- [x] 6. Keep `DEFERRED.md` and plan statuses current as slices complete or defer. _(Closing docs slice PR #39 reconciled roadmap/technical-spec/sandbox docs, closed landed DEFERRED entries, honestly narrowed tether/fork entries, set the implementation plan Complete.)_
 
 ### Run events
 
@@ -44,4 +44,4 @@
 
 ### Phase C: wrap-up
 
-- [ ] 7. Morning report: what landed (PRs + CI state), what is in flight, rework history, contradictions or deferrals encountered, recommended merge order.
+- [x] 7. Final report delivered in-session. Twenty PRs: #20–#39 slices + #40 umbrella (feat/m2-integration → main). Recommended flow: review slice PRs, merge #40. Known gaps flagged: resource-ceiling seam unpopulated (wall-clock timeout is the only enforced ceiling), tier-3 power-loss validation deferred (needs root), sandbox native validation blocked by AppArmor pending operator decision, S5 residue verified-on-promise only.
