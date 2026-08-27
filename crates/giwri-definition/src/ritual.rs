@@ -81,6 +81,16 @@ impl AmbiguousRetry {
             Self::Unsafe => "unsafe",
         }
     }
+
+    /// The policy a recorded keyword names, or `None` when it names none.
+    ///
+    /// Recovery reads the effective policy off the Waking that recorded it
+    /// rather than recomputing it from the definition, so the spelling has to
+    /// be readable as well as writable.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
+    }
 }
 
 impl Keyword for AmbiguousRetry {
@@ -258,6 +268,15 @@ impl BindingKind {
             Self::Scratch => "scratch",
             Self::Effect => "effect",
         }
+    }
+
+    /// The binding kind a recorded keyword names, or `None` when it names none.
+    ///
+    /// A recorded envelope states the scope kinds a Waking ran under, and
+    /// reading that envelope back needs the same table that wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
     }
 }
 
@@ -470,7 +489,13 @@ impl Disposition {
         }
     }
 
-    fn from_key(key: &str) -> Option<Self> {
+    /// The disposition a recorded key names, or `None` when it names none.
+    ///
+    /// The inverse of [`Self::key`], and public because a recorded terminal
+    /// fact read back from storage has to become this closed vocabulary again
+    /// without a second table of spellings existing to disagree with the first.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|class| class.key() == key)
     }
 }

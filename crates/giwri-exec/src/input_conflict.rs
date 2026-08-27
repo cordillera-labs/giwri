@@ -55,7 +55,7 @@ use std::fmt;
 
 use crate::input_resolution::{InputResolutionError, ResolvedInput};
 use crate::projection::Overlap;
-use crate::record_encoding::{body, member};
+use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
 
 /// One contradiction, and the two declared inputs that could not both hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +225,56 @@ impl InputConflictFact {
     }
 }
 
+/// What one recorded input-conflict body says about the Activation it
+/// terminalized.
+///
+/// The frontier asks a conflict fact one question — which Activation's
+/// immutable inputs contradicted — because that is what makes the paired
+/// `input_conflicted` disposition legible as a contradiction decided *before*
+/// any Waking rather than as an attempt that failed.
+///
+/// The deterministic overlap witness beside it is operator evidence, and this
+/// is not a whole-record decoder for it. §8 already settles why: the conflict
+/// record is "engine provenance/control state, not ambient semantic input", and
+/// "recovery binds the divergent operands from their original producers rather
+/// than consuming anything from here". Reconstructing the witness into
+/// [`ResolvedInput`] and [`Overlap`] values would build exactly the operands
+/// that rule says not to consume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputConflictFacts {
+    id: RecordId,
+    activation: ActivationId,
+}
+
+impl InputConflictFacts {
+    /// The conflict facts one recorded body states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            activation: reader.named("activation", |id| id.parse().ok())?,
+        })
+    }
+
+    /// The durable identity of the record these facts came from.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The Activation whose immutable inputs contradicted.
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+}
+
 /// The semantic fate of one Activation.
 ///
 /// Deliberately minimal: which Activation, which member of the closed
@@ -295,6 +345,26 @@ impl TerminalDisposition {
             member("disposition", CanonicalJson::string(self.disposition.key())),
             member("id", CanonicalJson::string(self.id.to_string())),
         ])
+    }
+
+    /// The terminal disposition one recorded body states.
+    ///
+    /// The body is three exactly-stated members, so this round trip is
+    /// lossless — which is what lets restart read an Activation's semantic fate
+    /// back without asking any attempt what it thought had happened.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            activation: reader.named("activation", |id| id.parse().ok())?,
+            disposition: reader.named("disposition", Disposition::from_key)?,
+        })
     }
 }
 
@@ -764,6 +834,74 @@ mod tests {
             fact.disposition().id(),
             disposition.id(),
             "each is its own observation"
+        );
+    }
+
+    /// The two records that decide an `input_conflicted` Activation read back
+    /// as themselves, which is what lets resume see a terminal Activation
+    /// without asking any attempt about it.
+    #[test]
+    fn the_conflict_group_reads_back_the_activation_it_terminalized() {
+        let (store, _) = fixture::store();
+        let fact = fixture::simple_conflict(&store);
+        let disposition = fact.disposition();
+
+        let facts = InputConflictFacts::decode(&fact.to_canonical_bytes())
+            .expect("the conflict facts read back");
+        assert_eq!(facts.id(), fact.id());
+        assert_eq!(facts.activation(), fact.activation());
+        assert_eq!(facts.clone(), facts);
+        assert!(format!("{facts:?}").contains("InputConflictFacts"));
+
+        let bytes = disposition.to_canonical_bytes();
+        let decoded = TerminalDisposition::decode(&bytes).expect("a disposition reads back");
+        assert_eq!(decoded, disposition, "every member survives the round trip");
+        assert_eq!(
+            decoded.to_canonical_bytes(),
+            bytes,
+            "and re-encoding is byte-identical, so identity is preserved"
+        );
+        assert_eq!(
+            decoded.disposition(),
+            Disposition::InputConflicted,
+            "which is the one disposition that had no Waking behind it"
+        );
+        assert!(!decoded.is_waking_backed());
+    }
+
+    /// Every terminal disposition is this one record with another member of the
+    /// closed vocabulary in it, and every one of them reads back.
+    #[test]
+    fn every_terminal_disposition_reads_back_as_the_fate_it_recorded() {
+        for disposition in Disposition::ALL {
+            let recorded = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                ActivationId::generate(),
+                disposition,
+            );
+            assert_eq!(
+                TerminalDisposition::decode(&recorded.to_canonical_bytes()),
+                Ok(recorded),
+            );
+        }
+        let unknown = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            ActivationId::generate(),
+            Disposition::Skipped,
+        );
+        let tampered = String::from_utf8(unknown.to_canonical_bytes())
+            .expect("canonical bytes are UTF-8")
+            .replace(r#""disposition":"skipped""#, r#""disposition":"invented""#);
+        assert_eq!(
+            TerminalDisposition::decode(tampered.as_bytes()).expect_err("refused"),
+            RecordDecodeError::UnreadableValue {
+                member: "disposition".to_owned(),
+                value: "invented".to_owned(),
+            },
+        );
+        assert_eq!(
+            InputConflictFacts::decode(b"[]").expect_err("refused"),
+            RecordDecodeError::NotARecordBody,
         );
     }
 }

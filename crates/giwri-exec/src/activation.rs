@@ -74,6 +74,14 @@ impl ReuseOutcome {
             Self::Miss => "miss",
         }
     }
+
+    /// The decision a recorded spelling names, or `None` when it names none.
+    #[must_use]
+    pub fn from_keyword(value: &str) -> Option<Self> {
+        [Self::Miss]
+            .into_iter()
+            .find(|outcome| outcome.keyword() == value)
+    }
 }
 
 impl fmt::Display for ReuseOutcome {

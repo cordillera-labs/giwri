@@ -57,7 +57,7 @@ use crate::activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome};
 use crate::execution_view::{ExecutionView, leaf_content};
 use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
 use crate::input_conflict::TerminalDisposition;
-use crate::record_encoding::{body, member};
+use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
 use crate::slot_observation::{SlotCandidate, SlotObservation};
 use crate::terminal::{AttemptOutcome, TerminalClassification};
 use giwri_core::{
@@ -111,6 +111,14 @@ impl EnvelopeScope {
             member("path", CanonicalJson::string(self.path.as_node())),
         ])
     }
+
+    fn decode(value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let reader = BodyReader::item("scope", value)?;
+        Ok(Self {
+            kind: reader.named("kind", BindingKind::of_keyword)?,
+            path: reader.named("path", |path| ViewPath::new(path).ok())?,
+        })
+    }
 }
 
 /// The effective execution envelope one Waking ran under.
@@ -122,6 +130,26 @@ pub struct EnvelopeSummary {
 }
 
 impl EnvelopeSummary {
+    /// The envelope granting `scopes`, bounded by `ceiling`, reaching
+    /// `network`.
+    ///
+    /// [`Self::of_view`] is how an executor builds one, because the scopes an
+    /// attempt actually got are the assembled view's. This states the same
+    /// value directly, for a caller that already has the resolved contract and
+    /// no view to read it off.
+    #[must_use]
+    pub const fn new(
+        scopes: Vec<EnvelopeScope>,
+        network: NetworkAuthority,
+        ceiling: Duration,
+    ) -> Self {
+        Self {
+            scopes,
+            network,
+            ceiling,
+        }
+    }
+
     /// The envelope of `view`, bounded by `ceiling` and reaching `network`.
     #[must_use]
     pub fn of_view(view: &ExecutionView, network: NetworkAuthority, ceiling: Duration) -> Self {
@@ -162,6 +190,18 @@ impl EnvelopeSummary {
                 CanonicalJson::array(self.scopes.iter().map(EnvelopeScope::to_canonical_value)),
             ),
         ])
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            scopes: reader
+                .array("scope")?
+                .iter()
+                .map(EnvelopeScope::decode)
+                .collect::<Result<Vec<_>, _>>()?,
+            network: reader.named("network", NetworkAuthority::from_keyword)?,
+            ceiling: Duration::from_millis(reader.count("ceiling_ms")?),
+        })
     }
 }
 
@@ -343,6 +383,65 @@ impl Waking {
         }
         body(members)
     }
+
+    /// The Waking one recorded body states.
+    ///
+    /// This is the inverse of [`Self::to_canonical_bytes`] and lives beside it
+    /// for that reason. Every member a Waking carries is stated exactly — an
+    /// identity, a registered keyword, a whole number of milliseconds — so the
+    /// round trip is lossless, and restart can read the effective
+    /// `ambiguous_retry` **this attempt was authorized under** rather than
+    /// recomputing it from a definition that may since have been edited.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        let ordinal = u32::try_from(reader.count("attempt_ordinal")?).map_err(|_| {
+            RecordDecodeError::UnexpectedShape {
+                member: "attempt_ordinal".to_owned(),
+                expected: "an attempt ordinal",
+            }
+        })?;
+        // Absent rather than null is how a first attempt says it follows
+        // nothing, so an ordinal past the first with no predecessor is a body
+        // that contradicts itself rather than one to interpret generously.
+        let coordinates = match reader.optional_text("previous_waking")? {
+            Some(previous) => AttemptCoordinates::after(
+                ordinal,
+                previous
+                    .parse()
+                    .map_err(|_| RecordDecodeError::UnreadableValue {
+                        member: "previous_waking".to_owned(),
+                        value: previous.to_owned(),
+                    })?,
+            ),
+            None if ordinal == 0 => AttemptCoordinates::first(),
+            None => {
+                return Err(RecordDecodeError::MissingMember(
+                    "previous_waking".to_owned(),
+                ));
+            }
+        };
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            attempt: reader.named("waking", |id| id.parse().ok())?,
+            activation: reader.named("activation", |id| id.parse().ok())?,
+            continuation: reader.named("continuation", |id| id.parse().ok())?,
+            summon: reader.named("summon", |value| Name::new(value).ok())?,
+            resolved_inputs: reader.named("resolved_input_set", |id| id.parse().ok())?,
+            envelope: EnvelopeSummary::decode(&reader.object("envelope")?)?,
+            ambiguous_retry: reader.named("ambiguous_retry", AmbiguousRetry::of_keyword)?,
+            reuse: reader.named("reuse", ReuseOutcome::from_keyword)?,
+            sandbox: reader.named("sandbox", SandboxKind::from_keyword)?,
+            executor: reader.named("executor", |id| id.parse().ok())?,
+            coordinates,
+            authorized_at: decode_timestamp(&reader.object("authorized_at")?)?,
+        })
+    }
 }
 
 /// A wall-clock observation as the timing model states it.
@@ -362,6 +461,24 @@ fn clock_keyword(timestamp: ObservationTimestamp) -> &'static str {
         giwri_core::ClockQuality::Unsynchronized => "unsynchronized",
         giwri_core::ClockQuality::Unknown => "unknown",
     }
+}
+
+/// The clock quality one recorded keyword names.
+fn clock_of(keyword: &str) -> Option<giwri_core::ClockQuality> {
+    match keyword {
+        "synchronized" => Some(giwri_core::ClockQuality::Synchronized),
+        "unsynchronized" => Some(giwri_core::ClockQuality::Unsynchronized),
+        "unknown" => Some(giwri_core::ClockQuality::Unknown),
+        _ => None,
+    }
+}
+
+/// The wall-clock observation one recorded object states.
+fn decode_timestamp(reader: &BodyReader<'_>) -> Result<ObservationTimestamp, RecordDecodeError> {
+    Ok(ObservationTimestamp::new(
+        reader.integral("utc_ms")?,
+        reader.named("clock", clock_of)?,
+    ))
 }
 
 /// How one entry in a persistence-eligible scope differs from the state that
@@ -818,6 +935,125 @@ impl WakingResult {
             member("retention", CanonicalJson::string(self.retention.keyword())),
             member("waking", CanonicalJson::string(self.waking.to_string())),
         ])
+    }
+}
+
+/// What one recorded `WakingResult` says about the attempt it belongs to.
+///
+/// Restart needs three things from a terminal attempt fact: which attempt it
+/// is the result of, which Activation that attempt attempted, and which
+/// disposition it reached. It gets exactly those, and this type exists rather
+/// than a whole-record decoder because a whole-record decoder would have to
+/// lie. [`AttemptOutcome::NeverRan`] records what the sandbox *said*, as prose
+/// the sandbox wrote; no reader can turn a rendered message back into the
+/// [`giwri_sandbox::SandboxError`] it came from, and inventing one would put a
+/// fabricated refusal into a value the engine then treats as observed.
+///
+/// The retained evidence a `WakingResult` also carries — per-slot candidates,
+/// harvested values, cleanup, timing — is read by the evidence-binding path
+/// that needs it, against the members its own bindings name. The frontier does
+/// not route evidence, so it does not read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WakingResultFacts {
+    id: RecordId,
+    waking: WakingId,
+    activation: ActivationId,
+    disposition: Disposition,
+}
+
+impl WakingResultFacts {
+    /// The attempt facts one recorded `WakingResult` body states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            waking: reader.named("waking", |id| id.parse().ok())?,
+            activation: reader.named("activation", |id| id.parse().ok())?,
+            disposition: reader.named("disposition", Disposition::from_key)?,
+        })
+    }
+
+    /// The durable identity of the record these facts came from.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The attempt this is the terminal fact of.
+    #[must_use]
+    pub const fn waking(&self) -> WakingId {
+        self.waking
+    }
+
+    /// The Activation that attempt attempted.
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    /// The disposition the attempt was classified as.
+    #[must_use]
+    pub const fn disposition(&self) -> Disposition {
+        self.disposition
+    }
+}
+
+/// What one recorded `ActivationResolution` says about the Activation it
+/// resolved.
+///
+/// The frontier asks a resolution two questions — which Activation is resolved,
+/// and by which attempt — and this answers both. It is not a whole-record
+/// decoder because the recorded `slot` map states each slot's immutable value
+/// and not its declared [`giwri_definition::SlotKind`]: the kind is a property
+/// of the Summon's declared contract, which the pinned definition already
+/// carries, so reconstructing a [`SlotCandidate`] from the body alone would
+/// mean choosing a kind the body never stated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActivationResolutionFacts {
+    id: RecordId,
+    activation: ActivationId,
+    basis: WakingId,
+}
+
+impl ActivationResolutionFacts {
+    /// The resolution facts one recorded `ActivationResolution` body states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            activation: reader.named("activation", |id| id.parse().ok())?,
+            basis: reader.named("basis", |id| id.parse().ok())?,
+        })
+    }
+
+    /// The durable identity of the record these facts came from.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The Activation that is resolved.
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    /// The attempt whose values resolved it.
+    #[must_use]
+    pub const fn basis(&self) -> WakingId {
+        self.basis
     }
 }
 
@@ -1406,6 +1642,176 @@ mod tests {
         assert_eq!(waking.id().kind(), RecordKind::Waking);
         assert_eq!(waking.clone(), waking);
         assert!(format!("{waking:?}").contains("Waking"));
+    }
+
+    /// The launch authority is read back exactly as it was written, which is
+    /// what lets recovery obey the effective policy *this attempt* was
+    /// authorized under instead of recomputing one from a definition that may
+    /// have moved on.
+    #[test]
+    fn a_recorded_waking_reads_back_as_the_attempt_it_authorized() {
+        let plan = planned();
+        let first = waking_of(&plan, WakingId::generate());
+        let earlier = WakingId::generate();
+        let retried = waking_of(
+            &plan.clone().at(AttemptCoordinates::after(2, earlier)),
+            WakingId::generate(),
+        );
+
+        for waking in [&first, &retried] {
+            let bytes = waking.to_canonical_bytes();
+            let decoded = Waking::decode(&bytes).expect("a Waking reads back");
+            assert_eq!(&decoded, waking, "every member survives the round trip");
+            assert_eq!(
+                decoded.to_canonical_bytes(),
+                bytes,
+                "and re-encoding is byte-identical, so identity is preserved"
+            );
+        }
+        assert_eq!(
+            Waking::decode(&retried.to_canonical_bytes())
+                .expect("reads back")
+                .coordinates(),
+            AttemptCoordinates::after(2, earlier),
+            "the retry coordinate that names the attempt this one follows survives"
+        );
+    }
+
+    /// A body that is not the body a Waking writes is refused rather than
+    /// interpreted generously: recovery that guessed at a member would be
+    /// inventing the history it exists to read.
+    #[test]
+    fn a_waking_body_that_does_not_state_a_waking_is_refused() {
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+        let honest = encoded(waking.to_canonical_bytes());
+        assert!(
+            Waking::decode(honest.as_bytes()).is_ok(),
+            "the unmodified body decodes, so each refusal below is about the change"
+        );
+
+        let refuse = |body: String| Waking::decode(body.as_bytes()).expect_err("refused");
+        assert_eq!(
+            refuse(honest.replace(r#""attempt_ordinal":0"#, r#""attempt_ordinal":3"#)),
+            RecordDecodeError::MissingMember("previous_waking".to_owned()),
+            "an attempt past the first that follows nothing is a body contradicting itself"
+        );
+        assert_eq!(
+            refuse(honest.replace(
+                r#""ambiguous_retry":"safe""#,
+                r#""ambiguous_retry":"maybe""#
+            )),
+            RecordDecodeError::UnreadableValue {
+                member: "ambiguous_retry".to_owned(),
+                value: "maybe".to_owned(),
+            },
+            "the policy vocabulary is closed on the way in and on the way out"
+        );
+        assert_eq!(
+            refuse(honest.replace(r#""kind":"create""#, r#""kind":"nope""#)),
+            RecordDecodeError::UnreadableValue {
+                member: "kind".to_owned(),
+                value: "nope".to_owned(),
+            }
+        );
+        assert_eq!(
+            refuse(honest.replace(r#""ceiling_ms":900000"#, r#""ceiling_ms":-1"#)),
+            RecordDecodeError::UnexpectedShape {
+                member: "ceiling_ms".to_owned(),
+                expected: "a non-negative whole number",
+            }
+        );
+        assert_eq!(
+            refuse(honest.replace(
+                r#""attempt_ordinal":0"#,
+                r#""attempt_ordinal":9007199254740991"#
+            )),
+            RecordDecodeError::UnexpectedShape {
+                member: "attempt_ordinal".to_owned(),
+                expected: "an attempt ordinal",
+            }
+        );
+        assert_eq!(
+            refuse(honest.replace(r#""clock":"synchronized""#, r#""clock":"guessed""#)),
+            RecordDecodeError::UnreadableValue {
+                member: "clock".to_owned(),
+                value: "guessed".to_owned(),
+            }
+        );
+
+        let earlier = WakingId::generate();
+        let retried = waking_of(
+            &plan.clone().at(AttemptCoordinates::after(1, earlier)),
+            WakingId::generate(),
+        );
+        let previous = encoded(retried.to_canonical_bytes());
+        assert!(
+            Waking::decode(previous.as_bytes()).is_ok(),
+            "the retried body decodes before the predecessor identity is broken"
+        );
+        let broken = previous.replace(&earlier.to_string(), "not-a-waking");
+        assert_eq!(
+            Waking::decode(broken.as_bytes()).expect_err("refused"),
+            RecordDecodeError::UnreadableValue {
+                member: "previous_waking".to_owned(),
+                value: "not-a-waking".to_owned(),
+            }
+        );
+    }
+
+    /// The two terminal families read back the facts the frontier is decided
+    /// from: which attempt, which Activation, and what it came to.
+    #[test]
+    fn the_terminal_families_read_back_which_attempt_and_which_activation() {
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let result = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+            vec![candidate("workspace", b"tree")],
+        );
+        let facts =
+            WakingResultFacts::decode(&result.to_canonical_bytes()).expect("the facts read back");
+        assert_eq!(facts.id(), result.id());
+        assert_eq!(facts.waking(), waking_id);
+        assert_eq!(facts.activation(), plan.activation());
+        assert_eq!(facts.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(facts.clone(), facts);
+        assert!(format!("{facts:?}").contains("WakingResultFacts"));
+
+        let resolution = ActivationResolution::of_candidates(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            waking_id,
+            result.candidates(),
+        );
+        let resolved = ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
+            .expect("the facts read back");
+        assert_eq!(resolved.id(), resolution.id());
+        assert_eq!(resolved.activation(), plan.activation());
+        assert_eq!(resolved.basis(), waking_id);
+        assert_eq!(resolved.clone(), resolved);
+        assert!(format!("{resolved:?}").contains("ActivationResolutionFacts"));
+
+        let truncated = encoded(result.to_canonical_bytes()).replace(
+            r#""disposition":"execution_failed""#,
+            r#""disposition":"invented""#,
+        );
+        assert_eq!(
+            WakingResultFacts::decode(truncated.as_bytes()).expect_err("refused"),
+            RecordDecodeError::UnreadableValue {
+                member: "disposition".to_owned(),
+                value: "invented".to_owned(),
+            },
+            "the closed disposition vocabulary is closed in both directions"
+        );
+        let refused = ActivationResolutionFacts::decode(b"{").expect_err("refused");
+        assert!(
+            refused.to_string().contains("not canonical JSON"),
+            "bytes that are not one JSON document are refused rather than read as an empty \
+             one: {refused}"
+        );
     }
 
     /// The envelope states the process-visible contract and no physical

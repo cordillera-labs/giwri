@@ -136,7 +136,25 @@
 //! Wakings, views, or records. What this layer adds is the authority under
 //! which that mechanism may be used at all.
 
+//! # And afterwards: reading it all back
+//!
+//! Two more modules run the whole of the above backwards, because restart must
+//! reconstruct unresolved work "from the exact recorded frontier" rather than
+//! from a scheduler that no longer exists:
+//!
+//! - [`instance_recovery`] walks a reopened project through the ordinary
+//!   trusted verifier and the decoders that sit beside each family's encoder,
+//!   and places every Activation on one row of the inferred-state table. It
+//!   writes nothing, and it fails closed on every recovered state the
+//!   durability contract calls invalid.
+//! - [`ambiguous`] owns the one row that cannot be read off the records alone:
+//!   a Waking that never reported. The effective `ambiguous_retry` policy
+//!   *recorded on that Waking* decides whether another attempt may follow, and
+//!   nothing there can synthesize a terminal result to make ordinary retry
+//!   policy apply instead.
+
 mod activation;
+mod ambiguous;
 mod capture;
 mod capture_walk;
 mod exec_records;
@@ -145,6 +163,7 @@ mod git_provenance;
 mod harvest;
 mod input_conflict;
 mod input_resolution;
+mod instance_recovery;
 mod materialization_cache;
 mod projection;
 mod publish;
@@ -166,12 +185,14 @@ mod dataflow_fixture;
 pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
+pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
 pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
 pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
 pub use exec_records::{
-    ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeScope, EnvelopeSummary,
-    EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedChange, HarvestedValue,
-    TerminalGroupError, Waking, WakingResult, harvest_evidence, record_terminal, record_waking,
+    ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
+    EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
+    HarvestedChange, HarvestedValue, TerminalGroupError, Waking, WakingResult, WakingResultFacts,
+    harvest_evidence, record_terminal, record_waking,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
@@ -181,18 +202,24 @@ pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
 pub use input_conflict::{
-    ConflictGroupError, ConflictGroupOutcome, InputConflictFact, OverlapWitness,
-    TerminalDisposition, WitnessedOverlap, record_input_conflict,
+    ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
+    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
 };
 pub use input_resolution::{
     InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
     RoutedInput, resolve_inputs,
+};
+pub use instance_recovery::{
+    ActivationFrontier, ExecutionFrontier, FrontierState, RecoveryFailure, ResumedContinuation,
+    reconstruct,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use publish::{
     Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
     PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,
 };
+
+pub use record_encoding::RecordDecodeError;
 
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,

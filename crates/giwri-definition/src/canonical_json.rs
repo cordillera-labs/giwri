@@ -340,6 +340,38 @@ impl CanonicalJson {
         }
     }
 
+    /// The string this value is, absent when it is any other kind.
+    ///
+    /// This and [`Self::integral`] are the read direction of the same encoder,
+    /// for the same reason [`Self::parse`] is: a record body read back from
+    /// storage is scanned once, here, rather than by a second reader elsewhere
+    /// that could disagree about what a member says.
+    #[must_use]
+    pub fn text(&self) -> Option<&str> {
+        match &self.0 {
+            Value::String(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The whole number this value is, absent when it is not a number or the
+    /// number it is has a fractional part.
+    #[must_use]
+    pub fn integral(&self) -> Option<i64> {
+        match &self.0 {
+            Value::Number(value) if value.fract() == 0.0 =>
+            {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "a saturating cast is the honest answer for a magnitude no \
+                              canonical integer reaches; the encoder clamps at ±(2^53 − 1)"
+                )]
+                Some(*value as i64)
+            }
+            _ => None,
+        }
+    }
+
     /// The items of this value when it is an array.
     ///
     /// The `collection` slot adapter asks exactly this: RFC 8259 admits six
