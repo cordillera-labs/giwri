@@ -363,7 +363,12 @@ pub(crate) fn runtime_record(runtime: &Runtime) -> CanonicalJson {
         .collect();
     push_unless_empty(&mut members, "capabilities", canonical_set(capabilities));
     if let Some(timeout) = &runtime.timeout {
-        members.push(member("timeout", CanonicalJson::string(timeout)));
+        // The rendering is byte-identical to the accepted authored text, so
+        // stating the parsed duration digests exactly what was written.
+        members.push(member(
+            "timeout",
+            CanonicalJson::string(timeout.to_string()),
+        ));
     }
     CanonicalJson::object_of_distinct_members(members)
 }

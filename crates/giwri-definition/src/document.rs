@@ -281,6 +281,7 @@ impl RitualDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::authored_duration::AuthoredDuration;
     use crate::name::{Name, SlotRef};
     use crate::ritual::{
         AccessMode, AmbiguousRetry, BindingKind, Capability, Disposition, GatherSlot, InputSource,
@@ -356,7 +357,10 @@ mod tests {
         );
         let runtime = fetch.runtime.as_ref().expect("runtime is declared");
         assert_eq!(runtime.capabilities, vec![Capability::Network]);
-        assert_eq!(runtime.timeout.as_deref(), Some("5m"));
+        assert_eq!(
+            runtime.timeout,
+            Some(AuthoredDuration::parse("5m").unwrap())
+        );
         assert_eq!(
             fetch
                 .bindings

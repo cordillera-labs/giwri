@@ -311,6 +311,8 @@ name = "giwri-definition"
 version = "0.1.0"
 dependencies = [
  "giwri-core",
+ "serde",
+ "serde_json",
  "toml",
  "unicode-normalization",
 ]
@@ -321,6 +323,7 @@ version = "0.1.0"
 dependencies = [
  "giwri-core",
  "giwri-definition",
+ "giwri-sandbox",
  "giwri-store",
  "tempfile",
 ]
@@ -363,7 +366,6 @@ name = "giwri-sandbox"
 version = "0.1.0"
 dependencies = [
  "giwri-definition",
- "giwri-exec",
  "landlock",
  "nix",
  "tempfile",

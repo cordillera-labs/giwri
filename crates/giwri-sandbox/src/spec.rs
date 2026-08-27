@@ -15,10 +15,17 @@
 //! grant write authority and `read` does not. `effect` is writable because it
 //! names an authorized external mutable destination — the one binding kind
 //! whose whole purpose is to reach outside the private view.
+//!
+//! # This crate knows nothing about execution views
+//!
+//! A [`ScopeGrant`] is a view path, a host path, and an authority. Where those
+//! came from — an assembled execution view, a test, a future remote stager — is
+//! not this crate's business, and the Waking lifecycle in `giwri-exec` is what
+//! turns one into the other. The dependency runs that way and only that way: an
+//! executor composes a sandbox, a sandbox never composes an executor.
 
 use crate::failure::SandboxError;
 use giwri_definition::{BindingKind, Capability, ViewPath};
-use giwri_exec::{ExecutionView, ResolvedScope};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -91,16 +98,6 @@ impl ScopeGrant {
             host_path,
             writability,
         }
-    }
-
-    /// The grant an assembled view's resolved scope earns.
-    #[must_use]
-    pub fn of_scope(scope: &ResolvedScope) -> Self {
-        Self::new(
-            scope.view_path().clone(),
-            scope.host_path().to_path_buf(),
-            Writability::of_binding(scope.kind()),
-        )
     }
 
     /// Where the payload sees this scope.
@@ -306,19 +303,6 @@ impl SandboxSpec {
             stdout: OutputRouting::Discard,
             stderr: OutputRouting::Discard,
         }
-    }
-
-    /// The sandbox for an assembled execution view, granting every resolved
-    /// scope the authority its binding kind carries.
-    #[must_use]
-    pub fn of_view(
-        view: &ExecutionView,
-        sandbox_root: PathBuf,
-        argv: Vec<String>,
-        timeout: Duration,
-    ) -> Self {
-        Self::new(sandbox_root, argv, timeout)
-            .granting(view.scopes().iter().map(ScopeGrant::of_scope).collect())
     }
 
     /// The same sandbox, granting `scopes`.
@@ -661,30 +645,28 @@ mod tests {
         bare.validate().unwrap();
     }
 
+    /// The grants an assembled view earns are constructed by the Waking
+    /// lifecycle, above this crate; what this crate owns is that a granted
+    /// scope keeps the authority and the host path it was handed.
     #[test]
-    fn a_view_becomes_a_grant_per_resolved_scope() {
-        let view = ExecutionView::new(
-            PathBuf::from("/views/w0"),
-            vec![
-                ResolvedScope::new(
-                    view_path("/app"),
-                    BindingKind::Read,
-                    PathBuf::from("/views/w0/app"),
-                ),
-                ResolvedScope::new(
-                    view_path("/app/out"),
-                    BindingKind::Create,
-                    PathBuf::from("/views/w0/app/out"),
-                ),
-            ],
-            Vec::new(),
-        );
-        let built = SandboxSpec::of_view(
-            &view,
+    fn a_granted_scope_keeps_its_authority_and_its_host_path() {
+        let built = SandboxSpec::new(
             PathBuf::from("/engine/sandbox"),
             vec!["/bin/true".to_owned()],
             Duration::from_secs(1),
-        );
+        )
+        .granting(vec![
+            ScopeGrant::new(
+                view_path("/app"),
+                PathBuf::from("/views/w0/app"),
+                Writability::of_binding(BindingKind::Read),
+            ),
+            ScopeGrant::new(
+                view_path("/app/out"),
+                PathBuf::from("/views/w0/app/out"),
+                Writability::of_binding(BindingKind::Create),
+            ),
+        ]);
         let grants: Vec<(&str, Writability)> = built
             .scopes()
             .iter()

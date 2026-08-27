@@ -12,6 +12,7 @@
 //! every [`SlotRef`] are captured as validated names awaiting graph
 //! elaboration.
 
+use crate::authored_duration::AuthoredDuration;
 use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
@@ -164,9 +165,12 @@ impl fmt::Display for Capability {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Runtime {
     pub capabilities: Vec<Capability>,
-    /// Authored timeout text. The duration grammar is not settled, so it is
-    /// preserved verbatim rather than interpreted here.
-    pub timeout: Option<String>,
+    /// The authored wall-clock ceiling one Waking runs under.
+    ///
+    /// The duration grammar is settled in [`AuthoredDuration`] and enforced
+    /// here, at parse time: an executor must never be the layer that decides
+    /// what `"15m"` means.
+    pub timeout: Option<AuthoredDuration>,
 }
 
 impl Runtime {
@@ -181,7 +185,10 @@ impl Runtime {
             None => Vec::new(),
         };
         let timeout = match reader.optional("timeout") {
-            Some(entry) => Some(entry.string()?.to_owned()),
+            Some(entry) => Some(
+                AuthoredDuration::parse(entry.string()?)
+                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
+            ),
             None => None,
         };
         reader.finish()?;
@@ -809,6 +816,7 @@ fn claim_producer_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::authored_duration::AuthoredDurationError;
     use crate::document::RitualDocument;
     use crate::error::DefinitionError;
     use crate::name::{NameError, SlotRefError};
@@ -999,7 +1007,26 @@ mod tests {
             .runtime
             .unwrap();
         assert_eq!(parsed.capabilities, vec![Capability::Network]);
-        assert_eq!(parsed.timeout.as_deref(), Some("15m"));
+        assert_eq!(
+            parsed.timeout,
+            Some(AuthoredDuration::parse("15m").unwrap()),
+            "the authored ceiling is interpreted at parse time, never at execution time"
+        );
+
+        // The grammar is enforced here rather than left to an executor, and the
+        // rejection is located at the authored key that failed.
+        assert_eq!(
+            kind_of("runtime = { timeout = \"15\" }\n"),
+            DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::MissingUnit)
+        );
+        assert_eq!(
+            kind_of("runtime = { timeout = \"15d\" }\n"),
+            DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::UnknownUnit("d".to_owned()))
+        );
+        assert_eq!(
+            kind_of("runtime = { timeout = \"0s\" }\n"),
+            DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::ZeroCount)
+        );
 
         assert_eq!(
             summon("runtime = {}\n").unwrap().runtime,

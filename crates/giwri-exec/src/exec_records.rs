@@ -1,0 +1,2211 @@
+//! The three execution record families, and the two moments they become
+//! authoritative.
+//!
+//! `docs/crash-and-power-loss-durability-contract.md` §5 and §6 give this
+//! module exactly two shapes, and they are not the same shape:
+//!
+//! ```text
+//! construct Waking record          process terminates
+//! Preserve Waking record body              |
+//! RecordRegistry finalize Waking   harvest eligible immutable values
+//!         |                                |
+//!         v                        Preserve outputs/evidence durably
+//! user code may be spawned                 |
+//!                                  Preserve canonical terminal record bodies
+//!                                          |
+//!                                          v
+//!                                  WakingResult + (ActivationResolution
+//!                                                 | terminal disposition)
+//!                                  finalize atomically
+//! ```
+//!
+//! [`record_waking`] is the first. It admits one identity, alone, and returning
+//! from it is the *only* thing that authorizes user code — which is why it
+//! takes no sandbox, no view, and no command: nothing it can be handed could
+//! let it start a process, so the ordering cannot be violated by rearranging
+//! this module.
+//!
+//! [`record_terminal`] is the second. It admits the `WakingResult` and, when
+//! that attempt determines the Activation's fate, the corresponding
+//! `ActivationResolution` or terminal disposition, in one transaction. When the
+//! attempt does not determine it — a retryable failure — the `WakingResult`
+//! records **alone**, and the Activation is left unresolved on purpose:
+//!
+//! > A retryable failure records its `WakingResult` while leaving the
+//! > Activation unresolved.
+//!
+//! # Preserve before Record, structurally
+//!
+//! Every body is preserved before any identity is admitted, and every value a
+//! body references is preserved before the body is. That is not a convention
+//! here: [`giwri_store::RecordTransaction::admit`] accepts a `Preserved` token
+//! and nothing else, so the one invalid recovered state — authority naming
+//! content the store cannot provide — has no moment at which it could be
+//! created.
+//!
+//! # What the terminal records may and may not say
+//!
+//! A `WakingResult` is the terminal fact of one *attempt*. An
+//! `ActivationResolution` is the semantic fate of the *Activation*. Collapsing
+//! them would make "resolved" a property of a process rather than of a
+//! workflow, and [`TerminalGroupError`] refuses every pairing in which they
+//! would disagree — a resolution beside a failed attempt, a disposition of
+//! `resolved`, a fate naming a different Activation, a resolution based on a
+//! different Waking.
+
+use crate::activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome};
+use crate::execution_view::{ExecutionView, leaf_content};
+use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
+use crate::input_conflict::TerminalDisposition;
+use crate::record_encoding::{body, member};
+use crate::slot_observation::{SlotCandidate, SlotObservation};
+use crate::terminal::{AttemptOutcome, TerminalClassification};
+use giwri_core::{
+    ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
+    ObservationDuration, ObservationTimestamp, RecordId, TreeEntryKind, WakingId,
+};
+use giwri_definition::{AmbiguousRetry, BindingKind, CanonicalJson, Disposition, Name, ViewPath};
+use giwri_sandbox::{NetworkAuthority, SandboxKind};
+use giwri_store::{
+    ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
+};
+use std::fmt;
+use std::io;
+use std::time::Duration;
+
+/// One scope of the process-visible view, as the envelope states it.
+///
+/// `docs/storage-and-execution-view-semantics.md` §14 requires the semantic
+/// envelope to describe the resolved view — content identities, target paths,
+/// visibility, mutability, fresh-versus-inherited origin — and to describe
+/// **none** of the physical mechanism. No host path appears here for that
+/// reason: changing where the engine materialized a value must not perturb
+/// reuse identity, and a host path in the envelope would make it do exactly
+/// that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvelopeScope {
+    path: ViewPath,
+    kind: BindingKind,
+}
+
+impl EnvelopeScope {
+    /// The scope `kind` grants at `path`.
+    #[must_use]
+    pub const fn new(path: ViewPath, kind: BindingKind) -> Self {
+        Self { path, kind }
+    }
+
+    #[must_use]
+    pub const fn path(&self) -> &ViewPath {
+        &self.path
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> BindingKind {
+        self.kind
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string(self.kind.keyword())),
+            member("path", CanonicalJson::string(self.path.as_node())),
+        ])
+    }
+}
+
+/// The effective execution envelope one Waking ran under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvelopeSummary {
+    scopes: Vec<EnvelopeScope>,
+    network: NetworkAuthority,
+    ceiling: Duration,
+}
+
+impl EnvelopeSummary {
+    /// The envelope of `view`, bounded by `ceiling` and reaching `network`.
+    #[must_use]
+    pub fn of_view(view: &ExecutionView, network: NetworkAuthority, ceiling: Duration) -> Self {
+        Self {
+            scopes: view
+                .scopes()
+                .iter()
+                .map(|scope| EnvelopeScope::new(scope.view_path().clone(), scope.kind()))
+                .collect(),
+            network,
+            ceiling,
+        }
+    }
+
+    /// Every scope the process could see, in the order the view resolved them.
+    #[must_use]
+    pub fn scopes(&self) -> &[EnvelopeScope] {
+        &self.scopes
+    }
+
+    #[must_use]
+    pub const fn network(&self) -> NetworkAuthority {
+        self.network
+    }
+
+    /// The wall-clock ceiling actually applied, authored or defaulted.
+    #[must_use]
+    pub const fn ceiling(&self) -> Duration {
+        self.ceiling
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("ceiling_ms", millis(self.ceiling)),
+            member("network", CanonicalJson::string(self.network.keyword())),
+            member(
+                "scope",
+                CanonicalJson::array(self.scopes.iter().map(EnvelopeScope::to_canonical_value)),
+            ),
+        ])
+    }
+}
+
+/// A millisecond count as a canonical number.
+///
+/// A count too large for a JCS number to state exactly saturates rather than
+/// refusing: a record that could not say how long an attempt took would be
+/// worse than one stating a ceiling no real attempt reaches. The bound itself
+/// belongs to the encoder, not here — a little under three hundred thousand
+/// years in milliseconds.
+fn milliseconds(count: u128) -> CanonicalJson {
+    CanonicalJson::saturating_integer(i128::try_from(count).unwrap_or(i128::MAX))
+}
+
+/// A ceiling as a millisecond count.
+fn millis(duration: Duration) -> CanonicalJson {
+    milliseconds(duration.as_millis())
+}
+
+/// A millisecond count from an already-measured interval.
+fn elapsed_millis(elapsed: ObservationDuration) -> CanonicalJson {
+    milliseconds(u128::from(elapsed.elapsed_ms()))
+}
+
+/// The durable authorization of one physical execution attempt.
+///
+/// Recording this record *is* the launch-authorization boundary; there is no
+/// separate `LaunchAuthorized` event, and adding one would be adding a second
+/// answer to a question this record already answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waking {
+    id: RecordId,
+    /// Named `attempt` rather than `waking` because the struct already says
+    /// which family it belongs to; the recorded member is still `waking`.
+    attempt: WakingId,
+    activation: ActivationId,
+    continuation: ExecutionContinuationId,
+    summon: Name,
+    resolved_inputs: RecordId,
+    envelope: EnvelopeSummary,
+    ambiguous_retry: AmbiguousRetry,
+    reuse: ReuseOutcome,
+    sandbox: SandboxKind,
+    executor: ExecutorInstanceId,
+    coordinates: AttemptCoordinates,
+    authorized_at: ObservationTimestamp,
+}
+
+impl Waking {
+    /// The identity domain this family's canonical bodies are digested in.
+    pub const DOMAIN: DigestDomain = DigestDomain::Waking;
+
+    /// The authorization of `waking`, planned by `plan`, running `reuse`'s
+    /// decision under `sandbox` on `executor`, within `envelope`.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a Waking is required to carry its identity, its plan's coordinates, the \
+                  reuse decision, the effective envelope, the isolation it ran under, the \
+                  executor that authorized it, and when — grouping them behind a second \
+                  struct would only give the same obligation another name"
+    )]
+    pub fn new(
+        id: RecordId,
+        waking: WakingId,
+        plan: &ActivationPlan,
+        reuse: ReuseOutcome,
+        envelope: EnvelopeSummary,
+        sandbox: SandboxKind,
+        executor: ExecutorInstanceId,
+        authorized_at: ObservationTimestamp,
+    ) -> Self {
+        Self {
+            id,
+            attempt: waking,
+            activation: plan.activation(),
+            continuation: plan.continuation(),
+            summon: plan.summon().clone(),
+            resolved_inputs: plan.resolved_inputs(),
+            envelope,
+            ambiguous_retry: plan.ambiguous_retry(),
+            reuse,
+            sandbox,
+            executor,
+            coordinates: plan.coordinates(),
+            authorized_at,
+        }
+    }
+
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    #[must_use]
+    pub const fn waking(&self) -> WakingId {
+        self.attempt
+    }
+
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    #[must_use]
+    pub const fn continuation(&self) -> ExecutionContinuationId {
+        self.continuation
+    }
+
+    #[must_use]
+    pub const fn envelope(&self) -> &EnvelopeSummary {
+        &self.envelope
+    }
+
+    /// The effective policy governing replay of this attempt if it never
+    /// reports.
+    #[must_use]
+    pub const fn ambiguous_retry(&self) -> AmbiguousRetry {
+        self.ambiguous_retry
+    }
+
+    /// The kind of isolation this attempt actually ran under.
+    #[must_use]
+    pub const fn sandbox(&self) -> SandboxKind {
+        self.sandbox
+    }
+
+    #[must_use]
+    pub const fn executor(&self) -> ExecutorInstanceId {
+        self.executor
+    }
+
+    #[must_use]
+    pub const fn coordinates(&self) -> AttemptCoordinates {
+        self.coordinates
+    }
+
+    /// The canonical RFC 8785 bytes of this record body.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        let mut members = vec![
+            member(
+                "activation",
+                CanonicalJson::string(self.activation.to_string()),
+            ),
+            member(
+                "ambiguous_retry",
+                CanonicalJson::string(self.ambiguous_retry.keyword()),
+            ),
+            member(
+                "attempt_ordinal",
+                CanonicalJson::saturating_integer(i128::from(self.coordinates.ordinal())),
+            ),
+            member("authorized_at", timestamp_value(self.authorized_at)),
+            member(
+                "continuation",
+                CanonicalJson::string(self.continuation.to_string()),
+            ),
+            member("envelope", self.envelope.to_canonical_value()),
+            member("executor", CanonicalJson::string(self.executor.to_string())),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member(
+                "resolved_input_set",
+                CanonicalJson::string(self.resolved_inputs.to_string()),
+            ),
+            member("reuse", CanonicalJson::string(self.reuse.keyword())),
+            member("sandbox", CanonicalJson::string(self.sandbox.keyword())),
+            member("summon", CanonicalJson::string(self.summon.as_str())),
+            member("waking", CanonicalJson::string(self.attempt.to_string())),
+        ];
+        // Absent rather than null: the first attempt at an Activation follows
+        // nothing, and an explicit null would be claiming it follows something
+        // unnamed.
+        if let Some(previous) = self.coordinates.previous() {
+            members.push(member(
+                "previous_waking",
+                CanonicalJson::string(previous.to_string()),
+            ));
+        }
+        body(members)
+    }
+}
+
+/// A wall-clock observation as the timing model states it.
+fn timestamp_value(timestamp: ObservationTimestamp) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("clock", CanonicalJson::string(clock_keyword(timestamp))),
+        member(
+            "utc_ms",
+            CanonicalJson::saturating_integer(i128::from(timestamp.utc_ms())),
+        ),
+    ])
+}
+
+fn clock_keyword(timestamp: ObservationTimestamp) -> &'static str {
+    match timestamp.clock() {
+        giwri_core::ClockQuality::Synchronized => "synchronized",
+        giwri_core::ClockQuality::Unsynchronized => "unsynchronized",
+        giwri_core::ClockQuality::Unknown => "unknown",
+    }
+}
+
+/// How one entry in a persistence-eligible scope differs from the state that
+/// scope was initialized with, with its content preserved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HarvestedChange {
+    /// The entry was not in the initialized base.
+    Added {
+        /// What kind of entry it is.
+        kind: TreeEntryKind,
+        /// Its preserved content, absent for a directory.
+        value: Option<ContentDigest>,
+    },
+    /// The entry was in the base and is now something else.
+    Modified {
+        /// What kind of entry it now is.
+        kind: TreeEntryKind,
+        /// Its preserved content, absent for a directory.
+        value: Option<ContentDigest>,
+    },
+    /// The entry was in the base and is gone.
+    Removed,
+}
+
+impl HarvestedChange {
+    /// The stable keyword this change is recorded as.
+    #[must_use]
+    pub const fn keyword(&self) -> &'static str {
+        match self {
+            Self::Added { .. } => "added",
+            Self::Modified { .. } => "modified",
+            Self::Removed => "removed",
+        }
+    }
+
+    /// The preserved content, when this change has any.
+    #[must_use]
+    pub const fn value(&self) -> Option<ContentDigest> {
+        match self {
+            Self::Added { value, .. } | Self::Modified { value, .. } => *value,
+            Self::Removed => None,
+        }
+    }
+}
+
+/// One preserved difference a Waking made to a persistence-eligible scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarvestedValue {
+    scope: ViewPath,
+    path: ViewPath,
+    change: HarvestedChange,
+}
+
+impl HarvestedValue {
+    #[must_use]
+    pub const fn scope(&self) -> &ViewPath {
+        &self.scope
+    }
+
+    #[must_use]
+    pub const fn path(&self) -> &ViewPath {
+        &self.path
+    }
+
+    #[must_use]
+    pub const fn change(&self) -> &HarvestedChange {
+        &self.change
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        let mut members = vec![
+            member("change", CanonicalJson::string(self.change.keyword())),
+            member("path", CanonicalJson::string(self.path.as_node())),
+            member("scope", CanonicalJson::string(self.scope.as_node())),
+        ];
+        if let HarvestedChange::Added { kind, .. } | HarvestedChange::Modified { kind, .. } =
+            &self.change
+        {
+            members.push(member("kind", CanonicalJson::string(kind.as_str())));
+        }
+        if let Some(value) = self.change.value() {
+            members.push(member("value", CanonicalJson::string(value.to_string())));
+        }
+        CanonicalJson::object_of_distinct_members(members)
+    }
+}
+
+/// Which terminal outcomes retain eligible writable state as evidence.
+///
+/// `docs/storage-and-execution-view-semantics.md` §13 splits harvesting into
+/// *what can be harvested*, settled by binding type, and *which eligible state
+/// is retained*, settled by terminal persistence policy. V1's authored surface
+/// declares no retention policy, so the second half is this small seam rather
+/// than a field nobody can write.
+///
+/// The default retains for every disposition, and that is not laxity: an
+/// `evidence-from` binding routed on `execution_failed` or `contract_failed`
+/// has nothing to bind unless the failing attempt's eligible state was kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EvidenceRetention {
+    /// Retain eligible state whatever the attempt came to.
+    #[default]
+    Always,
+    /// Retain eligible state only from an attempt that satisfied its contract.
+    OnlyWhenResolved,
+}
+
+impl EvidenceRetention {
+    /// Whether an attempt classified `disposition` retains its eligible state.
+    #[must_use]
+    pub const fn retains(self, disposition: Disposition) -> bool {
+        match self {
+            Self::Always => true,
+            Self::OnlyWhenResolved => matches!(disposition, Disposition::Resolved),
+        }
+    }
+
+    /// The stable keyword this policy is recorded as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::OnlyWhenResolved => "only_when_resolved",
+        }
+    }
+}
+
+/// The engine could not harvest, which is never a workflow outcome.
+#[derive(Debug)]
+pub enum HarvestEvidenceError {
+    /// A persistence-eligible scope could not be observed.
+    Unobservable(HarvestError),
+    /// A harvested entry could not be read.
+    Unreadable {
+        /// The view path of the entry.
+        path: ViewPath,
+        /// What the operating system said.
+        source: io::Error,
+    },
+    /// A harvested value could not be preserved.
+    Storage(StoreError),
+}
+
+impl fmt::Display for HarvestEvidenceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unobservable(error) => {
+                write!(f, "eligible state could not be observed: {error}")
+            }
+            Self::Unreadable { path, source } => {
+                write!(f, "{path} could not be read for harvesting: {source}")
+            }
+            Self::Storage(error) => write!(f, "a harvested value could not be preserved: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for HarvestEvidenceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unobservable(error) => Some(error),
+            Self::Unreadable { source, .. } => Some(source),
+            Self::Storage(error) => Some(error),
+        }
+    }
+}
+
+impl From<StoreError> for HarvestEvidenceError {
+    fn from(value: StoreError) -> Self {
+        Self::Storage(value)
+    }
+}
+
+impl From<HarvestError> for HarvestEvidenceError {
+    fn from(value: HarvestError) -> Self {
+        Self::Unobservable(value)
+    }
+}
+
+/// Preserves every eligible difference this Waking made to its view.
+///
+/// Eligibility is not decided here and cannot be: `scratch` scopes have no
+/// harvest root, a `scratch` subspace nested inside an `edit` or `create` tree
+/// is a boundary the observing walk stops at, and `read` scopes are input
+/// rather than product. There is no filter to get wrong, because there is
+/// nothing ineligible to filter — which is what makes §10's guarantee that
+/// scratch is never retained "regardless of Waking outcome or failure-retention
+/// policy" hold even under [`EvidenceRetention::Always`].
+///
+/// # Errors
+///
+/// Returns [`HarvestEvidenceError`] when a scope cannot be observed, an entry
+/// cannot be read, or a value cannot be preserved.
+pub fn harvest_evidence<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    view: &ExecutionView,
+) -> Result<Vec<HarvestedValue>, HarvestEvidenceError> {
+    let mut harvested = Vec::new();
+    for candidate in harvest_candidates(view)? {
+        let change = match candidate.change() {
+            CandidateChange::Removed => HarvestedChange::Removed,
+            CandidateChange::Added(entry) | CandidateChange::Modified(entry) => {
+                let value = match entry.kind() {
+                    TreeEntryKind::Directory => None,
+                    _ => Some(preserve_leaf(store, view, candidate.path())?),
+                };
+                let kind = entry.kind();
+                if matches!(candidate.change(), CandidateChange::Added(_)) {
+                    HarvestedChange::Added { kind, value }
+                } else {
+                    HarvestedChange::Modified { kind, value }
+                }
+            }
+        };
+        harvested.push(HarvestedValue {
+            scope: candidate.scope().clone(),
+            path: candidate.path().clone(),
+            change,
+        });
+    }
+    Ok(harvested)
+}
+
+/// Preserves the content of one non-directory entry, through the same rule
+/// observation used to identify it.
+fn preserve_leaf<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    view: &ExecutionView,
+    path: &ViewPath,
+) -> Result<ContentDigest, HarvestEvidenceError> {
+    let host = view.host_path(path);
+    let unreadable = |source: io::Error| HarvestEvidenceError::Unreadable {
+        path: path.clone(),
+        source,
+    };
+    let metadata = std::fs::symlink_metadata(&host).map_err(unreadable)?;
+    let (_, bytes) = leaf_content(&host, &metadata).map_err(unreadable)?;
+    Ok(store.preserve(DigestDomain::FileContent, &bytes)?.digest())
+}
+
+/// What became of the private execution state after the attempt ended.
+///
+/// Recorded rather than assumed. Scratch and the private view are removed
+/// because they are disposable, and a removal that did not happen is a fact an
+/// operator needs — a view left behind is disk that will not come back on its
+/// own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanupOutcome {
+    /// Scratch and the private execution state were removed.
+    Removed,
+    /// They were deliberately kept, for inspection.
+    Retained,
+    /// Removal was attempted and refused.
+    Failed(String),
+}
+
+impl CleanupOutcome {
+    /// The stable keyword this outcome is recorded as.
+    #[must_use]
+    pub const fn keyword(&self) -> &'static str {
+        match self {
+            Self::Removed => "removed",
+            Self::Retained => "retained",
+            Self::Failed(_) => "failed",
+        }
+    }
+
+    /// What refused, when removal was attempted and refused.
+    #[must_use]
+    pub fn failure(&self) -> Option<&str> {
+        match self {
+            Self::Failed(detail) => Some(detail),
+            Self::Removed | Self::Retained => None,
+        }
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        let mut members = vec![member("outcome", CanonicalJson::string(self.keyword()))];
+        if let Self::Failed(detail) = self {
+            members.push(member("detail", CanonicalJson::string(detail)));
+        }
+        CanonicalJson::object_of_distinct_members(members)
+    }
+}
+
+impl fmt::Display for CleanupOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed(detail) => write!(f, "failed: {detail}"),
+            other => f.write_str(other.keyword()),
+        }
+    }
+}
+
+/// The authoritative terminal fact of one physical attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakingResult {
+    id: RecordId,
+    waking: WakingId,
+    activation: ActivationId,
+    classification: TerminalClassification,
+    outcome: AttemptOutcome,
+    candidates: Vec<SlotObservation>,
+    retention: EvidenceRetention,
+    harvested: Vec<HarvestedValue>,
+    cleanup: CleanupOutcome,
+    observed_at: ObservationTimestamp,
+    elapsed: ObservationDuration,
+}
+
+impl WakingResult {
+    /// The identity domain this family's canonical bodies are digested in.
+    pub const DOMAIN: DigestDomain = DigestDomain::WakingResult;
+
+    /// The terminal fact of `waking`, attempting `activation`.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a WakingResult is required to carry the terminal outcome, its \
+                  classification, per-slot candidates, retained evidence, cleanup, and \
+                  timing; grouping them behind a second struct would only rename the \
+                  same obligation"
+    )]
+    pub const fn new(
+        id: RecordId,
+        waking: WakingId,
+        activation: ActivationId,
+        classification: TerminalClassification,
+        outcome: AttemptOutcome,
+        candidates: Vec<SlotObservation>,
+        retention: EvidenceRetention,
+        harvested: Vec<HarvestedValue>,
+        cleanup: CleanupOutcome,
+        observed_at: ObservationTimestamp,
+        elapsed: ObservationDuration,
+    ) -> Self {
+        Self {
+            id,
+            waking,
+            activation,
+            classification,
+            outcome,
+            candidates,
+            retention,
+            harvested,
+            cleanup,
+            observed_at,
+            elapsed,
+        }
+    }
+
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    #[must_use]
+    pub const fn waking(&self) -> WakingId {
+        self.waking
+    }
+
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    #[must_use]
+    pub const fn classification(&self) -> &TerminalClassification {
+        &self.classification
+    }
+
+    /// What the sandbox reported, kept beside the classification.
+    #[must_use]
+    pub const fn outcome(&self) -> &AttemptOutcome {
+        &self.outcome
+    }
+
+    /// Every declared slot's observation, satisfied or not.
+    #[must_use]
+    pub fn candidates(&self) -> &[SlotObservation] {
+        &self.candidates
+    }
+
+    /// The eligible state this attempt retained.
+    #[must_use]
+    pub fn harvested(&self) -> &[HarvestedValue] {
+        &self.harvested
+    }
+
+    #[must_use]
+    pub const fn cleanup(&self) -> &CleanupOutcome {
+        &self.cleanup
+    }
+
+    /// The measured elapsed interval of the physical attempt.
+    #[must_use]
+    pub const fn elapsed(&self) -> ObservationDuration {
+        self.elapsed
+    }
+
+    /// Every immutable value this record references, which must all be
+    /// preserved before it may become authoritative.
+    #[must_use]
+    pub fn referenced_values(&self) -> Vec<ContentDigest> {
+        let candidates = self
+            .candidates
+            .iter()
+            .filter_map(|observation| observation.candidate().map(SlotCandidate::value));
+        let harvested = self
+            .harvested
+            .iter()
+            .filter_map(|value| value.change().value());
+        candidates.chain(harvested).collect()
+    }
+
+    /// The canonical RFC 8785 bytes of this record body.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        body(vec![
+            member(
+                "activation",
+                CanonicalJson::string(self.activation.to_string()),
+            ),
+            member(
+                "candidate",
+                CanonicalJson::object_of_distinct_members(
+                    self.candidates
+                        .iter()
+                        .map(SlotObservation::to_canonical_member)
+                        .collect(),
+                ),
+            ),
+            member("cleanup", self.cleanup.to_canonical_value()),
+            member(
+                "disposition",
+                CanonicalJson::string(self.classification.disposition().key()),
+            ),
+            member(
+                "disposition_detail",
+                self.classification.to_canonical_value(),
+            ),
+            member("elapsed_ms", elapsed_millis(self.elapsed)),
+            member(
+                "harvested",
+                CanonicalJson::array(
+                    self.harvested
+                        .iter()
+                        .map(HarvestedValue::to_canonical_value),
+                ),
+            ),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member("observed_at", timestamp_value(self.observed_at)),
+            member("outcome", self.outcome.to_canonical_value()),
+            member("retention", CanonicalJson::string(self.retention.keyword())),
+            member("waking", CanonicalJson::string(self.waking.to_string())),
+        ])
+    }
+}
+
+/// The semantic values that resolve one Activation for downstream dataflow.
+///
+/// Only slot values that participate in a resolution are ordinary downstream
+/// outputs. Retained evidence from this or any other attempt remains historical
+/// evidence and reaches a consumer only through an explicit `evidence-from`
+/// binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationResolution {
+    id: RecordId,
+    activation: ActivationId,
+    basis: WakingId,
+    slots: Vec<SlotCandidate>,
+}
+
+impl ActivationResolution {
+    /// The identity domain this family's canonical bodies are digested in.
+    pub const DOMAIN: DigestDomain = DigestDomain::ActivationResolution;
+
+    /// The resolution of `activation` by the attempt `basis`, exposing `slots`.
+    #[must_use]
+    pub const fn new(
+        id: RecordId,
+        activation: ActivationId,
+        basis: WakingId,
+        slots: Vec<SlotCandidate>,
+    ) -> Self {
+        Self {
+            id,
+            activation,
+            basis,
+            slots,
+        }
+    }
+
+    /// The resolution every satisfied observation of `candidates` supports.
+    #[must_use]
+    pub fn of_candidates(
+        id: RecordId,
+        activation: ActivationId,
+        basis: WakingId,
+        candidates: &[SlotObservation],
+    ) -> Self {
+        Self::new(
+            id,
+            activation,
+            basis,
+            candidates
+                .iter()
+                .filter_map(SlotObservation::candidate)
+                .cloned()
+                .collect(),
+        )
+    }
+
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    /// The attempt whose values these are.
+    #[must_use]
+    pub const fn basis(&self) -> WakingId {
+        self.basis
+    }
+
+    /// The declared slot values now available to downstream dataflow.
+    #[must_use]
+    pub fn slots(&self) -> &[SlotCandidate] {
+        &self.slots
+    }
+
+    /// The value `slot` resolves to, when this resolution exposes one.
+    #[must_use]
+    pub fn value(&self, slot: &Name) -> Option<ContentDigest> {
+        self.slots
+            .iter()
+            .find(|candidate| candidate.slot() == slot)
+            .map(SlotCandidate::value)
+    }
+
+    /// Every immutable value this record references.
+    #[must_use]
+    pub fn referenced_values(&self) -> Vec<ContentDigest> {
+        self.slots.iter().map(SlotCandidate::value).collect()
+    }
+
+    /// The canonical RFC 8785 bytes of this record body.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        body(vec![
+            member(
+                "activation",
+                CanonicalJson::string(self.activation.to_string()),
+            ),
+            member("basis", CanonicalJson::string(self.basis.to_string())),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member(
+                "slot",
+                CanonicalJson::object_of_distinct_members(
+                    self.slots
+                        .iter()
+                        .map(|candidate| {
+                            member(
+                                candidate.slot().as_str(),
+                                CanonicalJson::string(candidate.value().to_string()),
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+/// The semantic fate a terminal attempt determined for its Activation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivationFate {
+    /// The Activation resolved, and these are its downstream values.
+    Resolved(ActivationResolution),
+    /// The Activation is terminal without a semantic result value.
+    Terminal(TerminalDisposition),
+}
+
+impl ActivationFate {
+    /// The Activation this fate settles.
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        match self {
+            Self::Resolved(resolution) => resolution.activation,
+            Self::Terminal(disposition) => disposition.activation(),
+        }
+    }
+
+    /// The disposition this fate is.
+    #[must_use]
+    pub const fn disposition(&self) -> Disposition {
+        match self {
+            Self::Resolved(_) => Disposition::Resolved,
+            Self::Terminal(disposition) => disposition.disposition(),
+        }
+    }
+
+    /// The resolution this fate is, when the Activation resolved.
+    ///
+    /// A terminal disposition carries no semantic value, so a caller reaching
+    /// for downstream values asks this rather than matching an arm it has
+    /// nothing to do with.
+    #[must_use]
+    pub const fn resolution(&self) -> Option<&ActivationResolution> {
+        match self {
+            Self::Resolved(resolution) => Some(resolution),
+            Self::Terminal(_) => None,
+        }
+    }
+
+    /// The durable identity of the record carrying this fate.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        match self {
+            Self::Resolved(resolution) => resolution.id,
+            Self::Terminal(disposition) => disposition.id(),
+        }
+    }
+
+    /// The identity domain this fate's canonical body is digested in.
+    #[must_use]
+    pub const fn domain(&self) -> DigestDomain {
+        match self {
+            Self::Resolved(_) => ActivationResolution::DOMAIN,
+            Self::Terminal(_) => TerminalDisposition::DOMAIN,
+        }
+    }
+
+    /// The canonical RFC 8785 bytes of the record body carrying this fate.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Resolved(resolution) => resolution.to_canonical_bytes(),
+            Self::Terminal(disposition) => disposition.to_canonical_bytes(),
+        }
+    }
+}
+
+/// Why a terminal group would not have been one truthful fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalGroupError {
+    /// The fate settles a different Activation than the attempt attempted.
+    DivergentActivation {
+        /// The Activation the result names.
+        result: ActivationId,
+        /// The Activation the fate names.
+        fate: ActivationId,
+    },
+    /// The fate is a different disposition than the attempt was classified as.
+    DivergentDisposition {
+        /// The disposition the classification reached.
+        classified: Disposition,
+        /// The disposition the fate claims.
+        fate: Disposition,
+    },
+    /// The resolution names a different attempt as its basis.
+    DivergentBasis {
+        /// The attempt whose result this is.
+        result: WakingId,
+        /// The attempt the resolution names.
+        basis: WakingId,
+    },
+}
+
+impl fmt::Display for TerminalGroupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DivergentActivation { result, fate } => write!(
+                f,
+                "the attempt attempted {result} but the fate settles {fate}"
+            ),
+            Self::DivergentDisposition { classified, fate } => write!(
+                f,
+                "the attempt was classified '{}' and the fate claims '{}'",
+                classified.key(),
+                fate.key()
+            ),
+            Self::DivergentBasis { result, basis } => write!(
+                f,
+                "this is the result of {result} and the resolution is based on {basis}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for TerminalGroupError {}
+
+/// Why recording an execution record did not succeed.
+#[derive(Debug)]
+pub enum ExecutionRecordError {
+    /// The records would not have described one truthful fact.
+    Group(TerminalGroupError),
+    /// The store could not make the records durable.
+    Storage(StoreError),
+}
+
+impl fmt::Display for ExecutionRecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Group(error) => error.fmt(f),
+            Self::Storage(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ExecutionRecordError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Group(error) => Some(error),
+            Self::Storage(error) => Some(error),
+        }
+    }
+}
+
+impl From<StoreError> for ExecutionRecordError {
+    fn from(value: StoreError) -> Self {
+        Self::Storage(value)
+    }
+}
+
+impl From<TerminalGroupError> for ExecutionRecordError {
+    fn from(value: TerminalGroupError) -> Self {
+        Self::Group(value)
+    }
+}
+
+/// Makes one Waking authoritative, which is what authorizes user code to run.
+///
+/// The body is preserved and the identity admitted, alone, in its own
+/// transaction. Returning is the boundary; a caller that has not seen this
+/// return has no authority to spawn anything, and nothing this function is
+/// handed could spawn anything if it wanted to.
+///
+/// # Errors
+///
+/// Returns [`ExecutionRecordError::Storage`] when the body could not be
+/// preserved or the admission could not finalize. A caller that receives one
+/// must not spawn: the attempt was never authorized.
+pub fn record_waking<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    waking: &Waking,
+) -> Result<Finalized, ExecutionRecordError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let preserved = content.preserve(Waking::DOMAIN, &waking.to_canonical_bytes())?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(waking.id(), preserved)?;
+    Ok(transaction.finalize()?)
+}
+
+/// Records the terminal fact of one attempt and, when that attempt determines
+/// it, the Activation's semantic fate — atomically.
+///
+/// `fate` is `None` exactly when the attempt does not settle the Activation.
+/// The `WakingResult` then records alone and the Activation stays unresolved,
+/// which is the recorded state meaning *a terminal attempt was observed and
+/// another may still be allowed*.
+///
+/// # Errors
+///
+/// Returns [`ExecutionRecordError::Group`] when the records would not describe
+/// one truthful fact — decided before anything is preserved — and
+/// [`ExecutionRecordError::Storage`] when the group could not become durable.
+pub fn record_terminal<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    result: &WakingResult,
+    fate: Option<&ActivationFate>,
+) -> Result<Finalized, ExecutionRecordError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if let Some(fate) = fate {
+        agree(result, fate)?;
+    }
+
+    // Every referenced value first. `Preserved` is unforgeable, so a body that
+    // named content the store could not provide has no way to reach the
+    // transaction below.
+    for value in result.referenced_values() {
+        if !content.contains(&value)? {
+            return Err(ExecutionRecordError::Storage(StoreError::new(
+                value.to_string(),
+                giwri_store::StoreErrorKind::MissingContent,
+            )));
+        }
+    }
+
+    let result_body = content.preserve(WakingResult::DOMAIN, &result.to_canonical_bytes())?;
+    let fate_body = match fate {
+        Some(fate) => Some(content.preserve(fate.domain(), &fate.to_canonical_bytes())?),
+        None => None,
+    };
+
+    let mut transaction = registry.begin()?;
+    transaction.admit(result.id(), result_body)?;
+    if let (Some(fate), Some(body)) = (fate, fate_body) {
+        transaction.admit(fate.id(), body)?;
+    }
+    Ok(transaction.finalize()?)
+}
+
+/// Refuses a pairing in which the attempt fact and the Activation fact would
+/// disagree.
+fn agree(result: &WakingResult, fate: &ActivationFate) -> Result<(), TerminalGroupError> {
+    if result.activation() != fate.activation() {
+        return Err(TerminalGroupError::DivergentActivation {
+            result: result.activation(),
+            fate: fate.activation(),
+        });
+    }
+    if result.classification().disposition() != fate.disposition() {
+        return Err(TerminalGroupError::DivergentDisposition {
+            classified: result.classification().disposition(),
+            fate: fate.disposition(),
+        });
+    }
+    if let ActivationFate::Resolved(resolution) = fate
+        && resolution.basis() != result.waking()
+    {
+        return Err(TerminalGroupError::DivergentBasis {
+            result: result.waking(),
+            basis: resolution.basis(),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activation::ReuseOutcome;
+    use crate::materialization_cache::{CopyMechanism, MaterializationCache};
+    use crate::slot_observation::SlotFailure;
+    use crate::terminal::{DispositionDetail, TerminalClassification};
+    use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
+    use giwri_core::{ClockQuality, ExecutionContinuationId, RecordKind, TreeEntry, TreeRecord};
+    use giwri_definition::{RitualDocument, Summon};
+    use giwri_sandbox::TerminalOutcome;
+    use giwri_store::{
+        Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
+        MemoryRecordRegistry, RegistryFailPoint,
+    };
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+
+    type Store = ContentStore<MemoryObjectStore>;
+
+    fn store() -> Store {
+        ContentStore::new(MemoryObjectStore::new())
+    }
+
+    fn name(value: &str) -> Name {
+        Name::new(value).expect("a canonical name")
+    }
+
+    fn view_path(value: &str) -> ViewPath {
+        ViewPath::new(value).expect("an absolute view path")
+    }
+
+    fn digest(bytes: &[u8]) -> ContentDigest {
+        ContentDigest::compute(DigestDomain::FileContent, bytes)
+    }
+
+    fn encoded(bytes: Vec<u8>) -> String {
+        String::from_utf8(bytes).expect("canonical bytes are UTF-8")
+    }
+
+    fn summon(body: &str) -> Summon {
+        let document = format!(
+            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+             [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
+        );
+        RitualDocument::parse(&document)
+            .expect("the document parses")
+            .ritual
+            .summons
+            .get(&name("build"))
+            .expect("the Summon is declared")
+            .clone()
+    }
+
+    fn planned() -> ActivationPlan {
+        ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon("runtime = { timeout = \"15m\" }\n"),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+        )
+    }
+
+    fn envelope() -> EnvelopeSummary {
+        EnvelopeSummary {
+            scopes: vec![EnvelopeScope::new(view_path("/dist"), BindingKind::Create)],
+            network: NetworkAuthority::Denied,
+            ceiling: Duration::from_secs(900),
+        }
+    }
+
+    fn waking_of(plan: &ActivationPlan, id: WakingId) -> Waking {
+        Waking::new(
+            plan.mint_record(RecordKind::Waking),
+            id,
+            plan,
+            ReuseOutcome::Miss,
+            envelope(),
+            SandboxKind::Unsandboxed,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        )
+    }
+
+    fn candidate(slot: &str, bytes: &[u8]) -> SlotObservation {
+        SlotObservation::satisfied(SlotCandidate::new(
+            name(slot),
+            giwri_definition::SlotKind::File,
+            digest(bytes),
+        ))
+    }
+
+    fn result_of(
+        plan: &ActivationPlan,
+        waking: WakingId,
+        classification: TerminalClassification,
+        candidates: Vec<SlotObservation>,
+    ) -> WakingResult {
+        WakingResult::new(
+            plan.mint_record(RecordKind::WakingResult),
+            waking,
+            plan.activation(),
+            classification,
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+            candidates,
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(9_000),
+        )
+    }
+
+    /// An observer that stops the first registry transaction it sees at one
+    /// named boundary, which is how a crash there is reproduced without one.
+    #[derive(Debug)]
+    struct StopOnce {
+        point: RegistryFailPoint,
+        armed: AtomicBool,
+    }
+
+    impl StopOnce {
+        fn at(point: RegistryFailPoint) -> Arc<Self> {
+            Arc::new(Self {
+                point,
+                armed: AtomicBool::new(true),
+            })
+        }
+    }
+
+    impl DurabilityObserver for StopOnce {
+        fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+            if point == self.point && self.armed.swap(false, AtomicOrdering::SeqCst) {
+                return Continue::Abort;
+            }
+            Continue::Proceed
+        }
+    }
+
+    /// Everything a Waking is required to carry appears, and the first attempt
+    /// at an Activation names no previous one rather than naming one as null.
+    #[test]
+    fn a_waking_body_carries_the_facts_that_identify_the_physical_attempt() {
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let waking = waking_of(&plan, waking_id);
+
+        let rendered = encoded(waking.to_canonical_bytes());
+        for expected in [
+            format!(r#""activation":"{}""#, plan.activation()),
+            r#""ambiguous_retry":"safe""#.to_owned(),
+            r#""attempt_ordinal":0"#.to_owned(),
+            r#""authorized_at":{"clock":"synchronized","utc_ms":1724700000000}"#.to_owned(),
+            format!(r#""continuation":"{}""#, plan.continuation()),
+            concat!(
+                r#""envelope":{"ceiling_ms":900000,"network":"denied","#,
+                r#""scope":[{"kind":"create","path":"/dist"}]}"#
+            )
+            .to_owned(),
+            format!(r#""executor":"{}""#, waking.executor()),
+            format!(r#""resolved_input_set":"{}""#, plan.resolved_inputs()),
+            r#""reuse":"miss""#.to_owned(),
+            r#""sandbox":"unsandboxed""#.to_owned(),
+            r#""summon":"build""#.to_owned(),
+            format!(r#""waking":"{waking_id}""#),
+            r#""schema":1"#.to_owned(),
+        ] {
+            assert!(
+                rendered.contains(&expected),
+                "missing {expected} in {rendered}"
+            );
+        }
+        assert!(
+            !rendered.contains("previous_waking"),
+            "a first attempt follows nothing, and an explicit null would claim otherwise"
+        );
+
+        let earlier = WakingId::generate();
+        let retried = waking_of(
+            &plan.clone().at(AttemptCoordinates::after(1, earlier)),
+            waking_id,
+        );
+        let retried_bytes = encoded(retried.to_canonical_bytes());
+        assert!(retried_bytes.contains(&format!(r#""previous_waking":"{earlier}""#)));
+        assert!(retried_bytes.contains(r#""attempt_ordinal":1"#));
+
+        assert_eq!(waking.waking(), waking_id);
+        assert_eq!(waking.activation(), plan.activation());
+        assert_eq!(waking.continuation(), plan.continuation());
+        assert_eq!(
+            waking.ambiguous_retry(),
+            giwri_definition::AmbiguousRetry::Safe
+        );
+        assert_eq!(waking.sandbox(), SandboxKind::Unsandboxed);
+        assert_eq!(waking.coordinates(), AttemptCoordinates::first());
+        assert_eq!(waking.envelope().ceiling(), Duration::from_secs(900));
+        assert_eq!(waking.id().kind(), RecordKind::Waking);
+        assert_eq!(waking.clone(), waking);
+        assert!(format!("{waking:?}").contains("Waking"));
+    }
+
+    /// The envelope states the process-visible contract and no physical
+    /// mechanism, so moving where a value was materialized cannot perturb it.
+    #[test]
+    fn the_envelope_states_the_view_and_never_where_it_lives() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = store();
+        let cache = MaterializationCache::with_mechanism(scratch.path(), CopyMechanism::Copying);
+        let view = assemble(
+            &ViewSpec::new([
+                BoundScope::fresh(BindingKind::Create, view_path("/dist")),
+                BoundScope::fresh(BindingKind::Scratch, view_path("/scratch")),
+            ]),
+            &store,
+            &cache,
+            &scratch.path().join("view"),
+        )
+        .unwrap();
+
+        let summary =
+            EnvelopeSummary::of_view(&view, NetworkAuthority::Granted, Duration::from_secs(5));
+        assert_eq!(summary.network(), NetworkAuthority::Granted);
+        assert_eq!(summary.ceiling(), Duration::from_secs(5));
+        assert_eq!(
+            summary
+                .scopes()
+                .iter()
+                .map(|scope| (scope.path().as_node(), scope.kind()))
+                .collect::<Vec<_>>(),
+            [
+                ("/dist", BindingKind::Create),
+                ("/scratch", BindingKind::Scratch)
+            ]
+        );
+
+        let rendered = encoded(summary.to_canonical_value().to_canonical_bytes());
+        assert!(
+            !rendered.contains(&scratch.path().display().to_string()),
+            "a host path in the envelope would make reuse identity depend on mechanism"
+        );
+        assert_eq!(
+            rendered,
+            concat!(
+                r#"{"ceiling_ms":5000,"network":"granted","scope":"#,
+                r#"[{"kind":"create","path":"/dist"},{"kind":"scratch","path":"/scratch"}]}"#
+            )
+        );
+        assert!(format!("{summary:?}").contains("EnvelopeSummary"));
+        assert_eq!(summary.clone(), summary);
+    }
+
+    #[test]
+    fn a_waking_result_carries_the_terminal_fact_of_one_attempt() {
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let result = WakingResult::new(
+            plan.mint_record(RecordKind::WakingResult),
+            waking_id,
+            plan.activation(),
+            TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+            vec![
+                candidate("workspace", b"tree"),
+                SlotObservation::unsatisfied_by(name("report"), SlotFailure::Missing),
+            ],
+            EvidenceRetention::Always,
+            vec![HarvestedValue {
+                scope: view_path("/dist"),
+                path: view_path("/dist/one.txt"),
+                change: HarvestedChange::Added {
+                    kind: TreeEntryKind::File,
+                    value: Some(digest(b"one")),
+                },
+            }],
+            CleanupOutcome::Removed,
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
+            ObservationDuration::from_millis(9_000),
+        );
+
+        let rendered = encoded(result.to_canonical_bytes());
+        for expected in [
+            r#""disposition":"execution_failed""#,
+            r#""disposition_detail":{"code":"nonzero_exit","terminal_evidence":{"exit_code":3}}"#,
+            r#""outcome":{"detail":3,"kind":"exited"}"#,
+            r#""elapsed_ms":9000"#,
+            r#""cleanup":{"outcome":"removed"}"#,
+            r#""retention":"always""#,
+            r#""observed_at":{"clock":"unknown","utc_ms":1724700009000}"#,
+            r#""report":{"unsatisfied":"missing"}"#,
+            r#""schema":1"#,
+        ] {
+            assert!(
+                rendered.contains(expected),
+                "missing {expected} in {rendered}"
+            );
+        }
+        assert!(
+            rendered.contains(&format!(r#""value":"{}""#, digest(b"one"))),
+            "harvested evidence names the immutable value it preserved"
+        );
+
+        assert_eq!(result.waking(), waking_id);
+        assert_eq!(result.activation(), plan.activation());
+        assert_eq!(result.candidates().len(), 2);
+        assert_eq!(result.harvested().len(), 1);
+        assert_eq!(result.cleanup(), &CleanupOutcome::Removed);
+        assert_eq!(result.elapsed().elapsed_ms(), 9_000);
+        assert_eq!(result.outcome().to_string(), "exited 3");
+        assert_eq!(
+            result.referenced_values(),
+            [digest(b"tree"), digest(b"one")],
+            "every value the body names is one the terminal group must find preserved"
+        );
+        assert!(format!("{result:?}").contains("WakingResult"));
+        assert_eq!(result.clone(), result);
+    }
+
+    #[test]
+    fn an_activation_resolution_exposes_only_the_slots_that_were_satisfied() {
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let candidates = vec![
+            candidate("workspace", b"tree"),
+            SlotObservation::unsatisfied_by(name("report"), SlotFailure::Missing),
+        ];
+        let resolution = ActivationResolution::of_candidates(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            waking_id,
+            &candidates,
+        );
+
+        assert_eq!(resolution.slots().len(), 1);
+        assert_eq!(resolution.value(&name("workspace")), Some(digest(b"tree")));
+        assert_eq!(
+            resolution.value(&name("report")),
+            None,
+            "an unsatisfied slot supplies no downstream value"
+        );
+        assert_eq!(resolution.basis(), waking_id);
+        assert_eq!(resolution.activation(), plan.activation());
+        assert_eq!(resolution.referenced_values(), [digest(b"tree")]);
+
+        let rendered = encoded(resolution.to_canonical_bytes());
+        assert!(rendered.contains(&format!(r#""basis":"{waking_id}""#)));
+        assert!(rendered.contains(&format!(r#""slot":{{"workspace":"{}"}}"#, digest(b"tree"))));
+        assert!(format!("{resolution:?}").contains("ActivationResolution"));
+        assert_eq!(resolution.clone(), resolution);
+    }
+
+    /// The launch-authorization boundary admits one identity and no other, so
+    /// there is no separate durable launch event to be out of step with it.
+    #[test]
+    fn recording_a_waking_admits_exactly_that_one_identity() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+
+        let finalized = record_waking(&store, &registry, &waking).unwrap();
+        assert_eq!(finalized.len(), 1);
+        assert_eq!(finalized.admitted()[0].id(), waking.id());
+        assert_eq!(
+            registry.enumerate(None).unwrap().len(),
+            1,
+            "no second record stands beside the Waking as its authorization"
+        );
+        assert!(store.contains(&finalized.admitted()[0].digest()).unwrap());
+        assert!(registry.lookup(waking.id()).unwrap().is_some());
+    }
+
+    /// The three groups the lifecycle can record, and the distinction that
+    /// makes them three rather than one.
+    #[test]
+    fn a_terminal_group_records_the_attempt_and_the_activations_fate_together() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        store.preserve(DigestDomain::FileContent, b"tree").unwrap();
+
+        let resolved = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            vec![candidate("workspace", b"tree")],
+        );
+        let fate = ActivationFate::Resolved(ActivationResolution::of_candidates(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            waking_id,
+            resolved.candidates(),
+        ));
+        let finalized = record_terminal(&store, &registry, &resolved, Some(&fate)).unwrap();
+        assert_eq!(finalized.len(), 2);
+        assert_eq!(fate.disposition(), Disposition::Resolved);
+        assert_eq!(fate.activation(), plan.activation());
+        assert!(registry.lookup(fate.id()).unwrap().is_some());
+        assert!(format!("{fate:?}").contains("Resolved"));
+        let resolution = fate
+            .resolution()
+            .expect("a resolved fate carries the values it resolved");
+        assert_eq!(fate.id(), resolution.id());
+        assert_eq!(fate.domain(), ActivationResolution::DOMAIN);
+        assert_eq!(fate.to_canonical_bytes(), resolution.to_canonical_bytes());
+
+        // A failed attempt that settles its Activation records a terminal
+        // disposition instead, which carries no semantic value.
+        let failed_plan = planned();
+        let failed = result_of(
+            &failed_plan,
+            WakingId::generate(),
+            TerminalClassification::detailed(DispositionDetail::timeout()),
+            Vec::new(),
+        );
+        let terminal = ActivationFate::Terminal(TerminalDisposition::new(
+            failed_plan.mint_record(RecordKind::TerminalDisposition),
+            failed_plan.activation(),
+            Disposition::ExecutionFailed,
+        ));
+        assert_eq!(
+            record_terminal(&store, &registry, &failed, Some(&terminal))
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(terminal.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(terminal.activation(), failed_plan.activation());
+        assert_eq!(
+            terminal.resolution(),
+            None,
+            "a terminal disposition carries no semantic value for anything downstream"
+        );
+        assert_eq!(terminal.domain(), TerminalDisposition::DOMAIN);
+        assert!(!terminal.to_canonical_bytes().is_empty());
+
+        // A retryable failure records alone, and the Activation stays
+        // unresolved: that is the recorded state meaning another attempt may
+        // still be allowed.
+        let retryable_plan = planned();
+        let retryable = result_of(
+            &retryable_plan,
+            WakingId::generate(),
+            TerminalClassification::detailed(DispositionDetail::spawn_failed()),
+            Vec::new(),
+        );
+        let alone = record_terminal(&store, &registry, &retryable, None).unwrap();
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone.admitted()[0].id(), retryable.id());
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::ActivationResolution))
+                .unwrap()
+                .len()
+                == 1,
+            "only the one resolved Activation resolved; a retryable failure resolves nothing"
+        );
+    }
+
+    /// Every pairing in which the attempt fact and the Activation fact would
+    /// disagree, refused before anything is preserved.
+    #[test]
+    fn a_group_whose_records_disagree_is_refused_and_preserves_nothing() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let other_activation = ActivationId::generate();
+        let other_waking = WakingId::generate();
+        let result = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+
+        let cases = [
+            (
+                ActivationFate::Terminal(TerminalDisposition::new(
+                    plan.mint_record(RecordKind::TerminalDisposition),
+                    other_activation,
+                    Disposition::Resolved,
+                )),
+                TerminalGroupError::DivergentActivation {
+                    result: plan.activation(),
+                    fate: other_activation,
+                },
+            ),
+            (
+                ActivationFate::Terminal(TerminalDisposition::new(
+                    plan.mint_record(RecordKind::TerminalDisposition),
+                    plan.activation(),
+                    Disposition::ContractFailed,
+                )),
+                TerminalGroupError::DivergentDisposition {
+                    classified: Disposition::Resolved,
+                    fate: Disposition::ContractFailed,
+                },
+            ),
+            (
+                ActivationFate::Resolved(ActivationResolution::new(
+                    plan.mint_record(RecordKind::ActivationResolution),
+                    plan.activation(),
+                    other_waking,
+                    Vec::new(),
+                )),
+                TerminalGroupError::DivergentBasis {
+                    result: waking_id,
+                    basis: other_waking,
+                },
+            ),
+        ];
+
+        for (fate, expected) in cases {
+            let error = record_terminal(&store, &registry, &result, Some(&fate))
+                .expect_err("the records do not describe one fact");
+            assert!(
+                matches!(&error, ExecutionRecordError::Group(group) if group == &expected),
+                "a disagreement is not a storage failure: {error}"
+            );
+            assert_eq!(error.to_string(), expected.to_string());
+            assert!(std::error::Error::source(&error).is_some());
+        }
+
+        assert!(
+            registry.is_empty(),
+            "a refused group is decided before anything is recorded"
+        );
+    }
+
+    /// All-or-nothing across an interruption: the transaction is stopped at a
+    /// named boundary and the reopened registry exposes neither record.
+    #[test]
+    fn an_interrupted_terminal_group_leaves_neither_record_authoritative() {
+        let store = store();
+        let observer = StopOnce::at(RegistryFailPoint::BeforeFinalizationBarrier);
+        let registry = MemoryRecordRegistry::observed_by(DurabilityObservation::by(observer));
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        store.preserve(DigestDomain::FileContent, b"tree").unwrap();
+
+        let result = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            vec![candidate("workspace", b"tree")],
+        );
+        let fate = ActivationFate::Resolved(ActivationResolution::of_candidates(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            waking_id,
+            result.candidates(),
+        ));
+
+        let interrupted = record_terminal(&store, &registry, &result, Some(&fate))
+            .expect_err("the transaction was stopped before its barrier");
+        assert!(matches!(interrupted, ExecutionRecordError::Storage(_)));
+
+        assert!(registry.lookup(result.id()).unwrap().is_none());
+        assert!(
+            registry.lookup(fate.id()).unwrap().is_none(),
+            "half a terminal group is never authoritative"
+        );
+        assert!(registry.is_empty());
+
+        // CAS residue from the abandoned attempt proves nothing was recorded,
+        // and the same group succeeds whole once the interruption is spent.
+        assert!(store.contains(&digest(b"tree")).unwrap());
+        assert_eq!(
+            record_terminal(&store, &registry, &result, Some(&fate))
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(registry.lookup(result.id()).unwrap().is_some());
+        assert!(registry.lookup(fate.id()).unwrap().is_some());
+    }
+
+    /// A body may never become authoritative naming content the store cannot
+    /// provide, so the group refuses rather than recording a dangling
+    /// reference.
+    #[test]
+    fn a_group_referencing_unpreserved_content_never_finalizes() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let result = result_of(
+            &plan,
+            WakingId::generate(),
+            TerminalClassification::resolved(),
+            vec![candidate("workspace", b"never preserved")],
+        );
+
+        let error = record_terminal(&store, &registry, &result, None)
+            .expect_err("the referenced value was never preserved");
+        assert!(matches!(error, ExecutionRecordError::Storage(_)));
+        assert!(
+            std::error::Error::source(&error).is_some(),
+            "a storage refusal carries what the store said"
+        );
+        assert!(error.to_string().contains("no preserved value"));
+        assert!(registry.is_empty());
+
+        store
+            .preserve(DigestDomain::FileContent, b"never preserved")
+            .unwrap();
+        assert!(record_terminal(&store, &registry, &result, None).is_ok());
+    }
+
+    /// A Waking whose authorization did not finalize is not authoritative, and
+    /// a caller that sees this must not spawn anything.
+    #[test]
+    fn a_waking_whose_authorization_is_interrupted_never_becomes_authoritative() {
+        let store = store();
+        let observer = StopOnce::at(RegistryFailPoint::MidTransaction);
+        let registry = MemoryRecordRegistry::observed_by(DurabilityObservation::by(observer));
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+
+        let error = record_waking(&store, &registry, &waking)
+            .expect_err("the admission was stopped mid transaction");
+        assert!(matches!(error, ExecutionRecordError::Storage(_)));
+        assert!(registry.lookup(waking.id()).unwrap().is_none());
+        assert!(registry.is_empty());
+    }
+
+    /// The scratch guarantee under the harshest retention there is: eligible
+    /// state is retained for every disposition and scratch is still absent,
+    /// because nothing here can reach it to exclude it.
+    #[test]
+    fn scratch_never_enters_the_candidate_set_even_under_maximal_retention() {
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let store = store();
+        let cache =
+            MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);
+
+        let inherited = store.preserve(DigestDomain::FileContent, b"input").unwrap();
+        let tree = store
+            .preserve_tree(
+                &TreeRecord::new([TreeEntry::new(
+                    "source.txt",
+                    TreeEntryKind::File,
+                    inherited.digest(),
+                )
+                .unwrap()])
+                .unwrap(),
+                &[inherited],
+            )
+            .unwrap();
+
+        let root = scratch_dir.path().join("view");
+        let view = assemble(
+            &ViewSpec::new([
+                BoundScope::inheriting(
+                    BindingKind::Read,
+                    view_path("/input"),
+                    MaterializationSource::Tree(tree.digest()),
+                ),
+                BoundScope::fresh(BindingKind::Create, view_path("/dist")),
+                BoundScope::fresh(BindingKind::Scratch, view_path("/dist/tmp")),
+            ]),
+            &store,
+            &cache,
+            &root,
+        )
+        .unwrap();
+
+        // A Waking writes an output, and also writes to scratch nested inside
+        // the very scope being harvested.
+        fs::write(root.join("dist/report.txt"), b"the report").unwrap();
+        fs::write(root.join("dist/tmp/huge.bin"), b"disposable").unwrap();
+
+        assert!(
+            EvidenceRetention::Always.retains(Disposition::ExecutionFailed),
+            "the retention under test must actually retain, or this proves nothing"
+        );
+        let harvested = harvest_evidence(&store, &view).unwrap();
+
+        let paths: Vec<&str> = harvested
+            .iter()
+            .map(|value| value.path().as_node())
+            .collect();
+        assert_eq!(paths, ["/dist/report.txt"]);
+        assert!(
+            !store.contains(&digest(b"disposable")).unwrap(),
+            "scratch bytes are never preserved, whatever the outcome or the policy"
+        );
+        assert_eq!(
+            harvested[0].change(),
+            &HarvestedChange::Added {
+                kind: TreeEntryKind::File,
+                value: Some(digest(b"the report")),
+            }
+        );
+        assert!(store.contains(&digest(b"the report")).unwrap());
+        assert_eq!(harvested[0].scope().as_node(), "/dist");
+        assert!(format!("{:?}", harvested[0]).contains("HarvestedValue"));
+    }
+
+    /// Every difference an `edit` scope can carry, preserved and stated
+    /// against the base the scope was initialized with — and `read` content
+    /// left alone, because it is input rather than product.
+    #[test]
+    fn every_kind_of_difference_is_harvested_against_the_state_it_started_from() {
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let store = store();
+        let cache =
+            MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);
+
+        let kept = store.preserve(DigestDomain::FileContent, b"kept").unwrap();
+        let changed = store
+            .preserve(DigestDomain::FileContent, b"before")
+            .unwrap();
+        let doomed = store
+            .preserve(DigestDomain::FileContent, b"doomed")
+            .unwrap();
+        let tree = store
+            .preserve_tree(
+                &TreeRecord::new([
+                    TreeEntry::new("changed.txt", TreeEntryKind::File, changed.digest()).unwrap(),
+                    TreeEntry::new("doomed.txt", TreeEntryKind::File, doomed.digest()).unwrap(),
+                    TreeEntry::new("kept.txt", TreeEntryKind::File, kept.digest()).unwrap(),
+                ])
+                .unwrap(),
+                &[changed, doomed, kept],
+            )
+            .unwrap();
+
+        let root = scratch_dir.path().join("view");
+        let view = assemble(
+            &ViewSpec::new([BoundScope::inheriting(
+                BindingKind::Edit,
+                view_path("/work"),
+                MaterializationSource::Tree(tree.digest()),
+            )]),
+            &store,
+            &cache,
+            &root,
+        )
+        .unwrap();
+
+        fs::write(root.join("work/changed.txt"), b"after").unwrap();
+        fs::remove_file(root.join("work/doomed.txt")).unwrap();
+        fs::create_dir(root.join("work/added")).unwrap();
+        fs::write(root.join("work/added/new.txt"), b"new").unwrap();
+        std::os::unix::fs::symlink("new.txt", root.join("work/added/link")).unwrap();
+
+        let harvested = harvest_evidence(&store, &view).unwrap();
+        let by_path: BTreeMap<&str, &HarvestedChange> = harvested
+            .iter()
+            .map(|value| (value.path().as_node(), value.change()))
+            .collect();
+
+        assert_eq!(
+            by_path["/work/changed.txt"],
+            &HarvestedChange::Modified {
+                kind: TreeEntryKind::File,
+                value: Some(digest(b"after")),
+            }
+        );
+        assert_eq!(by_path["/work/doomed.txt"], &HarvestedChange::Removed);
+        assert_eq!(
+            by_path["/work/added"],
+            &HarvestedChange::Added {
+                kind: TreeEntryKind::Directory,
+                value: None,
+            },
+            "a directory is a difference with no content of its own"
+        );
+        assert_eq!(
+            by_path["/work/added/new.txt"],
+            &HarvestedChange::Added {
+                kind: TreeEntryKind::File,
+                value: Some(digest(b"new")),
+            }
+        );
+        assert_eq!(
+            by_path["/work/added/link"],
+            &HarvestedChange::Added {
+                kind: TreeEntryKind::Symlink,
+                value: Some(digest(b"new.txt")),
+            },
+            "a symlink is preserved as its raw unresolved target"
+        );
+        assert!(
+            !by_path.contains_key("/work/kept.txt"),
+            "unchanged inherited content is not something the Waking produced"
+        );
+
+        assert!(store.contains(&digest(b"after")).unwrap());
+        assert!(store.contains(&digest(b"new")).unwrap());
+        assert_eq!(HarvestedChange::Removed.value(), None);
+        assert_eq!(HarvestedChange::Removed.keyword(), "removed");
+        assert_eq!(by_path["/work/added/new.txt"].keyword(), "added");
+        assert_eq!(by_path["/work/changed.txt"].keyword(), "modified");
+    }
+
+    /// A harvested entry that is no longer there when its content is preserved
+    /// is the engine failing to observe, not a difference it may quietly omit.
+    #[test]
+    fn an_entry_that_cannot_be_read_while_harvesting_is_reported_rather_than_skipped() {
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let store = store();
+        let cache =
+            MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);
+        let root = scratch_dir.path().join("view");
+        let view = assemble(
+            &ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+            &store,
+            &cache,
+            &root,
+        )
+        .unwrap();
+
+        fs::write(root.join("dist/present.txt"), b"present").unwrap();
+        assert!(
+            preserve_leaf(&store, &view, &view_path("/dist/present.txt")).is_ok(),
+            "an entry that is there is preserved, or this proves nothing"
+        );
+
+        let error = preserve_leaf(&store, &view, &view_path("/dist/absent.txt"))
+            .expect_err("the entry is not there");
+        assert!(
+            matches!(error, HarvestEvidenceError::Unreadable { .. }),
+            "an entry that cannot be read is the engine's failure: {error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .starts_with("/dist/absent.txt could not be read for harvesting"),
+            "and the report names the entry"
+        );
+    }
+
+    /// A `read` scope has no harvest root at all, so its content cannot be
+    /// re-preserved merely for having appeared in a view.
+    #[test]
+    fn read_content_is_never_harvested_however_much_of_it_a_view_holds() {
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let store = store();
+        let cache =
+            MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);
+
+        let input = store.preserve(DigestDomain::FileContent, b"input").unwrap();
+        let tree = store
+            .preserve_tree(
+                &TreeRecord::new([TreeEntry::new(
+                    "source.txt",
+                    TreeEntryKind::File,
+                    input.digest(),
+                )
+                .unwrap()])
+                .unwrap(),
+                &[input],
+            )
+            .unwrap();
+
+        let view = assemble(
+            &ViewSpec::new([BoundScope::inheriting(
+                BindingKind::Read,
+                view_path("/input"),
+                MaterializationSource::Tree(tree.digest()),
+            )]),
+            &store,
+            &cache,
+            &scratch_dir.path().join("view"),
+        )
+        .unwrap();
+
+        assert!(
+            view.harvest_roots().is_empty(),
+            "a read scope is input, and has no persistence-eligible root at all"
+        );
+        assert!(harvest_evidence(&store, &view).unwrap().is_empty());
+    }
+
+    #[test]
+    fn retention_decides_which_outcomes_keep_their_eligible_state() {
+        for disposition in Disposition::ALL {
+            let key = disposition.key();
+            assert!(EvidenceRetention::Always.retains(disposition), "for {key}");
+            assert_eq!(
+                EvidenceRetention::OnlyWhenResolved.retains(disposition),
+                disposition == Disposition::Resolved,
+                "for {key}"
+            );
+        }
+        assert_eq!(EvidenceRetention::default(), EvidenceRetention::Always);
+        assert_eq!(EvidenceRetention::Always.keyword(), "always");
+        assert_eq!(
+            EvidenceRetention::OnlyWhenResolved.keyword(),
+            "only_when_resolved"
+        );
+    }
+
+    #[test]
+    fn a_cleanup_outcome_is_recorded_whatever_it_was() {
+        let cases = [
+            (
+                CleanupOutcome::Removed,
+                "removed",
+                r#"{"outcome":"removed"}"#,
+            ),
+            (
+                CleanupOutcome::Retained,
+                "retained",
+                r#"{"outcome":"retained"}"#,
+            ),
+            (
+                CleanupOutcome::Failed("/views/w0: permission denied".to_owned()),
+                "failed",
+                r#"{"detail":"/views/w0: permission denied","outcome":"failed"}"#,
+            ),
+        ];
+        for (outcome, keyword, encoding) in cases {
+            assert_eq!(outcome.keyword(), keyword);
+            assert_eq!(
+                encoded(outcome.to_canonical_value().to_canonical_bytes()),
+                encoding
+            );
+        }
+        assert_eq!(CleanupOutcome::Removed.to_string(), "removed");
+        assert_eq!(CleanupOutcome::Retained.to_string(), "retained");
+        assert_eq!(
+            CleanupOutcome::Failed("busy".to_owned()).to_string(),
+            "failed: busy"
+        );
+    }
+
+    #[test]
+    fn a_harvest_that_cannot_be_performed_is_infrastructure_rather_than_an_outcome() {
+        let unobservable = HarvestEvidenceError::from(HarvestError::Unreadable {
+            scope: view_path("/dist"),
+            source: io::Error::other("gone"),
+        });
+        assert!(unobservable.to_string().contains("could not be observed"));
+        assert!(std::error::Error::source(&unobservable).is_some());
+
+        let unreadable = HarvestEvidenceError::Unreadable {
+            path: view_path("/dist/one.txt"),
+            source: io::Error::other("gone"),
+        };
+        assert!(
+            unreadable
+                .to_string()
+                .contains("could not be read for harvesting")
+        );
+        assert!(std::error::Error::source(&unreadable).is_some());
+
+        let storage = HarvestEvidenceError::from(StoreError::new(
+            "a-content-identity",
+            giwri_store::StoreErrorKind::MissingContent,
+        ));
+        assert!(storage.to_string().contains("could not be preserved"));
+        assert!(std::error::Error::source(&storage).is_some());
+    }
+
+    /// A duration too large to state in milliseconds saturates rather than
+    /// leaving the record unable to say anything about it.
+    #[test]
+    fn an_unrepresentable_duration_saturates_rather_than_refusing_to_be_recorded() {
+        let ceiling = "9007199254740991".to_owned();
+        assert_eq!(encoded(millis(Duration::MAX).to_canonical_bytes()), ceiling);
+        assert_eq!(
+            encoded(
+                elapsed_millis(ObservationDuration::from_millis(u64::MAX)).to_canonical_bytes()
+            ),
+            ceiling
+        );
+        assert_eq!(
+            encoded(millis(Duration::from_millis(7)).to_canonical_bytes()),
+            "7",
+            "an ordinary interval is stated exactly"
+        );
+        assert_eq!(
+            encoded(
+                elapsed_millis(ObservationDuration::from_millis(9_007_199_254_740_991))
+                    .to_canonical_bytes()
+            ),
+            ceiling,
+            "the largest exactly representable count is itself, not a clamp of something else"
+        );
+    }
+
+    /// Every clock quality the timing model defines is recordable, and the
+    /// self-reported claim survives into the record.
+    #[test]
+    fn every_clock_quality_is_recorded_as_the_executor_reported_it() {
+        for (quality, keyword) in [
+            (ClockQuality::Synchronized, "synchronized"),
+            (ClockQuality::Unsynchronized, "unsynchronized"),
+            (ClockQuality::Unknown, "unknown"),
+        ] {
+            let stamp = ObservationTimestamp::new(-1_500, quality);
+            assert_eq!(clock_keyword(stamp), keyword);
+            assert_eq!(
+                encoded(timestamp_value(stamp).to_canonical_bytes()),
+                format!(r#"{{"clock":"{keyword}","utc_ms":-1500}}"#)
+            );
+        }
+    }
+}

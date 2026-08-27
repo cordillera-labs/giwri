@@ -85,8 +85,53 @@
 //! Capture is the only direction implemented here. Publish, which crosses back
 //! outward and is an explicit effect, is not.
 
+//! # And above all of it: the layer that actually runs something
+//!
+//! Everything above answers a question that must be settled *before* a process
+//! exists. Six more modules compose those answers into the one operation that
+//! lets one exist, implementing the ordering
+//! `docs/control-execution-semantics.md` freezes:
+//!
+//! ```text
+//! resolve Activation inputs            (input_resolution, input_conflict)
+//!         |
+//!  reuse planning                      (activation)
+//!         |
+//!  assemble and materialize the view   (view_assembly)
+//!         |
+//!  record the Waking                   (exec_records)   <- authorization
+//!         |
+//!  spawn, wait, classify               (waking, terminal)
+//!         |
+//!  observe slots, harvest, clean up    (slot_observation, exec_records)
+//!         |
+//!  record the terminal group           (exec_records)
+//! ```
+//!
+//! - [`activation`] is the effective envelope one attempt executes under, and
+//!   the reuse decision that stands between a coherent input set and a Waking.
+//! - [`exec_records`] holds the three execution record families and the two
+//!   moments they become authoritative: the Waking alone, and the terminal
+//!   group atomically.
+//! - [`terminal`] classifies one attempt into the closed disposition
+//!   vocabulary and the frozen detail-code registry beneath it.
+//! - [`slot_observation`] reads the Summon's declared result contract off the
+//!   terminal view, per slot and independently.
+//! - [`waking`] is the lifecycle itself — the one place in GIWRI a process
+//!   comes into being, and the only place a `SandboxSpec` is built.
+//! - [`scheduler`] walks the elaborated graph's derived edges, one Activation
+//!   at a time, routing each producer's effective output policy.
+//!
+//! This is where the crate stops being able to say it is not a sandbox: it
+//! composes one. The mechanism still is not here — `giwri-sandbox` owns
+//! namespaces, Landlock, and process supervision, and knows nothing about
+//! Wakings, views, or records. What this layer adds is the authority under
+//! which that mechanism may be used at all.
+
+mod activation;
 mod capture;
 mod capture_walk;
+mod exec_records;
 mod execution_view;
 mod git_provenance;
 mod harvest;
@@ -95,13 +140,30 @@ mod input_resolution;
 mod materialization_cache;
 mod projection;
 mod record_encoding;
+mod scheduler;
+mod slot_observation;
+mod terminal;
 mod view_assembly;
+
+// The Waking lifecycle composes a sandbox, and `giwri-sandbox` provides a
+// mechanism on Linux and a vocabulary everywhere. Gating by target keeps a
+// non-Linux build compiling everything that is not a running process.
+#[cfg(target_os = "linux")]
+mod waking;
 
 #[cfg(test)]
 mod dataflow_fixture;
 
+pub use activation::{
+    ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
+};
 pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
 pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
+pub use exec_records::{
+    ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeScope, EnvelopeSummary,
+    EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedChange, HarvestedValue,
+    TerminalGroupError, Waking, WakingResult, harvest_evidence, record_terminal, record_waking,
+};
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
 };
@@ -121,7 +183,21 @@ pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, Mater
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
 };
+pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
+pub use slot_observation::{
+    SlotCandidate, SlotFailure, SlotObservation, SlotObservationError, observe_slots,
+};
+pub use terminal::{
+    AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
+    EvidenceShape, TerminalClassification, TerminalEvidence, classify,
+};
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,
     assemble,
+};
+
+#[cfg(target_os = "linux")]
+pub use waking::{
+    Attempt, ExecutionFailure, Executor, observed_slots, retained_evidence, sandbox_spec,
+    scope_grant,
 };

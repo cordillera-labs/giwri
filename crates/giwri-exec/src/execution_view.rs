@@ -212,16 +212,21 @@ impl HarvestRoot {
     }
 }
 
-/// Observes one non-directory entry: a symlink by its raw unresolved target
-/// bytes, a file by its content and recorded owner-execute bit.
-fn observe_leaf(host: &Path, metadata: &fs::Metadata) -> io::Result<ObservedEntry> {
+/// The content bytes one non-directory entry has, and the entry kind that goes
+/// with them: a symlink's raw unresolved target, or a file's content under its
+/// recorded owner-execute bit.
+///
+/// This is the one place the question *what are this leaf's content bytes* is
+/// answered. Observation digests them; terminal harvesting preserves them; a
+/// second answer in either place could give one leaf two identities.
+pub(crate) fn leaf_content(
+    host: &Path,
+    metadata: &fs::Metadata,
+) -> io::Result<(TreeEntryKind, Vec<u8>)> {
     if metadata.file_type().is_symlink() {
         let target = fs::read_link(host)?;
-        let bytes = std::os::unix::ffi::OsStrExt::as_bytes(target.as_os_str());
-        return Ok(ObservedEntry {
-            kind: TreeEntryKind::Symlink,
-            content: Some(ContentDigest::compute(DigestDomain::FileContent, bytes)),
-        });
+        let bytes = std::os::unix::ffi::OsStrExt::as_bytes(target.as_os_str()).to_vec();
+        return Ok((TreeEntryKind::Symlink, bytes));
     }
     let bytes = fs::read(host)?;
     let kind = if metadata.permissions().mode() & 0o100 == 0 {
@@ -229,6 +234,13 @@ fn observe_leaf(host: &Path, metadata: &fs::Metadata) -> io::Result<ObservedEntr
     } else {
         TreeEntryKind::ExecutableFile
     };
+    Ok((kind, bytes))
+}
+
+/// Observes one non-directory entry as its kind and the identity of its
+/// content.
+fn observe_leaf(host: &Path, metadata: &fs::Metadata) -> io::Result<ObservedEntry> {
+    let (kind, bytes) = leaf_content(host, metadata)?;
     Ok(ObservedEntry {
         kind,
         content: Some(ContentDigest::compute(DigestDomain::FileContent, &bytes)),
