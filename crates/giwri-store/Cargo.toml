@@ -19,6 +19,8 @@ redb = { workspace = true }
 serde_json.workspace = true
 
 [dev-dependencies]
+# The process-death conformance test builds record identities directly.
+giwri-core = { path = "../giwri-core" }
 tempfile = "3"
 
 [lints]

@@ -65,9 +65,20 @@
 //! verifies. Unreferenced residue from an interrupted insertion is valid and
 //! reclaimable. A half-written object under a real identity is not reachable at
 //! all.
+//!
+//! What an interruption left is then a question with one answer rather than an
+//! opinion. [`verify`] walks a reopened store exhaustively through the same
+//! trusted primitives ordinary reads use — no second digest implementation, no
+//! second decoder, no parallel validator — and [`RecoveryState`] classifies what
+//! it found against what the interrupted operation had promised: valid
+//! unreachable residue, valid truthful partial completion, or an integrity
+//! failure that fails closed. [`run_crash_conformance`] drives every named
+//! boundary of both layers, and the cross-layer sequences the durability
+//! contract lists, through exactly that reopen-and-classify answer.
 
 mod conformance;
 mod content;
+mod crash_conformance;
 mod durability;
 mod durable_registry;
 mod local_objects;
@@ -75,6 +86,7 @@ mod memory_objects;
 mod memory_registry;
 mod object_store;
 mod record_registry;
+mod recovery;
 mod registry_conformance;
 mod store_error;
 mod tree_store;
@@ -83,6 +95,10 @@ pub use conformance::{
     CaseOutcome, ConformanceCase, ConformanceReport, run_object_store_conformance,
 };
 pub use content::{ContentStore, Preserved, physical_identity};
+pub use crash_conformance::{
+    CrashCase, CrashConformanceReport, CrashOutcome, CrashProject, InterruptedAt, OpenProject,
+    run_crash_conformance,
+};
 pub use durability::{
     Continue, DurabilityObservation, DurabilityObserver, DurabilityPoint, FailPoint,
     RecordingDurability, RegistryFailPoint, UnobservedDurability, synchronize_directory,
@@ -98,6 +114,9 @@ pub use object_store::{
 pub use record_registry::{
     Finalized, PreservedContent, RecordRegistry, RecordTransaction, RegisteredRecord,
     RegistryCapabilities, RegistryProperty,
+};
+pub use recovery::{
+    EnumeratesContent, IntegrityFailureKind, Promised, RecoveryState, VerificationReport, verify,
 };
 pub use registry_conformance::{
     RegistryCaseOutcome, RegistryConformanceCase, RegistryConformanceReport,
