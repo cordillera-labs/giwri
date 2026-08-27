@@ -100,6 +100,17 @@ impl WitnessedOverlap {
             member("second", self.second.to_canonical_value()),
         ])
     }
+
+    /// The witnessed contradiction one recorded object states, the inverse of
+    /// [`Self::to_canonical_value`] and beside it.
+    fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let reader = BodyReader::item(member, value)?;
+        Ok(Self {
+            first: ResolvedInput::decode("first", reader.required_member("first")?)?,
+            second: ResolvedInput::decode("second", reader.required_member("second")?)?,
+            overlap: Overlap::decode("overlap", reader.required_member("overlap")?)?,
+        })
+    }
 }
 
 impl fmt::Display for WitnessedOverlap {
@@ -145,6 +156,23 @@ impl OverlapWitness {
                 .iter()
                 .map(WitnessedOverlap::to_canonical_value),
         )
+    }
+
+    /// The witness one recorded array states, the inverse of
+    /// [`Self::to_canonical_value`] and beside it.
+    fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let items = value
+            .items()
+            .ok_or_else(|| RecordDecodeError::UnexpectedShape {
+                member: member.to_owned(),
+                expected: "an array",
+            })?;
+        Ok(Self {
+            overlaps: items
+                .iter()
+                .map(|overlap| WitnessedOverlap::decode(member, overlap))
+                .collect::<Result<Vec<_>, _>>()?,
+        })
     }
 }
 
@@ -222,6 +250,31 @@ impl InputConflictFact {
             member("id", CanonicalJson::string(self.id.to_string())),
             member("witness", self.witness.to_canonical_value()),
         ])
+    }
+
+    /// The whole conflict fact one recorded body states, witness included.
+    ///
+    /// This is the read direction §4.2 asks for by name: the witness is
+    /// preserved "sufficient for `--why` and later analysis", which is only
+    /// true of one that can be read back. It is a *rendering* read and nothing
+    /// more. §8's rule that recovery "binds the divergent operands from their
+    /// original producers rather than consuming anything from here" is what
+    /// keeps [`InputConflictFacts`] beside this as the narrow view the
+    /// frontier uses: reconstruction never calls this, so no operand it
+    /// returns can reach dataflow.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            activation: reader.named("activation", |id| id.parse().ok())?,
+            witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
+        })
     }
 }
 
@@ -501,6 +554,40 @@ mod tests {
         RegistryFailPoint, verify,
     };
     use std::sync::Arc;
+
+    /// The witness §4.2 preserves "sufficient for `--why`" is only sufficient
+    /// if it reads back, so the whole fact round-trips through the decoder
+    /// beside its own encoder — participating sources, source classes, target
+    /// paths, access, immutable values, and the overlap itself.
+    #[test]
+    fn a_recorded_conflict_fact_reads_back_whole_witness_and_all() {
+        let (store, _) = fixture::store();
+        let fact = fixture::simple_conflict(&store);
+
+        let read = InputConflictFact::decode(&fact.to_canonical_bytes())
+            .expect("what the encoder beside it wrote");
+        assert_eq!(read, fact);
+        assert_eq!(read.witness().overlaps().len(), 1);
+        assert_eq!(
+            read.witness().to_canonical_bytes(),
+            fact.witness().to_canonical_bytes()
+        );
+    }
+
+    /// The witness is an array of contradicting pairs, and a body that states
+    /// something else there is refused rather than read as an empty one —
+    /// "no contradictions" and "a witness this build cannot read" are not the
+    /// same fact.
+    #[test]
+    fn a_witness_that_is_not_an_array_of_pairs_is_refused() {
+        assert_eq!(
+            OverlapWitness::decode("witness", &CanonicalJson::null()).unwrap_err(),
+            RecordDecodeError::UnexpectedShape {
+                member: "witness".to_owned(),
+                expected: "an array",
+            }
+        );
+    }
 
     /// Invariant 3's determinism clause: the same operands produce byte-equal
     /// witnesses on independent runs, even though each run mints fresh record

@@ -46,7 +46,7 @@ use giwri_definition::{AccessMode, CanonicalJson, Containment, ViewPath, contain
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreResult};
 use std::fmt;
 
-use crate::record_encoding::member;
+use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 
 /// One immutable value, as the view sees it: what kind of node it is and which
 /// content identity fills it.
@@ -152,6 +152,22 @@ impl ImmutableValue {
             member("kind", CanonicalJson::string(self.kind.as_str())),
         ])
     }
+
+    /// The immutable value one recorded object states.
+    ///
+    /// The inverse of [`Self::to_canonical_value`], beside it: the pair of
+    /// members is stated exactly, and [`Self::new`] re-applies the same Merkle
+    /// rule the value was built under, so a body claiming a directory filled
+    /// by file content is refused rather than read.
+    pub(crate) fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let reader = BodyReader::item(member, value)?;
+        let kind = reader.named("kind", TreeEntryKind::of_str)?;
+        let content = reader.named("content", |content| content.parse().ok())?;
+        Self::new(kind, content).map_err(|_| RecordDecodeError::UnexpectedShape {
+            member: member.to_owned(),
+            expected: "an immutable value whose content identity matches its kind",
+        })
+    }
 }
 
 impl fmt::Display for ImmutableValue {
@@ -214,6 +230,14 @@ pub enum Disagreement {
 }
 
 impl Disagreement {
+    /// Every way two projections can disagree, in vocabulary order.
+    pub const ALL: [Self; 4] = [
+        Self::Kind,
+        Self::Content,
+        Self::Absent,
+        Self::NonDirectoryAncestor,
+    ];
+
     /// The stable keyword this disagreement is recorded as.
     #[must_use]
     pub const fn keyword(self) -> &'static str {
@@ -223,6 +247,19 @@ impl Disagreement {
             Self::Absent => "absent",
             Self::NonDirectoryAncestor => "non_directory_ancestor",
         }
+    }
+
+    /// The disagreement a recorded keyword names, or `None` when it names
+    /// none.
+    ///
+    /// A recorded overlap witness is read back by the surface that explains a
+    /// contradiction to an operator, and reading it needs the same table that
+    /// wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|disagreement| disagreement.keyword() == value)
     }
 }
 
@@ -299,6 +336,26 @@ impl Overlap {
         }
         CanonicalJson::object_of_distinct_members(members)
     }
+
+    /// The overlap one recorded witness object states.
+    ///
+    /// The inverse of [`Self::to_canonical_value`], beside it. Every member is
+    /// stated exactly — a keyword, a canonical view node, an immutable value —
+    /// so the round trip is lossless, and an absent `held` reads back as the
+    /// absence it was written to mean rather than as a value.
+    pub(crate) fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let reader = BodyReader::item(member, value)?;
+        Ok(Self {
+            relation: reader.named("relation", relation_of_keyword)?,
+            node: reader.named("node", |node| ViewPath::new(node).ok())?,
+            held: reader
+                .optional_member("held")
+                .map(|held| ImmutableValue::decode("held", held))
+                .transpose()?,
+            asserted: ImmutableValue::decode("asserted", reader.required_member("asserted")?)?,
+            disagreement: reader.named("disagreement", Disagreement::of_keyword)?,
+        })
+    }
 }
 
 impl fmt::Display for Overlap {
@@ -319,12 +376,32 @@ impl fmt::Display for Overlap {
 }
 
 /// The stable keyword one containment relation is recorded as.
-pub(crate) const fn relation_keyword(relation: Containment) -> &'static str {
+///
+/// Public because a recorded overlap witness states it and the surface that
+/// explains a contradiction reports it; the table that writes the keyword is
+/// the only table allowed to name it.
+#[must_use]
+pub const fn relation_keyword(relation: Containment) -> &'static str {
     match relation {
         Containment::Equal => "equal",
         Containment::Contains => "contains",
         Containment::ContainedBy => "contained_by",
     }
+}
+
+/// Every containment relation a witness can state, in vocabulary order.
+const RELATIONS: [Containment; 3] = [
+    Containment::Equal,
+    Containment::Contains,
+    Containment::ContainedBy,
+];
+
+/// The containment relation one recorded keyword names, the inverse of
+/// [`relation_keyword`].
+fn relation_of_keyword(value: &str) -> Option<Containment> {
+    RELATIONS
+        .into_iter()
+        .find(|relation| relation_keyword(*relation) == value)
 }
 
 /// Whether one process-visible execution view can satisfy two projections at
@@ -454,6 +531,54 @@ mod tests {
     use super::*;
     use crate::dataflow_fixture as fixture;
     use giwri_core::DigestDomain;
+
+    /// The read direction re-applies the same Merkle rule the write direction
+    /// enforced, so a body claiming a value its content identity cannot fill
+    /// is refused rather than read back into an impossible value.
+    #[test]
+    fn a_recorded_value_whose_content_contradicts_its_kind_is_refused() {
+        let (store, _) = fixture::store();
+        let payload = fixture::file(&store, b"hello");
+        let tree = fixture::tree(&store, &[("a.txt", payload)]);
+
+        let round_trip = fixture::tree_value(tree).to_canonical_value();
+        assert_eq!(
+            ImmutableValue::decode("value", &round_trip).expect("what was written reads back"),
+            fixture::tree_value(tree)
+        );
+
+        let impossible = CanonicalJson::object_of_distinct_members(vec![
+            member("content", CanonicalJson::string(tree.to_string())),
+            member("kind", CanonicalJson::string(TreeEntryKind::File.as_str())),
+        ]);
+        assert_eq!(
+            ImmutableValue::decode("value", &impossible).unwrap_err(),
+            RecordDecodeError::UnexpectedShape {
+                member: "value".to_owned(),
+                expected: "an immutable value whose content identity matches its kind",
+            }
+        );
+    }
+
+    /// Both witness vocabularies read back through the tables that wrote them.
+    #[test]
+    fn every_recorded_witness_keyword_names_what_wrote_it() {
+        for disagreement in Disagreement::ALL {
+            assert_eq!(
+                Disagreement::of_keyword(disagreement.keyword()),
+                Some(disagreement)
+            );
+        }
+        assert_eq!(Disagreement::of_keyword("bored"), None);
+
+        for relation in RELATIONS {
+            assert_eq!(
+                relation_of_keyword(relation_keyword(relation)),
+                Some(relation)
+            );
+        }
+        assert_eq!(relation_of_keyword("adjacent"), None);
+    }
 
     #[test]
     fn a_value_may_only_name_content_its_kind_can_reference() {

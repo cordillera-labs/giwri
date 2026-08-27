@@ -168,6 +168,12 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
         ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
         ExecErrorKind::MalformedTreeDigest(_) => "malformed_tree_digest",
+        ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
+        ExecErrorKind::UnknownWaking(_) => "unknown_waking",
+        ExecErrorKind::UnknownActivation(_) => "unknown_activation",
+        ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
+        ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
+        ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
         ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
     }
 }
@@ -828,6 +834,55 @@ mod tests {
             (
                 ExecErrorKind::Storage(String::new()),
                 "unwritable_engine_substrate",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The `why` family's recorded-history rejections: an identity that names
+    /// nothing, names a fact of the wrong family, or names one whose history
+    /// cannot be read at all.
+    #[test]
+    fn every_recorded_history_question_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::MalformedObservationId {
+                    expected: "Waking",
+                    value: String::new(),
+                },
+                "malformed_observation_id",
+            ),
+            (
+                ExecErrorKind::UnknownWaking(String::new()),
+                "unknown_waking",
+            ),
+            (
+                ExecErrorKind::UnknownActivation(String::new()),
+                "unknown_activation",
+            ),
+            (
+                ExecErrorKind::RecordKindMismatch {
+                    value: String::new(),
+                    asked: "Activation",
+                    found: "Waking",
+                },
+                "record_kind_mismatch",
+            ),
+            (
+                ExecErrorKind::ActivationNotConflicted {
+                    activation: String::new(),
+                    state: "resolved",
+                },
+                "activation_not_conflicted",
+            ),
+            (
+                ExecErrorKind::UnreadableRecordedHistory(String::new()),
+                "unreadable_recorded_history",
             ),
         ];
         for (kind, expected) in cases {

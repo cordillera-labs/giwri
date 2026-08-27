@@ -29,7 +29,7 @@
 //! stays visible however the command it preceded turns out.
 
 use crate::capture_warning_report::{capture_warnings, warning_line};
-use crate::cli::{Cli, Command, WhyQuestion};
+use crate::cli::{Cli, Command, StaticQuestion, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
 use crate::error_code;
@@ -160,24 +160,16 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 return ExitCode::from(EXIT_USAGE);
             }
             let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
-            let render_json = cli.json || *events;
-            let events_sink: Option<&mut dyn Write> = if *events { Some(&mut *out) } else { None };
-            return match crate::awaken_command::run(
+            return report_awaken(
+                cli.json,
                 &project_root,
                 path,
                 entry,
+                *events,
                 *unsandboxed,
-                events_sink,
-            ) {
-                Ok((payload, sound)) => {
-                    let rendered = render_success(render_json, Vec::new(), payload, |payload| {
-                        crate::awaken_command::render_summary(payload)
-                    });
-                    let _ = writeln!(out, "{rendered}");
-                    ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
-                }
-                Err(error) => report_error(&error, render_json, Vec::new(), out, err),
-            };
+                out,
+                err,
+            );
         }
         Command::Capture => {
             let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
@@ -201,7 +193,20 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
-        Command::Why { file, question } => (file, DocumentCommand::Why(question)),
+        // The `why` family splits here rather than downstream. A
+        // recorded-history question names no Ritual document and reads
+        // `--project` as the project root the engine substrate lives beneath,
+        // exactly as `awaken`/`capture`/`publish` do; a static question names
+        // one document and reads `--project` as a `giwri.toml`. Those are two
+        // different flags wearing one spelling, so they are told apart before
+        // either is resolved.
+        Command::Why { file, question } => match question.target() {
+            WhyTarget::Recorded(recorded, id) => {
+                let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+                return report_recorded_why(cli.json, &project_root, recorded, id, out, err);
+            }
+            WhyTarget::Static(question) => (file, DocumentCommand::Why(question)),
+        },
     };
 
     // The one Ritual document path is resolved here, beside clap's own usage
@@ -245,7 +250,65 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
 enum DocumentCommand<'a> {
     Validate,
     Inspect,
-    Why(&'a WhyQuestion),
+    Why(StaticQuestion<'a>),
+}
+
+/// Executes a Ritual and reports it, streaming NDJSON events as each
+/// authoritative fact is recorded when `events` was given.
+///
+/// `--events` implies the machine-readable envelope for its final line, so
+/// one flag decides both the stream and the terminal rendering.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "this is the `awaken` invocation itself: the project root, the document, the \
+              selected entries, both output modes, and the two streams it writes to. \
+              Grouping them behind a struct would only give the same argument list \
+              another name."
+)]
+fn report_awaken(
+    json: bool,
+    project_root: &Path,
+    path: &Path,
+    entry: &[String],
+    events: bool,
+    unsandboxed: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let render_json = json || events;
+    let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
+    match crate::awaken_command::run(project_root, path, entry, unsandboxed, events_sink) {
+        Ok((payload, sound)) => {
+            let rendered = render_success(render_json, Vec::new(), payload, |payload| {
+                crate::awaken_command::render_summary(payload)
+            });
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+        }
+        Err(error) => report_error(&error, render_json, Vec::new(), out, err),
+    }
+}
+
+/// Answers one recorded-history `why` question and reports it.
+///
+/// It carries no warnings: those come from a `giwri.toml` Capture boundary,
+/// and this half of the family reads `--project` as the project root the
+/// engine substrate lives beneath rather than as that file.
+fn report_recorded_why(
+    json: bool,
+    project_root: &Path,
+    question: crate::why_execution_command::RecordedQuestion,
+    id: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match crate::why_execution_command::run(json, project_root, question, id) {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, json, Vec::new(), out, err),
+    }
 }
 
 fn report_parse_error(
@@ -330,19 +393,19 @@ fn run_command(
         DocumentCommand::Why(question) => {
             let loaded = load(path)?;
             match question {
-                WhyQuestion::Edge { producer, consumer } => {
+                StaticQuestion::Edge { producer, consumer } => {
                     let answer = explain_edge(&loaded.graph, producer, consumer)?;
                     Ok(render_success(json, warnings, answer, |answer| {
                         render_edge(answer)
                     }))
                 }
-                WhyQuestion::Summon { name } => {
+                StaticQuestion::Summon(name) => {
                     let answer = explain_summon(&loaded.graph, &loaded.plan, name)?;
                     Ok(render_success(json, warnings, answer, |answer| {
                         render_summon(answer)
                     }))
                 }
-                WhyQuestion::SkippedIf { name } => {
+                StaticQuestion::SkippedIf(name) => {
                     let answer = explain_skipped_if(&loaded.graph, name)?;
                     Ok(render_success(json, warnings, answer, |answer| {
                         render_skipped_if(answer)
@@ -891,6 +954,100 @@ mod tests {
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    /// The recorded-history half of the `why` family reads `--project` as the
+    /// project root and names no Ritual document, and its rejections are
+    /// reported exactly the way the static half's are.
+    #[test]
+    fn why_over_recorded_execution_facts_reports_through_the_ordinary_envelopes() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let (_, _, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        // The identity to ask about comes from the recorded history itself.
+        let (activations, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "activation",
+            "not-an-identity",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&activations).unwrap();
+        assert_eq!(value["error"]["code"], "malformed_observation_id");
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "why", "waking", "unreadable"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("why.waking:"), "stderr was {stderr:?}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+
+        let (conflict, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "input-conflict",
+            "not-an-identity",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&conflict).unwrap();
+        assert_eq!(value["error"]["code"], "malformed_observation_id");
+    }
+
+    /// One recorded-history question answered successfully, all the way
+    /// through the argument parser and the ordinary success report.
+    ///
+    /// The identity it asks about comes from the streamed execution events, so
+    /// the test names nothing the run did not itself record.
+    #[test]
+    fn why_over_recorded_facts_answers_through_the_command_surface() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let (events, _, _) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+            "--events",
+        ]);
+        let first_line = events.split_once('\n').expect("at least one event").0;
+        let activation =
+            serde_json::from_str::<serde_json::Value>(first_line).unwrap()["detail"]["activation"]
+                .as_str()
+                .expect("the event names the Activation it reports")
+                .to_owned();
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "why", "activation", &activation]);
+        assert!(stderr.is_empty(), "stderr was {stderr:?}");
+        assert!(
+            stdout.starts_with(&format!("activation {activation}:")),
+            "{stdout}"
+        );
+        assert!(stdout.contains("frontier state 'resolved'"), "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
         );
     }
 

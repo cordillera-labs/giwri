@@ -55,7 +55,10 @@
 //! - [`input_resolution`] routes declared bindings to the exact values their
 //!   predecessors' recorded facts supply, and produces either one
 //!   [`ResolvedInputSet`] or the fact that the projections contradict — never a
-//!   partially valid set.
+//!   partially valid set. A coherent set becomes durable through
+//!   [`record_resolved_inputs`] before the Waking that names it, because §4.1
+//!   requires an Activation's semantic inputs to be reconstructable rather than
+//!   rediscovered.
 //! - [`input_conflict`] carries that contradiction as a deterministic witness
 //!   and records it, atomically with the `input_conflicted` terminal
 //!   disposition, with no Waking anywhere in the picture.
@@ -146,7 +149,9 @@
 //!   trusted verifier and the decoders that sit beside each family's encoder,
 //!   and places every Activation on one row of the inferred-state table. It
 //!   writes nothing, and it fails closed on every recovered state the
-//!   durability contract calls invalid.
+//!   durability contract calls invalid. [`recorded_family`] is that same read
+//!   offered one family at a time, for a caller that wants to explain one
+//!   recorded fact rather than reconstruct a whole frontier.
 //! - [`ambiguous`] owns the one row that cannot be read off the records alone:
 //!   a Waking that never reported. The effective `ambiguous_retry` policy
 //!   *recorded on that Waking* decides whether another attempt may follow, and
@@ -191,8 +196,8 @@ pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
     EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
-    HarvestedChange, HarvestedValue, TerminalGroupError, Waking, WakingResult, WakingResultFacts,
-    harvest_evidence, record_terminal, record_waking,
+    HarvestedChange, HarvestedValue, RecordedSlot, TerminalGroupError, Waking, WakingResult,
+    WakingResultEvidence, WakingResultFacts, harvest_evidence, record_terminal, record_waking,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
@@ -207,11 +212,11 @@ pub use input_conflict::{
 };
 pub use input_resolution::{
     InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
-    RoutedInput, resolve_inputs,
+    RoutedInput, record_resolved_inputs, resolve_inputs,
 };
 pub use instance_recovery::{
     ActivationFrontier, ExecutionFrontier, FrontierState, RecoveryFailure, ResumedContinuation,
-    reconstruct,
+    reconstruct, recorded_family,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use publish::{
@@ -223,6 +228,7 @@ pub use record_encoding::RecordDecodeError;
 
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
+    relation_keyword,
 };
 pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
 pub use slot_observation::{

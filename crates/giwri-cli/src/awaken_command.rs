@@ -40,7 +40,7 @@ use giwri_exec::{
     ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
     ExecutionFailure, Executor, ImmutableValue, MaterializationCache, MaterializationSource,
     PredecessorValue, Resolution, RoutedInput, TerminalDisposition, Traversal, TraversalError,
-    ViewSpec, record_input_conflict, resolve_inputs, traverse,
+    ViewSpec, record_input_conflict, record_resolved_inputs, resolve_inputs, traverse,
 };
 use giwri_protocol::EventEnvelope;
 use giwri_sandbox::{
@@ -411,7 +411,15 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .map_err(|error| map_input_resolution_error(name, &error))?;
 
         let resolved_set = match resolution {
-            Resolution::Coherent(set) => set,
+            Resolution::Coherent(set) => {
+                // The Waking about to be authorized names this set, and §4.1
+                // requires the inputs it names to be durably reconstructable
+                // rather than rediscovered later — so the set becomes
+                // authoritative before the attempt that executes against it.
+                record_resolved_inputs(self.content, self.registry, &set)
+                    .map_err(|error| map_input_resolution_error(name, &error))?;
+                set
+            }
             Resolution::Conflicted(fact) => {
                 let terminal = TerminalDisposition::new(
                     RecordId::generate(RecordKind::TerminalDisposition),
@@ -497,9 +505,11 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
 }
 
 /// Maps a failure to compose one Activation's declared inputs into one
-/// coherent execution view — a genuine infrastructure fault (a store that
-/// cannot answer while a projection is being walked), not a shape this
-/// module's own input construction can provoke by declaring something wrong.
+/// coherent execution view, or to make the resulting set authoritative — a
+/// genuine infrastructure fault (a store that cannot answer while a
+/// projection is being walked, or cannot make the resolved set durable), not
+/// a shape this module's own input construction can provoke by declaring
+/// something wrong.
 fn map_input_resolution_error(name: &Name, error: &giwri_exec::InputResolutionError) -> ExecError {
     ExecError::new(
         format!("ritual.summon.{name}"),
@@ -882,12 +892,14 @@ mod tests {
             "]\n",
         );
         let path = write_ritual(project.path(), text);
-        // `a` and `b` each cross the registry's finalization barrier twice
-        // (their Waking, then their terminal group); the fifth crossing is
-        // `consume`'s own conflict record, which this observer aborts.
+        // `a` and `b` each cross the registry's finalization barrier three
+        // times (their resolved input set, their Waking, then their terminal
+        // group); `consume` resolves no input set at all, because its inputs
+        // contradict — so the seventh crossing is its own conflict record,
+        // which this observer aborts.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            5,
+            7,
         ));
         let error = run_observed(
             project.path(),
@@ -1303,13 +1315,38 @@ mod tests {
         }
     }
 
+    /// The *first* registry transaction of an Activation is now its resolved
+    /// input set, which the Waking about to be authorized names. Losing that
+    /// one stops the attempt before any authority exists to run it, and is a
+    /// dataflow-infrastructure failure rather than an authorization failure.
+    #[test]
+    fn an_unrecordable_resolved_input_set_stops_the_activation_before_authorization() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            1,
+        ));
+        let error = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "input_resolution_failed");
+    }
+
     #[test]
     fn an_authorization_failure_stops_the_waking_before_it_ever_runs() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            1,
+            2,
         ));
         let error = run_observed(
             project.path(),
@@ -1333,7 +1370,7 @@ mod tests {
         let path = write_ritual(project.path(), LINEAR);
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            2,
+            3,
         ));
         let error = run_observed(
             project.path(),

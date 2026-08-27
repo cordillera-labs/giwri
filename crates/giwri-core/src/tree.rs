@@ -101,6 +101,15 @@ impl TreeEntryKind {
         }
     }
 
+    /// The entry kind one encoded keyword names, or `None` when it names none.
+    ///
+    /// The inverse of [`Self::as_str`], for a record body that states the kind
+    /// of an immutable value and is read back later.
+    #[must_use]
+    pub fn of_str(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
+
     /// The identity domain this kind's child digest must belong to.
     ///
     /// Enforcing this is what keeps a tree a Merkle tree: a `Directory` child

@@ -52,12 +52,14 @@
 
 use giwri_core::{ActivationId, RecordId, RecordKind};
 use giwri_definition::{AccessMode, CanonicalJson, EdgeBinding, Name, ValueSource, ViewPath};
-use giwri_store::{ContentStore, PhysicalObjectStore, StoreError};
+use giwri_store::{
+    ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
+};
 use std::fmt;
 
 use crate::input_conflict::{InputConflictFact, OverlapWitness, WitnessedOverlap};
 use crate::projection::{Coherence, ImmutableValue, Projection, compose};
-use crate::record_encoding::{body, member};
+use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
 
 /// The record family whose recorded fact makes a value of one source class
 /// authoritative.
@@ -328,6 +330,34 @@ impl ResolvedInput {
         )
     }
 
+    /// The resolved input one recorded object states.
+    ///
+    /// The inverse of [`Self::to_canonical_value`], beside it. Every member is
+    /// stated exactly — a keyword, a record identity, an authored name, a
+    /// canonical view node, an immutable value — so the round trip is
+    /// lossless. [`PredecessorValue::new`]'s source-class law is re-applied by
+    /// construction rather than restated: a recorded input whose provenance
+    /// belongs to the wrong record family for its source class is refused.
+    pub(crate) fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let reader = BodyReader::item(member, value)?;
+        let source = reader.named("source", ValueSource::of_keyword)?;
+        let provenance: RecordId = reader.named("provenance", |id| id.parse().ok())?;
+        if provenance.kind() != provenance_kind(source) {
+            return Err(RecordDecodeError::UnexpectedShape {
+                member: "provenance".to_owned(),
+                expected: "a provenance record of the family this source class resolves against",
+            });
+        }
+        Ok(Self {
+            source,
+            provenance,
+            slot: reader.named("slot", |slot| Name::new(slot).ok())?,
+            target: reader.named("target", |target| ViewPath::new(target).ok())?,
+            access: reader.named("access", AccessMode::of_keyword)?,
+            value: ImmutableValue::decode("value", reader.required_member("value")?)?,
+        })
+    }
+
     pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![
             member("access", CanonicalJson::string(self.access.keyword())),
@@ -412,6 +442,59 @@ impl ResolvedInputSet {
             ),
         ])
     }
+
+    /// The resolved input set one recorded body states.
+    ///
+    /// The inverse of [`Self::to_canonical_bytes`], beside it. This is the
+    /// read direction §4.1 requires: an Activation's successful semantic
+    /// inputs "must be durably reconstructable and must not be rediscovered
+    /// from mutable ambient state", which is only true of a record that can be
+    /// read back into the same set that was written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            activation: reader.named("activation", |id| id.parse().ok())?,
+            inputs: reader
+                .array("inputs")?
+                .iter()
+                .map(|input| ResolvedInput::decode("inputs", input))
+                .collect::<Result<Vec<_>, _>>()?,
+        })
+    }
+}
+
+/// Makes one Activation's resolved input set authoritative.
+///
+/// The Waking that follows names this record, and §4.1 requires the inputs it
+/// names to be durably reconstructable — so the set becomes durable *before*
+/// the attempt that executes against it, in its own transaction. There is
+/// nothing atomic to group it with: it is one fact about one Activation, true
+/// whether or not any attempt ever follows.
+///
+/// # Errors
+///
+/// Returns [`InputResolutionError::Storage`] when the body could not be
+/// preserved or the admission could not finalize.
+pub fn record_resolved_inputs<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    resolved: &ResolvedInputSet,
+) -> Result<Finalized, InputResolutionError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let preserved = content.preserve(ResolvedInputSet::DOMAIN, &resolved.to_canonical_bytes())?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(resolved.id(), preserved)?;
+    Ok(transaction.finalize()?)
 }
 
 /// What assembling an Activation's declared immutable inputs decided.
@@ -486,6 +569,51 @@ mod tests {
     use crate::dataflow_fixture as fixture;
     use crate::projection::Disagreement;
     use giwri_definition::Containment;
+
+    /// The source-class law holds in the read direction too: a recorded input
+    /// whose provenance belongs to a family its declared source class does not
+    /// resolve against is refused, exactly as [`PredecessorValue::new`] refuses
+    /// to build one.
+    #[test]
+    fn a_recorded_input_reads_back_whole_and_refuses_a_misattributed_provenance() {
+        let (store, _) = fixture::store();
+        let payload = fixture::file(&store, b"hello");
+        let set = fixture::coherent(
+            &store,
+            &[fixture::routed(
+                "artifacts",
+                "/app/out.txt",
+                fixture::file_value(payload),
+            )],
+        )
+        .expect("one input composes with nothing");
+
+        let round_trip = ResolvedInputSet::decode(&set.to_canonical_bytes())
+            .expect("what was written reads back");
+        assert_eq!(round_trip, set);
+
+        let misattributed = CanonicalJson::object_of_distinct_members(vec![
+            member("access", CanonicalJson::string(AccessMode::Read.keyword())),
+            member(
+                "provenance",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member("slot", CanonicalJson::string("artifacts")),
+            member(
+                "source",
+                CanonicalJson::string(ValueSource::Resolution.keyword()),
+            ),
+            member("target", CanonicalJson::string("/app/out.txt")),
+            member("value", fixture::file_value(payload).to_canonical_value()),
+        ]);
+        assert_eq!(
+            ResolvedInput::decode("inputs", &misattributed).unwrap_err(),
+            RecordDecodeError::UnexpectedShape {
+                member: "provenance".to_owned(),
+                expected: "a provenance record of the family this source class resolves against",
+            }
+        );
+    }
 
     /// §20.3 and §20.4 through the whole path: converging bindings and a
     /// broad/narrow pair that agrees both yield one set, and that set records

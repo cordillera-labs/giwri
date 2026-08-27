@@ -68,6 +68,39 @@ pub enum ExecErrorKind {
     PublishStorage(String),
     /// The `<tree-digest>` argument to `publish` does not name a value.
     MalformedTreeDigest(String),
+    /// `why waking`/`why activation`/`why input-conflict`: the given value is
+    /// not a durable observation identity at all.
+    MalformedObservationId {
+        /// What kind of identity the question wanted.
+        expected: &'static str,
+        /// What was given.
+        value: String,
+    },
+    /// `why waking`: no admitted Waking record names this attempt.
+    UnknownWaking(String),
+    /// `why activation`: no admitted record mentions this Activation.
+    UnknownActivation(String),
+    /// The given identity names a recorded fact of a family the question is
+    /// not about — a Waking handed to `why activation`, or the reverse.
+    RecordKindMismatch {
+        /// The identity that was given.
+        value: String,
+        /// The kind the question is about.
+        asked: &'static str,
+        /// The kind the recorded facts say it actually is.
+        found: &'static str,
+    },
+    /// `why input-conflict`: the Activation exists and no contradiction
+    /// terminalized it.
+    ActivationNotConflicted {
+        /// The Activation that was asked about.
+        activation: String,
+        /// The frontier row its recorded facts put it on instead.
+        state: &'static str,
+    },
+    /// Recorded history could not be read back, so no question about it can be
+    /// answered truthfully.
+    UnreadableRecordedHistory(String),
     /// The shared engine substrate beneath `--project` could not be opened.
     Storage(String),
 }
@@ -137,6 +170,37 @@ impl fmt::Display for ExecErrorKind {
             | Self::PublishStorage(message) => write!(f, "{message}"),
             Self::MalformedTreeDigest(message) => {
                 write!(f, "'<tree-digest>' does not name a value: {message}")
+            }
+            Self::MalformedObservationId { expected, value } => write!(
+                f,
+                "'{value}' does not name a durable observation: {expected} identities are \
+                 version 7 UUIDs"
+            ),
+            Self::UnknownWaking(id) => {
+                write!(f, "no recorded Waking is identified by '{id}'")
+            }
+            Self::UnknownActivation(id) => {
+                write!(
+                    f,
+                    "no recorded fact mentions an Activation identified by '{id}'"
+                )
+            }
+            Self::RecordKindMismatch {
+                value,
+                asked,
+                found,
+            } => write!(
+                f,
+                "'{value}' identifies a recorded fact of the {found} family, and this question \
+                 is about the {asked} family"
+            ),
+            Self::ActivationNotConflicted { activation, state } => write!(
+                f,
+                "no input-conflict fact terminalized Activation '{activation}'; its recorded \
+                 facts leave it '{state}'"
+            ),
+            Self::UnreadableRecordedHistory(message) => {
+                write!(f, "recorded history could not be read: {message}")
             }
             Self::Storage(message) => write!(f, "could not open the engine substrate: {message}"),
         }
@@ -274,6 +338,54 @@ mod tests {
             (
                 ExecErrorKind::Storage("bad".to_owned()),
                 "could not open the engine substrate: bad",
+            ),
+        ];
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// The `why` family's recorded-history rejections state which identity
+    /// failed and, for a family mismatch, both kinds involved.
+    #[test]
+    fn every_recorded_history_exec_error_kind_has_a_stable_message() {
+        let cases: Vec<(ExecErrorKind, &str)> = vec![
+            (
+                ExecErrorKind::MalformedObservationId {
+                    expected: "Waking",
+                    value: "nope".to_owned(),
+                },
+                "'nope' does not name a durable observation: Waking identities are version 7 \
+                 UUIDs",
+            ),
+            (
+                ExecErrorKind::UnknownWaking("018f".to_owned()),
+                "no recorded Waking is identified by '018f'",
+            ),
+            (
+                ExecErrorKind::UnknownActivation("018f".to_owned()),
+                "no recorded fact mentions an Activation identified by '018f'",
+            ),
+            (
+                ExecErrorKind::RecordKindMismatch {
+                    value: "018f".to_owned(),
+                    asked: "Activation",
+                    found: "Waking",
+                },
+                "'018f' identifies a recorded fact of the Waking family, and this question is \
+                 about the Activation family",
+            ),
+            (
+                ExecErrorKind::ActivationNotConflicted {
+                    activation: "018f".to_owned(),
+                    state: "resolved",
+                },
+                "no input-conflict fact terminalized Activation '018f'; its recorded facts \
+                 leave it 'resolved'",
+            ),
+            (
+                ExecErrorKind::UnreadableRecordedHistory("bad".to_owned()),
+                "recorded history could not be read: bad",
             ),
         ];
         for (kind, message) in cases {

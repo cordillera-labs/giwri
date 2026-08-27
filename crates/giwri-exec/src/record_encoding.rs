@@ -153,6 +153,27 @@ impl<'body> BodyReader<'body> {
             .ok_or_else(|| RecordDecodeError::MissingMember(member.to_owned()))
     }
 
+    /// The whole value this member is, for a family whose own decoder knows
+    /// what shape to read it as.
+    pub(crate) fn required_member(
+        &self,
+        member: &str,
+    ) -> Result<&'body CanonicalJson, RecordDecodeError> {
+        self.required(member)
+    }
+
+    /// The whole value this member is, when the body states it at all.
+    ///
+    /// Absence is an answer rather than a failure: a witness that holds
+    /// nothing at the disputed node writes no `held` member, and reading one
+    /// back must not spell that absence as a value.
+    pub(crate) fn optional_member(&self, member: &str) -> Option<&'body CanonicalJson> {
+        self.members
+            .iter()
+            .find(|(name, _)| name == member)
+            .map(|(_, value)| value)
+    }
+
     fn shape(member: &str, expected: &'static str) -> RecordDecodeError {
         RecordDecodeError::UnexpectedShape {
             member: member.to_owned(),
@@ -192,6 +213,16 @@ impl<'body> BodyReader<'body> {
     pub(crate) fn count(&self, member: &str) -> Result<u64, RecordDecodeError> {
         u64::try_from(self.integral(member)?)
             .map_err(|_| Self::shape(member, "a non-negative whole number"))
+    }
+
+    /// Every member of this object, in canonical order.
+    ///
+    /// For the one recorded shape whose *names* are data rather than fixed
+    /// keys: a `WakingResult` states its per-slot candidates as an object
+    /// keyed by declared slot name, so its reader must enumerate rather than
+    /// ask for names it cannot know.
+    pub(crate) fn entries(&self) -> &'body [(String, CanonicalJson)] {
+        self.members
     }
 
     /// The members of the object this member is.

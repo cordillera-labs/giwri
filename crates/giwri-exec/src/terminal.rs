@@ -150,6 +150,16 @@ impl DetailCode {
         }
     }
 
+    /// The registered code a recorded keyword names, or `None` when it names
+    /// none.
+    ///
+    /// The registry is frozen, so a body naming a code this build does not
+    /// list is refused rather than reported as an unknown string.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|code| code.keyword() == value)
+    }
+
     /// The code a registered spelling names, or `None` when it names none.
     #[must_use]
     pub fn from_keyword(value: &str) -> Option<Self> {

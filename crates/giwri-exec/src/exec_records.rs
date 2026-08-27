@@ -58,8 +58,8 @@ use crate::execution_view::{ExecutionView, leaf_content};
 use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
 use crate::input_conflict::TerminalDisposition;
 use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
-use crate::slot_observation::{SlotCandidate, SlotObservation};
-use crate::terminal::{AttemptOutcome, TerminalClassification};
+use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
+use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
 use giwri_core::{
     ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
     ObservationDuration, ObservationTimestamp, RecordId, TreeEntryKind, WakingId,
@@ -309,6 +309,19 @@ impl Waking {
     #[must_use]
     pub const fn continuation(&self) -> ExecutionContinuationId {
         self.continuation
+    }
+
+    /// The Summon this attempt was an attempt at.
+    #[must_use]
+    pub const fn summon(&self) -> &Name {
+        &self.summon
+    }
+
+    /// The exact immutable inputs this attempt executed against, by the
+    /// identity of the record that states them.
+    #[must_use]
+    pub const fn resolved_input_set(&self) -> RecordId {
+        self.resolved_inputs
     }
 
     #[must_use]
@@ -762,6 +775,30 @@ impl CleanupOutcome {
         }
         CanonicalJson::object_of_distinct_members(members)
     }
+
+    /// The cleanup outcome one recorded object states, the inverse of
+    /// [`Self::to_canonical_value`] and beside it.
+    ///
+    /// Lossless: a refusal's own detail is written, so this is the one
+    /// terminal member that can be read back without inventing anything.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let keyword = reader.text("outcome")?;
+        // Spelled through `keyword` rather than against literals, so the
+        // written and read vocabularies cannot drift apart.
+        if let Some(outcome) = [Self::Removed, Self::Retained]
+            .into_iter()
+            .find(|outcome| outcome.keyword() == keyword)
+        {
+            return Ok(outcome);
+        }
+        if keyword == Self::Failed(String::new()).keyword() {
+            return Ok(Self::Failed(reader.text("detail")?.to_owned()));
+        }
+        Err(RecordDecodeError::UnreadableValue {
+            member: "outcome".to_owned(),
+            value: keyword.to_owned(),
+        })
+    }
 }
 
 impl fmt::Display for CleanupOutcome {
@@ -1001,6 +1038,166 @@ impl WakingResultFacts {
     #[must_use]
     pub const fn disposition(&self) -> Disposition {
         self.disposition
+    }
+}
+
+/// One declared slot exactly as a recorded `WakingResult` states it.
+///
+/// Deliberately not a [`SlotObservation`]: the recorded body states an
+/// unsatisfied slot's *keyword* and nothing else, so reconstructing a
+/// [`SlotFailure`] would mean inventing the adapter prose no attempt wrote.
+/// A satisfied slot is stated exactly and reads back whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedSlot {
+    /// The adapter produced this candidate value.
+    Satisfied {
+        /// The declared slot.
+        slot: Name,
+        /// The declared kind its adapter observed it through.
+        kind: giwri_definition::SlotKind,
+        /// The immutable value observed for it.
+        value: ContentDigest,
+    },
+    /// The adapter produced none, for the reason this recorded keyword names.
+    Unsatisfied {
+        /// The declared slot.
+        slot: Name,
+        /// The recorded failure keyword, as [`SlotFailure::keyword`] wrote it.
+        failure: &'static str,
+    },
+}
+
+impl RecordedSlot {
+    /// One member of the recorded `candidate` object, read back.
+    fn decode(name: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let slot = Name::new(name).map_err(|_| RecordDecodeError::UnreadableValue {
+            member: "candidate".to_owned(),
+            value: name.to_owned(),
+        })?;
+        let reader = BodyReader::item("candidate", value)?;
+        match reader.optional_text("unsatisfied")? {
+            Some(keyword) => Ok(Self::Unsatisfied {
+                slot,
+                failure: SlotFailure::recorded_keyword(keyword).ok_or_else(|| {
+                    RecordDecodeError::UnreadableValue {
+                        member: "unsatisfied".to_owned(),
+                        value: keyword.to_owned(),
+                    }
+                })?,
+            }),
+            None => Ok(Self::Satisfied {
+                slot,
+                kind: reader.named("kind", giwri_definition::SlotKind::of_keyword)?,
+                value: reader.named("value", |value| value.parse().ok())?,
+            }),
+        }
+    }
+}
+
+/// What one recorded `WakingResult` states about the attempt's *outcome*, as
+/// opposed to which attempt it was.
+///
+/// [`WakingResultFacts`] beside it answers the frontier's three questions and
+/// stops there, deliberately: the frontier routes no evidence, so it reads
+/// none. This is the other half its documentation names — "per-slot
+/// candidates, harvested values, cleanup, timing … read by the [path] that
+/// needs it, against the members its own bindings name" — read here by the
+/// surface that explains one attempt to an operator.
+///
+/// It stops where the body stops being exactly stated.
+/// [`AttemptOutcome::NeverRan`] records the sandbox's own rendered prose, and
+/// no reader can turn that back into the [`giwri_sandbox::SandboxError`] it
+/// came from, so this states the registered detail *code* and never
+/// reconstructs a refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakingResultEvidence {
+    id: RecordId,
+    waking: WakingId,
+    disposition: Disposition,
+    detail: Option<DetailCode>,
+    elapsed_ms: u64,
+    candidates: Vec<RecordedSlot>,
+    cleanup: CleanupOutcome,
+}
+
+impl WakingResultEvidence {
+    /// The terminal evidence one recorded `WakingResult` body states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let body = parsed(bytes)?;
+        let reader = BodyReader::of_record(&body)?;
+        // `null` is how a resolved attempt states that it carries no detail,
+        // so absence of a *code* is read from that exact spelling rather than
+        // from any member that failed to be an object.
+        let stated = reader.required_member("disposition_detail")?;
+        let detail = if *stated == CanonicalJson::null() {
+            None
+        } else {
+            Some(
+                BodyReader::item("disposition_detail", stated)?
+                    .named("code", DetailCode::of_keyword)?,
+            )
+        };
+        Ok(Self {
+            id: reader.named("id", |id| id.parse().ok())?,
+            waking: reader.named("waking", |id| id.parse().ok())?,
+            disposition: reader.named("disposition", Disposition::from_key)?,
+            detail,
+            elapsed_ms: reader.count("elapsed_ms")?,
+            candidates: reader
+                .object("candidate")?
+                .entries()
+                .iter()
+                .map(|(name, value)| RecordedSlot::decode(name, value))
+                .collect::<Result<Vec<_>, _>>()?,
+            cleanup: CleanupOutcome::decode(&reader.object("cleanup")?)?,
+        })
+    }
+
+    /// The durable identity of the record this evidence came from.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The attempt this is the terminal fact of.
+    #[must_use]
+    pub const fn waking(&self) -> WakingId {
+        self.waking
+    }
+
+    /// The disposition the attempt was classified as.
+    #[must_use]
+    pub const fn disposition(&self) -> Disposition {
+        self.disposition
+    }
+
+    /// The registered detail code, absent exactly when the attempt resolved.
+    #[must_use]
+    pub const fn detail(&self) -> Option<DetailCode> {
+        self.detail
+    }
+
+    /// The measured elapsed interval of the physical attempt.
+    #[must_use]
+    pub const fn elapsed_ms(&self) -> u64 {
+        self.elapsed_ms
+    }
+
+    /// Every declared slot's recorded observation, satisfied or not.
+    #[must_use]
+    pub fn candidates(&self) -> &[RecordedSlot] {
+        &self.candidates
+    }
+
+    /// What became of the private execution state afterwards.
+    #[must_use]
+    pub const fn cleanup(&self) -> &CleanupOutcome {
+        &self.cleanup
     }
 }
 
@@ -1467,6 +1664,141 @@ mod tests {
 
     fn name(value: &str) -> Name {
         Name::new(value).expect("a canonical name")
+    }
+
+    /// One `WakingResult` body stating `candidate` and `cleanup`, and the
+    /// ordinary exact members beside them.
+    ///
+    /// The two members below are the only ones whose recorded vocabulary a
+    /// body can get wrong, so this is what the reader that refuses rather than
+    /// guesses is exercised against.
+    fn evidence_body(candidate: CanonicalJson, cleanup: CanonicalJson) -> Vec<u8> {
+        body(vec![
+            member("candidate", candidate),
+            member("cleanup", cleanup),
+            member(
+                "disposition",
+                CanonicalJson::string(Disposition::Resolved.key()),
+            ),
+            member("disposition_detail", CanonicalJson::null()),
+            member("elapsed_ms", CanonicalJson::integer(7)),
+            member(
+                "id",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "waking",
+                CanonicalJson::string(WakingId::generate().to_string()),
+            ),
+        ])
+    }
+
+    /// A cleanup member stating an outcome and no detail beside it.
+    fn cleanup_value(outcome: &str) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![member(
+            "outcome",
+            CanonicalJson::string(outcome),
+        )])
+    }
+
+    /// Cleanup is the one terminal member a body states losslessly, so every
+    /// outcome reads back as what was written — and an outcome this build does
+    /// not record is refused rather than interpreted.
+    #[test]
+    fn recorded_cleanup_reads_back_every_outcome_and_refuses_an_unrecorded_one() {
+        let empty = CanonicalJson::object_of_distinct_members(Vec::new());
+        for expected in [
+            CleanupOutcome::Removed,
+            CleanupOutcome::Retained,
+            CleanupOutcome::Failed("the view was busy".to_owned()),
+        ] {
+            let written = expected.to_canonical_value();
+            let evidence =
+                WakingResultEvidence::decode(&evidence_body(empty.clone(), written)).unwrap();
+            assert_eq!(evidence.cleanup(), &expected);
+            assert_eq!(evidence.elapsed_ms(), 7);
+            assert_eq!(evidence.disposition(), Disposition::Resolved);
+            assert_eq!(evidence.detail(), None);
+            assert!(evidence.candidates().is_empty());
+        }
+
+        let satisfied = CanonicalJson::object_of_distinct_members(vec![member(
+            "report",
+            CanonicalJson::object_of_distinct_members(vec![
+                member("kind", CanonicalJson::string("file")),
+                member(
+                    "value",
+                    CanonicalJson::string(
+                        store()
+                            .preserve(DigestDomain::FileContent, b"hi")
+                            .expect("a preserved payload")
+                            .digest()
+                            .to_string(),
+                    ),
+                ),
+            ]),
+        )]);
+        let evidence =
+            WakingResultEvidence::decode(&evidence_body(satisfied, cleanup_value("removed")))
+                .expect("a satisfied slot reads back whole");
+        assert_eq!(evidence.candidates().len(), 1);
+        assert_eq!(evidence.clone(), evidence);
+        assert_eq!(evidence.candidates()[0].clone(), evidence.candidates()[0]);
+        assert!(format!("{evidence:?}").contains("Satisfied"));
+
+        let unrecorded = evidence_body(empty.clone(), cleanup_value("abandoned"));
+        assert_eq!(
+            WakingResultEvidence::decode(&unrecorded).unwrap_err(),
+            RecordDecodeError::UnreadableValue {
+                member: "outcome".to_owned(),
+                value: "abandoned".to_owned(),
+            }
+        );
+
+        // A refusal states its own detail, so a body that claims one without
+        // stating it is incomplete rather than generously interpreted.
+        let detached = evidence_body(empty, cleanup_value("failed"));
+        assert_eq!(
+            WakingResultEvidence::decode(&detached).unwrap_err(),
+            RecordDecodeError::MissingMember("detail".to_owned())
+        );
+    }
+
+    /// The recorded `candidate` object is keyed by declared slot name, so both
+    /// its keys and its unsatisfied vocabulary are refused when they name
+    /// nothing this build admits.
+    #[test]
+    fn a_recorded_candidate_that_names_nothing_this_build_admits_is_refused() {
+        let cleanup = cleanup_value("removed");
+        let unnamed = CanonicalJson::object_of_distinct_members(vec![member(
+            "",
+            CanonicalJson::object_of_distinct_members(vec![member(
+                "unsatisfied",
+                CanonicalJson::string("missing"),
+            )]),
+        )]);
+        assert_eq!(
+            WakingResultEvidence::decode(&evidence_body(unnamed, cleanup.clone())).unwrap_err(),
+            RecordDecodeError::UnreadableValue {
+                member: "candidate".to_owned(),
+                value: String::new(),
+            }
+        );
+
+        let unknown_failure = CanonicalJson::object_of_distinct_members(vec![member(
+            "report",
+            CanonicalJson::object_of_distinct_members(vec![member(
+                "unsatisfied",
+                CanonicalJson::string("bored"),
+            )]),
+        )]);
+        assert_eq!(
+            WakingResultEvidence::decode(&evidence_body(unknown_failure, cleanup)).unwrap_err(),
+            RecordDecodeError::UnreadableValue {
+                member: "unsatisfied".to_owned(),
+                value: "bored".to_owned(),
+            }
+        );
     }
 
     fn view_path(value: &str) -> ViewPath {

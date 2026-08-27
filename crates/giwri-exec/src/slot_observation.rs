@@ -91,6 +91,26 @@ impl SlotFailure {
             Self::AdapterRefused(_) => "adapter_refused",
         }
     }
+
+    /// The recorded keyword `value` names, or `None` when it names none.
+    ///
+    /// This answers with the keyword rather than with a [`SlotFailure`]
+    /// because a recorded body states the keyword alone: the detail an
+    /// adapter refusal carries is never written, so returning a
+    /// [`Self::AdapterRefused`] would mean inventing prose no attempt
+    /// produced. Derived from [`Self::keyword`] so the two spellings cannot
+    /// drift.
+    #[must_use]
+    pub fn recorded_keyword(value: &str) -> Option<&'static str> {
+        [
+            Self::Missing,
+            Self::KindMismatch,
+            Self::AdapterRefused(String::new()),
+        ]
+        .into_iter()
+        .map(|failure| failure.keyword())
+        .find(|keyword| *keyword == value)
+    }
 }
 
 /// One declared slot's observed candidate value.

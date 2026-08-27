@@ -475,6 +475,36 @@ where
     frontier(state, &Durable { content, registry })
 }
 
+/// Every admitted record of one family, decoded by the decoder that sits
+/// beside its own encoder.
+///
+/// This is the same read [`reconstruct`] is built out of, offered to a caller
+/// that wants one family rather than a whole frontier — the surface that
+/// explains one recorded fact, for instance. It composes the identical
+/// primitives: [`RecordRegistry::enumerate`] for the admissions and
+/// [`ContentStore::load`] for each body, which verifies the bytes against the
+/// identity that named them. There is no second traversal, no second decode
+/// table, and no read here that ordinary engine operations do not already
+/// make.
+///
+/// # Errors
+///
+/// Returns [`RecoveryFailure::Storage`] when the store could not answer, and
+/// [`RecoveryFailure::Undecodable`] naming the record whose body this build
+/// could not read.
+pub fn recorded_family<P, R, T>(
+    content: &ContentStore<P>,
+    registry: &R,
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+) -> Result<Vec<T>, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    family(&Durable { content, registry }, kind, decode)
+}
+
 /// Everything the frontier is decided from, read once.
 struct Recorded {
     wakings: Vec<Waking>,

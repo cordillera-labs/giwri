@@ -224,6 +224,15 @@ impl AccessMode {
             Self::Read => "read",
         }
     }
+
+    /// The access mode a recorded keyword names, or `None` when it names none.
+    ///
+    /// A recorded `ResolvedInputSet` states how each input was exposed, and
+    /// reading that record back needs the same table that wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
+    }
 }
 
 impl Keyword for AccessMode {
@@ -333,6 +342,15 @@ impl SlotKind {
             Self::Tree => "tree",
             Self::Collection => "collection",
         }
+    }
+
+    /// The slot kind a recorded keyword names, or `None` when it names none.
+    ///
+    /// A recorded `WakingResult` states each satisfied slot's kind, and
+    /// reading that record back needs the same table that wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
     }
 }
 

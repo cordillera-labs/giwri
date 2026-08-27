@@ -8,6 +8,7 @@
 //! spawning a process.
 
 use crate::document_loading::FileArgs;
+use crate::why_execution_command::RecordedQuestion;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -32,13 +33,13 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// For `validate`/`inspect`/`why`: the tracked `giwri.toml` project
-    /// configuration file, parsed and validated when given (V1 static
-    /// analysis of a Ritual document does not otherwise depend on it). For
-    /// `ritual` subcommands: the project root directory the
-    /// definition-revision store is rooted under, defaulting to the current
-    /// directory — this flag names a different kind of thing for that
-    /// command group.
+    /// For `validate`/`inspect` and the static `why` questions: the tracked
+    /// `giwri.toml` project configuration file, parsed and validated when
+    /// given (V1 static analysis of a Ritual document does not otherwise
+    /// depend on it). For `ritual`, `awaken`, `capture`, `publish`, and the
+    /// recorded-history `why` questions: the project root directory the
+    /// engine substrate is rooted under, defaulting to the current directory
+    /// — this flag names a different kind of thing for those.
     #[arg(long, global = true)]
     pub project: Option<PathBuf>,
 
@@ -59,7 +60,16 @@ pub enum Command {
         #[command(flatten)]
         file: FileArgs,
     },
-    /// Explain why a static fact about a Ritual root document holds.
+    /// Explain why a fact holds: a static fact about a Ritual root document,
+    /// or a recorded execution fact of the project's durable history.
+    ///
+    /// `subcommand_precedence_over_arg` is what lets both halves share one
+    /// question family. The static questions name a Ritual document ahead of
+    /// the question; the execution questions name none at all, because they
+    /// read recorded history rather than a definition. Without it the
+    /// optional document positional would swallow `waking`/`activation`/
+    /// `input-conflict` as a filename.
+    #[command(subcommand_precedence_over_arg = true)]
     Why {
         #[command(flatten)]
         file: FileArgs,
@@ -188,6 +198,13 @@ pub enum RitualCommand {
     Verify,
 }
 
+/// One question the `why` family answers.
+///
+/// The first three are settled by static analysis of one Ritual document, and
+/// name it. The last three are settled by the project's recorded execution
+/// history alone, and name no document: re-elaborating a definition to explain
+/// a fact that was already recorded would be answering from something other
+/// than what happened.
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum WhyQuestion {
     /// Why a derived edge exists between two named producers.
@@ -196,6 +213,58 @@ pub enum WhyQuestion {
     Summon { name: String },
     /// Which upstream dispositions would leave a Summon skipped.
     SkippedIf { name: String },
+    /// What the recorded facts of one physical attempt say.
+    Waking { id: String },
+    /// Where the recorded facts leave one Activation.
+    Activation { id: String },
+    /// The deterministic witness of one Activation's input contradiction.
+    InputConflict { id: String },
+}
+
+/// One question about a validated Ritual document, narrowed away from the
+/// recorded-history questions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticQuestion<'a> {
+    /// Why a derived edge exists between two named producers.
+    Edge {
+        producer: &'a str,
+        consumer: &'a str,
+    },
+    /// Why a Summon is placed in the plan.
+    Summon(&'a str),
+    /// Which upstream dispositions would leave a Summon skipped.
+    SkippedIf(&'a str),
+}
+
+/// Which half of the `why` family a parsed question belongs to.
+///
+/// The two halves read different things — one a Ritual document, the other the
+/// project's recorded history — and they read the same `--project` flag as
+/// different kinds of path. Splitting them once, here, is what keeps either
+/// half from carrying an arm for a question it cannot answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyTarget<'a> {
+    /// Answered from recorded execution facts, about the named identity.
+    Recorded(RecordedQuestion, &'a str),
+    /// Answered from one Ritual document's static analysis.
+    Static(StaticQuestion<'a>),
+}
+
+impl WhyQuestion {
+    /// Which half of the family this question belongs to, and what it names.
+    #[must_use]
+    pub fn target(&self) -> WhyTarget<'_> {
+        match self {
+            Self::Edge { producer, consumer } => {
+                WhyTarget::Static(StaticQuestion::Edge { producer, consumer })
+            }
+            Self::Summon { name } => WhyTarget::Static(StaticQuestion::Summon(name)),
+            Self::SkippedIf { name } => WhyTarget::Static(StaticQuestion::SkippedIf(name)),
+            Self::Waking { id } => WhyTarget::Recorded(RecordedQuestion::Waking, id),
+            Self::Activation { id } => WhyTarget::Recorded(RecordedQuestion::Activation, id),
+            Self::InputConflict { id } => WhyTarget::Recorded(RecordedQuestion::InputConflict, id),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +287,9 @@ mod tests {
                     WhyQuestion::Edge { .. } => "edge",
                     WhyQuestion::Summon { .. } => "summon",
                     WhyQuestion::SkippedIf { .. } => "skipped-if",
+                    WhyQuestion::Waking { .. } => "waking",
+                    WhyQuestion::Activation { .. } => "activation",
+                    WhyQuestion::InputConflict { .. } => "input-conflict",
                 }
             ),
             Command::Ritual { action } => format!(
@@ -269,6 +341,60 @@ mod tests {
         assert_eq!(shape(&cli.command), "inspect");
     }
 
+    /// Renders which half of the `why` family a question narrows to and what
+    /// it names, for a plain string comparison — the same reason [`shape`] is
+    /// a string rather than a matched pattern.
+    fn narrowed(question: &WhyQuestion) -> String {
+        match question.target() {
+            WhyTarget::Static(StaticQuestion::Edge { producer, consumer }) => {
+                format!("static edge {producer} {consumer}")
+            }
+            WhyTarget::Static(StaticQuestion::Summon(name)) => format!("static summon {name}"),
+            WhyTarget::Static(StaticQuestion::SkippedIf(name)) => {
+                format!("static skipped-if {name}")
+            }
+            WhyTarget::Recorded(recorded, id) => {
+                format!("recorded {} {id}", recorded.location())
+            }
+        }
+    }
+
+    /// Both halves of the family narrow to the half that can answer them, and
+    /// each carries exactly what it names.
+    #[test]
+    fn every_why_question_narrows_to_the_half_that_answers_it() {
+        let named = |value: &str| value.to_owned();
+        let cases: Vec<(WhyQuestion, &str)> = vec![
+            (
+                WhyQuestion::Edge {
+                    producer: named("a"),
+                    consumer: named("b"),
+                },
+                "static edge a b",
+            ),
+            (WhyQuestion::Summon { name: named("a") }, "static summon a"),
+            (
+                WhyQuestion::SkippedIf { name: named("a") },
+                "static skipped-if a",
+            ),
+            (
+                WhyQuestion::Waking { id: named("i") },
+                "recorded why.waking i",
+            ),
+            (
+                WhyQuestion::Activation { id: named("i") },
+                "recorded why.activation i",
+            ),
+            (
+                WhyQuestion::InputConflict { id: named("i") },
+                "recorded why.input-conflict i",
+            ),
+        ];
+        for (question, expected) in cases {
+            assert_eq!(narrowed(&question), expected);
+        }
+    }
+
     #[test]
     fn why_parses_every_question_shape() {
         let edge = Cli::try_parse_from(["giwri", "why", "r.toml", "edge", "a", "b"]).unwrap();
@@ -280,6 +406,29 @@ mod tests {
         let skipped_if =
             Cli::try_parse_from(["giwri", "why", "r.toml", "skipped-if", "a"]).unwrap();
         assert_eq!(shape(&skipped_if.command), "why.skipped-if");
+    }
+
+    /// The execution questions name no Ritual document, so the `why`
+    /// positional must not swallow the question keyword.
+    ///
+    /// That the document positional really is left unfilled is settled where
+    /// it matters — `execute` answers these questions without ever resolving
+    /// one — and this establishes the parse that makes it possible.
+    #[test]
+    fn why_parses_every_recorded_history_question_without_a_document() {
+        for (argument, shape_name) in [
+            ("waking", "why.waking"),
+            ("activation", "why.activation"),
+            ("input-conflict", "why.input-conflict"),
+        ] {
+            let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
+            assert_eq!(shape(&cli.command), shape_name);
+        }
+
+        // And the document positional still parses ahead of a static question.
+        let static_question =
+            Cli::try_parse_from(["giwri", "why", "r.toml", "summon", "build"]).unwrap();
+        assert_eq!(shape(&static_question.command), "why.summon");
     }
 
     #[test]
