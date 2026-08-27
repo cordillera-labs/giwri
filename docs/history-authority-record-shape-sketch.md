@@ -27,10 +27,10 @@ The accepted architecture already requires:
 - every RitualRevision to belong to exactly one Grimoire;
 - RitualRevision ancestry to be strictly intra-Grimoire;
 - exact content equality to establish correspondence only, never historical provenance;
-- Bloodline selection authority to remain separate from RitualRevision ancestry;
-- Scion state to be derived from immutable Bloodline advancement history rather than stored as a mutable head;
+- Bloodline membership to be declared per-revision via an append-only inclusion chain, separate from revision ancestry;
+- Scion state to be derived from the revision graph and effective Bloodline membership rather than stored as a mutable head;
 - tether resolution to be additive and to change ancestry authority only;
-- tethering never to advance a Bloodline or move a Scion implicitly;
+- tethering never to change Bloodline membership implicitly;
 - principal, invocation cause, executor, authorship/source provenance, timing, and optional explanatory messages to remain distinct dimensions.
 
 The proposed record family is therefore deliberately narrow:
@@ -40,11 +40,11 @@ Grimoire
 RitualRevision
 TetherResolution
 Bloodline
-BloodlineAdvance
+BloodlineInclusion
 GrimoireDerivation   // narrow first-class cross-Grimoire case
 ```
 
-The schema should **not** introduce durable records merely to cache graph queries such as current Scion, tethered status, or untethered-component membership.
+The schema should **not** introduce durable records merely to cache graph queries such as current Scion, tethered status, effective Bloodline membership, or untethered-component membership.
 
 ---
 
@@ -99,11 +99,44 @@ root_revision
 current_revision
 latest_revision
 bloodlines[]
+project
+owner_project
 ```
 
 The Grimoire is the enduring identity envelope. Root ancestry is established by the RitualRevision history model, and Bloodlines are independent maintained-selection authorities.
 
 A Grimoire may therefore be representable before its first RitualRevision is recorded. Once populated as an ordinary workflow-history entity, verification should be able to establish exactly one affirmative Grimoire root from the authoritative revision ancestry.
+
+### Grimoires float across projects
+
+A Grimoire is not owned by or contained within a project. It is a globally portable historical entity whose `GrimoireId` (UUIDv7) is unique across all projects and stores that may ever encounter it.
+
+A workflow that is useful across multiple projects — a code-review workflow, a deployment pipeline, a shared evaluation harness — should be one Grimoire whose observation history is synchronized between projects rather than fragile symlinks, copied files, or project-specific forks that drift.
+
+A project's relationship to a Grimoire is consumption, not ownership:
+
+```text
+Project P
+    uses Grimoire G, Bloodline "stable"
+```
+
+That binding is a project-state fact, not a Grimoire-level record. It may live within project-state snapshots (the content that Chronicles traverse) or require its own relationship record — that decomposition is open. Recording a new RitualRevision or including it on a Bloodline operates on the Grimoire directly, regardless of which project the operator happens to be working in.
+
+Multiple projects using the same Grimoire converge on its observation history through the same mechanism as two offline executors: identical observations (same UUIDv7) merge idempotently; concurrent inclusion changes are detectable forks requiring reconciliation.
+
+### Storage topology
+
+On a single machine, Grimoire observations live in one machine-local store that all projects on that machine reference as views. This prevents multiple projects sharing a machine from drifting apart — there is one source of truth locally, and project stores are projections into it rather than independent copies.
+
+When a project is cloned or exported (the portable unit), the relevant Grimoire observations are materialized into the clone. The clone is self-contained: it carries everything needed to reconstruct the Grimoire state it references without requiring access to the originating machine's store. On the receiving machine, those observations merge into its own local Grimoire store by ordinary UUID-based convergence — identical observations deduplicate, and concurrent authority changes (e.g., inclusion-chain forks) surface as conflicts requiring reconciliation.
+
+This gives three properties simultaneously:
+
+- **local consistency** — projects on the same machine cannot see divergent Grimoire state;
+- **portable self-containment** — a cloned project carries its Grimoire slice and works offline;
+- **convergent merge** — when clones rejoin, UUID identity makes observation merge idempotent.
+
+The exact mechanism for the machine-local store (embedded database, filesystem layout, content-addressed pool) and the clone materialization format are implementation details. The identity model and authority semantics do not depend on them.
 
 ---
 
@@ -125,7 +158,6 @@ RitualRevision
             parents: [RitualRevisionId, ...]
 
       | Unresolved
-            known_parents: [RitualRevisionId, ...]
 
     document_snapshot: ContentDigest<definition-text>
 
@@ -155,9 +187,9 @@ Root
 Parents [...]
     authored parentage is authoritative in the observation
 
-Unresolved [...]
-    the revision belongs to the Grimoire, but its attachment into
-    the Grimoire's root-connected ancestry is unresolved
+Unresolved
+    the revision belongs to the Grimoire, but its placement into
+    the Grimoire's root-connected ancestry is entirely unresolved
 ```
 
 This directly prevents the forbidden collapse between:
@@ -172,15 +204,15 @@ and:
 parents unresolved because the component attachment is unknown
 ```
 
-### Review question: `known_parents` inside `Unresolved`
+### Settled: `Unresolved` carries no parent fields
 
-`known_parents` is the least-settled field in this sketch and should receive focused review.
+`Unresolved` means the revision's placement into the Grimoire's root-connected ancestry is entirely unknown. It carries no `known_parents` field.
 
-It exists to represent disconnected components whose internal ancestry is trustworthy even though their external attachment boundary is unresolved. For example:
+Disconnected components with trustworthy internal ancestry are already representable: interior revisions use `Parents [...]` normally, and only the boundary revision — the one whose external attachment is unresolved — uses `Unresolved`:
 
 ```text
 D43
-    ancestry = Unresolved []
+    ancestry = Unresolved
 
 D44
     ancestry = Parents [D43]
@@ -189,11 +221,7 @@ D45
     ancestry = Parents [D44]
 ```
 
-already represents the common case without placing known internal parents on `Unresolved` itself.
-
-The question is whether a boundary observation can ever truthfully know some authored parents while still having an unresolved additional attachment. If V1 does not need such partial parent-set knowledge, `Unresolved` should probably carry no `known_parents` field at all. A stricter representation would be easier to validate and would avoid an open-world parent-set interpretation.
-
-This choice is intentionally not resolved by this draft.
+A stricter `Unresolved` is easier to validate and avoids open-world parent-set interpretation ("are these all the parents, or might there be more?"). If a future operation needs to record partial parent knowledge on a boundary revision, that can be introduced as a new ancestry variant or an additive record without weakening V1 validation.
 
 ### Provenance split
 
@@ -270,7 +298,7 @@ observed_frontier
 tethered = true
 ```
 
-Tethering changes ancestry authority only. Any Bloodline disposition after a successful tether is a separate optional operation. Cancellation, failure, exit, or non-interactive omission of that later operation leaves every Bloodline and Scion unchanged while preserving the tether.
+Tethering changes ancestry authority only. Any Bloodline membership change after a successful tether is a separate optional operation via BloodlineInclusion. Cancellation, failure, exit, or non-interactive omission of that later operation leaves every Bloodline unchanged while preserving the tether.
 
 ---
 
@@ -316,7 +344,7 @@ Bloodline
 
 `BloodlineId` is proposed to be the UUIDv7 identity of the Bloodline-creation authority rather than requiring a separate creation-event identity.
 
-`name` is included because the accepted concept is specifically a named maintained continuation. Exact naming, uniqueness, renaming, aliasing, and collision semantics remain open.
+`name` is included because the accepted concept is specifically a named maintained continuation. Bloodline names are unique within a Grimoire — creating a Bloodline with a name that already exists in the same Grimoire is rejected. Exact renaming, aliasing, and name-validation rules remain open.
 
 ### Deliberately absent
 
@@ -328,122 +356,144 @@ head
 current_revision
 ```
 
-A newly created Bloodline may exist before any selection is recorded.
+A newly created Bloodline may exist before any revision is included on it.
 
-A convenience operation such as "create Bloodline from R42" may compose:
+A convenience operation such as "create Bloodline 'stable' starting from R42" may compose:
 
 ```text
 record Bloodline B
-record BloodlineAdvance A1 selecting R42
+record BloodlineInclusion on R42 with bloodlines={B}
 ```
 
 but the two authority records remain distinct.
 
 ---
 
-## 8. BloodlineAdvance
+## 8. BloodlineInclusion
+
+Bloodline membership is declared per-revision through an append-only chain of immutable inclusion records. Each RitualRevision has its own independent inclusion chain. The leaf of the chain is the revision's effective Bloodline membership.
 
 ### Proposed shape
 
 ```text
-BloodlineAdvance
-    id: BloodlineAdvanceId
-    bloodline: BloodlineId
-    target: RitualRevisionId
-    observed_frontier: [BloodlineAdvanceId, ...]
+BloodlineInclusion
+    id: BloodlineInclusionId
+    revision: RitualRevisionId
+    bloodlines: {BloodlineId, ...}
+    parent: RitualRevisionId | BloodlineInclusionId
     authority: AuthorityContext
 ```
 
-This directly represents the accepted law that Advance is an immutable selection event against an exact observed Bloodline frontier.
+The first inclusion for a revision has `parent = revision` (the RitualRevisionId itself). Each subsequent inclusion has `parent = previous BloodlineInclusionId`. This forms a strictly linear chain per revision.
+
+Each inclusion declares the **complete** Bloodline set for that revision — it is a wholesale supersession, not an incremental add/remove. This makes adding and removing Bloodlines equally convenient: the new inclusion simply declares the desired final set.
 
 ### Examples
 
-First selection:
+First inclusion — R1 joins Bloodline B:
 
 ```text
-A1
-    bloodline = B
-    target = R1
-    observed_frontier = []
+I1
+    revision = R1
+    bloodlines = {B}
+    parent = R1
 ```
 
-Ordinary advancement:
+Later add Bloodline C — supersedes I1:
 
 ```text
-A2
-    bloodline = B
-    target = R2
-    observed_frontier = [A1]
+I2
+    revision = R1
+    bloodlines = {B, C}
+    parent = I1
 ```
 
-Concurrent advancement:
+Remove C — supersedes I2:
 
 ```text
-A3
-    bloodline = B
-    target = R3
-    observed_frontier = [A2]
-
-A4
-    bloodline = B
-    target = R4
-    observed_frontier = [A2]
+I3
+    revision = R1
+    bloodlines = {B}
+    parent = I2
 ```
 
-After convergence, `A3` and `A4` are rival maximal advancement claims and the Bloodline has rival Scion claimants.
+Effective membership of R1: `{B}` (leaf I3).
 
-Reconciliation:
+### Concurrent conflict
+
+Two inclusions naming the same parent on the same revision fork the chain:
 
 ```text
-A5
-    bloodline = B
-    target = R5
-    observed_frontier = [A3, A4]
+I2a
+    revision = R1
+    bloodlines = {B, C}
+    parent = I1
+
+I2b
+    revision = R1
+    bloodlines = {B, D}
+    parent = I1
 ```
 
-### No explicit `kind` unless needed
+R1's effective membership is unresolved. The fork is trivially detectable: any inclusion parent with two children is a conflict. The revision's Bloodline membership remains ambiguous until a reconciliation inclusion supersedes one of the rivals.
 
-This draft does **not** propose:
+### Reconciliation
+
+A reconciliation inclusion resolves a fork by naming one of the rival inclusions as its parent. The other rival becomes a dead branch in the inclusion chain:
 
 ```text
-kind: ordinary | reconciliation
+I3
+    revision = R1
+    bloodlines = {B, C, D}
+    parent = I2a
 ```
 
-because the observed-frontier structure already distinguishes a first selection, ordinary continuation, divergent selection, and reconciliation. If implementation or validation discovers a reason an explicit operation kind carries independent semantics, that should be justified before adding it.
+The chain is now: `I1 -> I2a -> I3` (with I2b as a dead branch). Effective membership: `{B, C, D}`.
 
-### Validation invariants
+Whether the dead branch should be explicitly marked or is simply derived as "an inclusion whose parent already has another descendant in the winning chain" is a validation/implementation question.
 
-At minimum:
+### Bloodline graphs are derived from revision ancestry and effective membership
 
-- `target` belongs to the same Grimoire as the Bloodline;
-- `target` is tethered under the authoritative ancestry graph when the Advance is accepted;
-- `observed_frontier` names exact advancement observations from the same Bloodline;
-- ordinary advancement obeys the accepted ancestry-monotonic rule;
-- divergent succession is not silently collapsed;
-- reconciliation observes the complete rival frontier it resolves.
+To compute Bloodline B's graph at runtime:
 
-No ancestry proof or tether-resolution reference is proposed inside `BloodlineAdvance`. Ancestry is its own authoritative graph domain. Advance records the Bloodline selection frontier because that is the concurrent authority state against which selection is exercised.
+1. Walk the revision ancestry graph (effective parents including TetherResolutions).
+2. For each revision, read the leaf of its BloodlineInclusion chain to get effective membership.
+3. Collect the contiguous path of revisions where B is in the effective set.
+
+**Contiguity is required.** A Bloodline's path through the revision ancestry must be unbroken. If revision R3 includes B, its child R4 does not, and R4's child R5 does, that is a gap — a discontinuity error requiring reconciliation (either include R4 on B, or fork B at the discontinuity into separate Bloodlines).
+
+A revision with no inclusion chain has no Bloodline membership. Revisions may exist in a Grimoire without participating in any Bloodline.
+
+### Relationship to RitualRevision recording
+
+Recording a RitualRevision and including it on a Bloodline are separate authority acts:
+
+- A revision can be recorded with no inclusion — it exists in the Grimoire but is not on any Bloodline.
+- An inclusion can be added after the fact — the revision is immutable, but its Bloodline membership is not intrinsic.
+- A convenience command may compose both in one user-facing operation while keeping the durable records distinct.
+
+"Advancing" a Bloodline is: record a new RitualRevision, then record a BloodlineInclusion on it that includes the Bloodline. The Scion moves because the leaf revision on B's contiguous path now has B in its effective set.
 
 ---
 
 ## 9. Derived Scion state
 
-Scion is a query over immutable Bloodline advancement history, not a persisted object.
+Scion is derived from the revision ancestry graph and effective Bloodline membership, not a persisted object.
 
 Conceptually:
 
 ```text
 scion(B)
-    = target of the unique maximal BloodlineAdvance for B
+    = the leaf revision(s) of B's contiguous path through the revision DAG
 ```
 
-If the maximal frontier contains several rival advances:
+If B's path branches (two child revisions both include B from the same parent):
 
 ```text
-scion_claimants(B) = {target(A3), target(A4), ...}
+scion_claimants(B) = {R3, R4}
 ```
 
-and the Bloodline is divergent until explicit reconciliation.
+and the Bloodline is divergent until the graph converges to a single leaf or one branch drops B from its membership.
 
 No `ScionRecord` or mutable `Bloodline.head` is proposed.
 
@@ -462,7 +512,6 @@ GrimoireDerivation
     id: GrimoireDerivationId
     source_revision: RitualRevisionId
     destination_root: RitualRevisionId
-    relation: fork
     authority: AuthorityContext
 ```
 
@@ -491,20 +540,7 @@ and **never**:
 R1'.parents = [R12]
 ```
 
-### Generalization remains open
-
-If a second concrete V1 use case requires the same authority family, this could become something like:
-
-```text
-GrimoireDerivation
-    id
-    source: DerivationSource
-    destination_root: RitualRevisionId
-    relation: fork | extraction | import | registered-kind
-    authority
-```
-
-This draft does not recommend generalizing until the actual operations and their invariants are understood.
+V1 records only fork derivation. There is no relation discriminator — a `GrimoireDerivation` record is a fork. If a future concrete use case demonstrates a genuinely distinct cross-Grimoire relationship, a discriminator or separate record family can be introduced then.
 
 ---
 
@@ -526,7 +562,21 @@ Grimoire G
     D5 [Parents D4]
 ```
 
-Later:
+BloodlineInclusion state:
+
+```text
+Bloodline B "stable"
+
+R1: I1(bloodlines={B}, parent=R1)
+R2: I2(bloodlines={B}, parent=R2)
+R3: I3(bloodlines={B}, parent=R3)
+D4: (no inclusion)
+D5: (no inclusion)
+```
+
+Bloodline B's contiguous path: R1 -> R2 -> R3. Scion: R3.
+
+Later — tether D4:
 
 ```text
 TetherResolution T1
@@ -534,35 +584,24 @@ TetherResolution T1
     parents = [R3]
 ```
 
-Derived effective revision DAG:
+Effective revision DAG:
 
 ```text
 R1 -> R2 -> R3 -> D4 -> D5
 ```
 
-Selection authority remains independent:
+Bloodline B still resolves to R3 — D4 and D5 have no inclusion declaring B. The CLI may offer to include D4 and D5 on B, but no membership changes automatically.
+
+An explicit inclusion operation:
 
 ```text
-Bloodline B "stable"
-
-A1 -> target R1
-A2 -> target R3
+D4: I4(bloodlines={B}, parent=D4)
+D5: I5(bloodlines={B}, parent=D5)
 ```
 
-After the tether, the Bloodline still resolves to R3. The tether may cause the CLI to offer D4/D5 as newly eligible Bloodline choices, but no selection authority is recorded automatically.
+Now B's contiguous path is R1 -> R2 -> R3 -> D4 -> D5. Scion: D5.
 
-Only an explicit later operation such as:
-
-```text
-BloodlineAdvance A3
-    bloodline = B
-    target = D5
-    observed_frontier = [A2]
-```
-
-moves the derived Scion to D5.
-
-A successful `T1` with no `A3` is complete and valid history.
+A successful `T1` with no subsequent inclusions is complete and valid history.
 
 ---
 
@@ -573,11 +612,14 @@ The following should remain derived unless later requirements demonstrate otherw
 ```text
 ScionRecord
 CurrentBloodlineHead
+BloodlineAdvance              // replaced by BloodlineInclusion chain model
 Grimoire.latest_revision
 RitualRevision.tethered
-RitualRevision.bloodline
+RitualRevision.bloodlines     // derived from effective BloodlineInclusion leaf
 UntetheredComponentId
 TetherResolution.bloodline
+Grimoire.project
+GrimoireOwnership
 ```
 
 Indexes, caches, materialized views, or query accelerators may represent some of these physically, but they must be rebuildable from authoritative records and must not acquire independent semantic authority.
@@ -588,13 +630,17 @@ Indexes, caches, materialized views, or query accelerators may represent some of
 
 This draft is intended to make the remaining schema review concrete. The highest-value questions are:
 
-1. **RitualRevision ancestry variant:** Is `Root | Parents | Unresolved` the right durable distinction? Does `Unresolved` need any `known_parents`, or should V1 require the unresolved boundary revision itself to carry no authoritative parent set until tethered?
-2. **TetherResolution completeness:** Is `subject + parents + authority` sufficient, or does a valid tether need another machine-readable field beyond ordinary provenance/message evidence?
-3. **Identity/co-identity of creation facts:** Should `GrimoireId` and `BloodlineId` be the identities of their creation observations, or should entity identity and creation-observation identity be distinct records?
-4. **Bloodline naming:** Does a Bloodline's human-readable name belong intrinsically on its creation record, and what uniqueness/renaming semantics are required?
-5. **BloodlineAdvance discriminator:** Is the frontier structure alone sufficient to distinguish ordinary advancement from reconciliation, or is an explicit operation kind needed for policy/validation?
-6. **Cross-Grimoire derivation scope:** Should V1 freeze only the required `fork` relation, or is there already enough concrete evidence to justify a generalized derivation relation family?
-7. **AuthorityContext decomposition:** Which history record families carry principal/invocation/executor/timestamp/message directly, and which dimensions should instead be normalized into referenced provenance records without losing independent reconstructability?
-8. **Crash-atomicity consequences:** Once the record shapes are accepted, which convenience operations require one local authority transaction and which intentionally permit partial completion such as `RitualRevision` without Advance or TetherResolution without post-tether Advance?
+1. ~~**RitualRevision ancestry variant:**~~ Settled. `Root | Parents | Unresolved` with no `known_parents` on `Unresolved`. Boundary revisions carry no partial parent knowledge; interior revisions within a disconnected component use `Parents` normally.
+2. ~~**TetherResolution completeness:**~~ Settled. `subject + parents + authority` is sufficient. Tethering is an explicit operator reconciliation operation; content correspondence is not provenance and does not belong on the tether record. Any additional justification lives in the authority context's message field.
+3. ~~**Identity/co-identity of creation facts:**~~ Settled. Entity identity and creation-observation identity are the same record. `GrimoireId` is the UUIDv7 of the Grimoire creation observation; `BloodlineId` is the UUIDv7 of the Bloodline creation observation. Both creation records serve as validation anchors — a RitualRevision referencing a nonexistent GrimoireId or a BloodlineInclusion naming a nonexistent BloodlineId is rejected. The Grimoire record carries minimal data beyond its id and provenance; the Bloodline record additionally carries the name binding.
+4. ~~**Bloodline naming:**~~ Settled. Bloodline names are unique within a Grimoire. Renaming and aliasing remain open.
+5. ~~**BloodlineInclusion reconciliation:**~~ Settled. Dead branches are purely derived from the immutable inclusion chain structure — no explicit mark. A dead branch is an inclusion whose parent already has another child in the winning chain. Performance concerns (aggregation, dead-branch detection) are addressed by mutable caches constructed from the immutable records, not by adding fields to the records themselves.
+6. ~~**Contiguity enforcement timing:**~~ Settled. Contiguity is enforced at write time. The store rejects operations that would produce non-contiguous Bloodlines or Chronicles. Under normal operation, contiguity gaps are not expected — the enforcement hardens against edge cases such as decentralized collisions, non-atomic state meeting hardware failure, or partial merge artifacts, not against routine workflow behavior.
+7. ~~**Cross-Grimoire derivation scope:**~~ Settled. V1 records only fork. No relation discriminator — a `GrimoireDerivation` is a fork. Extraction, import, and other speculative relations are either special cases of fork or belong to other provenance dimensions.
+8. ~~**AuthorityContext decomposition:**~~ Settled. Authority context is inline on every record. The timestamp is integral to each observation, so the context is never identical across records and there is nothing to deduplicate. Normalizing into referenced provenance records would add indirection without benefit.
+9. ~~**Crash-atomicity consequences:**~~ Settled. Each primitive authority record (RitualRevision, BloodlineInclusion, TetherResolution, etc.) is individually atomic. Porcelain commands compose multiple atomic primitives. If a composition fails partway, the resulting state is valid but incomplete — a revision without inclusion, a tether without post-tether inclusion, etc. are consistent history, not corruption. The UI must surface incomplete compositions as reconciliation opportunities so operators know what still needs attention.
+10. ~~**GrimoireId scope under cross-project sharing:**~~ Settled. Grimoires float across projects. GrimoireId (UUIDv7) is globally unique by construction. A project's use of a Grimoire/Bloodline is a project-state fact, not Grimoire-level ownership. The synchronization mechanism remains open.
+11. ~~**Project-Grimoire binding:**~~ Settled. A project may reference any number of Grimoires. Commands always name which Grimoire/Ritual they operate on — the Ritual and its Grimoire share a human-facing name so operators use one identifier, not two. The project definition (e.g., `giwri.toml`) provides default Bloodline selections only; Grimoire/Ritual naming is always explicit. Any Bloodline in a Grimoire remains usable via explicit argument. No separate relationship record family is needed.
+12. ~~**Grimoire storage topology:**~~ Settled. Machine-local Grimoire store is the single source of truth; project stores are views into it. Cloning/exporting a project materializes the relevant Grimoire slice into a self-contained portable unit. On the receiving machine, observations merge into the local store by UUID-based convergence. Implementation details (store format, materialization encoding) remain open.
 
 The answers to these questions should be reconciled against the existing persistence requirements before any of these shapes become durable-schema commitments.
