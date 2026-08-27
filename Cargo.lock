@@ -320,6 +320,7 @@ version = "0.1.0"
 dependencies = [
  "giwri-core",
  "redb",
+ "serde_json",
  "tempfile",
 ]
 

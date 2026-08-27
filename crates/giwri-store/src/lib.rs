@@ -77,6 +77,7 @@ mod object_store;
 mod record_registry;
 mod registry_conformance;
 mod store_error;
+mod tree_store;
 
 pub use conformance::{
     CaseOutcome, ConformanceCase, ConformanceReport, run_object_store_conformance,

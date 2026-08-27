@@ -74,6 +74,14 @@ pub enum StoreErrorKind {
     /// Enumeration that cannot say what it found cannot claim completeness, and
     /// history that cannot be enumerated completely cannot be verified.
     UnexpectedRegistryEntry(String),
+    /// Bytes preserved under a tree digest are not a valid v1 tree record:
+    /// malformed encoding syntax, or content [`giwri_core::TreeRecord::new`]
+    /// itself refuses (unsorted entries, a duplicate name, an unknown entry
+    /// kind, or a child digest in the wrong domain). Loading re-validates
+    /// through that one constructor rather than trusting stored bytes, so a
+    /// forged or corrupted tree is rejected the same way a hand-built one
+    /// would be.
+    MalformedTreeRecord(String),
 }
 
 impl fmt::Display for StoreErrorKind {
@@ -123,6 +131,9 @@ impl fmt::Display for StoreErrorKind {
                 f,
                 "the registry encoding does not define an admission written as '{entry}'"
             ),
+            Self::MalformedTreeRecord(reason) => {
+                write!(f, "the stored bytes are not a valid tree record: {reason}")
+            }
         }
     }
 }
@@ -322,6 +333,8 @@ mod tests {
                 StoreErrorKind::UnexpectedRegistryEntry("grimoire:nonsense".to_owned()),
                 "the registry encoding does not define an admission written as 'grimoire:nonsense'"
                     .to_owned(),
+                StoreErrorKind::MalformedTreeRecord("bad news".to_owned()),
+                "the stored bytes are not a valid tree record: bad news".to_owned(),
             ),
         ];
 
