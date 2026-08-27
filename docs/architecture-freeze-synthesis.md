@@ -7,11 +7,11 @@
 
 This document records the result of that review. The issue records below preserve the review-time state of the architecture, including places where then-current documents contradicted the synthesis. They should therefore be read as **historical decision records**, not as a competing source of current canonical semantics. Where this synthesis identified a correction that has since been reconciled, the normative repository documents now win.
 
-The architecture is broadly viable. The central design survives: GIWRI is a semantically generic, local-first graph execution engine with a deliberately boring execution kernel and unusually rich immutable evidence. The main architecture correction discovered by this review was that the old absolute rule that runtime may only traverse a fully precomputed graph was too strong. Real agentic and analysis workflows require a narrower form of runtime multiplicity: a declared expansion site may consume a committed finite collection and instantiate mapped activations of an already declared operation. That is materially different from dynamic dependency discovery or arbitrary runtime construction of new topology.
+The architecture is broadly viable. The central design survives: GIWRI is a semantically generic, local-first graph execution engine with a deliberately boring execution kernel and unusually rich immutable evidence. The main architecture correction discovered by this review was that the old absolute rule that runtime may only traverse a fully precomputed graph was too strong. Real agentic and analysis workflows require a narrower form of runtime multiplicity: a declared expansion site may consume a preserved finite collection and instantiate mapped activations of an already declared operation. That is materially different from dynamic dependency discovery or arbitrary runtime construction of new topology.
 
 The corrected architectural boundary is:
 
-> The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime execution may traverse declared control and instantiate finite mapped activations at declared expansion sites from committed collection values. Runtime execution may not introduce an undeclared executable definition or connectivity relation.
+> The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime execution may traverse declared control and instantiate finite mapped activations at declared expansion sites from preserved collection values. Runtime execution may not introduce an undeclared executable definition or connectivity relation.
 
 That boundary is now reflected in the current `control-execution-semantics.md`, `technical-spec.md`, and README. The remaining uncertainty is principally the exact durable identity and record shape for mapped collections/gathers and the other schema blockers listed below, not whether declared mapped multiplicity belongs in GIWRI.
 
@@ -21,13 +21,13 @@ That boundary is now reflected in the current `control-execution-semantics.md`, 
 
 GIWRI's core architecture should continue to be organized around the following principles:
 
-- **Boring execution kernel, rich immutable evidence.** The kernel executes pinned definitions, resolves work, commits authoritative facts, and exposes enough typed evidence for later analysis. It does not contain workflow-specific scientific interpretations.
+- **Boring execution kernel, rich immutable evidence.** The kernel executes pinned definitions, resolves work, records authoritative facts, and exposes enough typed evidence for later analysis. It does not contain workflow-specific scientific interpretations.
 - **Semantic opacity.** GIWRI does not know that one node is an agent, another a validator, another a scorer, another a planner, or another a renderer. Those are workflow-level meanings expressed using generic graph operations.
-- **Immutable shared artifacts, private mutable state, and explicitly declared effects.** Authority over committed evidence remains engine-owned.
+- **Immutable shared artifacts, private mutable state, and explicitly declared effects.** Authority over recorded evidence remains engine-owned.
 - **Artifact causality remains acyclic.** Control may recur through bounded explicit recurrence, but realized execution history is an acyclic provenance structure.
 - **Execution identity is layered.** A declared operation, a semantic activation, and a physical attempt are different entities.
-- **Reuse is substitution, not retroactive erasure of current-run identity.** A current activation may resolve from compatible committed evidence without a new physical Waking.
-- **Resume reconstructs work from committed facts.** It must not guess from process state or silently reinterpret a changed definition.
+- **Reuse is substitution, not retroactive erasure of current-run identity.** A current activation may resolve from compatible recorded evidence without a new physical Waking.
+- **Resume reconstructs work from recorded facts.** It must not guess from process state or silently reinterpret a changed definition.
 - **Empirical analysis sits outside the execution kernel.** Measurements, statistical interpretation, simulation, graph comparison, fault studies, and later optimization consume retained evidence rather than rewriting execution history.
 
 The architecture should continue to prefer typed, durable facts over log prose wherever a later `--why` explanation or empirical study depends on the distinction.
@@ -40,7 +40,7 @@ The phrase *dynamic graph* has been doing too much work. The architecture should
 
 ### 2.1 Mapped activation multiplicity / declared fan-out
 
-A declared expansion site consumes a committed finite collection and creates a finite set of mapped activations of a declared operation. The executable template and legal connectivity are known from the pinned definition; only the runtime cardinality and item bindings are discovered from data.
+A declared expansion site consumes a preserved finite collection and creates a finite set of mapped activations of a declared operation. The executable template and legal connectivity are known from the pinned definition; only the runtime cardinality and item bindings are discovered from data.
 
 This mechanism is **required**.
 
@@ -86,10 +86,10 @@ The Corpbook workflow analysis shows a generic pattern in which a runtime-produc
 Runtime may instantiate finite mapped activations only where the pinned definition already declares the expansion site, executable template, and permitted relation to upstream/downstream structure. Runtime may not create an undeclared executable definition or connectivity relation.
 
 **Persistence / provenance consequence**  
-Expansion itself becomes durable evidence. The engine must retain which expansion site fired, what committed collection drove it, which policy applied, what items were instantiated, and which activation corresponds to each item.
+Expansion itself becomes durable evidence. The engine must retain which expansion site fired, what recorded collection drove it, which policy applied, what items were instantiated, and which activation corresponds to each item.
 
 **`--why` requirement**  
-For any mapped activation, `--why` must be able to answer which expansion site created it, which committed collection item it was bound to, and why that item was eligible.
+For any mapped activation, `--why` must be able to answer which expansion site created it, which recorded collection item it was bound to, and why that item was eligible.
 
 **Required fixture**  
 Adaptive finite map from a runtime-produced collection, followed by gather.
@@ -113,7 +113,7 @@ Mapped expansion introduces an execution-time structure that is neither an autho
 - Make runtime expansion records explicit between pre-execution elaboration and realized activation history.
 
 **Trade-offs**  
-Folding expansion into generic realized history reduces record types but loses the distinction between a committed finite membership decision and later execution of those members.
+Folding expansion into generic realized history reduces record types but loses the distinction between a recorded finite membership decision and later execution of those members.
 
 **Decision:** **REFINE**
 
@@ -132,7 +132,7 @@ Expansion membership must be queryable independently of whether individual mappe
 Explanations must distinguish “this relation was declared,” “this site expanded because of this collection,” and “this activation actually ran/reused/failed.”
 
 **Required fixture**  
-Interrupt after expansion membership commits but before any child Waking, then resume.
+Interrupt after expansion membership is recorded but before any child Waking, then resume.
 
 **Uncertainty**  
 Naming of these representations remains open; the distinction does not.
@@ -256,22 +256,22 @@ Exact rules for keys, duplicate keys, canonical ordering, and content-digest dom
 Fan-out/gather exists conceptually, but the exact durable record shape remains open.
 
 **Evidence**  
-Once cardinality is data-dependent, gather correctness depends on a committed expected membership set rather than on observing whichever outputs happen to exist.
+Once cardinality is data-dependent, gather correctness depends on a recorded expected membership set rather than on observing whichever outputs happen to exist.
 
 **Mechanisms under consideration**
 
 - Infer gather completeness from produced outputs.
-- Commit expansion membership first, then resolve gather against that membership.
+- Record expansion membership first, then resolve gather against that membership.
 
 **Trade-offs**  
-Output inference cannot distinguish “not yet produced,” “failed,” “skipped,” and “not a member.” A committed membership manifest gives stronger recovery and explanation semantics at the cost of another durable record.
+Output inference cannot distinguish “not yet produced,” “failed,” “skipped,” and “not a member.” A recorded membership manifest gives stronger recovery and explanation semantics at the cost of another durable record.
 
 **Decision:** **REOPEN** for schema details; **RETAIN** the semantic requirement.
 
 **Invariant**  
 Expansion membership must become authoritative before children become eligible. Gather completion is evaluated against that authoritative membership.
 
-A zero-cardinality expansion is a valid committed empty membership. GIWRI should not globally equate an empty map with a semantic `SKIPPED` result; downstream control policy may decide what empty means.
+A zero-cardinality expansion is a valid recorded empty membership. GIWRI should not globally equate an empty map with a semantic `SKIPPED` result; downstream control policy may decide what empty means.
 
 **Persistence / provenance consequence**  
 Need a gather/completion manifest that preserves expected membership, per-item resolution, completeness state, and the zero-member case.
@@ -374,24 +374,24 @@ None architecture-critical.
 ## Issue 10 — Resume after mapped expansion
 
 **Current position**  
-Resume reconstructs the wake list from committed history under the exact pinned definition.
+Resume reconstructs the wake list from recorded history under the exact pinned definition.
 
 **Evidence**  
-If a runtime collection already committed and expansion membership already committed, ordinary resume must not rerun the producer and silently obtain a different member set.
+If a runtime collection already recorded and expansion membership already recorded, ordinary resume must not rerun the producer and silently obtain a different member set.
 
 **Decision:** **REFINE**
 
 **Invariant**  
-Resume reconstructs pending work from committed expansion membership. Once a collection result and its expansion instance are authoritative, ordinary resume uses them. Re-executing a stochastic producer to obtain a different collection is new execution semantics and requires a new graph instance, explicit migration, or other explicit branch mechanism.
+Resume reconstructs pending work from recorded expansion membership. Once a collection result and its expansion instance are authoritative, ordinary resume uses them. Re-executing a stochastic producer to obtain a different collection is new execution semantics and requires a new graph instance, explicit migration, or other explicit branch mechanism.
 
 **Persistence / provenance consequence**  
 Collection commitment and expansion membership must be durable before downstream execution begins.
 
 **`--why` requirement**  
-Explain whether a mapped member is pending because it was committed before interruption, rather than because the producer was rerun.
+Explain whether a mapped member is pending because it was recorded before interruption, rather than because the producer was rerun.
 
 **Required fixture**  
-Map + interruption + resume at every boundary around collection commit, expansion commit, first child start, and partial child completion.
+Map + interruption + resume at every boundary around collection record, expansion record, first child start, and partial child completion.
 
 **Uncertainty**  
 Concurrent independent resumes of the same unfinished graph remain a separate blocker.
@@ -433,13 +433,13 @@ Boundary between declared envelope, safely observed envelope, and unrecorded amb
 
 ---
 
-## Issue 12 — Process completion versus authoritative commit
+## Issue 12 — Process completion versus authoritative record
 
 **Current position**  
-Current documents distinguish process execution, contracts, publication, and committed history, but the exact durable transition protocol is not frozen.
+Current documents distinguish process execution, contracts, publication, and recorded history, but the exact durable transition protocol is not frozen.
 
 **Evidence**  
-A process may exit zero while outputs are missing or invalid. CAS blobs may exist before logical publication. A crash between blob durability and metadata commit must not cause the engine to infer that an activation resolved.
+A process may exit zero while outputs are missing or invalid. CAS blobs may exist before logical publication. A crash between blob durability and metadata record must not cause the engine to infer that an activation resolved.
 
 **Decision:** **REOPEN**
 
@@ -451,12 +451,12 @@ These are distinct facts:
 3. result contract validated;
 4. candidate output objects became durable;
 5. authoritative logical outputs were published;
-6. `ActivationResolution` was committed.
+6. `ActivationResolution` was recorded.
 
 External effects are outside this atomic publication boundary.
 
 **Persistence / provenance consequence**  
-Need explicit attempt lifecycle phases, publication commit identity, and activation-resolution records. CAS object presence alone is never authoritative proof of publication.
+Need explicit attempt lifecycle phases, publication record identity, and activation-resolution records. CAS object presence alone is never authoritative proof of publication.
 
 **`--why` requirement**  
 Explain whether a failed/resumable activation stopped at process, contract, object-durability, publication, or resolution stage.
@@ -504,7 +504,7 @@ Current docs separate exact substitution from executing with prior evidence; exa
 **Evidence**  
 A workflow may need at least four different behaviors:
 
-1. exact substitution from compatible committed result;
+1. exact substitution from compatible recorded result;
 2. policy/evidence-based substitution if retained as a feature;
 3. forced fresh execution;
 4. fresh execution with prior evidence bound as an input/context source.
@@ -567,18 +567,18 @@ Exact migration semantics remain schema-level work.
 The architecture now uses explicit `ExecutionContinuation` ancestry to preserve divergent resume as sibling continuations rather than last-writer-wins history. Exact lower-level durable identity remains part of schema freeze.
 
 **Evidence**  
-Two replicas can share the same committed frontier and independently continue execution. Their observations must not be silently merged as if there had been one scheduler timeline.
+Two replicas can share the same recorded frontier and independently continue execution. Their observations must not be silently merged as if there had been one scheduler timeline.
 
 **Decision:** **REFINE / RESERVE IN SCHEMA**
 
 **Invariant**  
-Independent continuations from the same committed frontier must remain distinguishable in authoritative history.
+Independent continuations from the same recorded frontier must remain distinguishable in authoritative history.
 
 **Persistence / provenance consequence**  
 `ExecutionContinuation` identity/ancestry must be durable below or alongside `GraphInstanceId`.
 
 **`--why` requirement**  
-Explain which continuation produced an activation/Waking and where that continuation branched from prior committed history.
+Explain which continuation produced an activation/Waking and where that continuation branched from prior recorded history.
 
 **Required fixture**  
 Two replicas resume the same unfinished graph from the same frontier and later exchange evidence.
@@ -693,7 +693,7 @@ The following should be treated as settled unless implementation reveals a contr
 7. Process exit, contract validity, output publication, activation resolution, and external-effect confirmation are distinct facts.
 8. Immutable shared artifacts, private mutable state, and engine-private authority remain core boundaries.
 9. Exact substitution and prior-evidence binding are separate decisions.
-10. Resume reconstructs work from committed facts under an exact pinned definition.
+10. Resume reconstructs work from recorded facts under an exact pinned definition.
 11. Definition change during unfinished work requires explicit migration/fork semantics.
 12. Copied evidence retaining the same observation ID is the same observation; independently executed work receives distinct IDs even when fingerprints match.
 13. Analytics, causal/statistical interpretation, simulation, and optimization remain outside the execution kernel.
@@ -711,7 +711,7 @@ The architecture review identified the following required refinements. The seman
 1. replace the absolute static-topology law with the declared-expansion boundary — **reconciled**;
 2. distinguish authored definition, pre-execution elaboration, runtime expansion records, and realized activation/provenance history — **architecturally reconciled; exact record names still open**;
 3. define expansion sites, expansion instances, collection results, mapped items, and gather membership conceptually — **reconciled conceptually; exact schema open**;
-4. require expansion membership commit before child eligibility — **retained invariant**;
+4. require expansion membership record before child eligibility — **retained invariant**;
 5. define zero-cardinality expansion as an explicit valid membership state — **retained invariant**;
 6. preserve an effective activation visibility/capability/binding envelope — **retained invariant; exact schema open**;
 7. include semantically relevant activation-level differences in exact-reuse eligibility — **retained invariant**;
@@ -732,7 +732,7 @@ The following must be resolved before the durable persistence schema is frozen:
 2. gather/completion record and policies for failed/skipped/abandoned members;
 3. concrete merge-safe lower-level identity, including continuation identity;
 4. external-effect attempt, ambiguity, idempotency/dedupe, retry safety, and compensation records;
-5. exact commit/publication protocol and crash recovery boundaries;
+5. exact record/publication protocol and crash recovery boundaries;
 6. final durable vocabulary/records for substitution versus prior-evidence binding;
 7. effective activation envelope and activation-level comparability/reuse identity.
 
@@ -766,14 +766,14 @@ The persistence freeze checklist should add or explicitly resolve the following 
 
 1. **ExpansionSite** and expansion-site lineage.
 2. **ExpansionPolicy** identity/digest.
-3. **CollectionResult** as an immutable committed runtime value used for expansion.
+3. **CollectionResult** as an immutable recorded runtime value used for expansion.
 4. **CollectionItem / MappedItem** occurrence identity, optional key, content digest, ordinal/order metadata, and canonicalization semantics.
-5. **ExpansionInstance** linking graph instance, site, causal visit, collection, policy, continuation, cardinality, and commit state.
+5. **ExpansionInstance** linking graph instance, site, causal visit, collection, policy, continuation, cardinality, and record state.
 6. **ExpansionMembership** mapping each item occurrence to a semantic activation.
 7. **Gather / CompletionManifest** containing expected membership, per-item resolution, completeness, and zero-member semantics.
 8. **ActivationResolution** as an authoritative semantic resolution distinct from process exit.
 9. **AttemptLifecycle** phases sufficient to distinguish process, contract, object durability, publication, and resolution.
-10. **ArtifactPublicationCommit** or equivalent transaction identity.
+10. **ArtifactPublicationRecord** or equivalent transaction identity.
 11. **EffectAttempt / EffectObservation** with ambiguity, retry-safety, idempotency/dedupe, and compensation metadata.
 12. **ReuseDecision** separate from **PriorEvidenceBinding**.
 13. **EffectiveActivationEnvelope** for bindings, visibility, capabilities, resources, and relevant runtime/tool/environment identity.
@@ -795,14 +795,14 @@ The Reference Ritual / conformance suite should be expanded with fixtures that f
 4. scoped visibility miss;
 5. partial mapped contract failure;
 6. map + interruption + resume;
-7. expansion crash matrix around collection and membership commit;
+7. expansion crash matrix around collection and membership record;
 8. deterministic collection producer exact reuse;
 9. stochastic collection producer fresh rerun;
 10. mixed per-item child reuse;
 11. map inside bounded recurrence;
 12. ambiguous external effect with automatic retry forbidden;
 13. explicit idempotency key permitting effect retry;
-14. activation publication crash after CAS durability but before authoritative metadata commit;
+14. activation publication crash after CAS durability but before authoritative metadata record;
 15. definition migration with partially completed expansion;
 16. divergent continuation from the same unfinished graph frontier;
 17. copied observation identity versus independent comparable execution.
@@ -834,6 +834,6 @@ GIWRI's architecture is viable enough to proceed toward implementation.
 
 The former absolute static-topology problem is **resolved at the architecture level**: GIWRI freezes around **declared structure with runtime-instantiated finite mapped activations**, not around either extreme of fully enumerated pre-runtime topology or arbitrary runtime graph mutation.
 
-A static-only executable bootstrap can begin before every richer control feature exists. The **durable persistence schema should not yet be frozen**, because mapped occurrence/gather identity and the remaining commit/effect/envelope/identity record questions above still require concrete resolution.
+A static-only executable bootstrap can begin before every richer control feature exists. The **durable persistence schema should not yet be frozen**, because mapped occurrence/gather identity and the remaining record/effect/envelope/identity record questions above still require concrete resolution.
 
 The resulting boundary is coherent: a generic execution kernel can run mixed deterministic and non-deterministic workflows, preserve the causal structure of declared dynamic mapped work, resume from authoritative facts, explain its decisions, and expose enough immutable evidence for empirical agentic graph engineering without turning the kernel itself into an experimental-analysis framework.

@@ -10,7 +10,7 @@ This document records the logical-lifecycle semantics for **named maintained pro
 
 ## Interment does not apply generic liveness to immutable historical states
 
-An exact committed `TreeDigest`, retained failed candidate, historical Capture, or anonymous experimental descendant does not need a `LIVE`/`INTERRED` bit merely because it exists.
+An exact recorded `TreeDigest`, retained failed candidate, historical Capture, or anonymous experimental descendant does not need a `LIVE`/`INTERRED` bit merely because it exists.
 
 It is immutable historical state.
 
@@ -73,7 +73,7 @@ analysis/main @ R9
 
 Successful execution, high evaluator score, latest completion, CAS presence, and Publish to a filesystem do not by themselves advance the lineage.
 
-This is important for agentic and experimental workflows because most committed descendants are expected **not** to continue a maintained lineage.
+This is important for agentic and experimental workflows because most recorded descendants are expected **not** to continue a maintained lineage.
 
 ## Logical lineage state
 
@@ -262,7 +262,7 @@ Before durable lineage/lifecycle records are frozen, conformance cases should de
 9. Interment cannot erase project-state ancestry or retained execution observations;
 10. Interment cannot cancel an independent active retention claim;
 11. physical Evict/Reclaim/Hydrate/Exhume cannot create or erase Interment/Resurrection state;
-12. Interment cannot alter already-committed resolved inputs;
+12. Interment cannot alter already-recorded resolved inputs;
 13. a Waking cannot directly perform Promotion, Interment, Resurrection, or storage administration through ambient engine authority.
 
 ## Design posture

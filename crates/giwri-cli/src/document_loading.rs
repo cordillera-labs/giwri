@@ -140,7 +140,17 @@ mod tests {
             GiwriError::Graph(_) => "graph",
             GiwriError::Normalization(_) => "normalization",
             GiwriError::Cli(_) => "cli",
+            GiwriError::Lore(_) => "lore",
         }
+    }
+
+    #[test]
+    fn a_lore_rejection_is_its_own_layer() {
+        let error = GiwriError::Lore(giwri_lore::LoreError::new(
+            "x",
+            giwri_lore::LoreErrorKind::StoreNotInitialized,
+        ));
+        assert_eq!(layer(&error), "lore");
     }
 
     #[test]

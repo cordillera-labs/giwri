@@ -35,7 +35,7 @@ pub enum DigestDomain {
     ElaboratedGraph,
     /// Effective non-secret configuration snapshots pinned by graph instances.
     EffectiveConfiguration,
-    /// Committed finite collection values as canonical values.
+    /// Recorded finite collection values as canonical values.
     CollectionValue,
     /// Semantic gather population records as canonical values.
     GatherPopulation,

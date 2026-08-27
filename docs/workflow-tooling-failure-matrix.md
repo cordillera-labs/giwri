@@ -81,7 +81,7 @@ The matrix below is the investigation skeleton. Rows are questions to resolve, n
 | Purity discipline becomes more expensive than the work | Network/LLM/GPU workflow requires extensive purity scaffolding | Nix-style purity, sandboxing, explicit effects, conservative non-reuse | preserve useful identity/incrementality without requiring system-wide purity |
 | Runtime graph mutation destroys inspectability | Produced data creates or rewrites nodes during execution | dynamic dependencies, dynamic task mapping, plan-time expansion | static authored graph with dynamic traversal; determine what elaboration belongs before execution |
 | Partial fan-out interruption repeats completed work | 2,000 replicas stop after 1,173 complete | task-level persistence, output-based resume, checkpoints, scheduler replay | durable per-activation outcomes plus wake-list reconstruction |
-| Crash during authoritative result commit creates ambiguous completion | process dies after output bytes are written but before durable result/resolution commit | atomic rename, transactions, two-phase commit, durable task records | exact commit boundary between execution, validation, immutable-object durability, WakingResult commit, and ActivationResolution |
+| Crash during authoritative result record creates ambiguous completion | process dies after output bytes are written but before durable result/resolution record | atomic rename, transactions, two-phase transactional protocol, durable task records | exact record boundary between execution, validation, immutable-object durability, WakingResult record, and ActivationResolution |
 | Retry duplicates side effects | flaky operation mutates external service then times out | idempotency keys, activity semantics, compensation, effect declaration | retry/effect contract that does not pretend arbitrary effects are safe |
 | Retry consumes cyclic traversal budget | transient first attempt fails inside revise loop | retry policies, workflow replay, loop counters | retry remains activation-local and independent of revenance |
 | Same inputs intentionally need a new stochastic result | sampler/agent revisited with identical declared inputs | cache bypass, random seeds, execution identity, activity retries | explicit execute-vs-substitute semantics |
@@ -103,7 +103,7 @@ The matrix below is the investigation skeleton. Rows are questions to resolve, n
 | Exact reuse silently erases an injected treatment | clean cached result satisfies fault-targeted activation | cache-key expansion, bypass policies, treatment identity | fault conditions/treatment identity participate in execution/reuse decision |
 | Fault campaign contaminates organic failure corpus | synthetic failures mixed with natural failures | experiment labels, tags, provenance metadata | explicit injected-vs-organic origin in provenance and retained evidence |
 | Subgraph abstraction hides global scheduling/caching | nested graph becomes opaque black box | child workflows, subDAGs, reusable modules, graph flattening | composition with globally visible scheduling, provenance, resource and reuse semantics |
-| Child processes/resources survive nominal completion | shell exits while server/socket/GPU lease remains | process groups, cgroups, cleanup hooks, activity heartbeats | action completion includes committed effects plus accounted-for residue |
+| Child processes/resources survive nominal completion | shell exits while server/socket/GPU lease remains | process groups, cgroups, cleanup hooks, activity heartbeats | action completion includes recorded effects plus accounted-for residue |
 | Shared mutable state creates hidden coupling | parallel actions mutate same checkout/database | immutable state, locking, transactions, explicit side effects | shared mutable state is an explicit effect, not default artifact behavior |
 | Local reclamation accidentally propagates as remote deletion | laptop evicts archived payload, later sync causes archive loss | sparse/partial clones, promisor/remote-object semantics, replicated tombstones, lifecycle policies | physical absence must not synchronize as deletion; retention intent and residency stay distinct |
 | Archive frees local bytes before remote durability is established | large experiment is evicted after one incomplete/unverified upload | checksums, durability acknowledgements, copy-count policy, transactional tiering | preservation-first Archive/Embalm; local Evict only after post-operation retention policy is proven satisfied |
@@ -173,7 +173,7 @@ Likely useful:
 
 GIWRI question:
 
-- can partial resume emerge directly from committed activation identity and replanning rather than a special mode tied to filesystem outputs?
+- can partial resume emerge directly from recorded activation identity and replanning rather than a special mode tied to filesystem outputs?
 
 ### Durable waiting/retry mechanisms from orchestration systems
 
@@ -209,7 +209,7 @@ Likely useful:
 - immutable snapshots;
 - parent revision history;
 - branching and comparison;
-- stable external origins such as Git commits.
+- stable external origins such as Git revisions.
 
 GIWRI adaptation:
 
@@ -226,7 +226,7 @@ Every major design decision should eventually be exercised through a small refer
 1. **Deterministic diamond** — one upstream change invalidates exactly the necessary descendants.
 2. **Undeclared-input trap** — action appears deterministic but reads undeclared environment.
 3. **Stochastic replicate fan-out** — many identical experimental inputs intentionally execute independently.
-4. **Partial wide-run resume** — stop after a known subset commits, then resume without repeating resolved work.
+4. **Partial wide-run resume** — stop after a known subset is recorded, then resume without repeating resolved work.
 5. **Retry + revenance** — two retries per activation inside a graph that can revisit the same Summon three times.
 6. **Exact reuse on revenance** — revisit deterministic Summon with unchanged effective input and resolve without a Waking.
 7. **Prior-failure evidence** — new stochastic attempt consumes a rejected predecessor as evidence but does not substitute it.
@@ -235,7 +235,7 @@ Every major design decision should eventually be exercised through a small refer
 10. **Explicit external effect** — flaky side-effecting operation demonstrates retry/idempotency constraints.
 11. **Vigil** — workflow waits overnight without retaining an executor.
 12. **Bell Tower failure** — notification delivery fails while authoritative Vigil remains pending.
-13. **Crash during result commit** — immutable bytes may exist but interrupted work cannot appear as a committed successful ActivationResolution.
+13. **Crash during result record** — immutable bytes may exist but interrupted work cannot appear as a recorded successful ActivationResolution.
 14. **Private sibling edits** — sibling descendants cannot observe one another's mutable writes.
 15. **Static large fan-out** — 20,000 short activations schedule correctly on a small executor pool.
 16. **Definition drift** — a suspended graph instance remains pinned when the source workflow is edited.

@@ -138,7 +138,7 @@ Both predictions are falsifiable with this metric and should be written into the
 
 The cohort design maps directly onto frozen GIWRI semantics and should be realized as a Ritual rather than offline scripting:
 
-- **K replicates are a declared mapped expansion** over a committed finite collection of attempt seeds, gathered for cohort scoring — exercising exactly the fan-out and gather semantics recently frozen (see [`control-execution-semantics.md`](control-execution-semantics.md)).
+- **K replicates are a declared mapped expansion** over a preserved finite collection of attempt seeds, gathered for cohort scoring — exercising exactly the fan-out and gather semantics recently frozen (see [`control-execution-semantics.md`](control-execution-semantics.md)).
 - **Scoring runs as ordinary workflow nodes.** Witness-subset execution, differential drivers, mutation batteries, and complexity measurement are evaluator-shaped participants with declared inputs and effects — GIWRI remains semantically opaque to their purpose, per the design laws.
 - **Every reported number must be recomputable from immutable retained evidence**: the partition record, per-replicate scoring outputs, adjudication records, and mutation results are provenance-tracked artifacts, satisfying the recomputability requirement in [`eage-paper-and-preliminary-results-plan.md`](eage-paper-and-preliminary-results-plan.md).
 - **The witness subset's invisibility is enforced structurally**, not by convention: the reconstruction branch's declared inputs simply do not include the witness partition. Immutable state is shared, mutable state is private; evidence the attempt must not see is evidence it is never handed.

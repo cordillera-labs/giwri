@@ -350,7 +350,7 @@ At minimum GIWRI must retain enough metadata to preserve facts such as:
 ```text
 payload/content identity X existed
 its provenance/ancestry relationships
-which committed observations/results referenced it
+which recorded observations/results referenced it
 Cremation K17 occurred
 K17's causal retention frontier
 which claims K17 released or attempted to release

@@ -348,7 +348,7 @@ const EXACT_FRACTION_DIGITS: usize = 1080;
 fn round_ties_to_even(value: f64, shortest: &str) -> String {
     let mut digits: Vec<u8> = shortest.bytes().collect();
     let last = digits.len() - 1;
-    if (digits[last] - b'0') % 2 == 0 || is_exact_integer(value) {
+    if (digits[last] - b'0').is_multiple_of(2) || is_exact_integer(value) {
         return shortest.to_owned();
     }
     digits[last] -= 1;

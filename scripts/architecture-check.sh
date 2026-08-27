@@ -28,12 +28,27 @@ while IFS= read -r -d '' path; do
     done
 done < <(git -C "${repo_root}" ls-files -z -- 'crates/*/src/**')
 
+# The traditional VCS persistence verb is intentionally not GIWRI vocabulary.
+# Preserve names immutable value durability; Record names authoritative facts.
+# Allow ordinary English "commitment(s)" and Git's literal hook name only.
+legacy_vcs_verb="com""mit"
+while IFS= read -r occurrence; do
+    [[ -z "${occurrence}" ]] && continue
+    violations+=("${occurrence}: deprecated VCS-derived persistence terminology; use Preserve or Record")
+done < <(
+    git -C "${repo_root}" grep -n -i "${legacy_vcs_verb}" -- \
+        'README.md' 'DEFERRED.md' 'docs/*.md' 'crates/**/*.rs' \
+        'scripts/*.sh' ':!scripts/architecture-check.sh' 2>/dev/null \
+    | grep -viE "${legacy_vcs_verb}ments?|pre-${legacy_vcs_verb}" \
+    || true
+)
+
 if (( ${#violations[@]} > 0 )); then
     printf 'GIWRI architecture check failed:\n' >&2
     for violation in "${violations[@]}"; do
         printf '  - %s\n' "${violation}" >&2
     done
-    printf '\nEvery module name must state its responsibility. Use a purpose-specific name.\n' >&2
+    printf '\nEvery module name must state its responsibility, and GIWRI persistence terminology must distinguish Preserve from Record.\n' >&2
     exit 1
 fi
 

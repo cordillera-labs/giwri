@@ -25,13 +25,13 @@ Waking exists
 WakingResult absent
 ```
 
-The Waking was durably authorized before user code could be spawned, but GIWRI never committed a terminal result. Because process launch and authoritative persistence cannot be one atomic operation, recovery must conservatively assume that the process may have executed.
+The Waking was durably authorized before user code could be spawned, but GIWRI never recorded a terminal result. Because process launch and authoritative persistence cannot be one atomic operation, recovery must conservatively assume that the process may have executed.
 
 This is the only state governed by `ambiguous_retry`.
 
 > **Known Waking outcomes use ordinary retry policy. Missing Waking outcomes use `ambiguous_retry`.**
 
-A committed timeout, non-zero exit, contract failure, resource failure, declared outcome, or other terminal `WakingResult` is not an ambiguous Waking merely because the process may have interacted with external reality before termination. Once a terminal result is authoritative, the existing retry policy governs whether another Waking is eligible.
+A recorded timeout, non-zero exit, contract failure, resource failure, declared outcome, or other terminal `WakingResult` is not an ambiguous Waking merely because the process may have interacted with external reality before termination. Once a terminal result is authoritative, the existing retry policy governs whether another Waking is eligible.
 
 `ambiguous_retry` therefore does not replace retry eligibility, retry budgets, or retry outcome classes.
 
@@ -84,7 +84,7 @@ one or more declared external effects/capabilities
 
 The workflow author may explicitly override the default.
 
-The reason is mechanical rather than interpretive. With no external-effect authority, uncommitted mutable process state is confined to the Waking's private execution view and can be abandoned before another Waking is created. Once external mutable authority is granted, GIWRI cannot determine what arbitrary code may already have changed before observation was lost.
+The reason is mechanical rather than interpretive. With no external-effect authority, non-authoritative mutable process state is confined to the Waking's private execution view and can be abandoned before another Waking is created. Once external mutable authority is granted, GIWRI cannot determine what arbitrary code may already have changed before observation was lost.
 
 > **Private execution is replayable by construction. External mutation is replayable only by declaration.**
 
@@ -114,7 +114,7 @@ This behavior is coherent even when `ambiguous_retry = unsafe` because the first
 By contrast:
 
 ```text
-Waking W0 committed
+Waking W0 recorded
 GIWRI / OS / machine fails
 no WakingResult
 ```
@@ -137,7 +137,7 @@ ambiguous_retry
 
 An ambiguous Waking is not an expected ordinary workflow outcome. In a correctly functioning engine, ordinary process failures still produce authoritative `WakingResult`s.
 
-Ambiguity should arise only when the observation/commit path itself is disrupted, for example by:
+Ambiguity should arise only when the observation/record path itself is disrupted, for example by:
 
 - GIWRI process failure or forced termination;
 - operating-system or kernel failure;
@@ -164,7 +164,7 @@ Similarly, `ambiguous_retry = unsafe` does not prove that an external effect occ
 
 ## 7. Interaction with continuation divergence
 
-Ambiguous retry is local recovery policy within one continuation. It does not introduce distributed locking or prevent independent replicas from resuming the same earlier committed frontier.
+Ambiguous retry is local recovery policy within one continuation. It does not introduce distributed locking or prevent independent replicas from resuming the same earlier recorded frontier.
 
 Two replicas may independently create sibling `ExecutionContinuation`s and later produce divergent effectful histories. Their eventual convergence remains a reconciliation/selection problem under the existing continuation model.
 
@@ -178,13 +178,13 @@ The first implementation should include at least these cases.
 
 ### AR-01 — Default safe without effects
 
-A Summon declares no external-effect authority. GIWRI crashes after committing a Waking but before committing a `WakingResult`.
+A Summon declares no external-effect authority. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
 
 Requirement: effective `ambiguous_retry` is `safe`; recovery may abandon/fence the incomplete private Waking and create another Waking subject to ordinary recovery/retry limits.
 
 ### AR-02 — Default unsafe with effects
 
-A Summon declares network or other external-effect authority and does not explicitly set `ambiguous_retry`. GIWRI crashes after committing a Waking but before committing a `WakingResult`.
+A Summon declares network or other external-effect authority and does not explicitly set `ambiguous_retry`. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
 
 Requirement: effective `ambiguous_retry` is `unsafe`; automatic replay is blocked and the Activation remains unresolved pending explicit recovery/reconciliation.
 
@@ -210,13 +210,13 @@ Requirement: the explicit declaration wins over the default and automatic replay
 
 ### AR-05 — Known result bypasses ambiguous policy
 
-An effectful Summon has `ambiguous_retry = unsafe`, but Waking W0 commits a retry-eligible terminal `WakingResult`.
+An effectful Summon has `ambiguous_retry = unsafe`, but Waking W0 records a retry-eligible terminal `WakingResult`.
 
 Requirement: ordinary retry policy alone decides whether W1 may be created. `ambiguous_retry` is not consulted because the prior outcome is known.
 
 ### AR-06 — Missing result is never converted to known failure
 
-An effectful Waking is committed and then observation is lost before any `WakingResult` becomes authoritative.
+An effectful Waking is recorded and then observation is lost before any `WakingResult` becomes authoritative.
 
 Requirement: recovery does not synthesize `execution_failed`, `timeout`, or another terminal result merely to make ordinary retry policy applicable. The Waking remains ambiguous and `ambiguous_retry` governs replay permission.
 
@@ -226,7 +226,7 @@ Requirement: recovery does not synthesize `execution_failed`, `timeout`, or anot
 
 - **AR-INV-01:** GIWRI does not infer the semantic external operation performed by an arbitrary shell command.
 - **AR-INV-02:** `ambiguous_retry` is a closed `safe` / `unsafe` policy over the whole Summon/effective execution contract.
-- **AR-INV-03:** `ambiguous_retry` applies only to a committed Waking lacking an authoritative `WakingResult`.
+- **AR-INV-03:** `ambiguous_retry` applies only to a recorded Waking lacking an authoritative `WakingResult`.
 - **AR-INV-04:** Known Waking outcomes remain governed by ordinary retry policy.
 - **AR-INV-05:** The default is `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared.
 - **AR-INV-06:** Explicit `ambiguous_retry` overrides the derived default.
