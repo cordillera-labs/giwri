@@ -19,8 +19,11 @@
 //! installed object. Linking is the filesystem's own create-if-absent — it
 //! either creates the name or fails because the name is taken, indivisibly and
 //! without a window in which two racing writers can both believe they won.
-//! After the link lands, the containing directory is forced to durable media,
-//! and only then does the insertion acknowledge.
+//! After the link lands, the containing directory — and every ancestor this
+//! insertion may have newly created, up to the objects root — is forced to
+//! durable media, and only then does the insertion acknowledge. Everything
+//! above the objects root is synchronized once when the store is opened,
+//! including the project root's own entry for the engine-private root.
 //!
 //! A writer that finds the name already taken crosses that barrier too. It has
 //! nothing of its own to install, but it also has no evidence that the writer
@@ -131,6 +134,14 @@ impl LocalObjectStore {
         for relative in [OBJECTS_DIRECTORY, INCOMING_DIRECTORY] {
             fs::create_dir_all(store.path(relative)).writing(relative)?;
         }
+        // The layout chain this open may have created is forced to durable
+        // media once, here, so per-insertion barriers only ever need to cover
+        // what the insertion itself creates. The project root is synchronized
+        // too, because the engine-private root's own entry lives there.
+        for relative in [OBJECTS_DIRECTORY, INCOMING_DIRECTORY, "store", ""] {
+            synchronize_directory(&store.path(relative), layout_location(relative))?;
+        }
+        synchronize_directory(project_root, "..")?;
         Ok(store)
     }
 
@@ -272,7 +283,14 @@ impl PhysicalObjectStore for LocalObjectStore {
         };
         self.observation
             .pass(FailPoint::BeforeDurabilityBarrier, &location)?;
-        synchronize_directory(&self.path(&directory), &directory)?;
+        // The barrier covers every directory this insertion may have newly
+        // created, not only the one holding the object. `create_dir_all` above
+        // may have created the shard and its domain in the same call, and a
+        // synced child entry inside an unsynced new directory does not survive
+        // power loss any better than an unsynced entry would.
+        for ancestor in barrier_chain(&directory) {
+            synchronize_directory(&self.path(ancestor), ancestor)?;
+        }
         self.observation
             .pass(FailPoint::AfterDurabilityBarrier, &location)?;
         Ok(outcome)
@@ -335,6 +353,29 @@ fn stage(path: &Path, bytes: &[u8]) -> io::Result<File> {
     let mut file = File::create_new(path)?;
     file.write_all(bytes)?;
     Ok(file)
+}
+
+/// The directories whose entries one insertion may have newly created, deepest
+/// first: the object's shard, then each ancestor up to and including the
+/// objects root. The chain stops there because everything above it was created
+/// and synchronized when the store was opened.
+fn barrier_chain(directory: &str) -> Vec<&str> {
+    let mut chain = vec![directory];
+    let mut current = directory;
+    while current != OBJECTS_DIRECTORY {
+        let Some((parent, _)) = current.rsplit_once('/') else {
+            break;
+        };
+        chain.push(parent);
+        current = parent;
+    }
+    chain
+}
+
+/// Names a layout directory in a barrier failure, where the engine-private
+/// root itself has no relative name of its own.
+const fn layout_location(relative: &str) -> &str {
+    if relative.is_empty() { "." } else { relative }
 }
 
 /// Decides what an already-taken identity means: convergence when the installed
@@ -433,6 +474,27 @@ mod tests {
                 .is_none(),
             "a completed insertion leaves nothing staged"
         );
+    }
+
+    /// The barrier must reach every directory one insertion can create. The
+    /// deepest placement creates the shard and the domain in one
+    /// `create_dir_all`, so both sit in the chain along with the objects root
+    /// whose entry names the domain; the chain never climbs past the objects
+    /// root, because everything above it is synchronized when the store opens.
+    #[test]
+    fn the_barrier_chain_covers_exactly_what_an_insertion_can_create() {
+        assert_eq!(
+            barrier_chain("store/objects/file-content/ab"),
+            vec![
+                "store/objects/file-content/ab",
+                "store/objects/file-content",
+                "store/objects",
+            ]
+        );
+        assert_eq!(barrier_chain("store/objects"), vec!["store/objects"]);
+        assert_eq!(barrier_chain("no-slash"), vec!["no-slash"]);
+        assert_eq!(layout_location("store"), "store");
+        assert_eq!(layout_location(""), ".");
     }
 
     #[test]
