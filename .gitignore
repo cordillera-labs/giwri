@@ -6,3 +6,17 @@
 .DS_Store
 lcov.info
 coverage.json
+
+# Agent tooling creates git worktrees under .claude/. They are registered
+# worktrees with their own build output, so the parent checkout must not see
+# them as untracked content or try to stage them as an embedded repository.
+# Configuration under .claude/ stays trackable.
+.claude/worktrees/
+
+# Coverage instrumentation normally writes under target/, but a manual
+# instrument-coverage run drops profile data in the crate root.
+*.profraw
+*.profdata
+
+# rustfmt backup files
+*.rs.bk
