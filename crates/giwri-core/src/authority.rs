@@ -86,6 +86,16 @@ impl EnginePrivateRoot {
         Self(LogicalPath::from_canonical_static(".giwri"))
     }
 
+    /// The project-relative location this root occupies.
+    ///
+    /// Engine components that must place durable state beneath the root read it
+    /// from here rather than repeating the literal directory name, so the
+    /// reserved location has exactly one definition.
+    #[must_use]
+    pub fn location(&self) -> &LogicalPath {
+        &self.0
+    }
+
     #[must_use]
     pub fn classifies(&self, path: &LogicalPath) -> AuthorityClass {
         let root = self.0.as_str();
@@ -177,6 +187,11 @@ mod tests {
         let lookalike = LogicalPath::new(".giwri-old/store").unwrap();
         let project = LogicalPath::new("src/lib.rs").unwrap();
 
+        assert_eq!(
+            root.location().as_str(),
+            ".giwri",
+            "durable engine state is placed beneath exactly one reserved location"
+        );
         assert_eq!(root.classifies(&store), AuthorityClass::EngineReserved);
         assert_eq!(
             root.classifies(&root_itself),
