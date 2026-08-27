@@ -31,6 +31,7 @@
 
 use crate::durability::{DurabilityObservation, FailPoint};
 use crate::object_store::PhysicalObjectStore;
+use crate::record_registry::PreservedContent;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
 use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
 
@@ -83,6 +84,19 @@ impl Preserved {
     #[must_use]
     pub const fn digest(&self) -> ContentDigest {
         self.0
+    }
+
+    /// A token for a value whose Preserve never happened.
+    ///
+    /// This exists so that the registry's defensive existence check can be
+    /// tested at all. The structural guarantee makes the state it produces
+    /// unreachable through the public API, and a defence that cannot be reached
+    /// cannot be shown to work; forging the token from inside the crate is the
+    /// only way to put a durable adapter in front of a body that is not there.
+    /// It is compiled out of every shipped build.
+    #[cfg(test)]
+    pub(crate) const fn forged_for(digest: ContentDigest) -> Self {
+        Self(digest)
     }
 }
 
@@ -180,6 +194,16 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
     /// Returns the underlying storage failure when the adapter cannot answer.
     pub fn contains(&self, digest: &ContentDigest) -> StoreResult<bool> {
         self.objects.contains(&physical_identity(digest))
+    }
+}
+
+impl<P: PhysicalObjectStore + Send + Sync> PreservedContent for ContentStore<P> {
+    fn preserve_body(&self, domain: DigestDomain, bytes: &[u8]) -> StoreResult<Preserved> {
+        self.preserve(domain, bytes)
+    }
+
+    fn holds_body(&self, digest: &ContentDigest) -> StoreResult<bool> {
+        self.contains(digest)
     }
 }
 

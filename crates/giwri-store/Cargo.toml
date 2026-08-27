@@ -9,6 +9,13 @@ repository.workspace = true
 
 [dependencies]
 giwri-core = { path = "../giwri-core" }
+# The durable RecordRegistry backend. Chosen against the adapter-capability
+# matrix in agent-plans/2026-08-27-m2-s4-registry-adapter-matrix.md: atomic
+# multi-record transactions and a durable finalization barrier as primitives,
+# pure Rust with no C toolchain, one portable file per project. It is reachable
+# only from crates/giwri-store/src/durable_registry.rs and appears in no public
+# signature of this crate.
+redb = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

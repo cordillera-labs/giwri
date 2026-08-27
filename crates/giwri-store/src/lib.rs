@@ -10,7 +10,7 @@
 //!            domain semantics
 //!                   |
 //!                   v
-//!            RecordRegistry            (not this crate, not yet)
+//!            RecordRegistry
 //!      transactional identity authority
 //!                   |
 //!                   v
@@ -31,19 +31,31 @@
 //!
 //! - **Preserve is durable on acknowledgement.** [`ContentStore::preserve`]
 //!   returns only after the backend's durability barrier completed, and returns
-//!   a [`Preserved`] token that nothing outside the store can forge. When the
-//!   record registry arrives it will accept only that token for newly
-//!   referenced values, so *Preserve before Record* becomes a rule the type
-//!   system enforces rather than a rule somebody has to remember.
+//!   a [`Preserved`] token that nothing outside the store can forge.
+//!   [`RecordTransaction::admit`] accepts only that token, so *Preserve before
+//!   Record* is a rule the type system enforces rather than a rule somebody has
+//!   to remember, and [`DurableRecordRegistry`] re-checks presence before its
+//!   barrier so the one invalid recovered state — authority whose content the
+//!   store cannot provide — has no moment at which it could be created.
 //! - **Identity is never physical.** A [`giwri_core::ContentDigest`] means the
 //!   same thing whichever adapter holds the bytes, and the same digest round
 //!   trips through [`LocalObjectStore`] and [`MemoryObjectStore`] alike. What
 //!   comes back out is verified against the identity that named it before any
 //!   caller sees it.
 //! - **Backends state what they can promise.** Each adapter declares
-//!   [`ObjectStoreCapabilities`], and [`run_object_store_conformance`] runs
-//!   exactly the cases it claimed, skips the rest by name, and reports the
+//!   [`ObjectStoreCapabilities`] or [`RegistryCapabilities`], and
+//!   [`run_object_store_conformance`] and [`run_record_registry_conformance`]
+//!   run exactly the cases it claimed, skip the rest by name, and report the
 //!   properties no case exercises yet.
+//!
+//! Above the content store sits the layer that decides which of those immutable
+//! values carry historical authority. [`RecordRegistry`] admits
+//! `RecordId -> ContentDigest` associations in transactions that become durable
+//! and visible together or not at all, over a backend nothing above it can see:
+//! [`DurableRecordRegistry`] over an embedded transactional file, and
+//! [`MemoryRecordRegistry`] beside it, held to one suite of cases. Admitting one
+//! identity to the same body twice converges; admitting it to a different body
+//! is an integrity failure that changes nothing.
 //!
 //! Interruption is a first-class subject rather than an afterthought. Every
 //! durability boundary an insertion crosses is a named [`FailPoint`], and a
@@ -57,9 +69,13 @@
 mod conformance;
 mod content;
 mod durability;
+mod durable_registry;
 mod local_objects;
 mod memory_objects;
+mod memory_registry;
 mod object_store;
+mod record_registry;
+mod registry_conformance;
 mod store_error;
 
 pub use conformance::{
@@ -67,12 +83,23 @@ pub use conformance::{
 };
 pub use content::{ContentStore, Preserved, physical_identity};
 pub use durability::{
-    Continue, DurabilityObservation, DurabilityObserver, FailPoint, RecordingDurability,
-    UnobservedDurability, synchronize_directory, synchronize_file,
+    Continue, DurabilityObservation, DurabilityObserver, DurabilityPoint, FailPoint,
+    RecordingDurability, RegistryFailPoint, UnobservedDurability, synchronize_directory,
+    synchronize_file,
 };
+pub use durable_registry::{DurableRecordRegistry, DurableTransaction};
 pub use local_objects::LocalObjectStore;
 pub use memory_objects::MemoryObjectStore;
+pub use memory_registry::{MemoryRecordRegistry, MemoryTransaction};
 pub use object_store::{
     ObjectStat, ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore, PutOutcome,
+};
+pub use record_registry::{
+    Finalized, PreservedContent, RecordRegistry, RecordTransaction, RegisteredRecord,
+    RegistryCapabilities, RegistryProperty,
+};
+pub use registry_conformance::{
+    RegistryCaseOutcome, RegistryConformanceCase, RegistryConformanceReport,
+    run_record_registry_conformance,
 };
 pub use store_error::{StoreError, StoreErrorKind, StoreResult};

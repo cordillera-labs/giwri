@@ -102,6 +102,100 @@ impl fmt::Display for FailPoint {
     }
 }
 
+/// A named boundary within one registry transaction.
+///
+/// The registry's boundaries are a different sequence from the CAS's, not a
+/// longer one. A physical insertion has no notion of a transaction to be mid-way
+/// through, and a transaction has no logical install; giving each layer its own
+/// enumeration keeps `ALL` meaning *the boundaries one operation of this kind
+/// crosses, in order*, which is exactly the property the ordering tests assert.
+/// The two sequences are still watched by one observer and recorded in one
+/// interleaved order, because a cross-layer interruption is a real case and the
+/// order between the layers is what makes it interesting.
+///
+/// The order below is the order a transaction crosses them, and is the order the
+/// durability contract requires an implementation to test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RegistryFailPoint {
+    /// No transaction has been opened yet.
+    BeforeTransaction,
+    /// A transaction is open and an admission has joined it. Nothing about it
+    /// is authoritative and nothing is durable.
+    MidTransaction,
+    /// Every admission has been validated and staged, and the barrier that
+    /// makes the whole group survive power loss has not run.
+    BeforeFinalizationBarrier,
+    /// The group is durable and atomically visible. A crash from here on cannot
+    /// lose it, and cannot expose a subset of it.
+    AfterFinalizationBarrier,
+    /// Everything required is durable but the caller has not been told. A crash
+    /// here is the asymmetric case: no acknowledgement is not evidence that the
+    /// transaction did not finalize.
+    BeforeAcknowledgement,
+}
+
+impl RegistryFailPoint {
+    /// Every boundary, in the order one transaction crosses them.
+    pub const ALL: [Self; 5] = [
+        Self::BeforeTransaction,
+        Self::MidTransaction,
+        Self::BeforeFinalizationBarrier,
+        Self::AfterFinalizationBarrier,
+        Self::BeforeAcknowledgement,
+    ];
+
+    /// The stable machine name of this boundary.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BeforeTransaction => "before_transaction",
+            Self::MidTransaction => "mid_transaction",
+            Self::BeforeFinalizationBarrier => "before_finalization_barrier",
+            Self::AfterFinalizationBarrier => "after_finalization_barrier",
+            Self::BeforeAcknowledgement => "before_registry_acknowledgement",
+        }
+    }
+
+    /// This boundary as it reads inside a sentence.
+    #[must_use]
+    pub const fn described(self) -> &'static str {
+        match self {
+            Self::BeforeTransaction => "before the transaction",
+            Self::MidTransaction => "mid transaction",
+            Self::BeforeFinalizationBarrier => "before the finalization barrier",
+            Self::AfterFinalizationBarrier => "after the finalization barrier",
+            Self::BeforeAcknowledgement => "before the transaction acknowledged",
+        }
+    }
+}
+
+impl fmt::Display for RegistryFailPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.described())
+    }
+}
+
+/// One boundary of either durability layer, in the order it was reached.
+///
+/// A recorder keeps this rather than two separate lists so that an interruption
+/// straddling Preserve and Record can be read as one sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DurabilityPoint {
+    /// A boundary of one physical insertion into the content-addressed store.
+    Content(FailPoint),
+    /// A boundary of one registry transaction.
+    Registry(RegistryFailPoint),
+}
+
+impl fmt::Display for DurabilityPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Content(point) => point.fmt(f),
+            Self::Registry(point) => point.fmt(f),
+        }
+    }
+}
+
 /// Whether an observed operation may carry on past a boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Continue {
@@ -117,8 +211,14 @@ pub enum Continue {
 /// wants to record, or to stop at one point, implements only what it cares
 /// about.
 pub trait DurabilityObserver: Send + Sync {
-    /// Reports that the operation has reached `point`.
+    /// Reports that a physical insertion has reached `point`.
     fn reach(&self, point: FailPoint) -> Continue {
+        let _ = point;
+        Continue::Proceed
+    }
+
+    /// Reports that a registry transaction has reached `point`.
+    fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
         let _ = point;
         Continue::Proceed
     }
@@ -151,10 +251,16 @@ impl DurabilityObservation {
         Self(observer)
     }
 
-    /// Reports that the operation has reached `point`.
+    /// Reports that a physical insertion has reached `point`.
     #[must_use]
     pub fn reach(&self, point: FailPoint) -> Continue {
         self.0.reach(point)
+    }
+
+    /// Reports that a registry transaction has reached `point`.
+    #[must_use]
+    pub fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+        self.0.reach_registry(point)
     }
 
     /// Crosses `point`, stopping the operation if the observer says so.
@@ -169,6 +275,23 @@ impl DurabilityObservation {
             Continue::Abort => Err(StoreError::new(
                 location,
                 StoreErrorKind::DurabilityInterrupted(point),
+            )),
+        }
+    }
+
+    /// Crosses a registry `point`, stopping the transaction if the observer
+    /// says so.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreErrorKind::TransactionInterrupted`] located at `location`
+    /// when the observer answers [`Continue::Abort`].
+    pub fn pass_registry(&self, point: RegistryFailPoint, location: &str) -> StoreResult<()> {
+        match self.reach_registry(point) {
+            Continue::Proceed => Ok(()),
+            Continue::Abort => Err(StoreError::new(
+                location,
+                StoreErrorKind::TransactionInterrupted(point),
             )),
         }
     }
@@ -192,10 +315,13 @@ impl fmt::Debug for DurabilityObservation {
 /// This is the instrument the durability contract's conformance requirement
 /// asks for, so it ships with the substrate rather than being rebuilt by every
 /// backend that has to prove its own acknowledgement behaviour.
+/// Both layers are recorded into one sequence, so a caller may ask for the
+/// physical boundaries alone, the registry boundaries alone, or the interleaving
+/// that a cross-layer operation actually produced.
 #[derive(Debug, Default)]
 pub struct RecordingDurability {
-    reached: Mutex<Vec<FailPoint>>,
-    abort_at: Option<FailPoint>,
+    reached: Mutex<Vec<DurabilityPoint>>,
+    abort_at: Option<DurabilityPoint>,
 }
 
 impl RecordingDurability {
@@ -206,27 +332,61 @@ impl RecordingDurability {
     }
 
     /// An observer that records every boundary and stops the operation the
-    /// first time it reaches `point`.
+    /// first time it reaches a physical `point`.
     #[must_use]
     pub fn aborting_at(point: FailPoint) -> Self {
+        Self::stopping_at(DurabilityPoint::Content(point))
+    }
+
+    /// An observer that records every boundary and stops the transaction the
+    /// first time it reaches a registry `point`.
+    #[must_use]
+    pub fn aborting_at_registry(point: RegistryFailPoint) -> Self {
+        Self::stopping_at(DurabilityPoint::Registry(point))
+    }
+
+    fn stopping_at(point: DurabilityPoint) -> Self {
         Self {
             reached: Mutex::new(Vec::new()),
             abort_at: Some(point),
         }
     }
 
-    /// The boundaries reached so far, in the order they were reached.
+    /// The physical boundaries reached so far, in the order they were reached.
     #[must_use]
     pub fn reached(&self) -> Vec<FailPoint> {
+        self.points()
+            .into_iter()
+            .filter_map(|point| match point {
+                DurabilityPoint::Content(point) => Some(point),
+                DurabilityPoint::Registry(_) => None,
+            })
+            .collect()
+    }
+
+    /// The registry boundaries reached so far, in the order they were reached.
+    #[must_use]
+    pub fn registry_reached(&self) -> Vec<RegistryFailPoint> {
+        self.points()
+            .into_iter()
+            .filter_map(|point| match point {
+                DurabilityPoint::Registry(point) => Some(point),
+                DurabilityPoint::Content(_) => None,
+            })
+            .collect()
+    }
+
+    /// Every boundary of either layer, in one order.
+    #[must_use]
+    pub fn points(&self) -> Vec<DurabilityPoint> {
         match self.reached.lock() {
             Ok(reached) => reached.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         }
     }
-}
 
-impl DurabilityObserver for RecordingDurability {
-    fn reach(&self, point: FailPoint) -> Continue {
+    /// Records `point` and answers whether the operation may carry on.
+    fn record(&self, point: DurabilityPoint) -> Continue {
         match self.reached.lock() {
             Ok(mut reached) => reached.push(point),
             Err(poisoned) => poisoned.into_inner().push(point),
@@ -236,6 +396,16 @@ impl DurabilityObserver for RecordingDurability {
         } else {
             Continue::Proceed
         }
+    }
+}
+
+impl DurabilityObserver for RecordingDurability {
+    fn reach(&self, point: FailPoint) -> Continue {
+        self.record(DurabilityPoint::Content(point))
+    }
+
+    fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+        self.record(DurabilityPoint::Registry(point))
     }
 }
 
@@ -387,5 +557,134 @@ mod tests {
 
         let barrier = synchronize_file(&File::open(root.path()).expect("opens the directory"), "d");
         assert_eq!(barrier, Ok(()), "a directory handle is a valid barrier");
+    }
+
+    #[test]
+    fn registry_boundaries_are_ordered_and_named() {
+        let expected = [
+            (RegistryFailPoint::BeforeTransaction, "before_transaction"),
+            (RegistryFailPoint::MidTransaction, "mid_transaction"),
+            (
+                RegistryFailPoint::BeforeFinalizationBarrier,
+                "before_finalization_barrier",
+            ),
+            (
+                RegistryFailPoint::AfterFinalizationBarrier,
+                "after_finalization_barrier",
+            ),
+            (
+                RegistryFailPoint::BeforeAcknowledgement,
+                "before_registry_acknowledgement",
+            ),
+        ];
+
+        assert_eq!(expected.len(), RegistryFailPoint::ALL.len());
+        for (index, (point, name)) in expected.into_iter().enumerate() {
+            assert_eq!(RegistryFailPoint::ALL[index], point);
+            assert_eq!(point.as_str(), name);
+            assert_eq!(point.to_string(), point.described());
+            assert_eq!(
+                DurabilityPoint::Registry(point).to_string(),
+                point.described(),
+                "a recorded boundary reads the same as the boundary itself"
+            );
+        }
+
+        let mut ordered = RegistryFailPoint::ALL;
+        ordered.sort_unstable();
+        assert_eq!(
+            ordered,
+            RegistryFailPoint::ALL,
+            "declaration order is the order a transaction crosses the boundaries"
+        );
+        assert!(format!("{:?}", RegistryFailPoint::MidTransaction).contains("MidTransaction"));
+        assert_eq!(
+            DurabilityPoint::Content(FailPoint::MidPhysicalWrite).to_string(),
+            FailPoint::MidPhysicalWrite.described()
+        );
+        assert_ne!(
+            DurabilityPoint::Content(FailPoint::BeforeAcknowledgement),
+            DurabilityPoint::Registry(RegistryFailPoint::BeforeAcknowledgement),
+            "the two layers name their own boundaries and never collide"
+        );
+    }
+
+    #[test]
+    fn an_unobserved_registry_proceeds_through_every_boundary() {
+        let observation = DurabilityObservation::default();
+
+        for point in RegistryFailPoint::ALL {
+            assert_eq!(observation.reach_registry(point), Continue::Proceed);
+            assert_eq!(observation.pass_registry(point, "registry"), Ok(()));
+            assert_eq!(
+                UnobservedDurability.reach_registry(point),
+                Continue::Proceed
+            );
+        }
+    }
+
+    #[test]
+    fn an_observer_aborting_at_a_registry_boundary_stops_only_there() {
+        let observer = Arc::new(RecordingDurability::aborting_at_registry(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+        ));
+        let observation = DurabilityObservation::by(observer.clone());
+
+        assert_eq!(
+            observation.pass_registry(RegistryFailPoint::BeforeTransaction, "registry"),
+            Ok(())
+        );
+        assert_eq!(
+            observation.pass(FailPoint::BeforeAcknowledgement, "store/objects/x"),
+            Ok(()),
+            "a registry abort point does not stop a physical insertion"
+        );
+        let interrupted = observation
+            .pass_registry(RegistryFailPoint::BeforeFinalizationBarrier, "registry")
+            .expect_err("the observer stops the transaction here");
+        assert_eq!(interrupted.location(), "registry");
+        assert_eq!(
+            interrupted.kind(),
+            &StoreErrorKind::TransactionInterrupted(RegistryFailPoint::BeforeFinalizationBarrier)
+        );
+    }
+
+    #[test]
+    fn one_recorder_reads_both_layers_separately_and_in_one_order() {
+        let observer = Arc::new(RecordingDurability::watching());
+        let observation = DurabilityObservation::by(observer.clone());
+
+        observation
+            .pass(FailPoint::BeforeAcknowledgement, "store/objects/x")
+            .expect("proceeds");
+        observation
+            .pass_registry(RegistryFailPoint::BeforeTransaction, "registry")
+            .expect("proceeds");
+        observation
+            .pass_registry(RegistryFailPoint::MidTransaction, "registry")
+            .expect("proceeds");
+
+        assert_eq!(
+            observer.reached(),
+            vec![FailPoint::BeforeAcknowledgement],
+            "the physical view reports only physical boundaries"
+        );
+        assert_eq!(
+            observer.registry_reached(),
+            vec![
+                RegistryFailPoint::BeforeTransaction,
+                RegistryFailPoint::MidTransaction
+            ],
+            "the registry view reports only registry boundaries"
+        );
+        assert_eq!(
+            observer.points(),
+            vec![
+                DurabilityPoint::Content(FailPoint::BeforeAcknowledgement),
+                DurabilityPoint::Registry(RegistryFailPoint::BeforeTransaction),
+                DurabilityPoint::Registry(RegistryFailPoint::MidTransaction),
+            ],
+            "Preserve before Record is visible as one ordered cross-layer sequence"
+        );
     }
 }
