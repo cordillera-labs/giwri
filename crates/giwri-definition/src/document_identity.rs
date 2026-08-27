@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.1.0\"\n",
         "\n",
         "[ritual]\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.1.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -352,16 +352,25 @@ mod tests {
     /// digests pin canonical record layout version 1: they change only when
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
+    ///
+    /// The `giwri_schema` `0.1.0` bump was such a decision, and its shape is
+    /// visible here: the definition text changed (the document declares a new
+    /// constant) and the normalized Ritual changed (its row moved the `ritual`
+    /// domain version, which is inside the digested bytes), while the overlay
+    /// and metadata digests below are byte-for-byte the ones taken under
+    /// `0.0.1`. That is the domain-isolation property, recorded rather than
+    /// argued: a bump that does not move a domain does not disturb its stored
+    /// identities.
     #[test]
     fn the_worked_example_pins_the_canonical_record_layout() {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:4b76a3bb02d0ecceb9efe25be223881b5fc03faf4ab3a44c12933b648a6608eb"
+            "definition-text:b3:65e1c462ada4efdae50d883c51896100fd4d8380aaed5945627eb1ae00ac84d3"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:f951de3b36e216dae5d5848d0be37a937d1b42efeff6a7ab757d5d7201c6f587"
+            "normalized-definition:b3:7731909d648f2ace41edb24efa5e33e2b78430135297563f2cdb309722a3e464"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),

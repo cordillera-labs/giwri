@@ -58,9 +58,9 @@ pub use name::{
 pub use path_overlap::{Containment, capture_containment, containment, refines};
 pub use project::{Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig};
 pub use ritual::{
-    AccessMode, Binding, BindingKind, Disposition, Expansion, Gather, GatherSlot, InputEntry,
-    InputSource, ItemBinding, OutputPolicy, ReusePolicy, Ritual, Runtime, SlotKind, Summon,
-    SummonSlot,
+    AccessMode, AmbiguousRetry, Binding, BindingKind, Capability, CapabilityClass, Disposition,
+    Expansion, Gather, GatherSlot, InputEntry, InputSource, ItemBinding, OutputPolicy, ReusePolicy,
+    Ritual, Runtime, SlotKind, Summon, SummonSlot,
 };
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,

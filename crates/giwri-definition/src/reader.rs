@@ -100,13 +100,6 @@ impl<'a> ValueReader<'a> {
         Ok(entries)
     }
 
-    pub(crate) fn strings(&self) -> Result<Vec<String>> {
-        self.array()?
-            .iter()
-            .map(|entry| entry.string().map(str::to_owned))
-            .collect()
-    }
-
     pub(crate) fn name(&self) -> Result<Name> {
         Name::new(self.string()?)
             .map_err(|error| self.error(DefinitionErrorKind::InvalidName(error)))
@@ -344,10 +337,6 @@ mod tests {
         assert!(reader.required("nested").unwrap().table().is_ok());
         assert!((reader.required("fraction").unwrap().float().unwrap() - 0.5).abs() < f64::EPSILON);
         assert_eq!(
-            reader.required("list").unwrap().strings().unwrap(),
-            vec!["a".to_owned(), "b".to_owned()]
-        );
-        assert_eq!(
             reader
                 .required("list")
                 .unwrap()
@@ -473,7 +462,7 @@ mod tests {
             reader
                 .required("number")
                 .unwrap()
-                .strings()
+                .array()
                 .err()
                 .unwrap()
                 .kind(),

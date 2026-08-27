@@ -22,7 +22,7 @@ use std::fmt;
 /// major, a breaking change to the surface the minor while the major is 0,
 /// and a backward-compatible addition the patch. `1.0.0` is reserved for the
 /// complete public release.
-pub const SCHEMA_VERSION: &str = "0.0.1";
+pub const SCHEMA_VERSION: &str = "0.1.0";
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.
@@ -140,26 +140,53 @@ pub struct DomainSchemas {
 /// The table is history, not an acceptance list: it records what each
 /// published constant selected, and a build accepts exactly the newest row —
 /// see [`read_schema_version`].
-const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[(
-    "0.0.1",
-    DomainSchemas {
-        ritual: SchemaVersion {
-            major: 0,
-            minor: 0,
-            patch: 1,
+const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
+    (
+        "0.0.1",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
         },
-        fault_overlay: SchemaVersion {
-            major: 0,
-            minor: 0,
-            patch: 1,
+    ),
+    // `ambiguous_retry` and the closed capability vocabulary move the Ritual
+    // surface; project bindings move the project surface. The overlay surface
+    // is untouched by both, so its version deliberately stays where it was —
+    // which is the domain-isolation property this table exists to provide,
+    // demonstrated rather than merely asserted.
+    (
+        "0.1.0",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
         },
-        project: SchemaVersion {
-            major: 0,
-            minor: 0,
-            patch: 1,
-        },
-    },
-)];
+    ),
+];
 
 /// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
 /// [`SCHEMA_TABLE`], resolved at compile time.
@@ -256,7 +283,8 @@ mod tests {
     use super::*;
     use crate::name::{Name, SlotRef};
     use crate::ritual::{
-        AccessMode, BindingKind, Disposition, GatherSlot, InputSource, ReusePolicy, SlotKind,
+        AccessMode, AmbiguousRetry, BindingKind, Capability, Disposition, GatherSlot, InputSource,
+        ReusePolicy, SlotKind,
     };
     use crate::worked_example::WORKED_EXAMPLE;
 
@@ -267,7 +295,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.0.1\"\n",
+                "giwri_schema = \"0.1.0\"\n",
                 "[ritual]\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -283,7 +311,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.0.1\"\n",
+                "giwri_schema = \"0.1.0\"\n",
                 "{}\n",
                 "[ritual]\n",
                 "name = \"minimal\"\n",
@@ -314,8 +342,20 @@ mod tests {
         let fetch = &ritual.summons[&name("fetch-sources")];
         assert_eq!(fetch.command, vec!["scripts/fetch-sources.sh".to_owned()]);
         assert_eq!(fetch.reuse, None, "an omitted reuse is not a declared one");
+        assert_eq!(fetch.ambiguous_retry, None);
+        assert!(fetch.has_external_effect_authority());
+        assert_eq!(
+            fetch.effective_ambiguous_retry(),
+            AmbiguousRetry::Unsafe,
+            "AR-02: declared network and effect authority derive the conservative default"
+        );
+        assert_eq!(
+            ritual.summons[&name("build")].effective_ambiguous_retry(),
+            AmbiguousRetry::Safe,
+            "AR-01: a Summon confined to its private execution view is replayable"
+        );
         let runtime = fetch.runtime.as_ref().expect("runtime is declared");
-        assert_eq!(runtime.capabilities, vec!["network".to_owned()]);
+        assert_eq!(runtime.capabilities, vec![Capability::Network]);
         assert_eq!(runtime.timeout.as_deref(), Some("5m"));
         assert_eq!(
             fetch
@@ -499,26 +539,60 @@ mod tests {
     fn the_schema_table_pins_what_each_authored_version_selects() {
         assert_eq!(
             SCHEMA_TABLE,
-            &[(
-                "0.0.1",
-                DomainSchemas {
-                    ritual: SchemaVersion {
-                        major: 0,
-                        minor: 0,
-                        patch: 1
-                    },
-                    fault_overlay: SchemaVersion {
-                        major: 0,
-                        minor: 0,
-                        patch: 1
-                    },
-                    project: SchemaVersion {
-                        major: 0,
-                        minor: 0,
-                        patch: 1
-                    },
-                }
-            )]
+            &[
+                (
+                    "0.0.1",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                    }
+                ),
+                (
+                    "0.1.0",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
+            ]
+        );
+
+        // The domain-isolation property the table exists to provide, stated as
+        // a relation between rows rather than as prose: the bump moves two
+        // domains and deliberately leaves the third exactly where it was.
+        assert_eq!(SCHEMA_TABLE.len(), 2);
+        let (first, second) = (SCHEMA_TABLE[0].1, SCHEMA_TABLE[1].1);
+        assert_ne!(first.ritual, second.ritual);
+        assert_ne!(first.project, second.project);
+        assert_eq!(
+            first.fault_overlay, second.fault_overlay,
+            "nothing in the overlay surface changed, so its version does not move"
         );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,
@@ -572,21 +646,29 @@ mod tests {
         );
 
         // A well-formed version that is not the accepted constant is rejected
-        // whether or not the table has ever carried it.
-        for version in ["0.0.0", "0.0.2", "1.0.0"] {
+        // whether or not the table has ever carried it. `0.0.1` is the case
+        // that makes the rule bite: the table still carries its row, and this
+        // build still refuses documents authored against it. That is the
+        // documented pre-1.0 behaviour — reconstructing an older definition
+        // means running the binary that matches its declared version.
+        assert!(
+            SCHEMA_TABLE.iter().any(|(version, _)| *version == "0.0.1"),
+            "the precondition of the next assertion: history retains the row"
+        );
+        for version in ["0.0.0", "0.0.1", "0.0.2", "1.0.0"] {
+            let rejected = RitualDocument::parse(&authored(version)).err().unwrap();
             assert_eq!(
-                (
-                    version,
-                    RitualDocument::parse(&authored(version))
-                        .err()
-                        .unwrap()
-                        .kind()
-                ),
+                (version, rejected.kind()),
                 (
                     version,
                     &DefinitionErrorKind::UnsupportedSchemaVersion(version.to_owned())
                 ),
                 "acceptance is equality with the newest version, not table membership"
+            );
+            assert_eq!(
+                (version, rejected.location()),
+                (version, "giwri_schema"),
+                "and the rejection is located at the key the author wrote"
             );
         }
     }
@@ -701,7 +783,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.0.1\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.1.0\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

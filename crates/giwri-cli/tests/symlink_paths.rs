@@ -11,7 +11,7 @@ mod unix {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n\n",
+        "giwri_schema = \"0.1.0\"\n\n",
         "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
