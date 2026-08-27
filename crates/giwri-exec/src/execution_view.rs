@@ -72,7 +72,13 @@ pub struct ResolvedScope {
 }
 
 impl ResolvedScope {
-    pub(crate) const fn new(path: ViewPath, kind: BindingKind, host: PathBuf) -> Self {
+    /// The scope `kind` grants over `path`, sitting at `host`.
+    ///
+    /// Assembly is what ordinarily produces these. The constructor is public so
+    /// a downstream layer — the sandbox, which binds each scope with the
+    /// authority its kind carries — can describe a view it did not assemble.
+    #[must_use]
+    pub const fn new(path: ViewPath, kind: BindingKind, host: PathBuf) -> Self {
         Self { path, kind, host }
     }
 
@@ -347,7 +353,13 @@ pub struct ExecutionView {
 }
 
 impl ExecutionView {
-    pub(crate) const fn new(
+    /// The view rooted at `root`, governed by `scopes`, whose persistence-
+    /// eligible subtrees are `harvest_roots`.
+    ///
+    /// Assembly is what ordinarily produces one. The constructor is public so a
+    /// downstream layer can describe a view it did not assemble.
+    #[must_use]
+    pub const fn new(
         root: PathBuf,
         scopes: Vec<ResolvedScope>,
         harvest_roots: Vec<HarvestRoot>,

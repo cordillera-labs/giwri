@@ -1,0 +1,30 @@
+[package]
+name = "giwri-sandbox"
+description = "Kernel-enforced Waking isolation boundary for GIWRI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "giwri-sandbox-helper"
+path = "src/bin/giwri-sandbox-helper.rs"
+
+[dependencies]
+giwri-definition = { path = "../giwri-definition" }
+giwri-exec = { path = "../giwri-exec" }
+
+# Both crates are Linux-only, and so is every mechanism they provide. Gating
+# them by target keeps a non-Linux workspace build compiling the isolation
+# vocabulary — spec, protocol, stages, outcomes — without pretending the
+# mechanism exists there.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { workspace = true }
+nix = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

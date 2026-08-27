@@ -1,0 +1,332 @@
+//! The engine's side of the real sandbox.
+//!
+//! Everything this module does is spawn one ordinary process, hand it one
+//! ordinary argument, and read one ordinary line back. That is the whole point
+//! of the composition the S11 spike validated: the primitives that build a
+//! sandbox are all `unsafe` when reached through `fork` and `pre_exec`, and all
+//! safe when reached through a re-executed helper, so the engine never touches
+//! them and `unsafe_code = "forbid"` survives intact workspace-wide.
+//!
+//! # Where the timeout is enforced
+//!
+//! In both places, deliberately. Stage 2 is PID 1 of the sandbox's PID
+//! namespace and enforces the specification's ceiling from inside, which is the
+//! only place a kill can reach a payload that double-forked away. The engine
+//! keeps a second ceiling a short grace later, so that a helper which has itself
+//! been wedged cannot hold a Waking open forever. In the ordinary case the
+//! helper's own report arrives first and is what gets recorded.
+
+use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
+use crate::failure::{SandboxError, SetupStage, Unavailability, UnavailableReason};
+use crate::protocol::encode_request;
+use crate::spec::SandboxSpec;
+use crate::supervision::Supervised;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// How long after the specification's own ceiling the engine's backstop fires.
+///
+/// Long enough that stage 2's internal kill, its reaping, and its report all
+/// complete first in the ordinary case — the spike measured about 12ms of
+/// overshoot on an 800ms ceiling — and short enough that a wedged helper is not
+/// mistaken for a long Waking.
+const BACKSTOP_GRACE: Duration = Duration::from_millis(2000);
+
+/// Kernel-enforced isolation through the installed stage-1 helper.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinuxNamespaceSandbox {
+    helper: PathBuf,
+}
+
+impl LinuxNamespaceSandbox {
+    /// The sandbox that reaches the kernel through the helper installed at
+    /// `helper`.
+    ///
+    /// The path is ordinary configuration rather than a compiled-in constant
+    /// for a reason the spike named: `AppArmor` attaches profiles by executable
+    /// path, so a deployment confines the helper by installing it at a fixed,
+    /// non-user-writable location and telling the engine where that is.
+    #[must_use]
+    pub fn at(helper: impl Into<PathBuf>) -> Self {
+        Self {
+            helper: helper.into(),
+        }
+    }
+
+    /// Where the stage-1 helper is installed.
+    #[must_use]
+    pub fn helper(&self) -> &Path {
+        &self.helper
+    }
+}
+
+impl Sandbox for LinuxNamespaceSandbox {
+    fn kind(&self) -> SandboxKind {
+        SandboxKind::LinuxNamespaces
+    }
+
+    fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
+        let request = encode_request(spec, SetupStage::NamespaceCreation)?;
+        let mut command = Command::new(&self.helper);
+        command
+            .arg(request)
+            // The payload's own streams are routed by stage 2, from inside the
+            // sandbox and against paths resolved before the pivot. What flows
+            // on this pipe is one bounded report line and nothing else.
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .env_clear();
+        let supervised =
+            Supervised::start(&mut command, spec.timeout() + BACKSTOP_GRACE).map_err(|error| {
+                SandboxError::Unavailable(Unavailability::new(
+                    UnavailableReason::HelperMissing,
+                    format!("{}: {error}", self.helper.display()),
+                ))
+            })?;
+        Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::boundary::TerminalOutcome;
+    use crate::failure::SetupStep;
+    use crate::protocol::{HelperReport, encode_report};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// A stand-in stage-1 helper: an ordinary program at an ordinary path,
+    /// reached exactly the way an installed one is. Nothing about the engine
+    /// side is bypassed, so these tests exercise the real launch path.
+    ///
+    /// The script is written into a directory shared by every stand-in of this
+    /// test binary, and written exactly once per distinct script, because a
+    /// freshly written executable races `ETXTBSY` against forks happening on
+    /// other test threads. Writing each script under a lock, once, and then
+    /// never touching the file again closes that window without any retry.
+    pub(crate) fn stand_in(script: &str) -> LinuxNamespaceSandbox {
+        use std::collections::BTreeMap;
+        use std::sync::{Mutex, OnceLock};
+
+        static SCRIPTS: OnceLock<Mutex<BTreeMap<String, PathBuf>>> = OnceLock::new();
+        static DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
+
+        let directory = DIRECTORY.get_or_init(|| tempfile::tempdir().unwrap());
+        let mut written = SCRIPTS
+            .get_or_init(|| Mutex::new(BTreeMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let next = written.len();
+        let helper = written
+            .entry(script.to_owned())
+            .or_insert_with(|| {
+                let helper = directory
+                    .path()
+                    .join(format!("giwri-sandbox-helper-{next}"));
+                fs::write(&helper, format!("#!/bin/sh\n{script}\n")).unwrap();
+                fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+                helper
+            })
+            .clone();
+        LinuxNamespaceSandbox::at(helper)
+    }
+
+    pub(crate) fn reporting(report: &HelperReport) -> LinuxNamespaceSandbox {
+        stand_in(&format!("printf '%s' '{}'", encode_report(report)))
+    }
+
+    fn spec(root: &Path) -> SandboxSpec {
+        SandboxSpec::new(
+            root.to_path_buf(),
+            vec!["/bin/true".to_owned()],
+            Duration::from_millis(400),
+        )
+    }
+
+    #[test]
+    fn the_sandbox_states_its_kind_and_where_its_helper_lives() {
+        let sandbox = LinuxNamespaceSandbox::at("/usr/lib/giwri/giwri-sandbox-helper");
+        assert_eq!(sandbox.kind(), SandboxKind::LinuxNamespaces);
+        assert!(sandbox.kind().is_kernel_enforced());
+        assert_eq!(
+            sandbox.helper(),
+            Path::new("/usr/lib/giwri/giwri-sandbox-helper")
+        );
+        assert_eq!(sandbox.clone(), sandbox);
+        assert!(format!("{sandbox:?}").contains("giwri-sandbox-helper"));
+    }
+
+    /// An installation without a helper is unavailable, not a reason to run the
+    /// Waking some other way.
+    #[test]
+    fn a_missing_helper_is_diagnosed_as_unavailability_before_anything_runs() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = LinuxNamespaceSandbox::at(scratch.path().join("absent-helper"));
+        let error = sandbox
+            .launch(&spec(scratch.path()))
+            .expect_err("there is no helper to launch");
+        let unavailability = error
+            .unavailability()
+            .expect("a missing helper is an unavailable host, not a runnable one");
+        assert_eq!(unavailability.reason(), UnavailableReason::HelperMissing);
+        assert!(unavailability.diagnosis().contains("absent-helper"));
+        assert!(unavailability.guidance().contains("non-user-writable path"));
+    }
+
+    #[test]
+    fn a_specification_that_cannot_be_realized_never_reaches_the_helper() {
+        let sandbox = reporting(&HelperReport::Exited { code: 0 });
+        let invalid = SandboxSpec::new(
+            PathBuf::from("relative/root"),
+            Vec::new(),
+            Duration::from_millis(100),
+        );
+        assert!(matches!(
+            sandbox.launch(&invalid),
+            Err(SandboxError::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn each_reported_outcome_becomes_the_terminal_fact_it_names() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().to_path_buf();
+
+        let cases = [
+            (
+                HelperReport::Exited { code: 7 },
+                TerminalOutcome::Exited { code: 7 },
+            ),
+            (
+                HelperReport::Signalled { signal: 11 },
+                TerminalOutcome::Signalled { signal: 11 },
+            ),
+            (
+                HelperReport::TimedOut { limit_ms: 400 },
+                TerminalOutcome::TimedOut {
+                    limit: Duration::from_millis(400),
+                },
+            ),
+        ];
+        for (report, expected) in cases {
+            let sandbox = reporting(&report);
+            let handle = sandbox.launch(&spec(&root)).unwrap();
+            assert_eq!(handle.kind(), SandboxKind::LinuxNamespaces);
+            assert!(handle.pid() > 0);
+            assert_eq!(handle.wait().unwrap(), expected);
+        }
+    }
+
+    /// The distinction criterion 9 of the spike insists on: a staging failure
+    /// and a payload that started and chose to fail are not the same fact.
+    #[test]
+    fn a_setup_failure_keeps_its_stage_and_step_across_the_boundary() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = reporting(&HelperReport::SetupFailed {
+            stage: SetupStage::RootConstruction,
+            step: SetupStep::ReadOnlyRemount,
+            detail: "Operation not permitted (os error 1)".to_owned(),
+        });
+        let error = sandbox
+            .launch(&spec(scratch.path()))
+            .unwrap()
+            .wait()
+            .expect_err("setup failed");
+        assert_eq!(
+            error,
+            SandboxError::SetupFailed {
+                stage: SetupStage::RootConstruction,
+                step: SetupStep::ReadOnlyRemount,
+                detail: "Operation not permitted (os error 1)".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_payload_that_could_not_be_started_is_not_a_setup_failure() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = reporting(&HelperReport::SpawnFailed {
+            detail: "No such file or directory (os error 2)".to_owned(),
+        });
+        let error = sandbox
+            .launch(&spec(scratch.path()))
+            .unwrap()
+            .wait()
+            .expect_err("the payload image is absent");
+        assert!(matches!(error, SandboxError::SpawnFailed { .. }));
+    }
+
+    /// A report is believed on its own terms. A helper that reports a payload
+    /// exit and then exits non-zero itself has still told the engine what
+    /// happened.
+    #[test]
+    fn a_report_is_believed_whatever_status_the_helper_itself_exited_with() {
+        let scratch = tempfile::tempdir().unwrap();
+        let text = encode_report(&HelperReport::Exited { code: 0 });
+        let sandbox = stand_in(&format!("printf '%s' '{text}'; exit 42"));
+        assert_eq!(
+            sandbox
+                .launch(&spec(scratch.path()))
+                .unwrap()
+                .wait()
+                .unwrap(),
+            TerminalOutcome::Exited { code: 0 }
+        );
+    }
+
+    #[test]
+    fn a_helper_that_says_nothing_readable_is_unavailability_rather_than_a_guess() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = stand_in("printf 'not a report'; exit 9");
+        let error = sandbox
+            .launch(&spec(scratch.path()))
+            .unwrap()
+            .wait()
+            .expect_err("the report cannot be read");
+        let unavailability = error.unavailability().expect("the helper is not readable");
+        assert_eq!(
+            unavailability.reason(),
+            UnavailableReason::HelperProtocolMismatch
+        );
+        assert!(unavailability.diagnosis().contains("exited 9"));
+        assert!(unavailability.diagnosis().contains("not a report"));
+    }
+
+    #[test]
+    fn a_helper_killed_before_it_could_report_reports_the_signal() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = stand_in("kill -9 $$");
+        assert_eq!(
+            sandbox
+                .launch(&spec(scratch.path()))
+                .unwrap()
+                .wait()
+                .unwrap(),
+            TerminalOutcome::Signalled { signal: 9 }
+        );
+    }
+
+    /// The backstop is the engine's own ceiling behind stage 2's. A helper that
+    /// never reports at all must still end, and must end as a timeout carrying
+    /// the ceiling the specification asked for rather than the backstop.
+    #[test]
+    fn a_helper_that_never_reports_is_ended_by_the_engine_backstop() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = stand_in("sleep 30");
+        let spec = SandboxSpec::new(
+            scratch.path().to_path_buf(),
+            Vec::new(),
+            Duration::from_millis(1),
+        );
+        assert_eq!(
+            sandbox.launch(&spec).unwrap().wait().unwrap(),
+            TerminalOutcome::TimedOut {
+                limit: Duration::from_millis(1)
+            },
+            "the recorded ceiling is the declared one, not the backstop grace"
+        );
+    }
+}
