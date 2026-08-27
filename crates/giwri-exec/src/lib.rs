@@ -190,8 +190,8 @@ pub use input_resolution::{
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use publish::{
-    AttemptOutcome, Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
-    PublishFailure, PublishOutcome, Refusal, publish_safe,
+    Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
+    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,
 };
 
 pub use projection::{

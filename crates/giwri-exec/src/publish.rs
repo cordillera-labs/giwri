@@ -44,7 +44,7 @@
 //! leaves the external effect outcome uncertain, GIWRI must record that
 //! ambiguity rather than pretending exactly-once external mutation." When
 //! exclusive creation is refused after the attempt has already created paths,
-//! the attempt stops and records [`AttemptOutcome::Partial`] naming exactly
+//! the attempt stops and records [`PublishAttemptOutcome::Partial`] naming exactly
 //! what it brought into existence. It does **not** roll back. Undoing would
 //! mean deleting, safe Publish may never delete, and an attempt that lost a
 //! race cannot tell its own bytes from the racer's anyway. A partially
@@ -309,7 +309,7 @@ impl<T> Refused<T> for Result<T, CacheError> {
 /// something else: a refused attempt says it created nothing, and a stopped
 /// attempt says exactly what it created before it stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttemptOutcome {
+pub enum PublishAttemptOutcome {
     /// The whole source tree was created at the destination.
     Created {
         /// Every path this attempt brought into existence, in creation order.
@@ -333,7 +333,7 @@ pub enum AttemptOutcome {
     },
 }
 
-impl AttemptOutcome {
+impl PublishAttemptOutcome {
     /// The stable keyword this outcome records as.
     #[must_use]
     pub const fn keyword(&self) -> &'static str {
@@ -389,7 +389,7 @@ impl AttemptOutcome {
     }
 }
 
-impl fmt::Display for AttemptOutcome {
+impl fmt::Display for PublishAttemptOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Created { created } => write!(f, "created {} path(s)", created.len()),
@@ -460,7 +460,7 @@ pub struct PublishAttempt {
     source: ContentDigest,
     destination: DestinationEvidence,
     mode: PublicationMode,
-    outcome: AttemptOutcome,
+    outcome: PublishAttemptOutcome,
     authority: AuthorityContext,
 }
 
@@ -510,7 +510,7 @@ impl PublishAttempt {
 
     /// What actually happened.
     #[must_use]
-    pub const fn outcome(&self) -> &AttemptOutcome {
+    pub const fn outcome(&self) -> &PublishAttemptOutcome {
         &self.outcome
     }
 
@@ -558,7 +558,7 @@ impl PublishOutcome {
 
     /// What happened at the destination.
     #[must_use]
-    pub const fn outcome(&self) -> &AttemptOutcome {
+    pub const fn outcome(&self) -> &PublishAttemptOutcome {
         &self.record.outcome
     }
 
@@ -704,7 +704,7 @@ where
     let outcome = if collisions.is_empty() {
         apply(content, cache, destination, &ancestors, &plan)
     } else {
-        AttemptOutcome::RefusedCollision { collisions }
+        PublishAttemptOutcome::RefusedCollision { collisions }
     };
 
     let record = PublishAttempt {
@@ -867,11 +867,11 @@ fn apply<P: PhysicalObjectStore>(
     destination: &Path,
     ancestors: &[PathBuf],
     plan: &[PlannedEntry],
-) -> AttemptOutcome {
+) -> PublishAttemptOutcome {
     let mut created = Vec::new();
     match place_all(content, cache, destination, ancestors, plan, &mut created) {
-        Ok(()) => AttemptOutcome::Created { created },
-        Err(refusal) => AttemptOutcome::Partial { created, refusal },
+        Ok(()) => PublishAttemptOutcome::Created { created },
+        Err(refusal) => PublishAttemptOutcome::Partial { created, refusal },
     }
 }
 

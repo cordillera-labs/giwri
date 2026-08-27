@@ -27,10 +27,16 @@
 
 ### Phase B: pipelined implementation
 
-- [ ] 3. Dispatch slices in dependency order per the Phase A plan, ≤3 in flight, worktree-isolated, model per slice profile.
-- [ ] 4. Review each returning slice through the full gate; rework or accept.
-- [ ] 5. Land each accepted slice: commit on `feat/m2-<slice>`, push, open stacked draft PR; tick the corresponding item in the Phase A plan checklist.
+- [x] 3. Dispatch slices in dependency order per the Phase A plan, ≤2 in flight, worktree-isolated, model per slice profile. _(S0–S5, S8, S10, S11 dispatched and landed; S6, S12 resumed after the 5-hour usage-window reset at 6:20; S7, S9, S13–S17 remain)_
+- [x] 4. Review each returning slice through the full gate; rework or accept. _(Rework rounds: S1 convergence-path durability barrier; S2 canonical-encoding check + absence/unavailability doc fix. Coordinator-authored fixes: S1 ancestor-directory barrier from S5's fsync analysis; integration merge conflict repair.)_
+- [x] 5. Land each accepted slice: commit, push, draft PR. _(PRs #20 S0, #21 S3, #22 S8, #23 S1, #24 S11 spike report, #25 S4, #26 S2, #27 S5, #28 S10 — CI green on all. Wave-1 PRs base main; later PRs base `feat/m2-integration`.)_
 - [ ] 6. Keep `DEFERRED.md` and plan statuses current as slices complete or defer.
+
+### Run events
+
+- **Usage-window interruption:** S6 and S12 were terminated mid-slice when the 5-hour session limit hit (reset 6:20am); both resumed from preserved worktrees at 07:36.
+- **Disk exhaustion:** the host filesystem hit 100% mid-gate; freed ~13G by deleting completed agents' `target/` directories; later briefs include `cargo clean`.
+- **Sandbox host constraint:** Ubuntu's `apparmor_restrict_unprivileged_userns=1` blocks native unprivileged userns validation (see Operator decisions above).
 
 ### Operator decisions queued for morning
 
