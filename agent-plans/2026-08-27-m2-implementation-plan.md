@@ -437,15 +437,15 @@ The cross-layer execution-side cases use placeholder record kinds in this slice 
 
 **Deliberately unfinished.** `giwri-lore` still holds the old model; the CLI is unchanged; no import/absorption from the transitional layout yet (S7).
 
-- [ ] 6.1 Write the record-body canonical-encoding fixtures first (one pinned byte fixture per family, including optional-field omission).
-- [ ] 6.2 Write the validation tests first for each invariant: intra-Grimoire parentage, `Unresolved` targeting, tether union, acyclicity, root singularity, frontier canonicality, ancestry monotonicity.
-- [ ] 6.3 Write the derived-query tests first: `effective_parents`, `tethered`, `scion`, rival `scion_claimants`, ambiguous same-name Bloodline.
-- [ ] 6.4 Write the atomicity tests first: Grimoire+Root all-or-nothing; each truthful partial-completion state.
-- [ ] 6.5 Create `giwri-history` and implement the six record bodies over `CanonicalJson` and `ContentDigest`.
-- [ ] 6.6 Implement `history_validation` as one shared trusted path consumed by ordinary reads, absorption, and verification alike.
-- [ ] 6.7 Implement `history_query` derived predicates, with no persisted `tethered`/`scion`/membership state.
-- [ ] 6.8 Extend `recovery::verify` to traverse the history families through these same primitives.
-- [ ] 6.9 Run the full validation gate.
+- [x] 6.1 Write the record-body canonical-encoding fixtures first (one pinned byte fixture per family, including optional-field omission).
+- [x] 6.2 Write the validation tests first for each invariant: intra-Grimoire parentage, `Unresolved` targeting, tether union, acyclicity, root singularity, frontier canonicality, ancestry monotonicity.
+- [x] 6.3 Write the derived-query tests first: `effective_parents`, `tethered`, `scion`, rival `scion_claimants`, ambiguous same-name Bloodline.
+- [x] 6.4 Write the atomicity tests first: Grimoire+Root all-or-nothing; each truthful partial-completion state.
+- [x] 6.5 Create `giwri-history` and implement the six record bodies over `CanonicalJson` and `ContentDigest`.
+- [x] 6.6 Implement `history_validation` as one shared trusted path consumed by ordinary reads, absorption, and verification alike.
+- [x] 6.7 Implement `history_query` derived predicates, with no persisted `tethered`/`scion`/membership state.
+- [x] 6.8 Extend `recovery::verify` to traverse the history families through these same primitives. _Seam decision: `recovery::verify` is unchanged. `giwri-store` deliberately knows nothing about history, so teaching its walk the six families would have inverted the crate's dependency direction. `giwri_history::verify_history` is instead an orchestrator that calls `giwri_store::verify` for the substrate half and composes the store's existing public primitives — `RecordRegistry::enumerate`, `ContentStore::load` — for the semantic half, decoding through the one decoder and assembling through `HistoryClosure::absorb`. No second hashing, decoding, identity, or validation implementation exists on either side of the seam._
+- [x] 6.9 Run the full validation gate.
 
 ---
 

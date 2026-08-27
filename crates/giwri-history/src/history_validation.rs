@@ -1,0 +1,1744 @@
+//! The one trusted path between the store and the history domain.
+//!
+//! Everything that establishes whether a history record may be believed goes
+//! through [`HistoryClosure::absorb`]. Ordinary reads reach it through
+//! [`load_history`], authoring reaches it through [`record_observation`] and
+//! [`establish_grimoire`], and exhaustive verification reaches it through
+//! [`verify_history`]. There is no second validator, no second decoder, and no
+//! second identity rule anywhere in this crate, which is what makes a forged
+//! cross-Grimoire parent fail closed identically whichever door it arrived
+//! through.
+//!
+//! # Two bands of invariant, deliberately separated
+//!
+//! `history-authority-record-shape-sketch.md` §16.13 settles that direct
+//! authoring invariants are *local* invariants:
+//!
+//! > normal authoring commands should reject operations they can already prove
+//! > would violate ancestry, naming, or selection rules. This does not imply
+//! > decentralized merge can prevent all conflicting authority from being
+//! > represented later.
+//!
+//! [`HistoryClosure::absorb`] therefore enforces only what must be true of any
+//! history, however it converged: intra-Grimoire ancestry, root singularity,
+//! tether subjects, acyclicity, frontier canonicality, and frontier-relative
+//! selection monotonicity. The genuinely local rules —
+//! [`HistoryClosure::check_bloodline_creation`] and
+//! [`HistoryClosure::check_advance`] — are separate calls an authoring command
+//! makes *before* recording. A same-name Bloodline and a stale-frontier advance
+//! are writes a local command refuses and a converged history must still be able
+//! to hold; collapsing the two bands would make GIWRI unable to represent the
+//! divergence it exists to preserve.
+//!
+//! # Atomicity
+//!
+//! Each primitive authority observation is individually atomic. Grimoire
+//! creation is the one deliberate exception (§13, §16.6): the Grimoire record
+//! and its first `RitualRevision{Root}` finalize in one registry transaction, so
+//! ordinary creation can never leave a finalized rootless Grimoire. They remain
+//! two distinct semantic records; only their durability boundary is shared.
+//!
+//! Everything else composes as porcelain, and truthful partial completion is a
+//! valid state rather than corruption: a revision with no advance, a tether with
+//! no advance, and a Bloodline with no selection are all complete histories.
+
+use crate::advance::BloodlineAdvance;
+use crate::bloodline::Bloodline;
+use crate::derivation::GrimoireDerivation;
+use crate::grimoire::Grimoire;
+use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
+use crate::history_query::{advance_frontier, descends_from, tethered};
+use crate::record_body::{
+    BloodlineAdvanceId, BloodlineId, GrimoireDerivationId, GrimoireId, HistoryIdentity,
+    RitualRevisionId, TetherResolutionId,
+};
+use crate::ritual_revision::{Ancestry, RitualRevision};
+use crate::tether::TetherResolution;
+use giwri_core::{DigestDomain, RecordId, RecordKind};
+use giwri_store::{
+    ContentStore, Finalized, PhysicalObjectStore, Preserved, RecordRegistry, RecordTransaction,
+    StoreError, VerificationReport, verify,
+};
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// One record of the history authority family, whichever family it belongs to.
+///
+/// The union exists so absorption, preservation, and admission are written once
+/// rather than six times. It carries no state of its own: every method
+/// dispatches straight to the family's own implementation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the frozen RitualRevision shape is genuinely the widest record; boxing it would put an indirection on the hottest family this crate reads, to save stack on a value that never lives in a long-lived collection"
+)]
+pub enum HistoryRecord {
+    Grimoire(Grimoire),
+    RitualRevision(RitualRevision),
+    TetherResolution(TetherResolution),
+    Bloodline(Bloodline),
+    BloodlineAdvance(BloodlineAdvance),
+    GrimoireDerivation(GrimoireDerivation),
+}
+
+impl HistoryRecord {
+    /// The record families this crate implements.
+    pub const KINDS: [RecordKind; 6] = [
+        RecordKind::Grimoire,
+        RecordKind::RitualRevision,
+        RecordKind::TetherResolution,
+        RecordKind::Bloodline,
+        RecordKind::BloodlineAdvance,
+        RecordKind::GrimoireDerivation,
+    ];
+
+    /// The durable identity of this historical fact.
+    #[must_use]
+    pub fn id(&self) -> RecordId {
+        match self {
+            Self::Grimoire(record) => record.id().as_record_id(),
+            Self::RitualRevision(record) => record.id().as_record_id(),
+            Self::TetherResolution(record) => record.id().as_record_id(),
+            Self::Bloodline(record) => record.id().as_record_id(),
+            Self::BloodlineAdvance(record) => record.id().as_record_id(),
+            Self::GrimoireDerivation(record) => record.id().as_record_id(),
+        }
+    }
+
+    /// The identity domain this family's canonical bodies are digested in.
+    #[must_use]
+    pub const fn digest_domain(&self) -> DigestDomain {
+        match self {
+            Self::Grimoire(_) => Grimoire::DOMAIN,
+            Self::RitualRevision(_) => RitualRevision::DOMAIN,
+            Self::TetherResolution(_) => TetherResolution::DOMAIN,
+            Self::Bloodline(_) => Bloodline::DOMAIN,
+            Self::BloodlineAdvance(_) => BloodlineAdvance::DOMAIN,
+            Self::GrimoireDerivation(_) => GrimoireDerivation::DOMAIN,
+        }
+    }
+
+    /// The canonical RFC 8785 bytes of this record body.
+    ///
+    /// # Errors
+    ///
+    /// Returns a rejection when the record cannot be canonically encoded.
+    pub fn to_canonical_bytes(&self) -> HistoryResult<Vec<u8>> {
+        match self {
+            Self::Grimoire(record) => record.to_canonical_bytes(),
+            Self::RitualRevision(record) => record.to_canonical_bytes(),
+            Self::TetherResolution(record) => record.to_canonical_bytes(),
+            Self::Bloodline(record) => record.to_canonical_bytes(),
+            Self::BloodlineAdvance(record) => record.to_canonical_bytes(),
+            Self::GrimoireDerivation(record) => record.to_canonical_bytes(),
+        }
+    }
+
+    /// Reads the record body `id` names.
+    ///
+    /// The admitted identity chooses the family, and the body carries its own
+    /// identity, so a registry association that names one record with another's
+    /// bytes is caught here rather than believed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryErrorKind::NotAHistoryRecord`] when `id` names a family
+    /// outside this set, [`HistoryErrorKind::DivergentRecordBody`] when the body
+    /// carries a different identity than the one admitted, and the family's own
+    /// rejection when the bytes are not one canonical body.
+    pub fn decode(id: RecordId, bytes: &[u8]) -> HistoryResult<Self> {
+        let location = id.to_string();
+        let record = match id.kind() {
+            RecordKind::Grimoire => Self::Grimoire(Grimoire::decode(&location, bytes)?),
+            RecordKind::RitualRevision => {
+                Self::RitualRevision(RitualRevision::decode(&location, bytes)?)
+            }
+            RecordKind::TetherResolution => {
+                Self::TetherResolution(TetherResolution::decode(&location, bytes)?)
+            }
+            RecordKind::Bloodline => Self::Bloodline(Bloodline::decode(&location, bytes)?),
+            RecordKind::BloodlineAdvance => {
+                Self::BloodlineAdvance(BloodlineAdvance::decode(&location, bytes)?)
+            }
+            RecordKind::GrimoireDerivation => {
+                Self::GrimoireDerivation(GrimoireDerivation::decode(&location, bytes)?)
+            }
+            other => {
+                return Err(HistoryError::new(
+                    location,
+                    HistoryErrorKind::NotAHistoryRecord(other),
+                ));
+            }
+        };
+        if record.id() == id {
+            Ok(record)
+        } else {
+            Err(HistoryError::new(
+                location,
+                HistoryErrorKind::DivergentRecordBody(record.id()),
+            ))
+        }
+    }
+}
+
+macro_rules! history_record_from {
+    ($type:ty, $variant:ident) => {
+        impl From<$type> for HistoryRecord {
+            fn from(record: $type) -> Self {
+                Self::$variant(record)
+            }
+        }
+    };
+}
+
+history_record_from!(Grimoire, Grimoire);
+history_record_from!(RitualRevision, RitualRevision);
+history_record_from!(TetherResolution, TetherResolution);
+history_record_from!(Bloodline, Bloodline);
+history_record_from!(BloodlineAdvance, BloodlineAdvance);
+history_record_from!(GrimoireDerivation, GrimoireDerivation);
+
+/// Everything one history knows, and the only place it is checked.
+///
+/// The maps are the authority. `tethers_by_subject` beside them is a rebuildable
+/// index over the same absorbed records — an optimisation, never a second
+/// statement of what is true.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HistoryClosure {
+    grimoires: BTreeMap<GrimoireId, Grimoire>,
+    revisions: BTreeMap<RitualRevisionId, RitualRevision>,
+    tethers: BTreeMap<TetherResolutionId, TetherResolution>,
+    bloodlines: BTreeMap<BloodlineId, Bloodline>,
+    advances: BTreeMap<BloodlineAdvanceId, BloodlineAdvance>,
+    derivations: BTreeMap<GrimoireDerivationId, GrimoireDerivation>,
+    tethers_by_subject: BTreeMap<RitualRevisionId, Vec<TetherResolutionId>>,
+}
+
+impl HistoryClosure {
+    /// A history that knows nothing.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many records this history holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.grimoires.len()
+            + self.revisions.len()
+            + self.tethers.len()
+            + self.bloodlines.len()
+            + self.advances.len()
+            + self.derivations.len()
+    }
+
+    /// Whether this history holds nothing at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[must_use]
+    pub fn grimoire(&self, id: GrimoireId) -> Option<&Grimoire> {
+        self.grimoires.get(&id)
+    }
+
+    #[must_use]
+    pub fn revision(&self, id: RitualRevisionId) -> Option<&RitualRevision> {
+        self.revisions.get(&id)
+    }
+
+    #[must_use]
+    pub fn tether(&self, id: TetherResolutionId) -> Option<&TetherResolution> {
+        self.tethers.get(&id)
+    }
+
+    #[must_use]
+    pub fn bloodline(&self, id: BloodlineId) -> Option<&Bloodline> {
+        self.bloodlines.get(&id)
+    }
+
+    #[must_use]
+    pub fn advance(&self, id: BloodlineAdvanceId) -> Option<&BloodlineAdvance> {
+        self.advances.get(&id)
+    }
+
+    #[must_use]
+    pub fn derivation(&self, id: GrimoireDerivationId) -> Option<&GrimoireDerivation> {
+        self.derivations.get(&id)
+    }
+
+    /// Every tether asserting ancestry for one revision, in identity order.
+    #[must_use]
+    pub fn tethers_of(&self, subject: RitualRevisionId) -> Vec<&TetherResolution> {
+        self.tethers_by_subject
+            .get(&subject)
+            .map(|ids| ids.iter().filter_map(|id| self.tethers.get(id)).collect())
+            .unwrap_or_default()
+    }
+
+    /// Every revision of one Grimoire, in identity order.
+    #[must_use]
+    pub fn revisions_of(&self, grimoire: GrimoireId) -> Vec<&RitualRevision> {
+        self.revisions
+            .values()
+            .filter(|revision| revision.grimoire() == grimoire)
+            .collect()
+    }
+
+    /// Every Bloodline of one Grimoire, in identity order.
+    #[must_use]
+    pub fn bloodlines_of(&self, grimoire: GrimoireId) -> Vec<&Bloodline> {
+        self.bloodlines
+            .values()
+            .filter(|bloodline| bloodline.grimoire() == grimoire)
+            .collect()
+    }
+
+    /// Every advance of one Bloodline, in identity order.
+    #[must_use]
+    pub fn advances_of(&self, bloodline: BloodlineId) -> Vec<&BloodlineAdvance> {
+        self.advances
+            .values()
+            .filter(|advance| advance.bloodline() == bloodline)
+            .collect()
+    }
+
+    /// Whether this history already holds `id` with exactly this body.
+    fn converges(&self, record: &HistoryRecord) -> HistoryResult<bool> {
+        let existing = match record {
+            HistoryRecord::Grimoire(new) => self.grimoires.get(&new.id()).map(|held| held == new),
+            HistoryRecord::RitualRevision(new) => {
+                self.revisions.get(&new.id()).map(|held| held == new)
+            }
+            HistoryRecord::TetherResolution(new) => {
+                self.tethers.get(&new.id()).map(|held| held == new)
+            }
+            HistoryRecord::Bloodline(new) => self.bloodlines.get(&new.id()).map(|held| held == new),
+            HistoryRecord::BloodlineAdvance(new) => {
+                self.advances.get(&new.id()).map(|held| held == new)
+            }
+            HistoryRecord::GrimoireDerivation(new) => {
+                self.derivations.get(&new.id()).map(|held| held == new)
+            }
+        };
+        match existing {
+            None => Ok(false),
+            Some(true) => Ok(true),
+            Some(false) => Err(HistoryError::new(
+                record.id().to_string(),
+                HistoryErrorKind::DivergentRecordBody(record.id()),
+            )),
+        }
+    }
+
+    fn refuse(record: &HistoryRecord, kind: HistoryErrorKind) -> HistoryError {
+        HistoryError::new(record.id().to_string(), kind)
+    }
+
+    fn require_grimoire(
+        &self,
+        record: &HistoryRecord,
+        grimoire: GrimoireId,
+    ) -> HistoryResult<&Grimoire> {
+        self.grimoires.get(&grimoire).ok_or_else(|| {
+            Self::refuse(
+                record,
+                HistoryErrorKind::UnknownReferent(grimoire.as_record_id()),
+            )
+        })
+    }
+
+    fn require_revision(
+        &self,
+        record: &HistoryRecord,
+        revision: RitualRevisionId,
+    ) -> HistoryResult<&RitualRevision> {
+        self.revisions.get(&revision).ok_or_else(|| {
+            Self::refuse(
+                record,
+                HistoryErrorKind::UnknownReferent(revision.as_record_id()),
+            )
+        })
+    }
+
+    /// Checks that every asserted parent of `subject` is a revision of the same
+    /// Grimoire, and that asserting them would not make the subject its own
+    /// ancestor.
+    ///
+    /// This is the single implementation of the intra-Grimoire ancestry law. A
+    /// revision's intrinsic parents and a tether's asserted parents both arrive
+    /// here, so a forged cross-Grimoire edge cannot enter through the quieter of
+    /// the two doors.
+    fn check_asserted_parents(
+        &self,
+        record: &HistoryRecord,
+        grimoire: GrimoireId,
+        subject: Option<RitualRevisionId>,
+        parents: &[RitualRevisionId],
+    ) -> HistoryResult<()> {
+        for parent in parents {
+            let held = self.require_revision(record, *parent)?;
+            if held.grimoire() != grimoire {
+                return Err(Self::refuse(record, HistoryErrorKind::CrossGrimoireParent));
+            }
+            if let Some(subject) = subject
+                && (*parent == subject || descends_from(self, *parent, subject))
+            {
+                return Err(Self::refuse(record, HistoryErrorKind::AncestryCycle));
+            }
+        }
+        Ok(())
+    }
+
+    /// Absorbs one record into this history, or refuses it.
+    ///
+    /// Re-absorbing an identity with exactly the same body is ordinary
+    /// decentralized convergence and succeeds without changing anything.
+    /// Absorbing it with a different body is an integrity failure that changes
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryErrorKind::UnknownReferent`] when a record names a
+    /// record this history does not hold — deferrable while a closure is still
+    /// being assembled — and the specific closure invariant otherwise.
+    pub fn absorb(&mut self, record: HistoryRecord) -> HistoryResult<()> {
+        if self.converges(&record)? {
+            return Ok(());
+        }
+        match record {
+            HistoryRecord::Grimoire(grimoire) => {
+                self.grimoires.insert(grimoire.id(), grimoire);
+            }
+            HistoryRecord::RitualRevision(revision) => {
+                let held = HistoryRecord::RitualRevision(revision.clone());
+                self.require_grimoire(&held, revision.grimoire())?;
+                match revision.ancestry() {
+                    Ancestry::Root => {
+                        if self
+                            .revisions_of(revision.grimoire())
+                            .iter()
+                            .any(|other| other.is_root())
+                        {
+                            return Err(Self::refuse(
+                                &held,
+                                HistoryErrorKind::MultipleGrimoireRoots,
+                            ));
+                        }
+                    }
+                    Ancestry::Parents(parents) => self.check_asserted_parents(
+                        &held,
+                        revision.grimoire(),
+                        None,
+                        parents.as_slice(),
+                    )?,
+                    Ancestry::Unresolved => {}
+                }
+                self.revisions.insert(revision.id(), revision);
+            }
+            HistoryRecord::TetherResolution(tether) => {
+                let held = HistoryRecord::TetherResolution(tether.clone());
+                let subject = self.require_revision(&held, tether.subject())?;
+                if !matches!(subject.ancestry(), Ancestry::Unresolved) {
+                    return Err(Self::refuse(
+                        &held,
+                        HistoryErrorKind::TetherSubjectNotUnresolved,
+                    ));
+                }
+                let grimoire = subject.grimoire();
+                self.check_asserted_parents(
+                    &held,
+                    grimoire,
+                    Some(tether.subject()),
+                    tether.parents(),
+                )?;
+                self.tethers_by_subject
+                    .entry(tether.subject())
+                    .or_default()
+                    .push(tether.id());
+                self.tethers.insert(tether.id(), tether);
+            }
+            HistoryRecord::Bloodline(bloodline) => {
+                let held = HistoryRecord::Bloodline(bloodline.clone());
+                self.require_grimoire(&held, bloodline.grimoire())?;
+                self.bloodlines.insert(bloodline.id(), bloodline);
+            }
+            HistoryRecord::BloodlineAdvance(advance) => {
+                self.absorb_advance(advance)?;
+            }
+            HistoryRecord::GrimoireDerivation(derivation) => {
+                let held = HistoryRecord::GrimoireDerivation(derivation.clone());
+                let source = self
+                    .require_revision(&held, derivation.source_revision())?
+                    .grimoire();
+                let destination = self.require_revision(&held, derivation.destination_root())?;
+                if destination.grimoire() == source {
+                    return Err(Self::refuse(
+                        &held,
+                        HistoryErrorKind::DerivationWithinOneGrimoire,
+                    ));
+                }
+                if !destination.is_root() {
+                    return Err(Self::refuse(
+                        &held,
+                        HistoryErrorKind::DerivationDestinationNotRoot,
+                    ));
+                }
+                self.derivations.insert(derivation.id(), derivation);
+            }
+        }
+        Ok(())
+    }
+
+    fn absorb_advance(&mut self, advance: BloodlineAdvance) -> HistoryResult<()> {
+        let held = HistoryRecord::BloodlineAdvance(advance.clone());
+        let bloodline = self
+            .bloodlines
+            .get(&advance.bloodline())
+            .ok_or_else(|| {
+                Self::refuse(
+                    &held,
+                    HistoryErrorKind::UnknownReferent(advance.bloodline().as_record_id()),
+                )
+            })?
+            .grimoire();
+        let target = self.require_revision(&held, advance.target())?;
+        if target.grimoire() != bloodline {
+            return Err(Self::refuse(
+                &held,
+                HistoryErrorKind::AdvanceTargetOutsideGrimoire,
+            ));
+        }
+        if !tethered(self, advance.target()) {
+            return Err(Self::refuse(
+                &held,
+                HistoryErrorKind::AdvanceTargetUntethered,
+            ));
+        }
+
+        let mut observed_targets = Vec::new();
+        for observed in advance.observed_frontier().as_slice() {
+            let earlier = self.advances.get(observed).ok_or_else(|| {
+                Self::refuse(
+                    &held,
+                    HistoryErrorKind::UnknownReferent(observed.as_record_id()),
+                )
+            })?;
+            if earlier.bloodline() != advance.bloodline() {
+                return Err(Self::refuse(
+                    &held,
+                    HistoryErrorKind::ForeignFrontierAdvance,
+                ));
+            }
+            observed_targets.push(earlier.target());
+        }
+
+        // Ordinary advancement is ancestry-monotonic *relative to the frontier
+        // it observed*: the selection either restates one of that frontier's
+        // targets or continues from one of them. Whether the observed frontier
+        // was the Bloodline's whole current frontier is a separate, local
+        // question — see `check_advance` — because a stale observed frontier is
+        // exactly how legitimate rival Scion claimants arise.
+        if !observed_targets.is_empty()
+            && !observed_targets.iter().any(|observed| {
+                *observed == advance.target() || descends_from(self, advance.target(), *observed)
+            })
+        {
+            return Err(Self::refuse(&held, HistoryErrorKind::NonMonotonicAdvance));
+        }
+
+        self.advances.insert(advance.id(), advance);
+        Ok(())
+    }
+
+    /// Assembles a history from records in any order.
+    ///
+    /// Records whose referents have not been absorbed yet are deferred and
+    /// retried, so an enumeration that arrives in registry order rather than
+    /// dependency order still meets exactly the same validation. Every other
+    /// rejection stops the assembly immediately, and a set of records that can
+    /// never resolve — mutually referential parentage, for instance — fails
+    /// closed with the referent it was still waiting for.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first closure invariant any record violates.
+    pub fn assemble(records: Vec<HistoryRecord>) -> HistoryResult<Self> {
+        let mut closure = Self::new();
+        let mut pending = records;
+        loop {
+            let mut deferred: Vec<(HistoryRecord, HistoryError)> = Vec::new();
+            let mut absorbed_any = false;
+            for record in pending {
+                match closure.absorb(record.clone()) {
+                    Ok(()) => absorbed_any = true,
+                    Err(fault) if matches!(fault.kind(), HistoryErrorKind::UnknownReferent(_)) => {
+                        deferred.push((record, fault));
+                    }
+                    Err(fault) => return Err(fault),
+                }
+            }
+            if deferred.is_empty() {
+                return Ok(closure);
+            }
+            if !absorbed_any {
+                let (_, fault) = deferred.swap_remove(0);
+                return Err(fault);
+            }
+            pending = deferred.into_iter().map(|(record, _)| record).collect();
+        }
+    }
+
+    /// The local rule an authoring command applies before creating a Bloodline.
+    ///
+    /// Normal direct authoring rejects a second Bloodline with the same name in
+    /// one Grimoire. This is not global identity: two disconnected replicas may
+    /// still create same-name Bloodlines, and [`Self::absorb`] accepts the
+    /// collision so the ambiguity is preserved and surfaced rather than resolved
+    /// by arrival order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryErrorKind::DuplicateBloodlineName`].
+    pub fn check_bloodline_creation(&self, bloodline: &Bloodline) -> HistoryResult<()> {
+        if self
+            .bloodlines_of(bloodline.grimoire())
+            .iter()
+            .any(|held| held.name() == bloodline.name() && held.id() != bloodline.id())
+        {
+            return Err(HistoryError::new(
+                bloodline.id().to_string(),
+                HistoryErrorKind::DuplicateBloodlineName(bloodline.name().to_string()),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The local rule an authoring command applies before recording an advance.
+    ///
+    /// An ordinary advance must observe exactly the Bloodline's current frontier
+    /// as this replica knows it, so a known divergent frontier cannot be
+    /// silently collapsed by a single-frontier advance and a known stale
+    /// frontier cannot create a rival claimant without the operator being told.
+    /// [`Self::absorb`] does not apply this rule: a converged history legitimately
+    /// contains advances recorded against frontiers their authors could not have
+    /// known were stale.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryErrorKind::StaleObservedFrontier`].
+    pub fn check_advance(&self, advance: &BloodlineAdvance) -> HistoryResult<()> {
+        let current = advance_frontier(self, advance.bloodline());
+        if current == advance.observed_frontier().as_slice() {
+            Ok(())
+        } else {
+            Err(HistoryError::new(
+                advance.id().to_string(),
+                HistoryErrorKind::StaleObservedFrontier,
+            ))
+        }
+    }
+}
+
+/// A failure of one composed history operation: the store's, or the domain's.
+///
+/// Both taxonomies survive rather than being flattened into one string, because
+/// "the disk could not answer" and "this history would be false" are different
+/// answers that call for different responses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryOperationError {
+    Storage(StoreError),
+    History(HistoryError),
+}
+
+impl fmt::Display for HistoryOperationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Storage(error) => error.fmt(f),
+            Self::History(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for HistoryOperationError {}
+
+impl From<StoreError> for HistoryOperationError {
+    fn from(error: StoreError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<HistoryError> for HistoryOperationError {
+    fn from(error: HistoryError) -> Self {
+        Self::History(error)
+    }
+}
+
+/// The outcome of one composed history operation.
+pub type OperationResult<T> = Result<T, HistoryOperationError>;
+
+/// Preserves one record body, returning the token admission requires.
+///
+/// # Errors
+///
+/// Returns the encoding rejection, or the storage failure that prevented the
+/// body from becoming durable.
+pub fn preserve_record<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    record: &HistoryRecord,
+) -> OperationResult<Preserved> {
+    let bytes = record.to_canonical_bytes()?;
+    Ok(content.preserve(record.digest_domain(), &bytes)?)
+}
+
+/// Records one independently meaningful history observation.
+///
+/// Each primitive is individually atomic. If a composite porcelain operation
+/// fails after this one finalized, the record it finalized remains truthful
+/// history: a revision with no later advance, a tether with no post-tether
+/// advance, and a newly created Bloodline with no selection are valid states, not
+/// corruption.
+///
+/// # Errors
+///
+/// Returns the domain rejection when `record` would contradict `history`, or the
+/// storage failure that prevented the observation from becoming durable.
+pub fn record_observation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    history: &mut HistoryClosure,
+    record: &HistoryRecord,
+) -> OperationResult<Finalized>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    history.absorb(record.clone())?;
+    let body = preserve_record(content, record)?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(record.id(), body)?;
+    Ok(transaction.finalize()?)
+}
+
+/// Establishes a Grimoire and its initial Root revision in one transaction.
+///
+/// This is the one atomic multi-record group in the history model. They remain
+/// two distinct semantic records; what they share is a durability boundary, so
+/// ordinary creation can never finalize a Grimoire with no usable root because a
+/// command died between two writes. An abandoned transaction leaves neither.
+///
+/// # Errors
+///
+/// Returns the domain rejection when the pair is not a Grimoire plus its own
+/// affirmative Root, or the storage failure that prevented the group from
+/// becoming durable. On any failure `history` is left untouched.
+pub fn establish_grimoire<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    history: &mut HistoryClosure,
+    grimoire: Grimoire,
+    root: RitualRevision,
+) -> OperationResult<Finalized>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut proposed = history.clone();
+    let grimoire = HistoryRecord::Grimoire(grimoire);
+    let root = HistoryRecord::RitualRevision(root);
+    proposed.absorb(grimoire.clone())?;
+    proposed.absorb(root.clone())?;
+
+    let grimoire_body = preserve_record(content, &grimoire)?;
+    let root_body = preserve_record(content, &root)?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(grimoire.id(), grimoire_body)?;
+    transaction.admit(root.id(), root_body)?;
+    let finalized = transaction.finalize()?;
+    *history = proposed;
+    Ok(finalized)
+}
+
+/// Reads every history record the registry has admitted.
+///
+/// This is the ordinary read path, and it is the same three primitives
+/// verification uses: enumerate admissions, load each body through the one
+/// trusted content read, decode it through the one decoder, and absorb it
+/// through the one validator.
+///
+/// # Errors
+///
+/// Returns the first domain rejection, or the storage failure that stopped the
+/// read.
+pub fn load_history<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> OperationResult<HistoryClosure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    Ok(HistoryClosure::assemble(read_records(content, registry)?)?)
+}
+
+fn read_records<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> OperationResult<Vec<HistoryRecord>>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut records = Vec::new();
+    for kind in HistoryRecord::KINDS {
+        for admission in registry.enumerate(Some(kind))? {
+            let bytes = content.load(&admission.digest())?;
+            records.push(HistoryRecord::decode(admission.id(), &bytes)?);
+        }
+    }
+    Ok(records)
+}
+
+/// What one exhaustive walk of a reopened history found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryVerificationReport {
+    substrate: VerificationReport,
+    findings: Vec<HistoryError>,
+    records_decoded: usize,
+}
+
+impl HistoryVerificationReport {
+    /// What the storage substrate's own exhaustive walk found.
+    #[must_use]
+    pub const fn substrate(&self) -> &VerificationReport {
+        &self.substrate
+    }
+
+    /// Every semantic fault the history walk found.
+    #[must_use]
+    pub fn findings(&self) -> &[HistoryError] {
+        &self.findings
+    }
+
+    /// How many history record bodies were decoded through the one decoder.
+    #[must_use]
+    pub const fn records_decoded(&self) -> usize {
+        self.records_decoded
+    }
+
+    /// Whether both walks saw everything whole and found nothing wrong.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.substrate.is_clean() && self.findings.is_empty()
+    }
+}
+
+impl fmt::Display for HistoryVerificationReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.substrate)?;
+        writeln!(f, "{} history records decoded", self.records_decoded)?;
+        for finding in &self.findings {
+            writeln!(f, "FAULT    {finding}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Verifies a reopened store's history exhaustively.
+///
+/// The substrate half is [`giwri_store::verify`] unchanged: this crate does not
+/// reimplement the walk that establishes every admission's body is present and
+/// verifies under the identity that named it. What it adds above that is the
+/// semantic half — decoding each history body through the one decoder and
+/// assembling them through the one validator — so verification cannot conclude
+/// that a history is sound by a rule ordinary reads do not apply.
+#[must_use]
+pub fn verify_history<P, R>(content: &ContentStore<P>, registry: &R) -> HistoryVerificationReport
+where
+    P: PhysicalObjectStore + giwri_store::EnumeratesContent,
+    R: RecordRegistry,
+{
+    let substrate = verify(content, registry);
+    let (records_decoded, findings) = match read_records(content, registry) {
+        Ok(records) => {
+            let decoded = records.len();
+            match HistoryClosure::assemble(records) {
+                Ok(_) => (decoded, Vec::new()),
+                Err(fault) => (decoded, vec![fault]),
+            }
+        }
+        // A storage failure is already the substrate walk's finding; a domain
+        // rejection during the read is this walk's.
+        Err(HistoryOperationError::Storage(_)) => (0, Vec::new()),
+        Err(HistoryOperationError::History(fault)) => (0, vec![fault]),
+    };
+    HistoryVerificationReport {
+        substrate,
+        findings,
+        records_decoded,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history_fixture as fixture;
+    use crate::history_query::{Selection, scion};
+    use crate::record_body::HistoryName;
+    use giwri_store::{
+        ContentStore, DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry,
+        RecordingDurability, RegistryFailPoint,
+    };
+    use std::sync::Arc;
+
+    const GRIMOIRE: u64 = 1;
+    const OTHER_GRIMOIRE: u64 = 2;
+    const R1: u64 = 10;
+    const R2: u64 = 11;
+    const R3: u64 = 12;
+    const D4: u64 = 13;
+    const D5: u64 = 14;
+    const STABLE: u64 = 30;
+    const A1: u64 = 40;
+
+    fn grimoire() -> GrimoireId {
+        fixture::identity_at(GRIMOIRE)
+    }
+
+    fn stable() -> BloodlineId {
+        fixture::identity_at(STABLE)
+    }
+
+    fn revision(index: u64) -> RitualRevisionId {
+        fixture::identity_at(index)
+    }
+
+    /// A Grimoire with a root, one child, one unresolved revision beneath it,
+    /// and a Bloodline selecting the root.
+    fn base() -> Vec<HistoryRecord> {
+        vec![
+            fixture::grimoire(GRIMOIRE).into(),
+            fixture::root(R1, grimoire()).into(),
+            fixture::child(R2, grimoire(), &[R1]).into(),
+            fixture::unresolved(D4, grimoire()).into(),
+            fixture::child(D5, grimoire(), &[D4]).into(),
+            fixture::bloodline(STABLE, grimoire(), "stable").into(),
+            fixture::advance(A1, stable(), R1, &[]).into(),
+        ]
+    }
+
+    fn history() -> HistoryClosure {
+        HistoryClosure::assemble(base()).expect("the base history is sound")
+    }
+
+    fn refused(records: Vec<HistoryRecord>) -> HistoryError {
+        HistoryClosure::assemble(records).expect_err("the history is not sound")
+    }
+
+    #[test]
+    fn an_empty_history_knows_nothing_and_says_so() {
+        let empty = HistoryClosure::new();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty, HistoryClosure::default());
+        assert!(empty.grimoire(grimoire()).is_none());
+        assert!(empty.revision(revision(R1)).is_none());
+        assert!(empty.tether(fixture::identity_at(20)).is_none());
+        assert!(empty.bloodline(stable()).is_none());
+        assert!(empty.advance(fixture::identity_at(A1)).is_none());
+        assert!(empty.derivation(fixture::identity_at(50)).is_none());
+        assert!(empty.tethers_of(revision(D4)).is_empty());
+        assert!(format!("{empty:?}").contains("HistoryClosure"));
+
+        let assembled = history();
+        assert_eq!(assembled.len(), 7);
+        assert!(!assembled.is_empty());
+    }
+
+    /// Invariant 1, both directions. The forged edge fails closed through the
+    /// same path a read or a verification would have used.
+    #[test]
+    fn revision_parentage_is_strictly_intra_grimoire() {
+        let mut records = base();
+        records.push(fixture::grimoire(OTHER_GRIMOIRE).into());
+        records.push(fixture::root(20, fixture::identity_at(OTHER_GRIMOIRE)).into());
+        HistoryClosure::assemble(records.clone()).expect("two Grimoires side by side are fine");
+
+        // A revision of the second Grimoire naming a parent in the first.
+        records.push(fixture::child(21, fixture::identity_at(OTHER_GRIMOIRE), &[R1]).into());
+        let fault = refused(records);
+        assert_eq!(fault.kind(), &HistoryErrorKind::CrossGrimoireParent);
+        assert_eq!(fault.location(), fixture::rendered::<RitualRevisionId>(21));
+    }
+
+    /// Invariant 3: a tether's asserted parents are intra-Grimoire too, so the
+    /// quieter door is not a way around invariant 1.
+    #[test]
+    fn tether_parentage_is_strictly_intra_grimoire() {
+        let mut records = base();
+        records.push(fixture::grimoire(OTHER_GRIMOIRE).into());
+        records.push(fixture::root(20, fixture::identity_at(OTHER_GRIMOIRE)).into());
+        records.push(fixture::tether(21, D4, &[20]).into());
+
+        assert_eq!(
+            refused(records).kind(),
+            &HistoryErrorKind::CrossGrimoireParent
+        );
+    }
+
+    /// Invariant 3: a tether may target only an `Unresolved` subject.
+    #[test]
+    fn a_tether_resolves_only_an_unresolved_subject() {
+        let mut sound = base();
+        sound.push(fixture::tether(20, D4, &[R2]).into());
+        let closure = HistoryClosure::assemble(sound).expect("D4 was recorded as Unresolved");
+        assert_eq!(closure.tethers_of(revision(D4)).len(), 1);
+        assert!(closure.tether(fixture::identity_at(20)).is_some());
+
+        for settled in [R1, R2] {
+            let mut records = base();
+            records.push(fixture::tether(21, settled, &[R1]).into());
+            assert_eq!(
+                refused(records).kind(),
+                &HistoryErrorKind::TetherSubjectNotUnresolved,
+                "for revision {settled}"
+            );
+        }
+    }
+
+    /// Invariant 3: composed ancestry stays acyclic. Asserting a descendant as a
+    /// parent of its own ancestor is refused.
+    #[test]
+    fn composed_tether_ancestry_stays_acyclic() {
+        let mut records = base();
+        // D5 already descends from D4, so tethering D4 beneath D5 would close a
+        // loop; so would naming D4 as its own parent.
+        records.push(fixture::tether(20, D4, &[D5]).into());
+        assert_eq!(refused(records).kind(), &HistoryErrorKind::AncestryCycle);
+
+        let mut records = base();
+        records.push(fixture::tether(21, D4, &[D4]).into());
+        assert_eq!(refused(records).kind(), &HistoryErrorKind::AncestryCycle);
+
+        // Mutually referential parentage can never resolve, and fails closed on
+        // the referent the assembly was still waiting for rather than looping.
+        let cycle = refused(vec![
+            fixture::grimoire(GRIMOIRE).into(),
+            fixture::child(R2, grimoire(), &[R3]).into(),
+            fixture::child(R3, grimoire(), &[R2]).into(),
+        ]);
+        assert!(matches!(cycle.kind(), HistoryErrorKind::UnknownReferent(_)));
+    }
+
+    /// Invariant 4, both directions.
+    #[test]
+    fn a_grimoire_has_exactly_one_affirmative_root() {
+        let mut records = base();
+        records.push(fixture::root(20, grimoire()).into());
+        let fault = refused(records);
+        assert_eq!(fault.kind(), &HistoryErrorKind::MultipleGrimoireRoots);
+        assert_eq!(fault.location(), fixture::rendered::<RitualRevisionId>(20));
+
+        // A second Grimoire's own root is not a second root of the first.
+        let mut records = base();
+        records.push(fixture::grimoire(OTHER_GRIMOIRE).into());
+        records.push(fixture::root(21, fixture::identity_at(OTHER_GRIMOIRE)).into());
+        HistoryClosure::assemble(records).expect("each Grimoire has its own root");
+    }
+
+    #[test]
+    fn every_record_names_a_referent_this_history_holds() {
+        let unknown_grimoire = fixture::identity_at::<GrimoireId>(99);
+        let cases: [(HistoryRecord, RecordId); 6] = [
+            (
+                fixture::root(20, unknown_grimoire).into(),
+                unknown_grimoire.as_record_id(),
+            ),
+            (
+                fixture::bloodline(31, unknown_grimoire, "other").into(),
+                unknown_grimoire.as_record_id(),
+            ),
+            (
+                fixture::tether(20, 99, &[R1]).into(),
+                fixture::identity_at::<RitualRevisionId>(99).as_record_id(),
+            ),
+            (
+                fixture::advance(41, fixture::identity_at(99), R1, &[]).into(),
+                fixture::identity_at::<BloodlineId>(99).as_record_id(),
+            ),
+            (
+                fixture::advance(41, stable(), 99, &[]).into(),
+                fixture::identity_at::<RitualRevisionId>(99).as_record_id(),
+            ),
+            (
+                fixture::derivation(50, 99, R1).into(),
+                fixture::identity_at::<RitualRevisionId>(99).as_record_id(),
+            ),
+        ];
+        for (record, referent) in cases {
+            let mut records = base();
+            records.push(record);
+            assert_eq!(
+                refused(records).kind(),
+                &HistoryErrorKind::UnknownReferent(referent)
+            );
+        }
+
+        // An advance whose observed frontier names an advance nobody recorded.
+        let mut records = base();
+        records.push(fixture::advance(41, stable(), R2, &[99]).into());
+        assert_eq!(
+            refused(records).kind(),
+            &HistoryErrorKind::UnknownReferent(
+                fixture::identity_at::<BloodlineAdvanceId>(99).as_record_id()
+            )
+        );
+    }
+
+    #[test]
+    fn selection_authority_is_checked_against_the_bloodlines_own_grimoire() {
+        // A target in another Grimoire.
+        let mut records = base();
+        records.push(fixture::grimoire(OTHER_GRIMOIRE).into());
+        records.push(fixture::root(20, fixture::identity_at(OTHER_GRIMOIRE)).into());
+        records.push(fixture::advance(41, stable(), 20, &[]).into());
+        assert_eq!(
+            refused(records).kind(),
+            &HistoryErrorKind::AdvanceTargetOutsideGrimoire
+        );
+
+        // An untethered target: a Bloodline traverses root-connected ancestry.
+        let mut records = base();
+        records.push(fixture::advance(41, stable(), D4, &[]).into());
+        assert_eq!(
+            refused(records).kind(),
+            &HistoryErrorKind::AdvanceTargetUntethered
+        );
+
+        // A frontier naming another Bloodline's advance.
+        let mut records = base();
+        records.push(fixture::bloodline(31, grimoire(), "experiment").into());
+        records.push(fixture::advance(41, fixture::identity_at(31), R1, &[]).into());
+        records.push(fixture::advance(42, stable(), R2, &[41]).into());
+        assert_eq!(
+            refused(records).kind(),
+            &HistoryErrorKind::ForeignFrontierAdvance
+        );
+    }
+
+    /// Ordinary advancement continues the frontier it observed: the target is
+    /// one of that frontier's targets, or descends from one.
+    #[test]
+    fn advancement_is_ancestry_monotonic_relative_to_its_observed_frontier() {
+        let mut records = base();
+        records.push(fixture::child(R3, grimoire(), &[R2]).into());
+        // Forward to a descendant, and idempotently onto the same revision.
+        records.push(fixture::advance(41, stable(), R3, &[A1]).into());
+        records.push(fixture::advance(42, stable(), R3, &[41]).into());
+        let closure = HistoryClosure::assemble(records).expect("both continue the line");
+        assert_eq!(scion(&closure, stable()), Selection::Scion(revision(R3)));
+
+        // Backwards onto an ancestor of the observed target.
+        let mut records = base();
+        records.push(fixture::child(R3, grimoire(), &[R2]).into());
+        records.push(fixture::advance(41, stable(), R3, &[A1]).into());
+        records.push(fixture::advance(42, stable(), R2, &[41]).into());
+        assert_eq!(
+            refused(records).kind(),
+            &HistoryErrorKind::NonMonotonicAdvance
+        );
+
+        // Sideways onto an unrelated sibling.
+        let mut records = base();
+        records.push(fixture::child(R3, grimoire(), &[R1]).into());
+        records.push(fixture::advance(41, stable(), R2, &[A1]).into());
+        records.push(fixture::advance(42, stable(), R3, &[41]).into());
+        assert_eq!(
+            refused(records).kind(),
+            &HistoryErrorKind::NonMonotonicAdvance
+        );
+
+        // A first selection observes nothing and may name any tethered revision.
+        let mut records = base();
+        records.push(fixture::bloodline(31, grimoire(), "experiment").into());
+        records.push(fixture::advance(41, fixture::identity_at(31), R2, &[]).into());
+        HistoryClosure::assemble(records).expect("a first selection is unconstrained");
+    }
+
+    /// Invariant on cross-Grimoire derivation, both directions.
+    #[test]
+    fn a_fork_crosses_a_grimoire_boundary_into_an_affirmative_root() {
+        let mut records = base();
+        records.push(fixture::grimoire(OTHER_GRIMOIRE).into());
+        records.push(fixture::root(20, fixture::identity_at(OTHER_GRIMOIRE)).into());
+        records.push(fixture::derivation(50, R2, 20).into());
+        let closure = HistoryClosure::assemble(records.clone()).expect("a well-formed fork");
+        let derivation = closure
+            .derivation(fixture::identity_at(50))
+            .expect("recorded");
+        assert_eq!(derivation.source_revision(), revision(R2));
+        assert_eq!(derivation.destination_root(), revision(20));
+
+        // Within one Grimoire it is not a fork.
+        let mut same = base();
+        same.push(fixture::derivation(51, R1, R2).into());
+        assert_eq!(
+            refused(same).kind(),
+            &HistoryErrorKind::DerivationWithinOneGrimoire
+        );
+
+        // The destination must be its Grimoire's affirmative Root.
+        let mut not_root = records;
+        not_root.push(fixture::child(21, fixture::identity_at(OTHER_GRIMOIRE), &[20]).into());
+        not_root.push(fixture::derivation(52, R2, 21).into());
+        assert_eq!(
+            refused(not_root).kind(),
+            &HistoryErrorKind::DerivationDestinationNotRoot
+        );
+    }
+
+    /// Copied observations reconverge by identity; a different body under one
+    /// identity is an integrity failure that changes nothing.
+    #[test]
+    fn one_identity_converges_with_its_own_body_and_refuses_another() {
+        let mut closure = history();
+        let before = closure.clone();
+
+        for record in base() {
+            closure
+                .absorb(record)
+                .expect("re-absorbing an identical observation converges");
+        }
+        assert_eq!(closure, before, "convergence changes nothing");
+
+        let relabelled = Grimoire::new(
+            fixture::identity_at(GRIMOIRE),
+            fixture::authority(),
+            Some(HistoryName::new("here", "renamed").expect("recordable")),
+        );
+        let fault = closure
+            .absorb(relabelled.into())
+            .expect_err("one identity names one body");
+        assert!(matches!(
+            fault.kind(),
+            HistoryErrorKind::DivergentRecordBody(_)
+        ));
+        assert_eq!(closure, before, "a refused absorption changes nothing");
+
+        // Every family reports the same way.
+        for record in [
+            HistoryRecord::from(fixture::revision(
+                R1,
+                grimoire(),
+                crate::ritual_revision::Ancestry::Unresolved,
+            )),
+            fixture::bloodline(STABLE, grimoire(), "renamed").into(),
+            fixture::advance(A1, stable(), R2, &[]).into(),
+        ] {
+            assert!(matches!(
+                closure
+                    .absorb(record)
+                    .expect_err("one identity names one body")
+                    .kind(),
+                HistoryErrorKind::DivergentRecordBody(_)
+            ));
+        }
+
+        let mut with_tether = history();
+        with_tether
+            .absorb(fixture::tether(20, D4, &[R2]).into())
+            .expect("a sound tether");
+        with_tether
+            .absorb(fixture::tether(20, D4, &[R2]).into())
+            .expect("converges");
+        assert_eq!(with_tether.tethers_of(revision(D4)).len(), 1);
+        assert!(matches!(
+            with_tether
+                .absorb(fixture::tether(20, D4, &[R1]).into())
+                .expect_err("a different body")
+                .kind(),
+            HistoryErrorKind::DivergentRecordBody(_)
+        ));
+
+        let mut with_derivation = history();
+        with_derivation
+            .absorb(fixture::grimoire(OTHER_GRIMOIRE).into())
+            .expect("second Grimoire");
+        with_derivation
+            .absorb(fixture::root(20, fixture::identity_at(OTHER_GRIMOIRE)).into())
+            .expect("its root");
+        with_derivation
+            .absorb(fixture::derivation(50, R2, 20).into())
+            .expect("a fork");
+        with_derivation
+            .absorb(fixture::derivation(50, R2, 20).into())
+            .expect("converges");
+        assert!(matches!(
+            with_derivation
+                .absorb(fixture::derivation(50, R1, 20).into())
+                .expect_err("a different body")
+                .kind(),
+            HistoryErrorKind::DivergentRecordBody(_)
+        ));
+    }
+
+    /// Assembly meets the same validation whichever order records arrive in.
+    #[test]
+    fn assembly_defers_referents_rather_than_requiring_dependency_order() {
+        let mut reversed = base();
+        reversed.reverse();
+        assert_eq!(
+            HistoryClosure::assemble(reversed).expect("order does not change validity"),
+            history()
+        );
+
+        // A record whose referent nothing will ever supply fails closed.
+        let orphan = refused(vec![fixture::root(R1, grimoire()).into()]);
+        assert_eq!(
+            orphan.kind(),
+            &HistoryErrorKind::UnknownReferent(grimoire().as_record_id())
+        );
+        assert!(
+            HistoryClosure::assemble(Vec::new())
+                .expect("nothing is a valid history")
+                .is_empty()
+        );
+    }
+
+    /// The genuinely local rules refuse writes that a converged history must
+    /// still be able to hold.
+    #[test]
+    fn direct_authoring_refuses_what_convergence_must_still_represent() {
+        let closure = history();
+
+        let collision = fixture::bloodline(31, grimoire(), "stable");
+        let refused_name = closure
+            .check_bloodline_creation(&collision)
+            .expect_err("this Grimoire already maintains a 'stable'");
+        assert_eq!(
+            refused_name.kind(),
+            &HistoryErrorKind::DuplicateBloodlineName("stable".to_owned())
+        );
+        closure
+            .check_bloodline_creation(&fixture::bloodline(31, grimoire(), "experiment"))
+            .expect("a distinct name is fine");
+        closure
+            .check_bloodline_creation(&fixture::bloodline(STABLE, grimoire(), "stable"))
+            .expect("re-offering the same Bloodline is not a collision");
+        closure
+            .check_bloodline_creation(&fixture::bloodline(
+                31,
+                fixture::identity_at(OTHER_GRIMOIRE),
+                "stable",
+            ))
+            .expect("another Grimoire may maintain its own 'stable'");
+
+        // Yet absorption accepts the collision, because divergence is preserved.
+        let mut records = base();
+        records.push(collision.clone().into());
+        let converged = HistoryClosure::assemble(records).expect("both remain valid");
+        assert_eq!(converged.bloodlines_of(grimoire()).len(), 2);
+
+        // An advance must observe this replica's whole current frontier.
+        closure
+            .check_advance(&fixture::advance(41, stable(), R2, &[A1]))
+            .expect("A1 is the current frontier");
+        let stale = closure
+            .check_advance(&fixture::advance(41, stable(), R2, &[]))
+            .expect_err("the frontier is not empty");
+        assert_eq!(stale.kind(), &HistoryErrorKind::StaleObservedFrontier);
+
+        // Yet absorption accepts the stale-frontier advance, which is exactly
+        // how legitimate rival Scion claimants arise.
+        let mut records = base();
+        records.push(fixture::child(R3, grimoire(), &[R2]).into());
+        records.push(fixture::advance(41, stable(), R2, &[A1]).into());
+        records.push(fixture::advance(42, stable(), R3, &[A1]).into());
+        let divergent = HistoryClosure::assemble(records).expect("both are truthful");
+        assert_eq!(
+            scion(&divergent, stable()),
+            Selection::Rival(vec![revision(R2), revision(R3)])
+        );
+        assert_eq!(collision.name().as_str(), "stable");
+    }
+
+    #[test]
+    fn a_record_body_is_decoded_under_the_identity_that_was_admitted() {
+        for record in base() {
+            let bytes = record.to_canonical_bytes().expect("encodes");
+            assert_eq!(
+                HistoryRecord::decode(record.id(), &bytes).expect("reads back"),
+                record
+            );
+            assert!(record.digest_domain().as_str().contains("history"));
+        }
+
+        // A registry association naming one record with another's bytes.
+        let grimoire = fixture::grimoire(GRIMOIRE);
+        let bytes = grimoire.to_canonical_bytes().expect("encodes");
+        let other = fixture::identity_at::<GrimoireId>(OTHER_GRIMOIRE).as_record_id();
+        let fault = HistoryRecord::decode(other, &bytes)
+            .expect_err("the body carries a different identity");
+        assert!(matches!(
+            fault.kind(),
+            HistoryErrorKind::DivergentRecordBody(_)
+        ));
+
+        // A family outside the history authority set.
+        let waking = RecordId::new(RecordKind::Waking, fixture::uuid_at(1)).expect("v7");
+        assert_eq!(
+            HistoryRecord::decode(waking, &bytes)
+                .expect_err("not a history record")
+                .kind(),
+            &HistoryErrorKind::NotAHistoryRecord(RecordKind::Waking)
+        );
+
+        assert_eq!(HistoryRecord::KINDS.len(), 6);
+        assert!(HistoryRecord::KINDS.contains(&RecordKind::GrimoireDerivation));
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_encoded_is_not_preserved() {
+        let (content, _) = fixture::memory_store();
+        let unencodable = Grimoire::new(
+            fixture::identity_at(GRIMOIRE),
+            giwri_core::AuthorityContext::new(
+                giwri_core::ObservationTimestamp::new(i64::MAX, giwri_core::ClockQuality::Unknown),
+                fixture::authority().principal().clone(),
+                fixture::authority().invocation().clone(),
+            ),
+            None,
+        );
+        let fault = preserve_record(&content, &unencodable.into())
+            .expect_err("a body with no canonical encoding is never preserved");
+        assert!(matches!(fault, HistoryOperationError::History(_)));
+        assert!(fault.to_string().contains("no exact canonical JSON number"));
+        assert!(format!("{fault:?}").contains("History"));
+
+        let as_error: &dyn std::error::Error = &fault;
+        assert!(!as_error.to_string().is_empty());
+    }
+
+    /// Grimoire creation is the one atomic multi-record group: both records
+    /// become visible together, or neither does.
+    #[test]
+    fn a_grimoire_and_its_initial_root_finalize_together_or_not_at_all() {
+        let content = ContentStore::new(MemoryObjectStore::new());
+        let observer = Arc::new(RecordingDurability::aborting_at_registry(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+        ));
+        let interrupted =
+            MemoryRecordRegistry::observed_by(DurabilityObservation::by(observer.clone()));
+        let mut history = HistoryClosure::new();
+
+        let refused = establish_grimoire(
+            &content,
+            &interrupted,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, grimoire()),
+        )
+        .expect_err("the observer stops the group at its barrier");
+        assert!(matches!(refused, HistoryOperationError::Storage(_)));
+        assert!(
+            !refused.to_string().is_empty(),
+            "a storage rejection renders through the store's own taxonomy"
+        );
+        assert!(
+            observer
+                .registry_reached()
+                .contains(&RegistryFailPoint::BeforeFinalizationBarrier)
+        );
+
+        // Reopening exposes neither record, and the domain state is untouched.
+        assert!(interrupted.is_empty(), "an abandoned group leaves nothing");
+        assert!(history.is_empty(), "and the history never absorbed it");
+        assert!(
+            load_history(&content, &interrupted)
+                .expect("an empty authority namespace reads")
+                .is_empty()
+        );
+
+        // Retried without the interruption, both records arrive together.
+        let registry = MemoryRecordRegistry::new();
+        let finalized = establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, grimoire()),
+        )
+        .expect("the group finalizes");
+        assert_eq!(finalized.len(), 2, "one transaction, two admissions");
+        assert_eq!(history.len(), 2);
+        assert_eq!(
+            load_history(&content, &registry).expect("reads"),
+            history,
+            "what the store holds is what the domain absorbed"
+        );
+        assert!(verify_history(&content, &registry).is_clean());
+    }
+
+    #[test]
+    fn a_rootless_or_foreign_pair_is_refused_before_anything_is_preserved() {
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+
+        // The second record must be an affirmative Root.
+        let fault = establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::unresolved(D4, grimoire()),
+        );
+        assert!(
+            fault.is_ok(),
+            "an Unresolved first revision is representable"
+        );
+
+        // A root of a Grimoire this pair did not create names an absent
+        // referent, and leaves the history untouched.
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+        let refused = establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, fixture::identity_at(OTHER_GRIMOIRE)),
+        )
+        .expect_err("the root belongs to a Grimoire nobody established");
+        assert!(matches!(refused, HistoryOperationError::History(_)));
+        assert!(history.is_empty());
+        assert!(registry.is_empty());
+    }
+
+    /// Truthful partial completion: each of these is a complete, valid history.
+    #[test]
+    fn porcelain_partial_completion_is_a_valid_state_rather_than_corruption() {
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+        establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, grimoire()),
+        )
+        .expect("the Grimoire and its root");
+
+        // A revision recorded with no advance after it.
+        record_observation(
+            &content,
+            &registry,
+            &mut history,
+            &fixture::child(R2, grimoire(), &[R1]).into(),
+        )
+        .expect("a revision stands alone");
+        assert!(history.revision(revision(R2)).is_some());
+
+        // A Bloodline created with no selection.
+        record_observation(
+            &content,
+            &registry,
+            &mut history,
+            &fixture::bloodline(STABLE, grimoire(), "stable").into(),
+        )
+        .expect("a Bloodline stands alone");
+        assert_eq!(scion(&history, stable()), Selection::Unselected);
+
+        // A tether recorded with no advance after it.
+        record_observation(
+            &content,
+            &registry,
+            &mut history,
+            &fixture::unresolved(D4, grimoire()).into(),
+        )
+        .expect("an unresolved revision");
+        record_observation(
+            &content,
+            &registry,
+            &mut history,
+            &fixture::tether(20, D4, &[R2]).into(),
+        )
+        .expect("a tether stands alone");
+        assert_eq!(
+            scion(&history, stable()),
+            Selection::Unselected,
+            "a tether never advances a Bloodline"
+        );
+
+        assert_eq!(history.len(), 6);
+        assert_eq!(load_history(&content, &registry).expect("reads"), history);
+        let report = verify_history(&content, &registry);
+        assert!(report.is_clean(), "{report}");
+        assert_eq!(report.records_decoded(), 6);
+        assert!(report.findings().is_empty());
+        assert!(report.substrate().is_clean());
+        assert!(report.to_string().contains("6 history records decoded"));
+        assert!(format!("{report:?}").contains("HistoryVerificationReport"));
+    }
+
+    /// An observation refused by the shared path never reaches the store.
+    #[test]
+    fn a_refused_observation_is_never_preserved_or_admitted() {
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+        establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, grimoire()),
+        )
+        .expect("the Grimoire and its root");
+
+        let refused = record_observation(
+            &content,
+            &registry,
+            &mut history,
+            &fixture::root(R2, grimoire()).into(),
+        )
+        .expect_err("a Grimoire has one affirmative Root");
+        assert!(matches!(refused, HistoryOperationError::History(_)));
+        assert_eq!(history.len(), 2);
+        assert_eq!(registry.len(), 2);
+        assert!(verify_history(&content, &registry).is_clean());
+    }
+
+    /// Verification consumes the same decoder and the same validator ordinary
+    /// reads use, so a forged body fails closed there too.
+    #[test]
+    fn verification_reports_the_same_semantic_fault_a_read_would() {
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+        for record in base() {
+            record_observation(&content, &registry, &mut history, &record)
+                .expect("the base history records");
+        }
+        assert!(verify_history(&content, &registry).is_clean());
+
+        // Admit a forged cross-Grimoire revision directly, past the domain.
+        let (other_content, other_registry) = fixture::memory_store();
+        let mut other = HistoryClosure::new();
+        for record in base() {
+            record_observation(&other_content, &other_registry, &mut other, &record)
+                .expect("records");
+        }
+        let forged: HistoryRecord =
+            fixture::child(21, fixture::identity_at(OTHER_GRIMOIRE), &[R1]).into();
+        let body = preserve_record(&other_content, &forged).expect("preserves");
+        let mut transaction = other_registry.begin().expect("opens");
+        transaction.admit(forged.id(), body).expect("admits");
+        transaction.finalize().expect("finalizes");
+
+        let report = verify_history(&other_content, &other_registry);
+        assert!(
+            report.substrate().is_clean(),
+            "the bytes are perfectly sound; the history is not"
+        );
+        assert!(!report.is_clean());
+        assert_eq!(report.findings().len(), 1);
+        assert!(matches!(
+            report.findings()[0].kind(),
+            HistoryErrorKind::UnknownReferent(_)
+        ));
+        assert!(report.to_string().contains("FAULT"));
+
+        // And the ordinary read refuses identically.
+        let read = load_history(&other_content, &other_registry)
+            .expect_err("a read fails closed on the same fault");
+        assert!(matches!(read, HistoryOperationError::History(_)));
+    }
+
+    /// A fork is admitted, preserved, read, and verified through exactly the
+    /// same dispatch as every other family.
+    #[test]
+    fn a_fork_travels_the_same_preserve_admit_read_verify_path() {
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+        establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, grimoire()),
+        )
+        .expect("the source Grimoire");
+        establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(OTHER_GRIMOIRE),
+            fixture::root(20, fixture::identity_at(OTHER_GRIMOIRE)),
+        )
+        .expect("the destination Grimoire");
+
+        let fork: HistoryRecord = fixture::derivation(50, R1, 20).into();
+        assert_eq!(fork.digest_domain(), GrimoireDerivation::DOMAIN);
+        let bytes = fork.to_canonical_bytes().expect("encodes");
+        assert_eq!(
+            HistoryRecord::decode(fork.id(), &bytes).expect("reads back"),
+            fork
+        );
+
+        record_observation(&content, &registry, &mut history, &fork).expect("records");
+        assert!(history.derivation(fixture::identity_at(50)).is_some());
+        assert_eq!(load_history(&content, &registry).expect("reads"), history);
+        let report = verify_history(&content, &registry);
+        assert!(report.is_clean(), "{report}");
+        assert_eq!(report.records_decoded(), 5);
+    }
+
+    /// A body the content store cannot provide is the substrate walk's finding.
+    /// The history walk does not restate it as a second, differently-worded
+    /// fault.
+    #[test]
+    fn a_body_the_substrate_cannot_provide_is_reported_once_by_the_substrate() {
+        let (elsewhere, _) = fixture::memory_store();
+        let (content, registry) = fixture::memory_store();
+
+        // A record whose Preserve landed in a different universe of content.
+        let record: HistoryRecord = fixture::grimoire(GRIMOIRE).into();
+        let body = preserve_record(&elsewhere, &record).expect("preserves elsewhere");
+        let mut transaction = registry.begin().expect("opens");
+        transaction.admit(record.id(), body).expect("admits");
+        transaction.finalize().expect("finalizes");
+
+        let report = verify_history(&content, &registry);
+        assert!(!report.substrate().is_clean());
+        assert_eq!(report.substrate().findings().len(), 1);
+        assert!(
+            report.findings().is_empty(),
+            "the semantic walk adds no second wording for a storage fault"
+        );
+        assert_eq!(report.records_decoded(), 0);
+        assert!(!report.is_clean());
+
+        let read =
+            load_history(&content, &registry).expect_err("an ordinary read cannot answer either");
+        assert!(matches!(read, HistoryOperationError::Storage(_)));
+        assert!(read.to_string().contains("content"));
+    }
+
+    #[test]
+    fn a_body_the_decoder_refuses_is_a_verification_finding_not_a_clean_report() {
+        let (content, registry) = fixture::memory_store();
+        let id = fixture::identity_at::<GrimoireId>(GRIMOIRE).as_record_id();
+        let body = content
+            .preserve(Grimoire::DOMAIN, b"{}")
+            .expect("preserves");
+        let mut transaction = registry.begin().expect("opens");
+        transaction.admit(id, body).expect("admits");
+        transaction.finalize().expect("finalizes");
+
+        let report = verify_history(&content, &registry);
+        assert!(report.substrate().is_clean());
+        assert!(!report.is_clean());
+        assert_eq!(report.records_decoded(), 0);
+        assert_eq!(report.findings().len(), 1);
+        assert_eq!(report.findings()[0].code(), "missing_record_member");
+    }
+}

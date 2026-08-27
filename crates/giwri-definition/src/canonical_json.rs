@@ -172,7 +172,8 @@ impl CanonicalJson {
 
     /// An object built from members whose names are already known distinct —
     /// literal record keys, or the keys of a map that cannot hold duplicates.
-    pub(crate) fn object_of_distinct_members(members: Vec<(String, Self)>) -> Self {
+    #[must_use]
+    pub fn object_of_distinct_members(members: Vec<(String, Self)>) -> Self {
         Self(Value::Object(sort_members(members)))
     }
 

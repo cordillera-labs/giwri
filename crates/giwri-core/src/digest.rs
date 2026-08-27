@@ -39,10 +39,22 @@ pub enum DigestDomain {
     CollectionValue,
     /// Semantic gather population records as canonical values.
     GatherPopulation,
+    /// Canonical `Grimoire` history-authority record bodies.
+    HistoryGrimoire,
+    /// Canonical `RitualRevision` history-authority record bodies.
+    HistoryRitualRevision,
+    /// Canonical `TetherResolution` history-authority record bodies.
+    HistoryTetherResolution,
+    /// Canonical `Bloodline` history-authority record bodies.
+    HistoryBloodline,
+    /// Canonical `BloodlineAdvance` history-authority record bodies.
+    HistoryBloodlineAdvance,
+    /// Canonical `GrimoireDerivation` history-authority record bodies.
+    HistoryGrimoireDerivation,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 16] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -53,6 +65,12 @@ impl DigestDomain {
         Self::EffectiveConfiguration,
         Self::CollectionValue,
         Self::GatherPopulation,
+        Self::HistoryGrimoire,
+        Self::HistoryRitualRevision,
+        Self::HistoryTetherResolution,
+        Self::HistoryBloodline,
+        Self::HistoryBloodlineAdvance,
+        Self::HistoryGrimoireDerivation,
     ];
 
     #[must_use]
@@ -68,6 +86,12 @@ impl DigestDomain {
             Self::EffectiveConfiguration => "effective-configuration",
             Self::CollectionValue => "collection-value",
             Self::GatherPopulation => "gather-population",
+            Self::HistoryGrimoire => "history-grimoire",
+            Self::HistoryRitualRevision => "history-ritual-revision",
+            Self::HistoryTetherResolution => "history-tether-resolution",
+            Self::HistoryBloodline => "history-bloodline",
+            Self::HistoryBloodlineAdvance => "history-bloodline-advance",
+            Self::HistoryGrimoireDerivation => "history-grimoire-derivation",
         }
     }
 
@@ -89,6 +113,12 @@ impl DigestDomain {
             Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
             Self::CollectionValue => "giwri:v1:collection-value",
             Self::GatherPopulation => "giwri:v1:gather-population",
+            Self::HistoryGrimoire => "giwri:v1:history-grimoire",
+            Self::HistoryRitualRevision => "giwri:v1:history-ritual-revision",
+            Self::HistoryTetherResolution => "giwri:v1:history-tether-resolution",
+            Self::HistoryBloodline => "giwri:v1:history-bloodline",
+            Self::HistoryBloodlineAdvance => "giwri:v1:history-bloodline-advance",
+            Self::HistoryGrimoireDerivation => "giwri:v1:history-grimoire-derivation",
         }
     }
 }
@@ -364,6 +394,24 @@ mod tests {
             ),
             (DigestDomain::CollectionValue, "collection-value"),
             (DigestDomain::GatherPopulation, "gather-population"),
+            (DigestDomain::HistoryGrimoire, "history-grimoire"),
+            (
+                DigestDomain::HistoryRitualRevision,
+                "history-ritual-revision",
+            ),
+            (
+                DigestDomain::HistoryTetherResolution,
+                "history-tether-resolution",
+            ),
+            (DigestDomain::HistoryBloodline, "history-bloodline"),
+            (
+                DigestDomain::HistoryBloodlineAdvance,
+                "history-bloodline-advance",
+            ),
+            (
+                DigestDomain::HistoryGrimoireDerivation,
+                "history-grimoire-derivation",
+            ),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {
