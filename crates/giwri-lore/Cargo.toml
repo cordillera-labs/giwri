@@ -12,7 +12,7 @@ giwri-core = { path = "../giwri-core" }
 giwri-definition = { path = "../giwri-definition" }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

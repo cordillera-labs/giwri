@@ -35,6 +35,14 @@ Names such as `common`, `shared`, or `misc` may deserve scrutiny for the same re
 
 The current rule is enforced by `scripts/architecture-check.sh`.
 
+## The banned VCS persistence verb has one narrow exemption
+
+`scripts/architecture-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.
+
+The exemption is deliberately narrow and purely mechanical: a line is exempt only when the verb appears as `.<verb>(` — a method call syntactically bound to some receiver — or as the verb's uppercase SQL-keyword form inside a double-quoted string literal. Both shapes are recognizable without judging intent.
+
+This does **not** exempt any path, file, or crate wholesale. `crates/**/*.rs` remains fully in scope; an ordinary GIWRI comment written in prose using the banned verb still fails the check on the same line, even in a file that also contains an exempt third-party call elsewhere. The exemption only ever suppresses the specific line whose shape matches one of the two patterns above.
+
 ## Checks need evidence that they bite
 
 A gate that has only ever been observed green has weak evidence behind it. When practical, every repository-specific check should have a representative valid fixture and a representative forbidden fixture. The invalid case should verify the expected diagnosis, not only a nonzero exit code.
