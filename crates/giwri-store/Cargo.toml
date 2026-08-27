@@ -1,0 +1,17 @@
+[package]
+name = "giwri-store"
+description = "Logical content-addressed storage and physical object adapters for GIWRI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+giwri-core = { path = "../giwri-core" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

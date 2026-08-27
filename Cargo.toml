@@ -2,6 +2,7 @@
 members = [
     "crates/giwri-core",
     "crates/giwri-definition",
+    "crates/giwri-store",
     "crates/giwri-exec",
     "crates/giwri-lore",
     "crates/giwri-fault",
