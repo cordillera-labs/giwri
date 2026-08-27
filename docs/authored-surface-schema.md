@@ -36,13 +36,20 @@ exclude = [
     "target/",
     "src/generated/",           # narrower exclude refines broader include
 ]
+
+[ritual.ci]                     # one stanza per tracked Ritual document
+path = "rituals/ci.toml"        # project-root-relative; one document, one alias
+grimoire = "grimoire:0198f2c4-…"          # required: the history this project consumes
+default_bloodline = "bloodline:0198f2c4-…" # optional: the continuation it maintains
 ```
 
 Capture patterns use the **binding path-scope algebra** — a named node and everything beneath it, refined by the narrower scope — not a glob pattern language. A gitignore-style trailing slash is accepted and is *insignificant*: `src` and `src/` are the same entry, because whether a node is a file or a directory is a fact about captured project state rather than about how the entry was punctuated. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
 
 Capture is **preservation-first**. Omitting `[capture]`, or declaring it without `include`, captures the whole mutable project root except the engine-reserved paths. An explicit `include = []` is an intentionally empty Capture, distinct from omission. `exclude` entries refine whichever effective boundary applies. A narrowing that is valid but has no effect — an `exclude` against an explicitly empty capture, one that refines no `include`, or one that swallows an `include` whole — is a loud warning, not a rejection.
 
-Open, deferred to the tracked-Ritual registration design: whether `giwri.toml` carries a tracked-Ritual registry or default-Ritual pointer.
+**`[ritual.<alias>]` binds a document to the history it consumes.** A Grimoire is portable historical identity that floats across projects; a project *consumes* one and never owns it, so the binding is ordinary tracked configuration rather than a history-authority record. `grimoire` is required and `default_bloodline` optional: a project may consume a Grimoire for inspection without maintaining a continuation through it. Both are `RecordId` spellings — a record family, a colon, and a UUID — and one whose family is not `grimoire` or `bloodline` respectively is a located error rather than an unchecked string. The alias and any Bloodline name are display affordances carrying no identity. One document is bound at most once; two aliases claiming one `path` would make every path-addressed command ambiguous, and the parser refuses it. See [`definition-revision-store.md`](definition-revision-store.md).
+
+Still open: a default-Ritual pointer for invocations that name no document.
 
 ## Ritual root document
 
@@ -292,7 +299,7 @@ slots.population = { kind = "collection" }
 - A template's activation flows through its declared expansion site, not through a derived edge. No derived edge may route into it, whichever authored source would derive that edge — a producer's `policy` successor list, or the template's own `after` or `input` entries — and each of those is a validation error.
 - A Gather names the **Expansion population it projects**, not merely the reusable template Summon. The same Summon template may therefore be used by several expansion sites without combining their populations; each Gather's `expansion` reference identifies exactly which authoritative membership it observes.
 - **Gather is a projection declaration.** It closes when the named Expansion's authoritative population is terminal and turns the author-selected member facts/outputs into ordinary immutable Gather slot values. Gather options describe **which observations become data**, not whether the population is acceptable or which control branch should run.
-- In the `0.0.1` surface, `member-slot` is the minimal projection selector: it names one declared template output to include per member, and `slots.population` names the resulting canonical collection value. The semantic model also permits richer projections—such as terminal disposition/counts, mapped key/ordinal information, several selected member outputs, or deliberately selected retained failure evidence—but the exact additional authored syntax is deferred rather than being smuggled into the Milestone-1 parser.
+- In the current `ritual` surface, `member-slot` is the minimal projection selector: it names one declared template output to include per member, and `slots.population` names the resulting canonical collection value. The semantic model also permits richer projections—such as terminal disposition/counts, mapped key/ordinal information, several selected member outputs, or deliberately selected retained failure evidence—but the exact additional authored syntax is deferred rather than being smuggled into the Milestone-1 parser.
 - Facts not projected by Gather remain provenance/history rather than ambient semantic context. Full population provenance remains inspectable independently.
 - Summons, expansion sites, and gathers share **one producer namespace**: names must be unique across all three. Gather slots are consumed through ordinary consumer `input`, e.g. `from = "scenario-results.population"`; Gather does not bind itself directly to a particular consumer.
 - A Gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical semantic value and therefore needs no filesystem `path` adapter.
@@ -476,13 +483,13 @@ tags      = ["ci", "demo"]
 - the full runtime/capability/resource vocabulary beyond the closed V1 `{ network }` capability set and the settled `timeout` grammar — compound durations, sub-second precision, and units beyond `s` / `m` / `h` are all additive and none is offered;
 - the typed result-envelope contract (reserved for future policy predicates);
 - the fault-family vocabulary and Milestone-5 fault execution semantics beyond the closed `fault_overlay` 0.0.1 authored shape;
-- tracked-Ritual registry/default pointer in `giwri.toml`;
+- the default-Ritual pointer in `giwri.toml` — the tracked-Ritual registry itself is settled as `[ritual.<alias>]` above;
 - richer Gather projection authoring syntax beyond the `0.0.1` single `member-slot` projection, including multiple projected member slots, selected disposition/count facts, and selected retained evidence;
 - JSONL acceptance as a producer convenience for collection slots;
 - the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
 - consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot.
 
-Everything open is additive at the semantic level; because the authored `0.0.1` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
+Everything open is additive at the semantic level; because the authored `0.1.0` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
 
 ## Explicitly rejected
 

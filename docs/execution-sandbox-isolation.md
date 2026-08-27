@@ -1,8 +1,10 @@
 # Execution sandbox isolation
 
-**Status:** implemented on Linux in `crates/giwri-sandbox` (M2 slice S12); mechanism validated by the S11 spike  
-**Scope:** kernel-level process isolation for Waking execution; mechanism selection, isolation contract, composition strategy, and explicit boundaries  
+**Status:** **normative.** The isolation contract below is frozen. The Linux mechanism is implemented in `crates/giwri-sandbox` (M2 slice S12); it was selected by the bounded S11 spike, whose measured evidence is recorded in [`../agent-plans/2026-08-27-m2-sandbox-spike-report.md`](../agent-plans/2026-08-27-m2-sandbox-spike-report.md).  
+**Scope:** kernel-level process isolation for Waking execution; the frozen behaviour, the selected mechanism, and the boundary between them  
 **Non-goals:** choosing exact seccomp allowlists, designing GPU/accelerator partitioning, macOS-native isolation, remote execution sandboxing, or duplicating the execution-view materialization model frozen in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
+
+This document has two halves, and the separation is load-bearing. The **frozen behaviour** must hold regardless of mechanism, and replacing the mechanism does not reopen it. The **selected V1 mechanism** is one way to satisfy it on Linux, chosen on measured evidence and replaceable behind the `Sandbox` trait without the Waking lifecycle learning what a namespace is.
 
 ---
 
@@ -18,35 +20,50 @@ Without kernel enforcement, a user process can read engine-private storage, muta
 
 ---
 
-## Isolation contract per Waking
+## Frozen behaviour
 
-Each physical Waking sandbox must enforce:
+These ten behaviours must hold regardless of mechanism. They are not new requirements — they are the kernel-enforced realization of the execution-view semantics already frozen in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §4–5 and the Waking lifecycle in [`control-execution-semantics.md`](control-execution-semantics.md) §"Minimal Waking lifecycle." The S11 spike and the S12 tests are organized around them one for one, so each is a measured claim rather than an intention.
 
-| Concern | Contract |
-| --- | --- |
-| **Filesystem visibility** | The process sees only its materialized execution view: `read` inputs (read-only), `edit` working copies (read-write), `create`/`scratch` namespaces (read-write), declared `effect` paths. No access to engine-private storage, CAS internals, authority store, sibling Waking state, or arbitrary host filesystem. |
-| **Network** | Denied by default. Enabled only when the Waking's Summon declares explicit external-effect authority, and then only to the extent declared. **V1 implements the deny half and a coarse all-or-nothing grant**: denial is an empty network namespace, and a grant keeps the engine's own. The graduated "only to the extent declared" authority is deferred — see `DEFERRED.md`. |
-| **Process isolation** | The Waking process cannot see or signal host processes, sibling Wakings, or engine internals. Isolated PID and IPC namespaces. |
-| **Die-with-parent** | If the engine process exits, crashes, or abandons the Waking, the sandbox process is killed. No orphaned user processes survive engine termination. |
-| **Resource limits** | CPU time, memory, and disk consumption are bounded per Waking according to declared or default ceilings. Runaway processes cannot starve the engine or siblings. |
-| **Identity** | The process runs as an unprivileged user inside the sandbox. No capabilities beyond the minimum required for declared work. |
+| # | Behaviour | V1 state |
+| --- | --- | --- |
+| 1 | Engine-private `.giwri`, CAS, and registry state are **invisible** to the Waking. Enforcement is absence from the view, not refusal of a request to reach it. | Enforced |
+| 2 | Process-visible scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write, declared `effect` paths as declared. | Enforced |
+| 3 | Sibling Wakings cannot observe, signal, or interfere with each other. | Enforced |
+| 4 | No ambient host filesystem access beyond the declared view. | Enforced |
+| 5 | Network is denied absent declared authority, and reachable when granted. | Deny half enforced exactly; the grant is coarse — see below |
+| 6 | No orphaned Waking survives engine death. | Enforced |
+| 7 | The wall-clock timeout and the resource ceilings V1 promises are enforced. | Timeout enforced; the ceiling seam exists but nothing populates it — see below |
+| 8 | Scratch and private execution state are cleaned up, with the outcome recorded. | Enforced by the Waking lifecycle, not by the sandbox |
+| 9 | Sandbox, spawn, and infrastructure failures are deterministically classified and distinguishable from user-code failure. | Enforced at the boundary; partly flattened on the record — see below |
+| 10 | Sandboxed versus unsandboxed execution is recorded on the Waking. | Enforced |
 
-These contracts are not new requirements — they are the kernel-enforced realization of the execution-view semantics already frozen in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §4–5 and the Waking lifecycle in [`control-execution-semantics.md`](control-execution-semantics.md) §"Minimal Waking lifecycle."
+Behaviour 1 is stated as absence rather than refusal deliberately. A denied request is a signal, and a Waking that can distinguish "this path exists and I may not have it" from "this path does not exist" can probe the engine's private state through the shape of its own failures.
+
+Three of the ten hold with a caveat that this document states rather than rounds off:
+
+- **The network grant is coarse (5).** Denial is exact: an empty network namespace in which even loopback is unreachable and the failure is an immediate `ENETUNREACH` rather than a timeout. A grant, however, keeps the engine's own network namespace, which is all-or-nothing and does **not** meet "only to the extent declared". The graduated grant is deferred with its candidate mechanisms in `DEFERRED.md`.
+- **Only the wall-clock ceiling is populated (7).** The sandbox specification carries per-Waking `setrlimit` ceilings — CPU, address space, file size, descriptors, processes, core — and the helper applies every one it is given. The executor currently gives it none, so in the product path the timeout is the only ceiling actually in force. The seam is real and the gap is one call site, not a redesign.
+- **Infrastructure failure is classified precisely and recorded coarsely (9).** The boundary distinguishes unavailability, refusal, per-step setup failure, and spawn failure, and every setup step is individually named. The `WakingResult` flattens all of them to one detail code with the boundary's rendered message as prose. A reader can see *that* the process never ran and read why; it cannot branch on the reason structurally.
+
+**Identity inside the sandbox.** The process runs as uid 0 *of its own user namespace*, mapped to the invoking unprivileged user outside it. That is what makes the mount and `pivot_root` operations possible without privilege on the host, and it grants nothing on the host: the capabilities are namespace-local, and the payload holds no authority over any object outside the namespace it was created in.
 
 ---
 
-## Mechanism: compose from battle-tested Rust primitives
+## Selected V1 mechanism: compose from battle-tested Rust primitives
 
-GIWRI will own a lightweight isolation layer composed from individually mature, well-audited components rather than depending on a single all-in-one sandbox crate or shelling out to an external tool.
+GIWRI owns a lightweight isolation layer composed from individually mature, well-audited components rather than depending on a single all-in-one sandbox crate or shelling out to an external tool.
 
 ### Components
 
-| Component | Role | Maturity |
-| --- | --- | --- |
-| **`nix` crate** | Safe Rust wrappers for `unshare(2)` with `CLONE_NEWUSER \| CLONE_NEWNS \| CLONE_NEWPID \| CLONE_NEWNET \| CLONE_NEWIPC \| CLONE_NEWUTS`, `pivot_root(2)`, `mount(2)`, `umount2(2)`, `prctl(PR_SET_PDEATHSIG)`, `setrlimit(2)`, `waitpid(2)`. Provides the namespace and mount isolation that defines the sandbox boundary. | >26M downloads, maintained by the `nix-rust` team. Battle-tested foundation. |
-| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+). Unprivileged, no-root filesystem access control: restrict which paths the process can read, write, or execute after namespace setup. **Load-bearing, not defense in depth** — see below. | Official project from the Landlock kernel maintainers. |
-| **Seccomp BPF** | Syscall allowlisting. Either via the `extrasafe` crate (deny-by-default rule sets with Landlock integration) or direct BPF filter construction. Restricts the kernel attack surface available to user code. | `extrasafe`: 264 stars, actively maintained. Seccomp itself is the mechanism behind Chrome, Flatpak, Docker, and every major Linux sandbox. |
-| **`setrlimit` / cgroup v2** | Per-Waking resource ceilings (CPU time, memory, disk). `setrlimit` for basic per-process limits; cgroup v2 (via systemd scopes or direct cgroupfs) for tighter accounting when available. | Kernel primitives, universally available. |
+Everything in this table is implemented and exercised. Components considered for the composition but **not** part of it are in [Optional hardening](#optional-hardening-not-part-of-the-v1-contract) below; nothing in the frozen behaviour depends on them.
+
+| Component | Role |
+| --- | --- |
+| **`nix` crate** | Safe Rust wrappers for `unshare(2)` with `CLONE_NEWUSER \| CLONE_NEWNS \| CLONE_NEWPID \| CLONE_NEWIPC \| CLONE_NEWUTS` (plus `CLONE_NEWNET` when network authority is denied), `pivot_root(2)`, `mount(2)`, `umount2(2)`, `prctl(PR_SET_PDEATHSIG)`, `setrlimit(2)`, `sethostname(2)`, `kill(2)`, `waitpid(2)`. Provides the namespace and mount isolation that defines the sandbox boundary. Maintained by the `nix-rust` team; the S11 spike verified that every wrapper the composition needs is a safe `fn`. |
+| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each declared writable scope. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
+| **`setrlimit`** | The per-Waking resource-ceiling seam: CPU time, address space, file size, descriptors, processes, core size. The helper applies every ceiling the specification carries. As noted in the frozen behaviour, the executor does not yet populate it. |
+
+The layer is a few thousand lines of safe Rust across the crate and its helper binary. Each piece is individually testable and replaceable, and the whole of it sits behind one `Sandbox` trait so the mechanism can be replaced without the Waking lifecycle learning anything about namespaces.
 
 ### Why this composition over alternatives
 
@@ -57,9 +74,9 @@ GIWRI will own a lightweight isolation layer composed from individually mature, 
 | **hakoniwa** | Closest all-in-one Rust sandbox library. LGPL-3.0 for the library, small community (78 stars). The license constraint and community size are risks for a foundational dependency. |
 | **WASM/V8** | Different isolation model (language-level, not OS-level). GIWRI executes arbitrary shell commands and binaries, not language-sandboxed functions. |
 
-The integration layer is roughly 400 lines of safe Rust. Each piece is individually testable and replaceable, and the whole of it sits behind one `Sandbox` trait so the mechanism can be replaced without the Waking lifecycle learning anything about namespaces.
-
 ### Composition shape: two-stage re-exec
+
+The draft stance in this document once proposed `clone(2)` plus `pre_exec`. The S11 spike rejected it, and the report records the measurement behind every ordering constraint below.
 
 GIWRI does **not** compose the sandbox with `clone(2)` plus `pre_exec`. Both of that approach's load-bearing primitives are `unsafe` in Rust — `nix::unistd::fork` is a `pub unsafe fn`, and `CommandExt::pre_exec` is an `unsafe fn`, correctly so, since it runs arbitrary code in the post-fork window where only async-signal-safe operations are legal while this setup allocates throughout. Neither is necessary.
 
@@ -124,7 +141,9 @@ Because every setup step is individually named, classification is a match on the
 
 > **Sandbox unavailability is refusal, not degradation.** An engine that cannot establish kernel-enforced isolation must refuse to run Wakings by default, and must never silently fall back to unsandboxed execution.
 
-Unsandboxed execution stays reachable only through a separate, explicitly constructed implementation — never a default, never inferred from a failed probe. Every Waking records the sandbox kind it ran under, because comparing a sandboxed run against an unsandboxed one is comparing different execution envelopes and the recorded evidence has to say so.
+A refusal at startup is reported as `sandbox_unavailable`, carrying the classified reason, the diagnosis, and the remedy for that reason — never a bare failure. No Waking is created, because a Waking that exists is a Waking that was authorized to launch.
+
+Unsandboxed execution stays reachable only through a separate, explicitly constructed implementation selected by an explicit `--unsandboxed` — never a default, never inferred from a failed probe, and never reachable by a host that merely happens to be misconfigured. There is deliberately no third, "degraded" sandbox kind: a boundary that sometimes holds is one nobody can reason about, and naming it would invite exactly that. Every Waking records the sandbox kind it ran under, because comparing a sandboxed run against an unsandboxed one is comparing different execution envelopes and the recorded evidence has to say so.
 
 ### Host configuration on AppArmor-family Linux
 
@@ -143,10 +162,10 @@ Kernel namespace isolation is Linux-only. This is an intentional boundary.
 | --- | --- |
 | **Linux (native)** | Full sandbox isolation as described above. Required for production and CI. |
 | **WSL2** | Full isolation — WSL2 runs a real Linux kernel with namespace support. |
-| **macOS** | Managed Linux VM with native sandboxing inside it (see below). |
+| **macOS** | **Not implemented.** The intended strategy is a managed Linux VM with the same sandboxing inside it (see below); no macOS support exists today. |
 | **Containers (Docker/Podman)** | GIWRI running inside a container can still create nested user namespaces if the outer container permits it (`--privileged` or `--security-opt seccomp=unconfined` or configured user-namespace support). Document the required outer-container configuration. |
 
-### macOS: managed Linux VM with native sandboxing
+### macOS: managed Linux VM with native sandboxing — *proposed, not implemented*
 
 macOS has no kernel namespace equivalent. Rather than writing a platform-specific partial sandbox using Apple's Seatbelt/App Sandbox (which provides filesystem/network restriction but no mount, PID, or IPC namespace isolation), GIWRI runs a single long-lived Linux VM via Apple's Virtualization.framework and performs the same namespace-based sandboxing inside it.
 
@@ -180,6 +199,22 @@ macOS host
 
 ---
 
+## Optional hardening, not part of the V1 contract
+
+Everything in this section was considered during mechanism selection and deliberately left out. The distinction that matters: **nothing in the frozen behaviour depends on any of it.** Each would raise the cost of a hypothetical escape from a boundary that already holds; none is load-bearing for the execution-view, effect-authority, or storage-integrity guarantees. Each has a `DEFERRED.md` entry carrying its open design questions.
+
+| Hardening | Status | What it would add, and what it waits on |
+| --- | --- | --- |
+| **Seccomp BPF allowlists** | Not implemented. No filter is installed. | Syscall allowlisting narrows the kernel attack surface a payload can reach. The posture is settled — deny by default, allowlist determined empirically — and the policy is not; landing a set nobody has measured against real Ritual workloads would be adding untested policy. Any seccomp crate must additionally be read at its pinned version to confirm its surface is safe-only, on the standard S11 applied to `nix` and `landlock`: the workspace-wide `unsafe_code = "forbid"` must survive. |
+| **cgroup v2 accounting** | Not implemented. | Tighter and more truthful per-Waking CPU, memory, and IO limits than `setrlimit` can express, plus accounting a `WakingResult` could record. It waits on a deployment story: cgroup v2 delegation is a systemd-scope-versus-direct-cgroupfs question the engine has no answer to yet. The prior obligation is smaller and closer: populate the `setrlimit` ceilings that already exist. |
+| **Graduated network grant** | Deny half implemented exactly; grant half coarse. | The declared extent of granted network authority, enforced rather than assumed, and recorded as part of the effective execution envelope. `slirp4netns` or `pasta` on a `tuntap` device inside the namespace is the likely mechanism, since it needs no privilege; the alternatives are a `veth` pair into a filtered bridge, which needs host-side privilege, and socket-level filtering once seccomp exists. |
+| **macOS managed VM** | Not implemented. | One sandbox implementation on both platforms, at the cost of a VM lifecycle and a virtio-fs handoff. There is no macOS support at all today. |
+| **Per-binary AppArmor profile** | Not implemented; the host restriction it addresses is diagnosed. | Confinement that lets an Ubuntu-family host run Wakings without the host-wide sysctl relaxation. Loading a profile needs root on a real host, which neither the spike nor the implementation had, and shipping an unvalidated profile as though it were tested would be worse than shipping none. |
+| **GPU/accelerator device passthrough** | Not implemented. | Bind-mounting specific device nodes into the sandbox for a GPU-capable node type. Fine-grained accelerator partitioning is a separate hardware-specific problem. |
+| **Linux read-only-projection execution views** | Not implemented. | The optimization in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §16, which would let large immutable trees be shared without copying. The current mechanism reflinks or copies, and enforces the read-only half here at the sandbox boundary. |
+
+---
+
 ## Relationship to existing architecture
 
 This document specifies the **mechanism** for contracts established elsewhere:
@@ -198,5 +233,5 @@ This document specifies the **mechanism** for contracts established elsewhere:
 - **Remote execution.** Sandboxing a process on a remote host requires a deployment and orchestration layer that does not yet exist.
 - **Language-level sandboxing.** GIWRI runs arbitrary shell commands and binaries. The isolation boundary is the OS process, not a language VM.
 - **macOS-native isolation.** No current macOS API provides equivalent namespace isolation. The managed-VM strategy avoids platform-specific sandbox code; Seatbelt/App Sandbox profiles are not maintained.
-- **Exact seccomp allowlists.** The specific syscall set will be determined empirically when implementation begins. The document establishes the mechanism (seccomp BPF with deny-by-default posture), not the policy.
+- **Exact seccomp allowlists.** Seccomp is optional hardening rather than part of the contract, and the specific syscall set will be determined empirically if and when it is adopted. This document establishes the posture, never the policy.
 - **Container image management.** GIWRI does not run OCI container images. The sandbox isolates a single process invocation against an engine-constructed execution view, not a packaged application.

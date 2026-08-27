@@ -1,7 +1,7 @@
 # Plan: Milestone 2 — conforming persistence substrate and safe local shell execution
 
 **Date:** 2026-08-27
-**Status:** In Progress
+**Status:** Complete — all eighteen slices landed on `feat/m2-integration`; item 5.7 is deferred with an entry in `DEFERRED.md`, and §13's documentation corrections landed in the closing reconciliation slice.
 **Scope:** Translate the frozen storage, durability, history, dataflow, and execution semantics into a dependency-ordered implementation sequence. M2 builds the *minimum conforming persistence substrate required for safe execution* — logical CAS, physical object-store adapter, backend-neutral `RecordRegistry`, Preserve-before-Record durability conformance — and then the execution layer that sits on it: materialization, execution-view binding enforcement, kernel-isolated Wakings, terminal harvesting, immutable Activation dataflow, and the Capture boundary. It also migrates the transitional M1 history implementation onto that substrate so GIWRI ends M2 with exactly one persistence architecture.
 **Consumes:** frozen semantics on `main` at `af99149d1f0ed047fe43c08d8c03e13f3285b3ac` (post-PR-#19 reconciliation) — principally `docs/storage-and-execution-view-semantics.md` §16, `docs/record-registry-semantics.md`, `docs/crash-and-power-loss-durability-contract.md`, `docs/control-execution-semantics.md`, `docs/state-transition-and-dataflow-semantics.md`, `docs/effect-ambiguity-and-retry-semantics.md`, `docs/history-authority-record-shape-sketch.md`, `docs/authored-surface-schema.md`.
 **Unblocks:** M3 exact reuse, richer provenance/event history, storage telemetry, reclamation; M4 mapped expansion/gather runtime.
@@ -176,12 +176,12 @@ Seventeen slices. Each is intended to be one reviewable stacked PR.
 
 **Deliberately unfinished.** No backend is chosen here; the rule is written generically so S4 may pick either candidate.
 
-- [ ] 0.1 Write the forbidden fixture: `architecture-check.test.sh` case asserting that GIWRI prose using the banned verb still fails with the exact `deprecated VCS-derived persistence terminology` diagnosis.
-- [ ] 0.2 Write the valid fixture: a third-party finalize-call line that must pass.
-- [ ] 0.3 Implement the narrow exemption in `architecture-check.sh` (mechanical recognition only; no path-based blanket exclusion for `crates/`).
-- [ ] 0.4 Add `tempfile = "3"` to `[workspace.dependencies]` and repoint `giwri-lore`'s dev-dependency at it.
-- [ ] 0.5 Record in `docs/engineering-rules.md` why the exemption exists and what it deliberately does not cover.
-- [ ] 0.6 Run the full validation gate: `scripts/architecture-check.sh`, `scripts/architecture-check.test.sh`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `scripts/coverage.sh`.
+- [x] 0.1 Write the forbidden fixture: `architecture-check.test.sh` case asserting that GIWRI prose using the banned verb still fails with the exact `deprecated VCS-derived persistence terminology` diagnosis.
+- [x] 0.2 Write the valid fixture: a third-party finalize-call line that must pass.
+- [x] 0.3 Implement the narrow exemption in `architecture-check.sh` (mechanical recognition only; no path-based blanket exclusion for `crates/`).
+- [x] 0.4 Add `tempfile = "3"` to `[workspace.dependencies]` and repoint `giwri-lore`'s dev-dependency at it.
+- [x] 0.5 Record in `docs/engineering-rules.md` why the exemption exists and what it deliberately does not cover.
+- [x] 0.6 Run the full validation gate: `scripts/architecture-check.sh`, `scripts/architecture-check.test.sh`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `scripts/coverage.sh`.
 
 ---
 
@@ -247,15 +247,15 @@ pub enum Continue { Proceed, Abort }
 
 **Deliberately unfinished after this slice.** No `RecordRegistry`. No trees (S2). No reachability/retention references. No chunking, packing, compression, or streaming API. No reclamation beyond the `remove` seam. No history migration.
 
-- [ ] 1.1 Write the parameterized `PhysicalObjectStore` conformance suite first (identity round-trip across adapters, concurrent identical put convergence, different-bytes rejection, absent-object behaviour, capability-gated skipping) against a not-yet-existing in-memory adapter.
-- [ ] 1.2 Write the `ContentStore` unit tests first: preserve→load round-trip per digest domain; load of corrupted bytes yields a typed integrity failure; `contains` does not imply durability; digest-domain mismatch rejection.
-- [ ] 1.3 Write the durability-observer tests first: every `FailPoint` reached in the documented order; `Continue::Abort` at each point leaves a state that a fresh `ContentStore` over the same directory classifies as either "value absent" or "value present and verifying" — never as a corrupt half-object.
-- [ ] 1.4 Create the `giwri-store` crate and implement `object_store` (trait, `PutOutcome`, `ObjectStoreCapabilities`, `ObjectStat`) and the in-memory adapter.
-- [ ] 1.5 Implement `local_objects`: directory layout, temp-write, file fsync, rename, parent-directory fsync, identity-conflict rejection, enumeration that propagates entry-level iterator failures as typed errors.
-- [ ] 1.6 Implement `content`: `ContentStore`, `Preserved`, verified `load`, domain routing.
-- [ ] 1.7 Implement `durability`: `FailPoint`, `DurabilityObserver`, `Continue`, no-op default, and wire the observer through both preserve paths.
-- [ ] 1.8 Implement `store_error` with codes that compose with `giwri_core::ErrorCode` conventions; one typed error per invariant, shared by ordinary reads and later verification.
-- [ ] 1.9 Run the full validation gate (architecture check + its test, `cargo fmt --all --check`, pedantic Clippy with `-D warnings`, `cargo test --workspace`, `scripts/coverage.sh`).
+- [x] 1.1 Write the parameterized `PhysicalObjectStore` conformance suite first (identity round-trip across adapters, concurrent identical put convergence, different-bytes rejection, absent-object behaviour, capability-gated skipping) against a not-yet-existing in-memory adapter.
+- [x] 1.2 Write the `ContentStore` unit tests first: preserve→load round-trip per digest domain; load of corrupted bytes yields a typed integrity failure; `contains` does not imply durability; digest-domain mismatch rejection.
+- [x] 1.3 Write the durability-observer tests first: every `FailPoint` reached in the documented order; `Continue::Abort` at each point leaves a state that a fresh `ContentStore` over the same directory classifies as either "value absent" or "value present and verifying" — never as a corrupt half-object.
+- [x] 1.4 Create the `giwri-store` crate and implement `object_store` (trait, `PutOutcome`, `ObjectStoreCapabilities`, `ObjectStat`) and the in-memory adapter.
+- [x] 1.5 Implement `local_objects`: directory layout, temp-write, file fsync, rename, parent-directory fsync, identity-conflict rejection, enumeration that propagates entry-level iterator failures as typed errors.
+- [x] 1.6 Implement `content`: `ContentStore`, `Preserved`, verified `load`, domain routing.
+- [x] 1.7 Implement `durability`: `FailPoint`, `DurabilityObserver`, `Continue`, no-op default, and wire the observer through both preserve paths.
+- [x] 1.8 Implement `store_error` with codes that compose with `giwri_core::ErrorCode` conventions; one typed error per invariant, shared by ordinary reads and later verification.
+- [x] 1.9 Run the full validation gate (architecture check + its test, `cargo fmt --all --check`, pedantic Clippy with `-D warnings`, `cargo test --workspace`, `scripts/coverage.sh`).
 
 ---
 
@@ -282,11 +282,11 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
 
 **Deliberately unfinished.** No directory walk (that is S9's Capture). No materialization (S10).
 
-- [ ] 2.1 Write the tree round-trip, subtree-sharing, and malformed-tree-rejection tests first.
-- [ ] 2.2 Write the cycle-guard and depth-ceiling tests first against a forged loader.
-- [ ] 2.3 Add the visited-set/depth guard to `TreeRecord::resolve` with a typed error.
-- [ ] 2.4 Implement `tree_store` (`preserve_tree`, `load_tree`, `resolve_path`) reusing `TreeRecord::new` as the sole validator.
-- [ ] 2.5 Run the full validation gate.
+- [x] 2.1 Write the tree round-trip, subtree-sharing, and malformed-tree-rejection tests first.
+- [x] 2.2 Write the cycle-guard and depth-ceiling tests first against a forged loader.
+- [x] 2.3 Add the visited-set/depth guard to `TreeRecord::resolve` with a typed error.
+- [x] 2.4 Implement `tree_store` (`preserve_tree`, `load_tree`, `resolve_path`) reusing `TreeRecord::new` as the sole validator.
+- [x] 2.5 Run the full validation gate.
 
 ---
 
@@ -323,11 +323,11 @@ pub struct AuthorityContext { timestamp, principal: PrincipalUse, invocation: In
 
 **Deliberately unfinished.** No configuration file for principal profiles (that is S16's CLI surface); no authentication; no operation-message authoring surface.
 
-- [ ] 3.1 Write the `RecordId`/`RecordKind` tests first: v7 validation, closed keyword round-trip, rejection of unknown kinds.
-- [ ] 3.2 Write the timing tests first: clock-quality variants, wall-clock-step-invariant duration, and an assertion that no exported API orders observations by timestamp.
-- [ ] 3.3 Write the principal-precedence tests first, covering all four precedence levels and the `unknown` fallback.
-- [ ] 3.4 Implement `record.rs`, `time.rs`, `principal.rs` and export them from `lib.rs`.
-- [ ] 3.5 Run the full validation gate.
+- [x] 3.1 Write the `RecordId`/`RecordKind` tests first: v7 validation, closed keyword round-trip, rejection of unknown kinds.
+- [x] 3.2 Write the timing tests first: clock-quality variants, wall-clock-step-invariant duration, and an assertion that no exported API orders observations by timestamp.
+- [x] 3.3 Write the principal-precedence tests first, covering all four precedence levels and the `unknown` fallback.
+- [x] 3.4 Implement `record.rs`, `time.rs`, `principal.rs` and export them from `lib.rs`.
+- [x] 3.5 Run the full validation gate.
 
 ---
 
@@ -376,14 +376,14 @@ The in-memory registry ships alongside, claims no durability, and exists to prov
 
 **Deliberately unfinished.** No domain record families. No recovery orchestration (S5). No cross-replica absorption.
 
-- [ ] 4.1 Write the parameterized registry conformance suite first (idempotent convergence, collision integrity failure, atomic group all-or-nothing, enumeration completeness, capability gating) against both not-yet-existing adapters.
-- [ ] 4.2 Write the Preserve-before-Record tests first: a body preserved through `ContentStore` admits; a hand-constructed digest with no preserved body cannot be expressed through the API, and the defensive adapter check rejects it when constructed through the crate-internal escape hatch used by the test.
-- [ ] 4.3 Write the index-rebuild equivalence test first.
-- [ ] 4.4 Implement `record_registry` (traits, `RegisteredRecord`, `RegistryCapabilities`, `Finalized`).
-- [ ] 4.5 Implement `memory_registry`.
-- [ ] 4.6 Produce the adapter-capability matrix, choose the durable backend, and implement `durable_registry` with the registry `FailPoint` set (`BeforeTransaction`, `MidTransaction`, `BeforeFinalizationBarrier`, `AfterFinalizationBarrier`, `BeforeAcknowledgement`).
-- [ ] 4.7 Wire the durability observer through the registry path.
-- [ ] 4.8 Run the full validation gate.
+- [x] 4.1 Write the parameterized registry conformance suite first (idempotent convergence, collision integrity failure, atomic group all-or-nothing, enumeration completeness, capability gating) against both not-yet-existing adapters.
+- [x] 4.2 Write the Preserve-before-Record tests first: a body preserved through `ContentStore` admits; a hand-constructed digest with no preserved body cannot be expressed through the API, and the defensive adapter check rejects it when constructed through the crate-internal escape hatch used by the test.
+- [x] 4.3 Write the index-rebuild equivalence test first.
+- [x] 4.4 Implement `record_registry` (traits, `RegisteredRecord`, `RegistryCapabilities`, `Finalized`).
+- [x] 4.5 Implement `memory_registry`.
+- [x] 4.6 Produce the adapter-capability matrix, choose the durable backend, and implement `durable_registry` with the registry `FailPoint` set (`BeforeTransaction`, `MidTransaction`, `BeforeFinalizationBarrier`, `AfterFinalizationBarrier`, `BeforeAcknowledgement`).
+- [x] 4.7 Wire the durability observer through the registry path.
+- [x] 4.8 Run the full validation gate.
 
 ---
 
@@ -412,14 +412,14 @@ The cross-layer execution-side cases use placeholder record kinds in this slice 
 
 **Deliberately unfinished.** No execution records yet. No repair tooling. No cross-replica reconciliation.
 
-- [ ] 5.1 Write the recovery-classification tests first: each valid recovered state from §9 of the durability contract, and each invalid state, asserted to produce the documented classification.
-- [ ] 5.2 Write the CAS failpoint matrix tests first (seven points), each asserting the reopened store classifies correctly.
-- [ ] 5.3 Write the registry failpoint matrix tests first (five points).
-- [ ] 5.4 Write the cross-layer failpoint tests first (seven cases, placeholder record kinds).
-- [ ] 5.5 Implement `recovery::verify` as an exhaustive orchestrator over existing trusted primitives; assert by review and by a duplication check that it introduces no second hashing/decoding/key-matching implementation.
-- [ ] 5.6 Implement the `crash_subject` harness binary and `tests/process_death.rs`, SIGKILL at each named failpoint, reopen, verify.
-- [ ] 5.7 Execute the tier-3 device-level validation for the chosen backend and record the durability conformance report in `agent-plans/2026-08-27-m2-durability-conformance-report.md`.
-- [ ] 5.8 Run the full validation gate.
+- [x] 5.1 Write the recovery-classification tests first: each valid recovered state from §9 of the durability contract, and each invalid state, asserted to produce the documented classification.
+- [x] 5.2 Write the CAS failpoint matrix tests first (seven points), each asserting the reopened store classifies correctly.
+- [x] 5.3 Write the registry failpoint matrix tests first (five points).
+- [x] 5.4 Write the cross-layer failpoint tests first (seven cases, placeholder record kinds).
+- [x] 5.5 Implement `recovery::verify` as an exhaustive orchestrator over existing trusted primitives; assert by review and by a duplication check that it introduces no second hashing/decoding/key-matching implementation.
+- [x] 5.6 Implement the `crash_subject` harness binary and `tests/process_death.rs`, SIGKILL at each named failpoint, reopen, verify.
+- [ ] 5.7 Execute the tier-3 device-level validation for the chosen backend and record the durability conformance report in `agent-plans/2026-08-27-m2-durability-conformance-report.md`. _(deferred)_ — the report landed and names the runbook; the tier-3 execution needs a host with root and a spare block device, which S5 did not have. Tracked in `DEFERRED.md` under "Device-level power-loss durability validation".
+- [x] 5.8 Run the full validation gate.
 
 ---
 
@@ -469,15 +469,15 @@ Project binding lands in `giwri.toml` as ordinary configuration (`grimoire = "<G
 
 **Deliberately unfinished.** Grimoire/Bloodline CLI vocabulary; cross-replica absorption beyond identity convergence; Bloodline rename machinery; operation-message surface.
 
-- [ ] 7.1 Write the behaviour-preservation suite first: re-express every existing `giwri-lore` invariant against the new model, red, before touching the implementation.
-- [ ] 7.2 Write the `legacy_import` tests first: a populated old-layout fixture imports to an equivalent history closure with identical observation UUIDs and identical snapshot digests; a corrupt old-layout fixture fails closed.
-- [ ] 7.3 Write the project-binding tests first (`grimoire`/`default_bloodline` parsing, unknown-key rejection, absent-binding behaviour).
-- [ ] 7.4 Reimplement the `giwri-lore` façade over `giwri-history`; remove `RegisteredRitual.head`, `BindingStatus`, `WorkflowLineageId`.
-- [ ] 7.5 Implement `legacy_import` as the sole remaining reader of `.giwri/lore/`.
-- [ ] 7.6 Delete `store_files.rs`, `record_json.rs`, and `revision_records.rs`; confirm nothing writes the old topology.
-- [ ] 7.7 Add the project binding fields to `giwri-definition::project` under the bumped `project` domain schema.
-- [ ] 7.8 Repoint `giwri-cli::ritual_command` and its error codes; keep the machine-code taxonomy stable where the invariant is unchanged.
-- [ ] 7.9 Run the full validation gate.
+- [x] 7.1 Write the behaviour-preservation suite first: re-express every existing `giwri-lore` invariant against the new model, red, before touching the implementation.
+- [x] 7.2 Write the `legacy_import` tests first: a populated old-layout fixture imports to an equivalent history closure with identical observation UUIDs and identical snapshot digests; a corrupt old-layout fixture fails closed.
+- [x] 7.3 Write the project-binding tests first (`grimoire`/`default_bloodline` parsing, unknown-key rejection, absent-binding behaviour).
+- [x] 7.4 Reimplement the `giwri-lore` façade over `giwri-history`; remove `RegisteredRitual.head`, `BindingStatus`, `WorkflowLineageId`.
+- [x] 7.5 Implement `legacy_import` as the sole remaining reader of `.giwri/lore/`.
+- [x] 7.6 Delete `store_files.rs`, `record_json.rs`, and `revision_records.rs`; confirm nothing writes the old topology.
+- [x] 7.7 Add the project binding fields to `giwri-definition::project` under the bumped `project` domain schema.
+- [x] 7.8 Repoint `giwri-cli::ritual_command` and its error codes; keep the machine-code taxonomy stable where the invariant is unchanged.
+- [x] 7.9 Run the full validation gate.
 
 ---
 
@@ -503,13 +503,13 @@ Project binding lands in `giwri.toml` as ordinary configuration (`grimoire = "<G
 
 **Deliberately unfinished.** No recovery behaviour (S15). No richer capability/resource vocabulary. No timeout grammar (the authored `timeout` string stays verbatim until S13 needs to interpret it).
 
-- [ ] 8.1 Write the `ambiguous_retry` parse/normalize/elaborate tests first, including omitted-versus-explicit identity distinction.
-- [ ] 8.2 Write the closed-capability tests first: `network` accepted, unknown string rejected with a located diagnostic naming the accepted set.
-- [ ] 8.3 Write the effective-derivation tests first, covering all four cases plus both explicit overrides.
-- [ ] 8.4 Write the schema-bump tests first: the new `SCHEMA_TABLE` row, `0.0.1` now rejected as a located error, `fault_overlay` normalized bytes byte-identical across the bump, `ritual` normalized bytes deliberately changed.
-- [ ] 8.5 Implement `AmbiguousRetry`, `Capability`, `CapabilityClass` and the two derivation functions.
-- [ ] 8.6 Implement the schema bump and update `worked_example.rs` and every CLI fixture.
-- [ ] 8.7 Run the full validation gate.
+- [x] 8.1 Write the `ambiguous_retry` parse/normalize/elaborate tests first, including omitted-versus-explicit identity distinction.
+- [x] 8.2 Write the closed-capability tests first: `network` accepted, unknown string rejected with a located diagnostic naming the accepted set.
+- [x] 8.3 Write the effective-derivation tests first, covering all four cases plus both explicit overrides.
+- [x] 8.4 Write the schema-bump tests first: the new `SCHEMA_TABLE` row, `0.0.1` now rejected as a located error, `fault_overlay` normalized bytes byte-identical across the bump, `ritual` normalized bytes deliberately changed.
+- [x] 8.5 Implement `AmbiguousRetry`, `Capability`, `CapabilityClass` and the two derivation functions.
+- [x] 8.6 Implement the schema bump and update `worked_example.rs` and every CLI fixture.
+- [x] 8.7 Run the full validation gate.
 
 ---
 
@@ -529,15 +529,15 @@ Git provenance (starting revision, ref or detached state, dirty summary) is reco
 
 **Deliberately unfinished.** No Publish (S17). No project-state lineage/Chronicle/Promotion. No incremental/differential capture.
 
-- [ ] 9.1 Write the walk-determinism and content-convergence tests first.
-- [ ] 9.2 Write the exclusion tests first, including configuration attempting to include reserved paths.
-- [ ] 9.3 Write the `[capture]` configuration-matrix tests first, reusing existing `CaptureWarning` expectations.
-- [ ] 9.4 Write the enumeration-failure and symlink tests first.
-- [ ] 9.5 Write the Capture-record tests first: distinct observations over one tree; Preserve-before-Record ordering; standalone Capture with no GraphInstance.
-- [ ] 9.6 Implement the canonical walk producing `TreeRecord`s bottom-up, preserving through `ContentStore`.
-- [ ] 9.7 Implement the `CaptureRecord` body and its registry admission.
-- [ ] 9.8 Implement optional Git provenance observation.
-- [ ] 9.9 Run the full validation gate.
+- [x] 9.1 Write the walk-determinism and content-convergence tests first.
+- [x] 9.2 Write the exclusion tests first, including configuration attempting to include reserved paths.
+- [x] 9.3 Write the `[capture]` configuration-matrix tests first, reusing existing `CaptureWarning` expectations.
+- [x] 9.4 Write the enumeration-failure and symlink tests first.
+- [x] 9.5 Write the Capture-record tests first: distinct observations over one tree; Preserve-before-Record ordering; standalone Capture with no GraphInstance.
+- [x] 9.6 Implement the canonical walk producing `TreeRecord`s bottom-up, preserving through `ContentStore`.
+- [x] 9.7 Implement the `CaptureRecord` body and its registry admission.
+- [x] 9.8 Implement optional Git provenance observation.
+- [x] 9.9 Run the full validation gate.
 
 ---
 
@@ -615,12 +615,12 @@ The key insight to validate: `unshare(CLONE_NEWPID)` affects *subsequently creat
 
 **Explicitly out of scope for the spike.** seccomp allowlists, cgroup v2 accounting, macOS/VM strategy, GPU device passthrough.
 
-- [ ] 11.1 Define the ten pass criteria as an executable checklist harness before prototyping.
-- [ ] 11.2 Prototype the re-exec helper composition in a scratch worktree.
-- [ ] 11.3 Evaluate each criterion and record measured evidence, including per-Waking overhead.
-- [ ] 11.4 Evaluate the fallback if unprivileged user namespaces are unavailable, and specify the `sandbox_unavailable` classification.
-- [ ] 11.5 Write `agent-plans/2026-08-27-m2-sandbox-spike-report.md` with the recommendation, the rejected alternatives, and the exact dependency set (`nix` features, `landlock`).
-- [ ] 11.6 Run the full validation gate on the (empty) tree change — the spike lands only the report.
+- [x] 11.1 Define the ten pass criteria as an executable checklist harness before prototyping.
+- [x] 11.2 Prototype the re-exec helper composition in a scratch worktree.
+- [x] 11.3 Evaluate each criterion and record measured evidence, including per-Waking overhead.
+- [x] 11.4 Evaluate the fallback if unprivileged user namespaces are unavailable, and specify the `sandbox_unavailable` classification.
+- [x] 11.5 Write `agent-plans/2026-08-27-m2-sandbox-spike-report.md` with the recommendation, the rejected alternatives, and the exact dependency set (`nix` features, `landlock`).
+- [x] 11.6 Run the full validation gate on the (empty) tree change — the spike lands only the report.
 
 ---
 
@@ -649,13 +649,13 @@ pub enum SandboxError { Unavailable(reason), SetupFailed(stage), SpawnFailed(cau
 
 **Deliberately unfinished.** seccomp (optional hardening, deferred with a `DEFERRED.md` entry); cgroup v2 accounting beyond `setrlimit`; macOS managed-VM strategy; GPU devices.
 
-- [ ] 12.1 Write the ten criteria as tests first, red.
-- [ ] 12.2 Write the setup-failure classification tests first, one per stage.
-- [ ] 12.3 Write the in-process unit tests first for spec encoding, argument construction, and error classification.
-- [ ] 12.4 Create `giwri-sandbox` and the helper binary; implement the composition from the spike report.
-- [ ] 12.5 Implement the `Unsandboxed` development implementation and its recording obligation.
-- [ ] 12.6 Add a `DEFERRED.md` entry for seccomp and cgroup v2 hardening.
-- [ ] 12.7 Run the full validation gate.
+- [x] 12.1 Write the ten criteria as tests first, red.
+- [x] 12.2 Write the setup-failure classification tests first, one per stage.
+- [x] 12.3 Write the in-process unit tests first for spec encoding, argument construction, and error classification.
+- [x] 12.4 Create `giwri-sandbox` and the helper binary; implement the composition from the spike report.
+- [x] 12.5 Implement the `Unsandboxed` development implementation and its recording obligation.
+- [x] 12.6 Add a `DEFERRED.md` entry for seccomp and cgroup v2 hardening.
+- [x] 12.7 Run the full validation gate.
 
 ---
 
@@ -738,14 +738,14 @@ resolve Activation inputs (S14)
 
 **Deliberately unfinished.** Reuse planning is a recorded miss. No revenance. No Gather.
 
-- [ ] 14.1 Write the coherence-algebra tests first: disjoint, exact-overlap, broad/narrow agreement, broad/narrow disagreement, two-different-trees-one-target.
-- [ ] 14.2 Write the conflict-witness tests first: the witness identifies the exact contradicting node, kind, and values, and is deterministic across runs.
-- [ ] 14.3 Write the retry-input-stability test first (newer branch state recorded while a retry is pending does not flow in).
-- [ ] 14.4 Write the atomic conflict-group tests first (fact + disposition all-or-nothing; no `WakingResult` synthesized).
-- [ ] 14.5 Implement `projection` (the composition algebra over `ViewPath` and tree digests).
-- [ ] 14.6 Implement `input_resolution` and the `ResolvedInputSet` record body.
-- [ ] 14.7 Implement `input_conflict` and its atomic admission.
-- [ ] 14.8 Run the full validation gate.
+- [x] 14.1 Write the coherence-algebra tests first: disjoint, exact-overlap, broad/narrow agreement, broad/narrow disagreement, two-different-trees-one-target.
+- [x] 14.2 Write the conflict-witness tests first: the witness identifies the exact contradicting node, kind, and values, and is deterministic across runs.
+- [x] 14.3 Write the retry-input-stability test first (newer branch state recorded while a retry is pending does not flow in).
+- [x] 14.4 Write the atomic conflict-group tests first (fact + disposition all-or-nothing; no `WakingResult` synthesized).
+- [x] 14.5 Implement `projection` (the composition algebra over `ViewPath` and tree digests).
+- [x] 14.6 Implement `input_resolution` and the `ResolvedInputSet` record body.
+- [x] 14.7 Implement `input_conflict` and its atomic admission.
+- [x] 14.8 Run the full validation gate.
 
 ---
 
@@ -779,14 +779,14 @@ terminal disposition, no ActivationResolution    -> terminal without a semantic 
 
 **Deliberately unfinished.** No operator reconciliation surface for blocked `unsafe` Activations beyond a diagnostic (an explicit `DEFERRED.md` entry). No cross-replica reconciliation.
 
-- [ ] 15.1 Write the inferred-state table tests first, one per row, driven from persisted state alone.
-- [ ] 15.2 Write AR-01 through AR-06 first as end-to-end recovery tests.
-- [ ] 15.3 Write the fail-closed integrity tests first, one per invalid recovered state.
-- [ ] 15.4 Write the frontier-reconstruction tests first at each execution failpoint.
-- [ ] 15.5 Implement `instance_recovery` and `ambiguous`.
-- [ ] 15.6 Re-run the S5 cross-layer failpoint matrix against real execution records and extend it where the placeholder kinds were insufficient.
-- [ ] 15.7 Add a `DEFERRED.md` entry for the operator reconciliation surface.
-- [ ] 15.8 Run the full validation gate.
+- [x] 15.1 Write the inferred-state table tests first, one per row, driven from persisted state alone.
+- [x] 15.2 Write AR-01 through AR-06 first as end-to-end recovery tests.
+- [x] 15.3 Write the fail-closed integrity tests first, one per invalid recovered state.
+- [x] 15.4 Write the frontier-reconstruction tests first at each execution failpoint.
+- [x] 15.5 Implement `instance_recovery` and `ambiguous`.
+- [x] 15.6 Re-run the S5 cross-layer failpoint matrix against real execution records and extend it where the placeholder kinds were insufficient.
+- [x] 15.7 Add a `DEFERRED.md` entry for the operator reconciliation surface.
+- [x] 15.8 Run the full validation gate.
 
 ---
 
@@ -810,16 +810,16 @@ terminal disposition, no ActivationResolution    -> terminal without a semantic 
 
 **Deliberately unfinished.** No daemon. No progress UI. No history CLI revocabulary (deferred). No Publish command unless S17 lands.
 
-- [ ] 16a.1 Write the entry-selection matrix tests first.
-- [ ] 16a.2 Write the `awaken` and `capture` output-shape tests first, human and JSON.
-- [ ] 16a.3 Write the NDJSON ordering test first (no event before finalization).
-- [ ] 16a.4 Implement `awaken_command`, `capture_command`, and the `EventEnvelope` protocol addition.
-- [ ] 16a.5 Extend `error_code` with the new stable codes and pin them with fixtures.
-- [ ] 16a.6 Run the full validation gate.
-- [ ] 16b.1 Write the `--why` execution-explanation tests first, one per recorded shape, including input-conflict and ambiguous Waking.
-- [ ] 16b.2 Write the Record-versus-Publish distinguishability test first.
-- [ ] 16b.3 Implement the execution `--why` questions over recorded facts only.
-- [ ] 16b.4 Run the full validation gate.
+- [x] 16a.1 Write the entry-selection matrix tests first.
+- [x] 16a.2 Write the `awaken` and `capture` output-shape tests first, human and JSON.
+- [x] 16a.3 Write the NDJSON ordering test first (no event before finalization).
+- [x] 16a.4 Implement `awaken_command`, `capture_command`, and the `EventEnvelope` protocol addition.
+- [x] 16a.5 Extend `error_code` with the new stable codes and pin them with fixtures.
+- [x] 16a.6 Run the full validation gate.
+- [x] 16b.1 Write the `--why` execution-explanation tests first, one per recorded shape, including input-conflict and ambiguous Waking.
+- [x] 16b.2 Write the Record-versus-Publish distinguishability test first.
+- [x] 16b.3 Implement the execution `--why` questions over recorded facts only.
+- [x] 16b.4 Run the full validation gate.
 
 ---
 
@@ -837,13 +837,13 @@ terminal disposition, no ActivationResolution    -> terminal without a semantic 
 
 **Deliberately unfinished.** Merge and force Publish, destination preservation, three-way merge, Git-branch/worktree destinations, and the built-in Publish graph node all move to M3 with a `DEFERRED.md` entry.
 
-- [ ] 17.1 Write the collision-refusal test first (destination byte-identical after refusal).
-- [ ] 17.2 Write the repeated-publication and source-immutability tests first.
-- [ ] 17.3 Write the no-alias test first.
-- [ ] 17.4 Implement `publish` in safe mode and the `PublishAttempt` record body.
-- [ ] 17.5 Implement `publish_command`.
-- [ ] 17.6 Add the `DEFERRED.md` entry for merge/force Publish and the built-in Publish node.
-- [ ] 17.7 Run the full validation gate.
+- [x] 17.1 Write the collision-refusal test first (destination byte-identical after refusal).
+- [x] 17.2 Write the repeated-publication and source-immutability tests first.
+- [x] 17.3 Write the no-alias test first.
+- [x] 17.4 Implement `publish` in safe mode and the `PublishAttempt` record body.
+- [x] 17.5 Implement `publish_command`.
+- [x] 17.6 Add the `DEFERRED.md` entry for merge/force Publish and the built-in Publish node.
+- [x] 17.7 Run the full validation gate.
 
 ---
 
@@ -1082,6 +1082,8 @@ The backend-neutral benchmark workloads in `docs/storage-and-execution-view-sema
 ## 13. Roadmap and documentation corrections
 
 **Do not edit these during this planning task.** They should be corrected as implementation sequencing is finalized, ideally in one documentation PR after S4 lands and the sequencing is proven rather than merely planned.
+
+**Done (2026-08-27), in the closing reconciliation slice.** Three of the nine corrections had already been discharged by the slice that owned the code: item 4 by S7, item 6 by S8 and S13, and item 7 by S0. The rest landed together once every slice had merged. Two of them reality contradicted, and the reconciliation records what is true rather than what was predicted: item 5 asked for seccomp and cgroup v2 to be *moved* into optional hardening, but the components table still described them as parts of the composition, so they were removed from it and the section now states plainly that nothing in the frozen behaviour depends on them; and item 8's tether-resolution and cross-Grimoire-fork entries could not be closed, because S6 and S7 landed their storage, validation, and derived queries while deliberately authoring neither — so both entries were narrowed to the authoring surface that genuinely remains rather than marked complete.
 
 1. **`docs/roadmap.md` § Milestone 2 / Milestone 3 — the primary correction.** Move into M2: "Add local CAS and Merkle-style directory/state trees"; "Keep logical content identity independent of whole-file/chunk physical representation and physical location". Add to M2 explicitly: first `PhysicalObjectStore` adapter; backend-neutral `RecordRegistry` and first portable/local adapter; Preserve-before-Record durability ordering and registry transaction conformance; the history-store migration; standalone Capture. Leave in M3: exact reuse, deterministic event log and rich typed provenance, storage telemetry, `giwri reclaim plan` / cache eviction / unreachable collection, cross-replica import/merge idempotence, and (per §2.3) merge and force Publish. State plainly that the current M2 text is impossible as written, because it requires immutable trees and transactional result records that M3 was to provide.
 

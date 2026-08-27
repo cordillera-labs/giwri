@@ -394,18 +394,29 @@ Runtime and project-instance administrative state lives under an untracked engin
 
 ```text
 project/
-├── .git/             # Git-owned when present
-├── .giwri/           # local GIWRI instance state; not source-controlled
-│   ├── store/
-│   ├── runs/
-│   ├── provenance/
-│   ├── retention/
-│   └── admin/
-├── giwri.toml        # tracked project configuration, including Capture boundaries and Grimoire/Bloodline bindings
+├── .git/                     # Git-owned when present
+├── .giwri/                   # local GIWRI instance state; not source-controlled
+│   ├── store/                # durable authority: everything here is load-bearing
+│   │   ├── objects/          # the local physical object-store adapter
+│   │   │   └── <domain>/<xx>/<rest>
+│   │   ├── incoming/         # staging for an in-flight preserve; orphans here are valid residue
+│   │   └── registry.giwri    # the durable RecordRegistry: RecordId -> ContentDigest
+│   └── cache/                # disposable: derived, rebuildable, safe to delete wholesale
+│       ├── expanded/
+│       └── incoming/
+├── giwri.toml                # tracked project configuration, including Capture boundaries and Grimoire/Bloodline bindings
 └── ...
 ```
 
-The exact `.giwri/` internal layout is engine-private and may evolve. Workflows may not address these paths merely because they are physically below the project root.
+The three-segment object path is a physical-naming convenience and carries no semantics: the digest domain, a two-hex-character shard taken from the first digest byte, and the remaining hex as the file name. Logical content identity does not depend on it, which is the property that lets a different `PhysicalObjectStore` adapter hold the same values under an entirely different arrangement.
+
+The split between `store/` and `cache/` is the one part of the layout worth relying on: `store/` is authority and losing it loses history, while `cache/` holds only materialization output derived from `store/` and may be removed at any time.
+
+`.giwri/lore/{revisions,rituals,snapshots}` was the transitional Milestone-1 JSON layout for definition history. **Nothing writes it.** History now lives in the ordinary CAS and RecordRegistry above, and the retired tree survives only as a read-only source for the one-way `giwri ritual migrate` importer — see [`definition-revision-store.md`](definition-revision-store.md).
+
+Execution workspaces are deliberately **not** under `.giwri/`. View assembly refuses any view that resolves into the engine-private root, so materialized execution views are assembled outside it.
+
+The exact `.giwri/` internal layout is engine-private and may evolve. Workflows may not address these paths merely because they are physically below the project root: the engine excludes `.giwri/` from Capture unconditionally, view assembly proves no assembled path aliases into it, and the sandbox makes its absence operating-system truth rather than policy.
 
 A clone or Git worktree may share the same tracked `giwri.toml` while having a distinct local GIWRI project-instance identity, execution history, residency state, and administrative context. Persistent project-instance identity must therefore not depend only on filesystem path, Git remote URL, or current branch name.
 
