@@ -1,8 +1,8 @@
 # History authority record-shape sketch
 
-**Status:** Draft for architecture review as of 2026-08-26. This document does **not** freeze persisted field names, serialization, storage layout, CLI spelling, or every decomposition below. It translates the currently accepted history, tethering, Bloodline, principal, timing, and operation-message semantics into a concrete V1 record-family sketch so the schema can be reviewed as a whole.
+**Status:** accepted V1 logical history-authority record shape as of 2026-08-27. Exact persisted field spelling, serialization, physical layout, indexes, and CLI/API surface remain implementation details unless frozen by a narrower normative document.
 
-This revision restores the sparse `BloodlineAdvance` authority model after reviewing a more expressive per-revision `BloodlineInclusion` proposal. The inclusion model was useful for exposing edge cases, but it required GIWRI to persist and maintain classifications about intermediate revisions that were not themselves independent selection decisions. The advance model better preserves the accepted separation between authoring ancestry and maintained-selection authority, especially for sparse advancement, reticulate ancestry, tether recovery, and decentralized divergence.
+This document records the sparse `BloodlineAdvance` authority model after reviewing a more expressive per-revision `BloodlineInclusion` proposal. The inclusion model was useful for exposing edge cases, but it required GIWRI to persist and maintain classifications about intermediate revisions that were not themselves independent selection decisions. The advance model better preserves the accepted separation between authoring ancestry and maintained-selection authority, especially for sparse advancement, reticulate ancestry, tether recovery, and decentralized divergence.
 
 This document should be read with:
 
@@ -12,9 +12,11 @@ This document should be read with:
 - `principal-and-invocation-provenance.md`;
 - `observation-timing-semantics.md`;
 - `operation-message-semantics.md`;
+- `record-registry-semantics.md`;
+- `crash-and-power-loss-durability-contract.md`;
 - persistence requirement 17 in `persistence-schema-freeze-requirements.md`.
 
-Where this sketch conflicts with an accepted semantic document, the accepted semantic document wins.
+Where this sketch conflicts with a narrower accepted semantic document, the narrower accepted semantic document wins.
 
 ---
 
@@ -44,7 +46,7 @@ The accepted architecture already requires:
 - tethering never to advance a Bloodline or move a Scion implicitly;
 - principal, invocation cause, executor, authorship/source provenance, timing, and optional explanatory messages to remain distinct dimensions.
 
-The proposed record family is deliberately narrow:
+The accepted record family is deliberately narrow:
 
 ```text
 Grimoire
@@ -937,12 +939,12 @@ Indexes, caches, materialized views, ordinary project configuration, or query ac
 
 ## 16. Settled review decisions
 
-The inclusion-model exploration and subsequent architecture review exposed several useful decisions that now form the proposed V1 history-authority shape:
+The inclusion-model exploration and subsequent architecture review exposed several useful decisions that now form the accepted V1 history-authority shape:
 
 1. **RitualRevision ancestry variant:** retain `Root | Parents | Unresolved`, with no `known_parents` on `Unresolved`.
 2. **Root authority:** root authority lives only on `RitualRevision.ancestry = Root`; `Grimoire` has no redundant `root_revision` field. Ordinary Grimoire creation atomically finalizes the Grimoire plus its initial Root revision.
-3. **TetherResolution:** retain the minimal `subject + parents + authority` proposal; tether parent assertions are additive ancestry edges and independently asserted parents compose by set union.
-4. **Entity/creation identity co-identity:** retain the proposal that `GrimoireId` and `BloodlineId` are the identities of their creation observations rather than introducing redundant `CreatedId` records.
+3. **TetherResolution:** retain the minimal `subject + parents + authority` shape; tether parent assertions are additive ancestry edges and independently asserted parents compose by set union.
+4. **Entity/creation identity co-identity:** `GrimoireId` and `BloodlineId` are the identities of their creation observations rather than introducing redundant `CreatedId` records.
 5. **Authority context:** retain inline per-observation authority context.
 6. **Primitive crash atomicity:** retain individually atomic primitive authority observations and truthful partial completion of multi-record porcelain, except for the stronger atomic Grimoire-plus-initial-Root creation boundary.
 7. **Cross-Grimoire scope:** retain fork-only `GrimoireDerivation` for V1.
@@ -952,6 +954,8 @@ The inclusion-model exploration and subsequent architecture review exposed sever
 11. **BloodlineAdvance encoding:** `observed_frontier` is a canonical sorted, duplicate-free array representing a semantic set; first selection uses `[]`; no redundant `GrimoireId` or advance-kind discriminator is persisted.
 12. **Physical storage sequencing:** V1 ships portable/local authority. A later optional shared-machine replica/cache may synchronize participating projects on one machine without changing authority semantics or portability.
 13. **Direct-authoring invariants are local invariants:** normal authoring commands should reject operations they can already prove would violate ancestry, naming, or selection rules. This does not imply decentralized merge can prevent all conflicting authority from being represented later.
+14. **Single immutable-content model:** canonical history-record bodies are ordinary logical-CAS values; `RecordRegistry` establishes authoritative `RecordId -> ContentDigest` admission rather than acting as a second canonical byte store.
+15. **Durability ordering:** required CAS content becomes durably Preserved before newly authoritative records may name it; explicitly atomic record groups use one local RecordRegistry transaction.
 
 The following parts of the inclusion-model pass are **not** retained as semantic commitments:
 
@@ -964,12 +968,16 @@ The following parts of the inclusion-model pass are **not** retained as semantic
 
 ---
 
-## 17. Remaining review question before history schema freeze
+## 17. Architecture-freeze status
 
-The logical history-authority record shape is now substantially settled. Additive tether ancestry, root representation, Bloodline naming convergence, BloodlineAdvance encoding, project binding, and V1 physical-store sequencing no longer require additional schema machinery.
+The logical history-authority record shape is closed for the architecture questions raised during PR #16 review. Additive tether ancestry, root representation, Bloodline naming convergence, BloodlineAdvance encoding, cross-Grimoire fork provenance, project binding, portable/local sequencing, the single-CAS/RecordRegistry boundary, and crash/power-loss durability behavior no longer require additional semantic record machinery.
 
-One freeze blocker remains:
+What remains is implementation migration and conformance:
 
-1. **Crash/power-loss conformance.** The persistence implementation must define and prove the local durability contract. Kill-point tests must demonstrate atomic primitive authority finalization, durability ordering for preserved content before authority records that reference it, the stronger atomic Grimoire-plus-initial-Root creation boundary, and the intentionally valid partial states of ordinary multi-record porcelain composition.
+1. implement the accepted record family above the logical CAS and backend-neutral `RecordRegistry`;
+2. migrate the transitional M1 `giwri-lore` representation without promoting its file layout or mutable head into durable architecture;
+3. prove CAS Preserve and RecordRegistry durability with the failpoint/restart/reset strategy in `crash-and-power-loss-durability-contract.md`;
+4. demonstrate the stronger atomic Grimoire-plus-initial-Root boundary and the intentionally valid partial states of ordinary porcelain composition;
+5. preserve the later shared-machine seam without making it a V1 dependency.
 
-The exact backend may remain an implementation choice, but the durability behavior must be frozen and verified before the history authority family becomes a durable-schema commitment.
+These are readiness obligations for the concrete durable implementation, not unresolved architecture questions. Architecture should be reopened only if implementation evidence exposes a contradiction or an unrepresentable required workflow.
