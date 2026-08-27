@@ -103,9 +103,10 @@ Grimoire
 
 ### Deliberately absent
 
-The Grimoire record should not contain a mutable current-history pointer or project ownership:
+The Grimoire record should not contain a mutable current-history pointer, project ownership, or a duplicate root pointer:
 
 ```text
+root_revision
 current_revision
 latest_revision
 bloodlines[]
@@ -113,7 +114,7 @@ project
 owner_project
 ```
 
-Whether the singular root should be referenced directly by the Grimoire creation record remains a final schema question discussed below. It must not become a mutable head.
+Root authority lives only on the singular `RitualRevision` whose ancestry variant is `Root`. The Grimoire does not repeat that fact.
 
 ### Grimoires float across projects
 
@@ -133,21 +134,52 @@ Project P2
 
 That relationship is project-state/configuration context, not Grimoire ownership. A project may reference any number of Grimoires, and a Grimoire may be referenced by any number of projects.
 
-Project configuration may provide default Bloodline selections for normal invocation while explicit commands remain able to name another Bloodline. Exact human-facing naming/qualification rules remain surface work rather than durable history semantics.
+### Project binding is ordinary `giwri.toml` configuration
 
-### Storage topology is not frozen here
+V1 project binding should use ordinary project configuration rather than a new history-authority record family. A project-facing Ritual alias names the authoritative Grimoire and may name its default Bloodline by ID:
 
-A machine-local shared Grimoire store is a plausible implementation because several projects on one machine can then share one local observation closure, while clone/export can materialize the relevant history into a self-contained portable project. Copied observations would merge by ordinary UUID identity on another machine.
+```toml
+[ritual.review]
+grimoire = "<GrimoireId>"
+default_bloodline = "<BloodlineId>"
+```
 
-However, this is a **physical storage/topology candidate**, not a semantic requirement of this history record sketch. Logical Grimoire identity and convergence must not depend on all projects sharing one physical database or filesystem layout.
+The IDs are the durable references. Human-facing names remain aliases and display affordances. Explicit invocation may select another Bloodline without changing Grimoire ownership semantics.
+
+Because `giwri.toml` is ordinary project content, its historical configuration can already be preserved through ProjectState history without introducing a separate `ProjectGrimoireBinding` authority family.
+
+### Physical storage modes and V1 sequencing
+
+Logical Grimoire authority is portable and independent of physical store topology. The same authority records and identities must mean the same thing in either supported deployment shape.
+
+V1 ships **portable/local** authority first:
+
+```text
+project
+    carries the Grimoire authority closure it needs
+```
+
+A clone/export is self-contained with respect to the Grimoire observations it references and does not require a machine service.
+
+A later **shared-machine** mode may provide one machine-level Grimoire replica/cache shared by participating projects:
+
+```text
+project A --\
+project B ---- machine-shared Grimoire replica/cache
+project C --/
+```
+
+That mode may keep participating projects synchronized on one machine, deduplicate physical storage, and provide shared indexing. It is a storage/deployment topology, not a different logical authority model. A project must remain exportable into a portable authority closure, and copied observations continue to converge by ordinary observation identity.
+
+The exact shared-machine service/database layout, admission policy, synchronization protocol, and cache/index implementation are later storage design. They do not block the V1 logical history schema.
 
 ### Root establishment and direct-authoring invariant
 
-Ordinary authoring should not permit a Grimoire to acquire several affirmative roots. A direct Grimoire-creation operation should establish its first Root RitualRevision as one coherent porcelain operation, preferably with a local atomic boundary sufficient to prevent a partially created ordinary Grimoire.
+Ordinary Grimoire creation must establish the Grimoire and its first `RitualRevision{ancestry = Root}` in one local atomic creation transaction. They remain distinct semantic records, but ordinary creation must not commit a Grimoire with no usable root solely because the command failed between those writes.
 
-This does not imply that decentralized merge can magically prevent all malformed or conflicting histories. If imported/merged authority presents multiple distinct affirmative roots for one Grimoire, the store must fail closed and surface an explicit root-history conflict rather than selecting one by arrival order, timestamp, or UUID ordering.
+Root authority exists only on the RitualRevision; `Grimoire` does not persist a redundant `root_revision` field.
 
-Whether that singular-root authority is best guaranteed by a `root_revision` reference on `Grimoire`, by an atomic creation transaction over separate records, or by another minimal creation relation remains open for final freeze.
+This local authoring rule does not imply that decentralized merge can prevent every malformed imported history. If imported/merged authority presents multiple distinct affirmative roots for one `GrimoireId`, the store must fail closed and surface an explicit root-history conflict rather than selecting one by arrival order, timestamp, or UUID ordering.
 
 ---
 
@@ -385,20 +417,20 @@ A Bloodline is one **named maintained continuation** through a Grimoire's revisi
 
 ### Naming invariant
 
-Normal direct authoring should reject creating a second Bloodline with the same name in one Grimoire.
+Normal direct authoring rejects creating a second Bloodline with the same name in one Grimoire.
 
-That write-time rule is intentionally weaker than a claim that decentralized merge can globally enforce uniqueness. Two disconnected replicas may independently create distinct Bloodline identities with the same name. After convergence:
+That local rule does not turn the name into global identity. Two disconnected replicas may independently create distinct Bloodline identities with the same name. After convergence:
 
 ```text
 same Grimoire
 same Bloodline name
 different BloodlineIds
-    -> naming conflict requiring explicit resolution
+    -> ambiguous name lookup
 ```
 
-GIWRI must not silently choose one by time, arrival order, or UUID ordering.
+Both Bloodlines remain valid and their `BloodlineId`s remain authoritative. GIWRI must not silently choose one by time, arrival order, or UUID ordering. A name-based operation must report the ambiguity and require ID-based disambiguation or another unambiguous qualification.
 
-Exact renaming, aliases, validation syntax, and name-conflict reconciliation remain open.
+Interactive/UI surfaces should warn clearly and may recommend renaming one of the colliding Bloodlines. Exact rename-history machinery, aliases, and rename command syntax are deferred until demonstrated use requires them; they are not blockers for the V1 history schema.
 
 ### Deliberately absent
 
@@ -435,9 +467,13 @@ BloodlineAdvance
     id: BloodlineAdvanceId
     bloodline: BloodlineId
     target: RitualRevisionId
-    observed_frontier: [BloodlineAdvanceId, ...]
+    observed_frontier: [BloodlineAdvanceId, ...]   // canonical sorted unique array
     authority: AuthorityContext
 ```
+
+`observed_frontier` is semantically a set. Its canonical persisted representation is a sorted, duplicate-free array of `BloodlineAdvanceId`s. Ordering therefore has no selection meaning; sorting exists only to make the encoding deterministic.
+
+No redundant `GrimoireId` is persisted on `BloodlineAdvance`: the Bloodline identifies its Grimoire, and validation checks the target through that relation. No separate `first`, `ordinary`, or `reconciliation` kind is persisted; the observed frontier and ordinary semantic validation already distinguish those situations.
 
 This directly represents the accepted law:
 
@@ -449,12 +485,16 @@ It does **not** classify every revision on the ancestry path as a Bloodline memb
 
 ### First selection
 
+The first selection is represented by the same record shape with an empty frontier:
+
 ```text
 A1
     bloodline = B
     target = R1
     observed_frontier = []
 ```
+
+No special root/initial-selection variant is required. Concurrent first selections naturally become rival Scion claims under the ordinary frontier semantics.
 
 ### Ordinary sparse advancement
 
@@ -505,6 +545,7 @@ At minimum, ordinary direct authoring of an Advance must establish that:
 - the `bloodline` exists;
 - `target` belongs to the same Grimoire as the Bloodline;
 - `target` is tethered under authoritative ancestry;
+- `observed_frontier` is canonically sorted and duplicate-free;
 - every `observed_frontier` item is an Advance for the same Bloodline;
 - the observed frontier is exactly the frontier the operation claims to act against;
 - ordinary advancement is ancestry-monotonic according to the accepted Bloodline semantics;
@@ -798,7 +839,7 @@ If a composite operation fails after an earlier primitive commits, the earlier t
 
 The UI should surface incomplete porcelain compositions where further action is useful, but absence of the later operation is itself a valid semantic state.
 
-Grimoire creation plus initial Root establishment may justify a stronger local creation transaction because an ordinary Grimoire should not be left with no usable root solely due to a partially completed creation command. That exact boundary remains part of final root-shape review.
+Grimoire creation is the deliberate exception to ordinary porcelain partial completion: the Grimoire creation record and its first `RitualRevision{Root}` must commit atomically under the local durability contract. They remain separate semantic facts, but ordinary creation must never leave a committed rootless Grimoire because of an interrupted command.
 
 ---
 
@@ -871,40 +912,46 @@ A successful T1 with no A3 is complete and valid history.
 
 ## 15. Records deliberately not proposed
 
-The following should remain derived unless later requirements demonstrate otherwise:
+The following should remain derived or deferred unless later requirements demonstrate otherwise:
 
 ```text
 ScionRecord
 CurrentBloodlineHead
 BloodlineInclusion
 RitualRevision.bloodlines
+Grimoire.root_revision
 Grimoire.latest_revision
 RitualRevision.tethered
 UntetheredComponentId
 TetherResolution.bloodline
 TetherReconciliation
+ProjectGrimoireBinding
 Grimoire.project
 GrimoireOwnership
 BloodlineHistoricalCorridorRecord
 ```
 
-Indexes, caches, materialized views, or query accelerators may represent some of these physically, but they must be rebuildable from authoritative records and must not acquire independent semantic authority.
+Indexes, caches, materialized views, ordinary project configuration, or query accelerators may represent some of these physically, but they must not acquire independent history authority merely for convenience.
 
 ---
 
-## 16. Review decisions retained from the inclusion-model pass
+## 16. Settled review decisions
 
-The inclusion-model exploration exposed several useful decisions that survive its rejection:
+The inclusion-model exploration and subsequent architecture review exposed several useful decisions that now form the proposed V1 history-authority shape:
 
 1. **RitualRevision ancestry variant:** retain `Root | Parents | Unresolved`, with no `known_parents` on `Unresolved`.
-2. **TetherResolution ordinary shape:** retain the minimal `subject + parents + authority` proposal; tether parent assertions are additive ancestry edges and independently asserted parents compose by set union.
-3. **Entity/creation identity co-identity:** retain the proposal that `GrimoireId` and `BloodlineId` are the identities of their creation observations rather than introducing redundant `CreatedId` records.
-4. **Authority context:** retain inline per-observation authority context.
-5. **Primitive crash atomicity:** retain individually atomic primitive authority observations and truthful partial completion of multi-record porcelain.
-6. **Cross-Grimoire scope:** retain fork-only `GrimoireDerivation` for V1.
-7. **Cross-project Grimoire identity:** retain the semantic conclusion that Grimoires float across projects and are not project-owned entities.
-8. **Project defaults:** retain the concept that project configuration may provide default Bloodline selections without owning the Grimoire or preventing explicit use of other Bloodlines.
-9. **Direct-authoring invariants are local invariants:** normal authoring commands should reject operations they can already prove would violate ancestry, naming, or selection rules. This does not imply decentralized merge can prevent all conflicting authority from being represented later.
+2. **Root authority:** root authority lives only on `RitualRevision.ancestry = Root`; `Grimoire` has no redundant `root_revision` field. Ordinary Grimoire creation atomically commits the Grimoire plus its initial Root revision.
+3. **TetherResolution:** retain the minimal `subject + parents + authority` proposal; tether parent assertions are additive ancestry edges and independently asserted parents compose by set union.
+4. **Entity/creation identity co-identity:** retain the proposal that `GrimoireId` and `BloodlineId` are the identities of their creation observations rather than introducing redundant `CreatedId` records.
+5. **Authority context:** retain inline per-observation authority context.
+6. **Primitive crash atomicity:** retain individually atomic primitive authority observations and truthful partial completion of multi-record porcelain, except for the stronger atomic Grimoire-plus-initial-Root creation boundary.
+7. **Cross-Grimoire scope:** retain fork-only `GrimoireDerivation` for V1.
+8. **Cross-project Grimoire identity:** Grimoires float across projects and are not project-owned entities.
+9. **Project binding:** V1 uses ordinary `giwri.toml` configuration containing `GrimoireId` and optional/default `BloodlineId`; no separate binding authority family is introduced.
+10. **Bloodline naming:** local direct creation rejects duplicate names, but decentralized convergence may produce same-name Bloodlines. Such names are ambiguous, IDs disambiguate, and UI should warn and may recommend renaming one. Rename machinery is deferred.
+11. **BloodlineAdvance encoding:** `observed_frontier` is a canonical sorted, duplicate-free array representing a semantic set; first selection uses `[]`; no redundant `GrimoireId` or advance-kind discriminator is persisted.
+12. **Physical storage sequencing:** V1 ships portable/local authority. A later optional shared-machine replica/cache may synchronize participating projects on one machine without changing authority semantics or portability.
+13. **Direct-authoring invariants are local invariants:** normal authoring commands should reject operations they can already prove would violate ancestry, naming, or selection rules. This does not imply decentralized merge can prevent all conflicting authority from being represented later.
 
 The following parts of the inclusion-model pass are **not** retained as semantic commitments:
 
@@ -917,15 +964,12 @@ The following parts of the inclusion-model pass are **not** retained as semantic
 
 ---
 
-## 17. Remaining review questions before history schema freeze
+## 17. Remaining review question before history schema freeze
 
-The record family is now considerably narrower, but several decentralized or physical-schema questions remain intentionally open rather than being papered over. Additive tether ancestry is no longer one of them: explicit parent assertions compose in the ancestry relation itself and require no second-order reconciliation object.
+The logical history-authority record shape is now substantially settled. Additive tether ancestry, root representation, Bloodline naming convergence, BloodlineAdvance encoding, project binding, and V1 physical-store sequencing no longer require additional schema machinery.
 
-1. **Grimoire/root creation shape.** Should the Grimoire creation record directly name its singular Root RitualRevision, or is an atomic creation transaction over separate records sufficient? Whatever the choice, ordinary authoring must not produce multiple roots and merged multiple-root authority must fail closed.
-2. **Bloodline name collisions after merge.** Direct creation rejects duplicate names locally, but two distinct same-name Bloodlines may converge from disconnected replicas. Exact rename/alias/conflict-resolution machinery remains to be chosen.
-3. **Exact BloodlineAdvance encoding.** Confirm canonical ordering/encoding of `observed_frontier`, first-selection representation, and whether any redundant Grimoire reference is useful for validation/indexing.
-4. **Project-to-Grimoire/Bloodline binding surface.** The semantic ownership boundary is clear, but the exact durable project-state/configuration representation and human-facing qualification rules remain open.
-5. **Physical Grimoire storage/materialization.** A machine-local shared store plus clone materialization is a strong implementation candidate, but admission/trust, synchronization, and portable materialization belong to storage design rather than the logical history schema itself.
-6. **Crash/power-loss conformance.** After the record shapes freeze, kill-point tests must prove the intended primitive atomicity and the valid partial states of porcelain composition.
+One freeze blocker remains:
 
-These questions should be reconciled against the persistence requirements before the history authority family becomes a durable-schema commitment.
+1. **Crash/power-loss conformance.** The persistence implementation must define and prove the local durability contract. Kill-point tests must demonstrate atomic primitive authority commits, durability ordering for preserved content before authority records that reference it, the stronger atomic Grimoire-plus-initial-Root creation boundary, and the intentionally valid partial states of ordinary multi-record porcelain composition.
+
+The exact backend may remain an implementation choice, but the durability behavior must be frozen and verified before the history authority family becomes a durable-schema commitment.
