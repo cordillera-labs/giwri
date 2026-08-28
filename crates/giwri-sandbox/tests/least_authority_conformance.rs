@@ -143,15 +143,37 @@ impl Realization {
     fn assemble(criterion: &str) -> Option<Self> {
         let held = tempfile::tempdir().unwrap();
         let root = held.path();
-        let Some(dependencies) = dynamic_dependencies(Path::new("/bin/sh")) else {
-            println!(
-                "SKIPPED {criterion}: this host's ldd could not report what /bin/sh needs, so \
-                 there is no dynamically linked userspace to project"
-            );
-            return None;
-        };
-        for held_path in std::iter::once(PathBuf::from("/bin/sh")).chain(dependencies) {
-            copy_into(root, &held_path);
+        // The shell alone is not a userspace: these specimens read and list
+        // with real external utilities, and a missing tool would fail (or,
+        // worse, pass) an assertion for a reason that has nothing to do with
+        // the authority boundary being measured.
+        let mut programs = vec![PathBuf::from("/bin/sh")];
+        for utility in ["ls", "sort", "tr", "cat", "stat"] {
+            let Some(found) = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|directory| Path::new(directory).join(utility))
+                .find(|candidate| candidate.is_file())
+            else {
+                println!(
+                    "SKIPPED {criterion}: this host has no {utility} in /usr/bin or /bin, so \
+                     the specimen userspace cannot be assembled"
+                );
+                return None;
+            };
+            programs.push(found);
+        }
+        for program in programs {
+            let Some(dependencies) = dynamic_dependencies(&program) else {
+                println!(
+                    "SKIPPED {criterion}: this host's ldd could not report what {} needs, so \
+                     there is no dynamically linked userspace to project",
+                    program.display()
+                );
+                return None;
+            };
+            for held_path in std::iter::once(program).chain(dependencies) {
+                copy_into(root, &held_path);
+            }
         }
         Some(Self { directory: held })
     }
@@ -227,6 +249,12 @@ fn spec(
             Writability::Writable,
         ),
     ])
+    .told(std::collections::BTreeMap::from([(
+        // Where the realization's own utilities live — stated rather than
+        // left to whichever default an sh with no PATH improvises.
+        "PATH".to_owned(),
+        "/usr/bin:/bin".to_owned(),
+    )]))
     .routing(
         giwri_sandbox::OutputRouting::File(fixture.at("stdout")),
         giwri_sandbox::OutputRouting::File(fixture.at("stderr")),
@@ -299,9 +327,10 @@ fn a_publish_payload_sees_its_own_delivered_secret_and_not_repairs() {
     let launch = spec(
         &fixture,
         &realization,
-        "printf 'publish=%s|%s ' \
+        "printf 'publish=%s|%s:%s ' \
              \"$(cat /run/giwri-secrets/publish-token)\" \
-             \"$(stat -c %a:%a /run/giwri-secrets /run/giwri-secrets/publish-token)\"; \
+             \"$(stat -c %a /run/giwri-secrets)\" \
+             \"$(stat -c %a /run/giwri-secrets/publish-token)\"; \
          if [ -n \"$MODEL_API_KEY\" ]; \
          then printf 'model=present'; else printf 'model=absent'; fi; \
          ls /run/giwri-secrets | tr '\\n' ',' > /out/listing",
@@ -317,9 +346,9 @@ fn a_publish_payload_sees_its_own_delivered_secret_and_not_repairs() {
     );
     assert_eq!(
         fixture.said(),
-        format!("publish={PUBLISH_CREDENTIAL}|700:700 model=absent"),
-        "publish reads exactly its own file, at owner-only permissions, and repair's \
-         environment variable is simply unset"
+        format!("publish={PUBLISH_CREDENTIAL}|700:600 model=absent"),
+        "publish reads exactly its own file, at §8.0's owner-only permissions — 0700 \
+         facility, 0600 file — and repair's environment variable is simply unset"
     );
     assert_eq!(
         std::fs::read_to_string(fixture.at("out").join("listing")).unwrap(),

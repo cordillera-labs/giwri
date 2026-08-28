@@ -745,15 +745,38 @@ impl Realization {
     fn assemble(criterion: &str) -> Option<Self> {
         let held = tempfile::tempdir().unwrap();
         let root = held.path();
-        let Some(dependencies) = dynamic_dependencies(Path::new("/bin/sh")) else {
-            println!(
-                "SKIPPED {criterion}: this host's ldd could not report what /bin/sh needs, so \
-                 there is no dynamically linked userspace to project"
-            );
-            return None;
-        };
-        for held_path in std::iter::once(PathBuf::from("/bin/sh")).chain(dependencies) {
-            copy_into(root, &held_path);
+        // The shell alone is not a userspace: the scripts these specimens run
+        // lean on real external utilities, and a realization missing one would
+        // let a refusal assertion pass because the tool was absent rather than
+        // because the kernel refused — exactly the false positive this fixture
+        // exists to rule out.
+        let mut programs = vec![PathBuf::from("/bin/sh")];
+        for utility in ["ls", "sort", "tr", "cat", "rm"] {
+            let Some(found) = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|directory| Path::new(directory).join(utility))
+                .find(|candidate| candidate.is_file())
+            else {
+                println!(
+                    "SKIPPED {criterion}: this host has no {utility} in /usr/bin or /bin, so \
+                     the specimen userspace cannot be assembled"
+                );
+                return None;
+            };
+            programs.push(found);
+        }
+        for program in programs {
+            let Some(dependencies) = dynamic_dependencies(&program) else {
+                println!(
+                    "SKIPPED {criterion}: this host's ldd could not report what {} needs, so \
+                     there is no dynamically linked userspace to project",
+                    program.display()
+                );
+                return None;
+            };
+            for held_path in std::iter::once(program).chain(dependencies) {
+                copy_into(root, &held_path);
+            }
         }
         std::fs::create_dir_all(root.join("etc")).unwrap();
         std::fs::write(root.join("etc").join("marker"), b"from the realization\n").unwrap();
@@ -840,6 +863,12 @@ fn realized(fixture: &Fixture, realization: &Realization, script: &str) -> Sandb
             Writability::Writable,
         ),
     ])
+    .told(BTreeMap::from([(
+        // Where the realization's own utilities live — stated rather than
+        // left to whichever default an sh with no PATH improvises.
+        "PATH".to_owned(),
+        "/usr/bin:/bin".to_owned(),
+    )]))
     .routing(
         OutputRouting::File(fixture.at("stdout")),
         OutputRouting::File(fixture.at("stderr")),
