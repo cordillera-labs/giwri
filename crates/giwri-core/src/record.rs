@@ -67,6 +67,8 @@ pub enum RecordKind {
     Activation,
     ResolvedInputSet,
     InputConflict,
+    RuntimeResolution,
+    RuntimeResolutionResult,
     Waking,
     WakingResult,
     ActivationResolution,
@@ -77,7 +79,7 @@ pub enum RecordKind {
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -89,6 +91,8 @@ impl RecordKind {
         Self::Activation,
         Self::ResolvedInputSet,
         Self::InputConflict,
+        Self::RuntimeResolution,
+        Self::RuntimeResolutionResult,
         Self::Waking,
         Self::WakingResult,
         Self::ActivationResolution,
@@ -112,6 +116,8 @@ impl RecordKind {
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
             Self::InputConflict => "input_conflict",
+            Self::RuntimeResolution => "runtime_resolution",
+            Self::RuntimeResolutionResult => "runtime_resolution_result",
             Self::Waking => "waking",
             Self::WakingResult => "waking_result",
             Self::ActivationResolution => "activation_resolution",
@@ -260,6 +266,11 @@ mod tests {
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),
             (RecordKind::InputConflict, "input_conflict"),
+            (RecordKind::RuntimeResolution, "runtime_resolution"),
+            (
+                RecordKind::RuntimeResolutionResult,
+                "runtime_resolution_result",
+            ),
             (RecordKind::Waking, "waking"),
             (RecordKind::WakingResult, "waking_result"),
             (RecordKind::ActivationResolution, "activation_resolution"),
