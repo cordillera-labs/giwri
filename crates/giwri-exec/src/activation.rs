@@ -172,6 +172,7 @@ pub struct ActivationPlan {
     view: ViewSpec,
     slots: BTreeMap<Name, SummonSlot>,
     capabilities: Vec<Capability>,
+    environment: BTreeMap<String, String>,
     ambiguous_retry: AmbiguousRetry,
     reuse: ReusePolicy,
     ceiling: Option<AuthoredDuration>,
@@ -213,6 +214,7 @@ impl ActivationPlan {
             view,
             slots: summon.slots.clone(),
             capabilities: runtime.capabilities.clone(),
+            environment: runtime.env.clone(),
             ambiguous_retry: summon.effective_ambiguous_retry(runtime),
             reuse: summon.reuse.unwrap_or_default(),
             ceiling: summon.timeout,
@@ -283,6 +285,16 @@ impl ActivationPlan {
         &self.capabilities
     }
 
+    /// The selected Runtime's authored non-secret environment (R4).
+    ///
+    /// This is the authored half of the effective process environment; see
+    /// [`crate::process_environment::EffectiveEnvironment::compose`] for how it
+    /// combines with a provider-default contribution.
+    #[must_use]
+    pub const fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
+    }
+
     /// The effective replay policy for an attempt that never reports.
     ///
     /// Recorded on the Waking now, and acted on by recovery later: this slice
@@ -351,7 +363,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.2.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -405,6 +417,11 @@ mod tests {
         assert_eq!(declared.reuse(), ReusePolicy::Exact);
         assert_eq!(declared.capabilities(), [Capability::Network]);
         assert_eq!(
+            declared.environment(),
+            &BTreeMap::from([("GIWRI_AGENT".to_owned(), "one".to_owned())]),
+            "the selected Runtime's authored env is the plan's environment"
+        );
+        assert_eq!(
             declared.authored_ceiling(),
             Some(AuthoredDuration::parse("15m").unwrap())
         );
@@ -435,6 +452,10 @@ mod tests {
             "a Waking always runs under a ceiling, and the effective one is recordable"
         );
         assert!(bare.capabilities().is_empty());
+        assert!(
+            bare.environment().is_empty(),
+            "a Runtime declaring no env leaves the plan's environment empty"
+        );
         assert_eq!(bare.reuse(), ReusePolicy::Never);
         assert_eq!(
             bare.ambiguous_retry(),

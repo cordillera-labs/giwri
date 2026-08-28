@@ -183,9 +183,19 @@ impl fmt::Display for Capability {
 /// The V1 vocabulary is deliberately minimal and additive. Provider sources and
 /// secret requirements are later Milestone 2.1 slices and are not part of this
 /// surface yet.
+///
+/// `env` is the Runtime-authored non-secret process environment (R4, `giwri_schema
+/// = "0.2.1"`): a table of string keys to string values that names variables the
+/// executable machinery itself needs, as distinct from the workflow's semantic
+/// inputs. It is execution-relevant and non-secret — see
+/// `docs/runtime-environment-and-secret-semantics.md` §1 and §8 — so it lives
+/// beside `capabilities` on the same reusable environment envelope rather than
+/// on the Summon: a Summon selects a Runtime and never restates what that
+/// Runtime declares (§2.1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeDefinition {
     pub capabilities: Vec<Capability>,
+    pub env: BTreeMap<String, String>,
 }
 
 impl RuntimeDefinition {
@@ -199,8 +209,19 @@ impl RuntimeDefinition {
                 .collect::<Result<Vec<_>>>()?,
             None => Vec::new(),
         };
+        let env = match reader.optional("env") {
+            Some(entry) => {
+                let table = entry.table()?;
+                let mut env = BTreeMap::new();
+                for (key, value) in table.entries() {
+                    env.insert(key.to_owned(), value.string()?.to_owned());
+                }
+                env
+            }
+            None => BTreeMap::new(),
+        };
         reader.finish()?;
-        Ok(Self { capabilities })
+        Ok(Self { capabilities, env })
     }
 
     /// Whether this Runtime grants any authority capable of changing external
@@ -926,14 +947,14 @@ mod tests {
     /// Runtime of its own, for the tests whose subject *is* the Runtime
     /// declaration.
     fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.2.0\"\n[ritual]\n{body}\n");
+        let text = format!("giwri_schema = \"0.2.1\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
         let text = format!(
-            "giwri_schema = \"0.2.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+            "giwri_schema = \"0.2.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
         );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
@@ -1343,6 +1364,7 @@ mod tests {
         let offline = RuntimeDefinition::default();
         let networked = RuntimeDefinition {
             capabilities: vec![Capability::Network],
+            env: BTreeMap::new(),
         };
 
         for (body, runtime, authority, expected) in [
@@ -1858,7 +1880,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.2.0\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.2.1\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),

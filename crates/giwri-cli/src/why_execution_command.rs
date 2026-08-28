@@ -933,7 +933,7 @@ mod tests {
     use tempfile::TempDir;
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n\n",
+        "giwri_schema = \"0.2.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -949,7 +949,7 @@ mod tests {
     /// One Summon whose declared contract is only half satisfied: the attempt
     /// writes one declared slot and not the other.
     const PARTIAL_CONTRACT: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n\n",
+        "giwri_schema = \"0.2.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"partial\"]\n\n",
         "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -959,7 +959,7 @@ mod tests {
 
     /// A payload that outlives its authored ceiling.
     const TIMES_OUT: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n\n",
+        "giwri_schema = \"0.2.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"slow\"]\n\n",
         "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
         "timeout = \"1s\"\n",
@@ -968,7 +968,7 @@ mod tests {
     /// Two independent contradictions at once: two file values asserted at one
     /// node, and a file asserted inside a tree that holds nothing there.
     const CONTRADICTS: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n\n",
+        "giwri_schema = \"0.2.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -998,7 +998,7 @@ mod tests {
 
     /// One Summon whose author refuses automatic replay of an unknown outcome.
     const UNSAFE_REPLAY: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n\n",
+        "giwri_schema = \"0.2.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
@@ -1010,7 +1010,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.0\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.1\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let path = directory.path().join("r.toml");

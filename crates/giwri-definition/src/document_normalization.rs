@@ -386,6 +386,21 @@ pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> Canonica
         .map(|capability| CanonicalJson::string(capability.keyword()))
         .collect();
     push_unless_empty(&mut members, "capabilities", canonical_set(capabilities));
+    // `env` is a keyed map, like `slots` and `policy`: RFC 8785 member
+    // ordering already sorts it, and an empty table is absent exactly like
+    // every other empty collection this record digests (see the module's
+    // "Absence" rule).
+    if !runtime.env.is_empty() {
+        let entries = runtime
+            .env
+            .iter()
+            .map(|(key, value)| member(key, CanonicalJson::string(value)))
+            .collect();
+        members.push(member(
+            "env",
+            CanonicalJson::object_of_distinct_members(entries),
+        ));
+    }
     CanonicalJson::object_of_distinct_members(members)
 }
 
@@ -573,7 +588,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.2.0\"\n",
+                "giwri_schema = \"0.2.1\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -590,7 +605,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n",
+        "giwri_schema = \"0.2.1\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -607,7 +622,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.2.0","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.2.1","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "a Runtime declaring nothing records an empty definition",
@@ -622,7 +637,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.2.0\"\n",
+            "giwri_schema = \"0.2.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
@@ -663,7 +678,7 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.2.0","#,
+                r#""name":"r","ritual_schema":"0.2.1","#,
                 r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""ambiguous_retry":"safe","#,
@@ -683,7 +698,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.2.0\"\n",
+            "giwri_schema = \"0.2.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -798,7 +813,7 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes moved to `0.2.0`, and the overlay domain — which that
+    /// the author writes moved to `0.2.1`, and the overlay domain — which that
     /// row deliberately did not move — still records `0.0.1`, so every stored
     /// `normalized-fault-overlay` digest survives the bump byte for byte. The
     /// Ritual domain, which the row did move, records the new version and
@@ -810,10 +825,10 @@ mod tests {
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use crate::document::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.2.0");
+        assert_eq!(SCHEMA_VERSION, "0.2.1");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
-        assert_eq!(schemas.ritual.to_string(), "0.2.0");
+        assert_eq!(schemas.ritual.to_string(), "0.2.1");
 
         let overlay = FaultOverlay {
             root_seed: "b7f2".to_owned(),
@@ -838,8 +853,63 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.2.0""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.2.1""#),
             "while the moved domain carries the new surface version"
+        );
+    }
+
+    /// R4's own byte-identity claim over the same bump: a Ritual that declares
+    /// no `env` records bytes identical to the pre-R4 fixture above, because an
+    /// omitted table is absent from the record exactly like every other
+    /// omitted collection. The addition only ever shows up when authored.
+    #[test]
+    fn a_ritual_that_declares_no_env_is_byte_identical_to_the_pre_env_record() {
+        assert_eq!(
+            ritual_record(MINIMAL),
+            concat!(
+                r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
+                r#""ritual_schema":"0.2.1","runtime":{"local":{}},"schema":1,"#,
+                r#""summon":{"only":{"command":["true"]}}}"#
+            ),
+            "no `env` was authored, so no `env` member appears"
+        );
+    }
+
+    /// Runtime-authored `env` is a keyed set: authored order and repetition
+    /// carry no content, and it appears only when authored, mirroring
+    /// `capabilities`'s own equivalences one section up.
+    #[test]
+    fn runtime_env_is_a_keyed_map_absent_when_omitted() {
+        let text = concat!(
+            "giwri_schema = \"0.2.1\"\n",
+            "[ritual]\n",
+            "runtime.local.capabilities = []\n",
+            "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",
+            "default-runtime = \"local\"\n",
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n"
+        );
+        let record = ritual_record(text);
+        assert!(
+            record.contains(r#""env":{"PATH":"/usr/bin","RUST_LOG":"debug"}"#),
+            "env members are sorted by key like every other object: {record}"
+        );
+
+        assert!(
+            !ritual_record(MINIMAL).contains(r#""env""#),
+            "an omitted env table is absent, not an empty one"
+        );
+
+        let empty = ritual_record(&MINIMAL.replace(
+            "runtime.local.capabilities = []\n",
+            "runtime.local.capabilities = []\nruntime.local.env = {}\n",
+        ));
+        assert_eq!(
+            empty,
+            ritual_record(MINIMAL),
+            "an empty env table and an omitted one are one contract"
         );
     }
 

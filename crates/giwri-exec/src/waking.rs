@@ -65,6 +65,7 @@ use crate::exec_records::{
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::input_conflict::TerminalDisposition;
 use crate::materialization_cache::MaterializationCache;
+use crate::process_environment::EffectiveEnvironment;
 use crate::slot_observation::{SlotObservation, SlotObservationError, observe_slots};
 use crate::terminal::{AttemptOutcome, TerminalClassification, classify};
 use crate::view_assembly::{AssemblyError, assemble};
@@ -105,12 +106,27 @@ pub fn scope_grant(scope: &ResolvedScope) -> ScopeGrant {
 /// [`SandboxKind::Unsandboxed`] no tmpfs is mounted, no scope is bound, and the
 /// payload simply starts in the directory it is given, so [`execute`] hands it
 /// the view root and the payload sees the view it was assembled.
+///
+/// The payload's process environment is exactly [`plan`]'s effective
+/// environment (R4): the selected Runtime's authored `env`, composed with the
+/// (currently empty, pending R2/R3) provider-default contribution through
+/// [`EffectiveEnvironment::compose`]. Nothing here reads this engine process's
+/// own environment — a payload inherits nothing ambient, and an engine
+/// operational variable cannot leak into it merely because the engine
+/// received it.
 #[must_use]
 pub fn sandbox_spec(
     view: &ExecutionView,
     plan: &ActivationPlan,
     sandbox_root: PathBuf,
 ) -> SandboxSpec {
+    // R2/R3 have not landed a provider yet, so the provider-default
+    // contribution is the empty map this seam is defined to accept; a
+    // provider fills it later without this call site changing shape.
+    let provider_default = std::collections::BTreeMap::new();
+    let environment = EffectiveEnvironment::compose(&provider_default, plan.environment())
+        .as_process_environment();
+
     SandboxSpec::new(
         sandbox_root,
         plan.command().to_vec(),
@@ -118,6 +134,7 @@ pub fn sandbox_spec(
     )
     .granting(view.scopes().iter().map(scope_grant).collect())
     .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
+    .told(environment)
 }
 
 /// Everything one executor instance needs to run attempts, and nothing about
@@ -763,7 +780,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.2.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -1123,6 +1140,86 @@ mod tests {
         assert_eq!(resolution.basis(), whole.waking().waking());
     }
 
+    /// R4: the payload's process environment is exactly the selected
+    /// Runtime's authored `env`, and nothing ambient crosses into it — not
+    /// even a variable this very test process carries, which stands in for
+    /// an engine-operational variable such as `GIWRI_SANDBOX_HELPER` that
+    /// must never leak merely because the engine process received it.
+    #[test]
+    fn the_effective_environment_reaches_the_payload_and_nothing_ambient_does() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::running(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        // Reading (never setting — `std::env::set_var` is `unsafe` and this
+        // workspace forbids `unsafe` outright) proves `CARGO_PKG_NAME` really
+        // is set in this process, so its absence from the payload below is
+        // evidence of exclusion rather than of a value that was never there
+        // to leak.
+        assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
+
+        let document = concat!(
+            "giwri_schema = \"0.2.1\"\n\n[ritual]\n",
+            "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
+            "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\n",
+            "command = [\"/bin/sh\", \"-c\", ",
+            "\"printf '%s|%s' $GREETING $CARGO_PKG_NAME > dist/report.txt\"]\n",
+            "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
+        );
+        let ritual = RitualDocument::parse(document)
+            .expect("the document parses")
+            .ritual;
+        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let summon = graph.ritual().summons[&name("build")].clone();
+        let runtime = graph
+            .runtime(&name("build"))
+            .expect("the Summon resolves to the declared Runtime")
+            .clone();
+
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon,
+            &runtime,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([
+                BoundScope::fresh(BindingKind::Create, view_path("/dist")),
+                BoundScope::fresh(BindingKind::Scratch, view_path("/dist/tmp")),
+            ]),
+        );
+
+        let attempt = executor.execute(&plan).expect("the attempt completed");
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+
+        let report = observed_slots(&attempt)
+            .iter()
+            .find(|observation| observation.slot() == &name("report"))
+            .expect("the report slot was observed");
+        let value = report.candidate().expect("the slot is satisfied").value();
+        let written = String::from_utf8(engine.store.load(&value).unwrap()).unwrap();
+        let fields: Vec<&str> = written.split('|').collect();
+        assert_eq!(
+            fields[0], "hi",
+            "the Runtime's authored env variable reached the payload"
+        );
+        assert_eq!(
+            fields[1], "",
+            "nothing ambient -- not even a variable this test process itself carries -- \
+             crossed into the payload"
+        );
+    }
+
     /// A retryable failure records its terminal attempt fact and nothing else,
     /// which is the recorded state meaning another Waking may still be allowed.
     #[test]
@@ -1456,11 +1553,61 @@ mod tests {
         assert_eq!(spec.network(), NetworkAuthority::Granted);
         assert_eq!(spec.timeout(), DEFAULT_CEILING);
         assert_eq!(spec.argv(), plan.command());
+        assert!(
+            spec.environment().is_empty(),
+            "the selected Runtime declares no env, so the specification is told none"
+        );
         spec.validate().expect("the specification is realizable");
 
         let one = scope_grant(&view.scopes()[0]);
         assert_eq!(one.writability(), Writability::Writable);
         assert_eq!(one.host_path(), view.scopes()[0].host_path());
+        drop(view.discard());
+    }
+
+    /// The specification is told exactly the selected Runtime's authored
+    /// `env`, composed through [`EffectiveEnvironment::compose`] with the
+    /// (currently empty) provider-default contribution.
+    #[test]
+    fn the_specification_is_told_the_selected_runtimes_authored_environment() {
+        let engine = engine();
+        let document = concat!(
+            "giwri_schema = \"0.2.1\"\n\n[ritual]\n",
+            "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
+            "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
+        );
+        let ritual = RitualDocument::parse(document)
+            .expect("the document parses")
+            .ritual;
+        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let summon = graph.ritual().summons[&name("build")].clone();
+        let runtime = graph
+            .runtime(&name("build"))
+            .expect("the Summon resolves to the declared Runtime")
+            .clone();
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon,
+            &runtime,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+        );
+        let view = assemble(
+            plan.view(),
+            &engine.store,
+            &engine.cache,
+            &engine.root.join("view"),
+        )
+        .unwrap();
+
+        let spec = sandbox_spec(&view, &plan, engine.root.join("sandbox"));
+        assert_eq!(
+            spec.environment(),
+            &BTreeMap::from([("GREETING".to_owned(), "hi".to_owned())])
+        );
         drop(view.discard());
     }
 
@@ -1541,7 +1688,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.0\"\n\n",
+                "giwri_schema = \"0.2.1\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\n",
                 "command = [\"/bin/sh\", \"-c\", \"printf hello > dist/report.txt\"]\n",
@@ -1638,7 +1785,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.0\"\n\n",
+                "giwri_schema = \"0.2.1\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"exit 4\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
@@ -1706,7 +1853,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.0\"\n\n",
+                "giwri_schema = \"0.2.1\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",

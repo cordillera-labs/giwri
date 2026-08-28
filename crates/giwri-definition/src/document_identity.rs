@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n",
+        "giwri_schema = \"0.2.1\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.0\"\n",
+        "giwri_schema = \"0.2.1\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -353,24 +353,24 @@ mod tests {
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
     ///
-    /// The `giwri_schema` `0.2.0` bump was such a decision, and its shape is
-    /// visible here: the definition text changed (the document declares a new
-    /// constant) and the normalized Ritual changed (its row moved the `ritual`
-    /// domain version, which is inside the digested bytes), while the overlay
-    /// and metadata digests below are byte-for-byte the ones taken under
-    /// `0.0.1`. That is the domain-isolation property, recorded rather than
-    /// argued: a bump that does not move a domain does not disturb its stored
-    /// identities.
+    /// The `giwri_schema` `0.2.0` and `0.2.1` bumps were such decisions, and
+    /// their shape is visible here: the definition text changed each time (the
+    /// document declares a new constant) and the normalized Ritual changed
+    /// each time (its row moved the `ritual` domain version, which is inside
+    /// the digested bytes), while the overlay and metadata digests below are
+    /// byte-for-byte the ones taken under `0.0.1`. That is the domain-isolation
+    /// property, recorded rather than argued: a bump that does not move a
+    /// domain does not disturb its stored identities.
     #[test]
     fn the_worked_example_pins_the_canonical_record_layout() {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:f68741aa20812fe8781b0af8edf40ed43add09e2c03916941c7e677b7fd42c42"
+            "definition-text:b3:c40f7c121556fa07e667fe23e6c3b6b0427b9edba584bc8cc73f98957fafc9c6"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:2d0036a03fe67aab4a3d4f4b28b766357336562784901bf75ec85a773696220d"
+            "normalized-definition:b3:b4b2d61134fa310585e2f09f65c92f747abe202d5d049ff857cfaaa2935fc759"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),

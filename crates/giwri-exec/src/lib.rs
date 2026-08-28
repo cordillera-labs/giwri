@@ -170,6 +170,7 @@ mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
 mod materialization_cache;
+mod process_environment;
 mod projection;
 mod publish;
 mod record_encoding;
@@ -219,6 +220,10 @@ pub use instance_recovery::{
     reconstruct, recorded_family,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
+pub use process_environment::{
+    EffectiveEnvironment, EffectiveVariable, EnvironmentVariableSource,
+    InvocationEnvironmentSelection,
+};
 pub use publish::{
     Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
     PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,

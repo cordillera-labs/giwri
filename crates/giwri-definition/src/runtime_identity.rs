@@ -99,7 +99,16 @@ pub fn runtime_definition_identity(definition: &RuntimeDefinition) -> ContentDig
     // field added to `RuntimeDefinition` stops compiling here, so no future
     // field — least of all a secret-bearing one — reaches or misses this
     // identity by inattention.
-    let RuntimeDefinition { capabilities: _ } = definition;
+    //
+    // `env` (R4) is deliberately included: it is Runtime-authored, non-secret,
+    // and execution-relevant in exactly the sense `capabilities` already is —
+    // see this module's own doc comment on what may reach this identity. A
+    // provider resolution obtained for one `env` contract must never be
+    // silently reused for a Runtime whose authored environment differs.
+    let RuntimeDefinition {
+        capabilities: _,
+        env: _,
+    } = definition;
 
     ContentDigest::compute(
         DigestDomain::RuntimeDefinition,
@@ -147,7 +156,7 @@ mod tests {
     /// One Summon, one Runtime table, everything else held still.
     fn ritual(runtimes: &str, default: &str, selection: &str) -> String {
         format!(
-            "giwri_schema = \"0.2.0\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
+            "giwri_schema = \"0.2.1\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n\
              command = [\"make\"]\n{selection}"
         )
@@ -173,6 +182,62 @@ mod tests {
             identity_of(&inert).domain(),
             DigestDomain::RuntimeDefinition,
             "the identity states which kind of thing it identifies"
+        );
+    }
+
+    /// Two Runtime definitions differing only in their authored `env` are two
+    /// environment contracts, exactly as differing `capabilities` are (R4):
+    /// a provider resolution obtained for one must never be reused for the
+    /// other.
+    #[test]
+    fn runtime_definitions_differing_only_in_env_have_different_identities() {
+        let bare = ritual("runtime.local.capabilities = []\n", "local", "");
+        let with_env = ritual(
+            "runtime.local = { capabilities = [], env = { RUST_LOG = \"debug\" } }\n",
+            "local",
+            "",
+        );
+        let with_different_env = ritual(
+            "runtime.local = { capabilities = [], env = { RUST_LOG = \"trace\" } }\n",
+            "local",
+            "",
+        );
+
+        assert_ne!(identity_of(&bare), identity_of(&with_env));
+        assert_ne!(identity_of(&with_env), identity_of(&with_different_env));
+    }
+
+    /// `env` is a keyed table, so which order its variables were authored in
+    /// is not identity, mirroring the guarantee `capabilities` already gets
+    /// from the shared canonical encoding.
+    #[test]
+    fn env_key_ordering_does_not_reach_the_identity() {
+        let first = ritual(
+            "runtime.local = { capabilities = [], env = { A = \"1\", B = \"2\" } }\n",
+            "local",
+            "",
+        );
+        let second = ritual(
+            "runtime.local = { capabilities = [], env = { B = \"2\", A = \"1\" } }\n",
+            "local",
+            "",
+        );
+        assert_eq!(
+            identity_of(&first),
+            identity_of(&second),
+            "authored env-key order is not execution-relevant content"
+        );
+
+        let empty = ritual(
+            "runtime.local = { capabilities = [], env = {} }\n",
+            "local",
+            "",
+        );
+        let omitted = ritual("runtime.local.capabilities = []\n", "local", "");
+        assert_eq!(
+            identity_of(&empty),
+            identity_of(&omitted),
+            "an empty env table and an omitted one are one contract"
         );
     }
 

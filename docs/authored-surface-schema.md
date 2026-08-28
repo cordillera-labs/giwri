@@ -22,7 +22,7 @@ Normalized identity is the canonical identity of what was explicitly authored, m
 ## `giwri.toml`
 
 ```toml
-giwri_schema = "0.2.0"
+giwri_schema = "0.2.1"
 
 [project]
 name = "example-service"        # human label; not a GIWRI identity
@@ -56,7 +56,7 @@ Still open: a default-Ritual pointer for invocations that name no document.
 Three top-level domain tables, each independently normalized and digested under its own domain:
 
 ```toml
-giwri_schema = "0.2.0"
+giwri_schema = "0.2.1"
 
 [ritual]        # functional definition — normalized-definition domain
 [fault_overlay] # execution overlay — its own domain; absent when unfaulted
@@ -72,7 +72,7 @@ The **`fault_overlay` 0.0.1 authored surface is closed and versioned**. Its acce
 An author declares **one** version, and only one: `giwri_schema`, a required top-level key of every authored file — Ritual root documents and `giwri.toml` alike.
 
 ```toml
-giwri_schema = "0.2.0"
+giwri_schema = "0.2.1"
 ```
 
 The value is a semver string of exactly `<major>.<minor>.<patch>` — decimal components, no leading zeros, and none of semver's pre-release or build suffixes, so every version has exactly one spelling. A release increments the major, a breaking surface change the minor while the major is 0, and a backward-compatible addition the patch. Versions start at `0.0.1`, and `1.0.0` is reserved for the complete public release.
@@ -84,8 +84,9 @@ Underneath, the domains still version separately: the `[ritual]` surface, the `[
 | `0.0.1` | `0.0.1` | `0.0.1` | `0.0.1` |
 | `0.1.0` | `0.1.0` | `0.0.1` | `0.1.0` |
 | `0.2.0` | `0.2.0` | `0.0.1` | `0.1.0` |
+| `0.2.1` | `0.2.1` | `0.0.1` | `0.1.0` |
 
-The later rows are the property stated rather than asserted. `0.1.0` moves the `[ritual]` surface (`ambiguous_retry`, the closed capability vocabulary) and the `giwri.toml` surface, and deliberately leaves `fault_overlay` at `0.0.1` because nothing in the overlay surface changed. `0.2.0` moves only the `[ritual]` surface — named Runtime definitions, the retired per-Summon `runtime` table, and `timeout` as a Summon-level key — and leaves both other domains exactly where they were. Every normalized-Ritual identity therefore changes across each bump, and every normalized fault-overlay record has stayed byte-identical across both, which is what domain isolation is for.
+The later rows are the property stated rather than asserted. `0.1.0` moves the `[ritual]` surface (`ambiguous_retry`, the closed capability vocabulary) and the `giwri.toml` surface, and deliberately leaves `fault_overlay` at `0.0.1` because nothing in the overlay surface changed. `0.2.0` moves only the `[ritual]` surface — named Runtime definitions, the retired per-Summon `runtime` table, and `timeout` as a Summon-level key — and leaves both other domains exactly where they were. `0.2.1` moves only the `[ritual]` surface again — Runtime-authored non-secret `env` (Milestone 2.1 R4) — and is a backward-compatible addition, hence a patch bump rather than a minor one. Every normalized-Ritual identity that declares `env` therefore changes across this row; a Ritual that omits `env` is byte-identical, because an omitted table is absent from the record exactly like every other omitted collection. Every normalized fault-overlay record has stayed byte-identical across all three bumps, which is what domain isolation is for.
 
 One authored constant therefore cannot name a combination of domain versions the build does not implement — the failure mode a per-domain key invites, where each key is individually valid and the combination is not — and an author has one thing to write and one thing to bump. This is the shape Rust editions and Compose file versions converged on for the same reason. The bookkeeping the table adds is engine-side and pinned by tests.
 
@@ -129,7 +130,7 @@ default-runtime = "offline"          # optional; the Runtime an unselecting Summ
 capabilities = ["network"]
 ```
 
-- **`[ritual.runtime.<name>]`** — one named Runtime definition. The V1 definition surface is exactly `capabilities`, a **closed** set whose V1 membership is exactly `network`. An unknown capability string is a located validation error naming the accepted set rather than an inert declaration, because the `ambiguous_retry` default is derived from what the declared capabilities are classified as, and an open string list could not be classified without guessing what the process would do — exactly what AR-INV-01 forbids. `Capability` says what authority was granted, never what was done with it; widening the set is a `giwri_schema` change. Provider sources, non-secret environment, and secret requirements are later Milestone 2.1 additions to this table and are not part of the `0.2.0` surface.
+- **`[ritual.runtime.<name>]`** — one named Runtime definition. The V1 definition surface is `capabilities` and `env`. `capabilities` is a **closed** set whose V1 membership is exactly `network`; an unknown capability string is a located validation error naming the accepted set rather than an inert declaration, because the `ambiguous_retry` default is derived from what the declared capabilities are classified as, and an open string list could not be classified without guessing what the process would do — exactly what AR-INV-01 forbids. `Capability` says what authority was granted, never what was done with it; widening the set is a `giwri_schema` change. **[Settled 2026-08-28]** `env` — a table of string keys to string values — is the Runtime's authored non-secret process environment (Milestone 2.1 R4): execution-relevant machinery configuration such as `RUST_LOG`, distinct from the workflow's semantic dataflow, and distinct from a provider's own default environment contribution, which `env` overrides on a name collision. It is a set-like keyed map like every other authored map here: authored key order is not identity, and an omitted or empty `env` are one contract. `env` participates in Runtime-definition identity exactly as `capabilities` does, because it is equally non-secret and equally execution-relevant; a secret **value** may never appear here — secret requirements and their delivery are a later Milestone 2.1 slice (R5) with their own dedicated table. Provider sources remain a later Milestone 2.1 addition to this table and are not part of the `0.2.1` surface.
 - **`default-runtime`** — optional, and names a declared Runtime. A dangling default is a validation error located at the key that wrote it, whether or not any Summon falls back to it.
 - **Every executable Summon resolves to exactly one Runtime definition**, directly or by Ritual default. There is no implicit third source: a Summon that selects none in a Ritual that declares no `default-runtime` is a validation error, exactly as an activation root is declared rather than inferred. Runtime names are author-facing references; elaboration resolves them so every Summon in the elaborated graph carries an explicit effective Runtime reference, and the graph pins the definitions themselves.
 - **A Summon selects a Runtime; it never narrows or extends that Runtime's authority.** There is no per-Summon capability list, no narrowing qualifier, and no extension qualifier. The least-authority idiom is therefore declaring *more* Runtimes, not qualifying one Runtime per call site: a Summon that needs less authority selects a smaller Runtime. Declaring `capabilities` on a Summon is a located validation error saying so, rather than an anonymous unknown key.
@@ -373,7 +374,7 @@ input = [
 ## Worked example
 
 ```toml
-giwri_schema = "0.2.0"
+giwri_schema = "0.2.1"
 
 [ritual]
 name = "ci-pipeline"
@@ -524,7 +525,7 @@ tags      = ["ci", "demo"]
 - the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
 - consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot.
 
-Everything open is additive at the semantic level; because the authored `0.2.0` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
+Everything open is additive at the semantic level; because the authored `0.2.1` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
 
 ## Explicitly rejected
 

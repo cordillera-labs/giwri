@@ -1011,7 +1011,7 @@ mod tests {
     }
 
     fn config() -> ProjectConfig {
-        ProjectConfig::parse("giwri_schema = \"0.2.0\"\n[project]\nname = \"p\"\n")
+        ProjectConfig::parse("giwri_schema = \"0.2.1\"\n[project]\nname = \"p\"\n")
             .expect("the fixture configuration parses")
     }
 
