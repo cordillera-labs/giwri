@@ -33,6 +33,7 @@ mod path_overlap;
 mod project;
 mod reader;
 mod ritual;
+mod runtime_identity;
 mod scope;
 mod static_plan;
 mod worked_example;
@@ -71,6 +72,7 @@ pub use ritual::{
     Expansion, Gather, GatherSlot, InputEntry, InputSource, ItemBinding, OutputPolicy, ReusePolicy,
     Ritual, RuntimeDefinition, SlotKind, Summon, SummonSlot,
 };
+pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,
 };
