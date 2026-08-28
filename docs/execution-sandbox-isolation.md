@@ -99,6 +99,7 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
         |    open the routed output files  -> before the pivot, while paths resolve
         |    make the inherited mount tree private
         |    tmpfs over the engine-owned sandbox root
+        |    project the Runtime realization's userspace, read-only
         |    bind each declared scope; remount the read-only ones MS_RDONLY
         |    tmpfs /tmp; minimal /dev (null, zero, full, random, urandom)
         |    tmpfs the secret facility (0700); write its files (0600)
@@ -132,6 +133,51 @@ stage 1 writes the restaged request to stage 2's — one private channel rather 
 second, differently shaped channel beside the first. A child that ends before
 reading is not diagnosed as unstartable; the truncated request is read as a protocol
 refusal at the far end, which is the truthful locus.
+
+**The Runtime realization is the base userspace, and it is projected before
+anything else.** A resolved Runtime realization
+([`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md))
+states where its executable userspace is held on this executor and where the
+realized process sees it, and the sandbox specification carries that statement
+verbatim. A provider whose userspace *is* a root filesystem states one projection
+at `/`; because the sandbox root is the engine-owned tmpfs the pivot is performed
+from, that form cannot be mounted there and is projected instead as the tree's own
+top-level entries — `/bin`, `/etc`, `/lib`, `/usr` — each bound read-only, with a
+top-level symlink reproduced *as a symlink* rather than bound, since `mount(2)`
+resolves its arguments and would attach whatever the link names. A provider whose
+userspace is not root-filesystem-shaped states its own targets and they are bound
+where it said. A realization that projects nothing — the bootstrap one, whose
+userspace is ambient host state — yields the specification the sandbox has always
+been given.
+
+Precedence follows the ordering: the realization first, then GIWRI's own `/proc`,
+`/dev`, `/tmp` and secret facility, then the declared scopes. The facilities are
+excluded from a whole-tree projection outright rather than mounted over it, because
+GIWRI writes *into* `/dev` and into the secret facility while building the root and
+cannot write into a read-only bind of an image's own `./dev`; a declared scope is
+not excluded, because binding it over its projected path is an ordinary overmount.
+Three arrangements are refused before anything is launched rather than discovered
+halfway through building a root: a projection that would cover a GIWRI facility,
+one that would sit beneath a facility and be hidden by it, and a scope declared
+*beneath* a projected path, whose mount point would have to be created inside
+read-only userspace.
+
+The projection is read-only without exception, and the second `MS_RDONLY` remount
+matters more here than anywhere else: the realization's tree is engine-private and
+shared by every Waking that resolved the same realization, so a writable
+"read-only" bind would let one payload edit the base userspace of all of them. The
+development implementation (`Unsandboxed`) **refuses** a specification carrying a
+projection rather than approximating it: everything else that implementation omits
+it omits upwards, and is recorded as `SandboxKind::Unsandboxed`, but running a
+payload against the host's own `/usr` while its Waking records a hermetic
+realization would make the recorded Runtime a fiction.
+
+`runtime` is a version-2 request field rather than a version bump. A request that
+carries none is byte-identical to what version 2 already carried, the transport and
+escaping are unchanged, and the decoder's vocabulary is closed — a helper of an
+older build handed a `runtime` line refuses at the `protocol-decode` step before
+creating a namespace, so the failure a version bump exists to prevent (a helper
+silently ignoring authority it does not understand) is unreachable.
 
 **The ephemeral secret facility is a mount, not a copy.** A Waking whose Runtime
 declares a file-delivered secret gets one more GIWRI-created `tmpfs`, mounted

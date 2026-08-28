@@ -21,9 +21,10 @@
 //!   unshare(user, mount, pid, ipc,       open the routed output files
 //!           uts [, net])                 make the mount tree private
 //!   setgroups=deny                       tmpfs over the sandbox root
-//!   uid_map, gid_map                     bind each scope; remount ro
-//!   re-exec self as stage 2  ----------> tmpfs /tmp; minimal /dev
-//!   wait, exit with its status           mount /proc  (before the pivot)
+//!   uid_map, gid_map                     project the Runtime userspace
+//!   re-exec self as stage 2  ----------> bind each scope; remount ro
+//!   wait, exit with its status           tmpfs /tmp; minimal /dev
+//!                                        mount /proc  (before the pivot)
 //!                                        pivot_root; detach the old root
 //!                                        Landlock; setrlimit; host name
 //!                                        spawn the payload as PID 2
@@ -31,9 +32,9 @@
 //! ```
 
 use giwri_sandbox::{
-    HelperReport, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
-    SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_report,
-    encode_request,
+    HelperReport, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry, ResourceCeiling,
+    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, Writability, decode_request,
+    encode_report, encode_request, projected_entries,
 };
 use std::fs::{self, File};
 use std::io::{Read as _, Write as _};
@@ -52,9 +53,6 @@ use nix::unistd::{Pid, chdir, getgid, getuid, pivot_root, sethostname};
 
 /// The host name every sandbox reports, so a payload cannot read the engine's.
 const SANDBOX_HOST_NAME: &str = "giwri-waking";
-
-/// Where the old root is parked between the pivot and its detachment.
-const OLD_ROOT: &str = "oldroot";
 
 /// How often stage 2 asks whether the payload has ended.
 const REAP_INTERVAL: Duration = Duration::from_millis(2);
@@ -281,6 +279,14 @@ fn build(spec: &SandboxSpec) -> Staged<Streams> {
         ),
     )?;
 
+    // The realization's base userspace first, so that everything below —
+    // GIWRI's own facilities and the workflow's declared scopes — is applied
+    // over it rather than under it. What a payload finally sees at a path is
+    // whatever was mounted there last.
+    for entry in at(SetupStep::RuntimeProjection, projected_entries(spec))? {
+        project(root, &entry)?;
+    }
+
     for scope in spec.scopes() {
         bind_scope(root, scope)?;
     }
@@ -316,6 +322,70 @@ fn build(spec: &SandboxSpec) -> Staged<Streams> {
     pivot(root)?;
     confine(spec)?;
     Ok(streams)
+}
+
+/// Reproduces one region of the resolved Runtime realization inside the
+/// private root, read-only and without exception.
+///
+/// The classification was made in the library, against the realization's own
+/// tree, and this only carries it out: a directory and a file get a mount point
+/// of their own kind and a read-only bind, and a symlink is recreated as the
+/// link it is. Binding a symlink would follow it — `mount(2)` resolves its
+/// arguments — and attach whatever it points at, which is exactly the
+/// indirection a rootfs's `lib64 -> lib` depends on keeping.
+fn project(root: &Path, entry: &ProjectedEntry) -> Staged<()> {
+    let inside = |target: &Path| root.join(target.to_string_lossy().trim_start_matches('/'));
+    match entry {
+        ProjectedEntry::Link { target, link } => {
+            let target = inside(target);
+            if let Some(parent) = target.parent() {
+                at(SetupStep::RuntimeProjection, fs::create_dir_all(parent))?;
+            }
+            at(
+                SetupStep::RuntimeProjection,
+                std::os::unix::fs::symlink(link, &target),
+            )
+        }
+        ProjectedEntry::Directory { source, target } | ProjectedEntry::File { source, target } => {
+            let mount_point = inside(target);
+            if let Some(parent) = mount_point.parent() {
+                at(SetupStep::RuntimeProjection, fs::create_dir_all(parent))?;
+            }
+            if matches!(entry, ProjectedEntry::Directory { .. }) {
+                at(
+                    SetupStep::RuntimeProjection,
+                    fs::create_dir_all(&mount_point),
+                )?;
+            } else {
+                at(SetupStep::RuntimeProjection, File::create(&mount_point))?;
+            }
+            at(
+                SetupStep::Bind,
+                mount::<Path, Path, str, str>(
+                    Some(source),
+                    &mount_point,
+                    None,
+                    MsFlags::MS_BIND | MsFlags::MS_REC,
+                    None,
+                ),
+            )?;
+            // The same second pass a read-only scope needs, and for a stronger
+            // reason: this tree is engine-private and shared by every Waking
+            // that resolves the same realization, so a writable "read-only"
+            // bind here would let one payload edit the base userspace of all of
+            // them.
+            at(
+                SetupStep::ReadOnlyRemount,
+                mount::<str, Path, str, str>(
+                    None,
+                    &mount_point,
+                    None,
+                    MsFlags::MS_BIND | MsFlags::MS_REC | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
+                    None,
+                ),
+            )
+        }
+    }
 }
 
 fn bind_scope(root: &Path, scope: &ScopeGrant) -> Staged<()> {
@@ -446,12 +516,12 @@ fn deliver_secrets(root: &Path, secrets: &SecretDelivery) -> Staged<()> {
 /// `pivot_root` followed by a detaching unmount does not: after this there is
 /// no mount in the namespace through which the engine's filesystem exists.
 fn pivot(root: &Path) -> Staged<()> {
-    let parked = root.join(OLD_ROOT);
+    let parked = root.join(PIVOT_PARKING);
     at(SetupStep::PivotRoot, fs::create_dir_all(&parked))?;
     at(SetupStep::PivotRoot, pivot_root(root, &parked))?;
     at(SetupStep::PivotRoot, chdir("/"))?;
 
-    let parked = PathBuf::from("/").join(OLD_ROOT);
+    let parked = PathBuf::from("/").join(PIVOT_PARKING);
     at(
         SetupStep::DetachOldRoot,
         umount2(&parked, MntFlags::MNT_DETACH),

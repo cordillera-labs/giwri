@@ -194,6 +194,18 @@ machine, so version 2 writes the whole request to standard input instead
 deliberately not backward compatible, because a compatibility shim would have to
 keep the `argv` path reachable.
 
+Milestone 2.2 added the `runtime` request field, which names the resolved Runtime
+realization's userspace, and deliberately did **not** move to version 3. Nothing
+about the transport, the header, or the escaping changed; a request from a Waking
+whose realization projects no userspace is byte-identical to what version 2 already
+carried; and the decoder's field vocabulary is closed, so a helper that predates the
+field refuses the whole request at the `protocol-decode` step rather than running a
+payload without the base userspace it was authorized to have. The operator-visible
+outcome is the same `helper_protocol_mismatch` refusal a version bump would have
+produced, reached by the mechanism that was already there. Note the practical
+consequence: the build fingerprint, not the version number, is what catches a
+package built from a pre-2.2 tree at the same crate version.
+
 The consequence for anyone with the package installed is therefore concrete: a
 `.deb`-installed helper built before that change speaks version 1, and a rebuilt
 engine speaks version 2, so the packaged helper at `/usr/lib/giwri/giwri-sandbox-helper`

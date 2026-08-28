@@ -119,6 +119,70 @@ impl ScopeGrant {
     }
 }
 
+/// The minimal facilities GIWRI creates inside every private root, in the order
+/// the helper creates them.
+///
+/// They are named here rather than only in the helper because they are part of
+/// the authorization algebra: a Runtime realization may not cover one, and its
+/// own `./proc`, `./dev` and `./tmp` are shadowed by these rather than binding
+/// over them. `docs/execution-sandbox-isolation.md` states the same list as the
+/// facilities the sandbox supplies itself.
+pub const GIWRI_FACILITIES: [&str; 3] = ["/proc", "/dev", "/tmp"];
+
+/// One region of the resolved Runtime realization's userspace, and where the
+/// payload sees it.
+///
+/// A projection is always read-only. The realization is the base userspace many
+/// Wakings share out of one engine-private tree, so a payload that could write
+/// through it would be writing into engine-private state and into every later
+/// Waking that reuses the same realization. There is deliberately no writable
+/// constructor to reach for.
+///
+/// A target of `/` is the whole-tree form every rootfs-shaped provider produces.
+/// It is not a mount over the sandbox root — the root is the engine-owned tmpfs
+/// the pivot is performed from — so it is projected as its own top-level
+/// entries, which is what [`crate::projected_entries`] works out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeProjection {
+    source: PathBuf,
+    target: PathBuf,
+}
+
+impl RuntimeProjection {
+    /// The projection that makes the realization's `source` visible at
+    /// `target`, read-only.
+    #[must_use]
+    pub const fn new(source: PathBuf, target: PathBuf) -> Self {
+        Self { source, target }
+    }
+
+    /// Where this executor currently holds the realization's content.
+    #[must_use]
+    pub fn source(&self) -> &Path {
+        &self.source
+    }
+
+    /// Where the payload sees it.
+    #[must_use]
+    pub fn target(&self) -> &Path {
+        &self.target
+    }
+
+    /// Whether this is the whole-tree form, projected as top-level entries.
+    #[must_use]
+    pub fn is_whole_tree(&self) -> bool {
+        self.target == Path::new("/")
+    }
+}
+
+/// Whether `covering` is `covered` or an ancestor directory of it, compared as
+/// path text rather than by touching a filesystem: both sides are validated
+/// absolute and free of `.` and `..`, so text is the whole of the answer.
+fn covers(covering: &str, covered: &str) -> bool {
+    let covering = covering.trim_end_matches('/');
+    covered == covering || covered.starts_with(&format!("{covering}/"))
+}
+
 /// Whether the payload keeps any network reachability at all.
 ///
 /// V1 is all-or-nothing, and deliberately says so rather than implying the
@@ -390,6 +454,7 @@ impl SecretDelivery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxSpec {
     sandbox_root: PathBuf,
+    runtime: Vec<RuntimeProjection>,
     scopes: Vec<ScopeGrant>,
     network: NetworkAuthority,
     timeout: Duration,
@@ -418,6 +483,7 @@ impl SandboxSpec {
     pub fn new(sandbox_root: PathBuf, argv: Vec<String>, timeout: Duration) -> Self {
         Self {
             sandbox_root,
+            runtime: Vec::new(),
             scopes: Vec::new(),
             network: NetworkAuthority::Denied,
             timeout,
@@ -429,6 +495,21 @@ impl SandboxSpec {
             stdout: OutputRouting::Discard,
             stderr: OutputRouting::Discard,
         }
+    }
+
+    /// The same sandbox, projecting the resolved Runtime realization's
+    /// `runtime` userspace into its private root.
+    ///
+    /// Order matters and is preserved all the way to the kernel: the base
+    /// userspace is projected first, and GIWRI's own facilities and the
+    /// workflow's declared scopes are applied over it. A realization that
+    /// supplies no projection — the bootstrap one does not — leaves this empty
+    /// and the sandbox is built exactly as it was before Runtime realizations
+    /// could contribute one.
+    #[must_use]
+    pub fn projecting(mut self, runtime: Vec<RuntimeProjection>) -> Self {
+        self.runtime = runtime;
+        self
     }
 
     /// The same sandbox, granting `scopes`.
@@ -492,10 +573,34 @@ impl SandboxSpec {
         &self.sandbox_root
     }
 
+    /// Every region of Runtime userspace projected into the private root,
+    /// empty for a realization that supplies none.
+    #[must_use]
+    pub fn runtime(&self) -> &[RuntimeProjection] {
+        &self.runtime
+    }
+
     /// Every bound scope.
     #[must_use]
     pub fn scopes(&self) -> &[ScopeGrant] {
         &self.scopes
+    }
+
+    /// Every path inside the private root that GIWRI creates itself, in the
+    /// order the helper creates them.
+    ///
+    /// The Runtime realization contributes the base userspace and GIWRI
+    /// contributes these; where the two name one path, this side wins, because
+    /// a `/proc` an image happened to ship is not a procfs reflecting this
+    /// Waking's PID namespace and an image's `/run` is not the private tmpfs a
+    /// credential is written onto.
+    #[must_use]
+    pub fn facilities(&self) -> Vec<&str> {
+        let mut facilities: Vec<&str> = GIWRI_FACILITIES.to_vec();
+        if let Some(facility) = self.secrets.facility() {
+            facilities.push(facility.as_node());
+        }
+        facilities
     }
 
     /// Whether the payload keeps network reachability.
@@ -569,6 +674,8 @@ impl SandboxSpec {
         u64::try_from(self.timeout.as_millis())
             .map_err(|_| refused("the wall-clock ceiling does not fit a millisecond count"))?;
 
+        self.validate_runtime()?;
+
         let mut seen: Vec<&str> = Vec::new();
         for scope in &self.scopes {
             let node = scope.view_path.as_node();
@@ -607,6 +714,83 @@ impl SandboxSpec {
         for routing in [&self.stdout, &self.stderr] {
             if let OutputRouting::File(path) = routing {
                 absolute_utf8(path, "an output routing")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses a Runtime projection that could not be carried out, or could
+    /// only be carried out by quietly giving the payload something other than
+    /// what was authorized.
+    ///
+    /// Refusal is the whole point of checking here. The alternative to naming
+    /// these before anything is launched is a helper that fails on a read-only
+    /// filesystem halfway through building a root, or worse, one that succeeds
+    /// with a facility the realization overwrote.
+    fn validate_runtime(&self) -> Result<(), SandboxError> {
+        let facilities = self.facilities();
+        let mut seen: Vec<&str> = Vec::new();
+        for projection in &self.runtime {
+            let target = absolute_utf8(&projection.target, "a runtime projection")?;
+            absolute_utf8(
+                &projection.source,
+                &format!("the runtime projection at {target}"),
+            )?;
+            if projection
+                .target
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
+            {
+                return Err(refused(format!(
+                    "the runtime projection at {target} names a parent directory, which could \
+                     place it outside the private root"
+                )));
+            }
+            if seen.contains(&target) {
+                return Err(refused(format!("{target} is projected twice")));
+            }
+            seen.push(target);
+
+            if projection.is_whole_tree() {
+                // The whole-tree form covers everything by construction; its
+                // top-level entries are what actually get projected, and the
+                // facilities are excluded from them there rather than here.
+                continue;
+            }
+            if let Some(facility) = facilities
+                .iter()
+                .find(|facility| covers(target, facility))
+                .copied()
+            {
+                return Err(refused(format!(
+                    "the runtime projection at {target} would cover {facility}, which GIWRI \
+                     creates itself"
+                )));
+            }
+            if let Some(facility) = facilities
+                .iter()
+                .find(|facility| covers(facility, target))
+                .copied()
+            {
+                // The other direction, and just as pointless to carry out: the
+                // projection would be built and then hidden the moment GIWRI
+                // mounted its facility over the path it sits beneath, leaving a
+                // payload with userspace it was told it had and cannot see.
+                return Err(refused(format!(
+                    "the runtime projection at {target} lies beneath {facility}, which GIWRI \
+                     creates itself and would mount over it"
+                )));
+            }
+            if let Some(scope) = self
+                .scopes
+                .iter()
+                .map(|scope| scope.view_path.as_node())
+                .find(|scope| *scope != target && covers(target, scope))
+            {
+                return Err(refused(format!(
+                    "{scope} is declared beneath the runtime projection at {target}, where its \
+                     mount point cannot be created because the projected userspace is read-only"
+                )));
             }
         }
         Ok(())
@@ -715,19 +899,16 @@ fn refused(detail: impl Into<String>) -> SandboxError {
 /// Every path crossing the boundary must be absolute — the helper's working
 /// directory is its own business — and nameable, because the request encoding
 /// is text and a path that cannot be spelled cannot be authorized.
-fn absolute_utf8(path: &Path, subject: &str) -> Result<(), SandboxError> {
-    if path.to_str().is_none() {
+fn absolute_utf8<'path>(path: &'path Path, subject: &str) -> Result<&'path str, SandboxError> {
+    let Some(spelled) = path.to_str() else {
         return Err(refused(format!(
             "{subject} is not valid UTF-8 and cannot be named across the sandbox boundary"
         )));
-    }
+    };
     if !path.is_absolute() {
-        return Err(refused(format!(
-            "{subject} is relative: {}",
-            path.display()
-        )));
+        return Err(refused(format!("{subject} is relative: {spelled}")));
     }
-    Ok(())
+    Ok(spelled)
 }
 
 #[cfg(test)]
@@ -1044,6 +1225,159 @@ mod tests {
             Duration::from_secs(1),
         );
         assert_eq!(refusal(&nul_argument), "an argument contains a NUL");
+    }
+
+    /// A projection is where a payload's base userspace comes from, and the
+    /// specification carries it as it carries every other authorization: as a
+    /// value the request renders and nothing at the far end invents.
+    #[test]
+    fn a_spec_carries_the_runtime_userspace_it_projects_and_the_facilities_it_supplies() {
+        let bare = spec();
+        assert!(
+            bare.runtime().is_empty(),
+            "a realization that projects nothing is the shape every sandbox had before this"
+        );
+        assert_eq!(bare.facilities(), ["/proc", "/dev", "/tmp"]);
+
+        let projection = RuntimeProjection::new(
+            PathBuf::from("/engine/runtime/aa/rootfs"),
+            PathBuf::from("/"),
+        );
+        assert_eq!(
+            projection.source(),
+            Path::new("/engine/runtime/aa/rootfs"),
+            "executor-local, and never durable identity"
+        );
+        assert_eq!(projection.target(), Path::new("/"));
+        assert!(projection.is_whole_tree());
+        assert_eq!(projection.clone(), projection);
+        assert!(format!("{projection:?}").contains("RuntimeProjection"));
+
+        let placed = RuntimeProjection::new(
+            PathBuf::from("/engine/runtime/aa/store"),
+            PathBuf::from("/nix/store"),
+        );
+        assert!(!placed.is_whole_tree());
+        assert_ne!(placed, projection);
+
+        let built = spec().projecting(vec![projection.clone(), placed]);
+        assert_eq!(built.runtime().len(), 2);
+        assert_eq!(built.runtime()[0], projection);
+        built.validate().unwrap();
+
+        let delivering =
+            spec().delivering(SecretDelivery::none().at_facility(view_path("/run/giwri-secrets")));
+        assert_eq!(
+            delivering.facilities(),
+            ["/proc", "/dev", "/tmp", "/run/giwri-secrets"],
+            "the secret facility is a GIWRI-created facility like the other three"
+        );
+    }
+
+    /// Every arrangement of a projection that could only be carried out by
+    /// giving the payload something other than what was authorized.
+    #[test]
+    fn a_runtime_projection_that_cannot_be_carried_out_is_refused_before_anything_is_launched() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let projecting = |source: &str, target: &str| {
+            spec().projecting(vec![RuntimeProjection::new(
+                PathBuf::from(source),
+                PathBuf::from(target),
+            )])
+        };
+
+        assert_eq!(
+            refusal(&projecting("/held/rootfs", "opt")),
+            "a runtime projection is relative: opt"
+        );
+        let unnameable = spec().projecting(vec![RuntimeProjection::new(
+            PathBuf::from("/held/rootfs"),
+            PathBuf::from(OsString::from_vec(b"/\xff".to_vec())),
+        )]);
+        assert!(refusal(&unnameable).contains("is not valid UTF-8"));
+        assert_eq!(
+            refusal(&projecting("held/rootfs", "/opt")),
+            "the runtime projection at /opt is relative: held/rootfs"
+        );
+        assert!(
+            refusal(&projecting("/held/rootfs", "/opt/../../escape")).contains(
+                "names a parent directory, which could place it outside the private root"
+            )
+        );
+
+        let twice = spec().projecting(vec![
+            RuntimeProjection::new(PathBuf::from("/held/one"), PathBuf::from("/opt")),
+            RuntimeProjection::new(PathBuf::from("/held/two"), PathBuf::from("/opt")),
+        ]);
+        assert_eq!(refusal(&twice), "/opt is projected twice");
+
+        for (target, facility) in [("/dev", "/dev"), ("/", "/proc")] {
+            if target == "/" {
+                // The whole-tree form covers every facility by construction and
+                // is projected as its top-level entries instead, so it is the
+                // one target this rule must not reach.
+                projecting("/held/rootfs", target).validate().unwrap();
+                continue;
+            }
+            assert_eq!(
+                refusal(&projecting("/held/rootfs", target)),
+                format!(
+                    "the runtime projection at {target} would cover {facility}, which GIWRI \
+                     creates itself"
+                )
+            );
+        }
+        assert_eq!(
+            refusal(&projecting("/held/rootfs", "/tmp/inner")),
+            "the runtime projection at /tmp/inner lies beneath /tmp, which GIWRI creates itself \
+             and would mount over it",
+            "userspace GIWRI would hide is refused as surely as userspace that would hide GIWRI"
+        );
+
+        let over_secrets = projecting("/held/rootfs", "/run/")
+            .delivering(SecretDelivery::none().at_facility(view_path("/run/giwri-secrets")));
+        assert!(
+            refusal(&over_secrets).contains("would cover /run/giwri-secrets"),
+            "a trailing slash is inert, and the secret facility is still covered"
+        );
+    }
+
+    /// A scope *over* a projected path is an ordinary overmount and the scope
+    /// wins. A scope *beneath* one has no mount point that could be created,
+    /// because the userspace it would be created in is read-only — so it is
+    /// refused rather than discovered halfway through building a root.
+    #[test]
+    fn a_scope_beneath_projected_userspace_is_refused_and_a_scope_over_it_is_not() {
+        let projected = || {
+            spec().projecting(vec![RuntimeProjection::new(
+                PathBuf::from("/held/rootfs/usr"),
+                PathBuf::from("/usr"),
+            )])
+        };
+        let scope = |node: &str| {
+            ScopeGrant::new(
+                view_path(node),
+                PathBuf::from("/views/w0/app"),
+                Writability::ReadOnly,
+            )
+        };
+
+        projected()
+            .granting(vec![scope("/usr")])
+            .validate()
+            .expect("a scope at the projected path is bound over it, in that order");
+        projected()
+            .granting(vec![scope("/app")])
+            .validate()
+            .expect("an unrelated scope never meets the projection at all");
+
+        assert_eq!(
+            refusal(&projected().granting(vec![scope("/usr/local/app")])),
+            "/usr/local/app is declared beneath the runtime projection at /usr, where its mount \
+             point cannot be created because the projected userspace is read-only"
+        );
     }
 
     /// The defect this method exists for: the engine names a root whose leaf
