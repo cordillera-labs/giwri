@@ -224,19 +224,28 @@ pub(crate) struct ResolvedUserspace {
 /// synchronous, and the provider owns one long-lived runtime rather than
 /// building one per call (the spike's §8.1 constraint, stated rather than
 /// discovered).
+///
+/// `credentials` is the engine-private registry authentication O6 supplies
+/// (`docs` cross-reference: `agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md`
+/// §11). It is a per-call value the caller owns; nothing here retains it,
+/// writes it anywhere, or lets it influence anything this function returns —
+/// `ResolvedUserspace` carries only digests, counts, and the image's own
+/// declared environment, none of which are derived from the credential.
 pub(crate) fn realize(
     runtime: &tokio::runtime::Runtime,
     client: &Client,
     cache: &BlobCache,
     reference: &OciReference,
+    credentials: &RegistryAuth,
 ) -> Result<ResolvedUserspace, Unrealized> {
-    runtime.block_on(obtain(client, cache, reference))
+    runtime.block_on(obtain(client, cache, reference, credentials))
 }
 
 async fn obtain(
     client: &Client,
     cache: &BlobCache,
     reference: &OciReference,
+    credentials: &RegistryAuth,
 ) -> Result<ResolvedUserspace, Unrealized> {
     let addressed: Reference = reference
         .to_string()
@@ -248,7 +257,7 @@ async fn obtain(
     // and nothing reaches this line without the durable `ProviderAuthority`
     // that `RuntimeProvider::realize` cannot be called without.
     let (manifest, manifest_digest, config_json, index_digest) = client
-        .pull_manifest_and_config_and_list_digest(&addressed, &RegistryAuth::Anonymous)
+        .pull_manifest_and_config_and_list_digest(&addressed, credentials)
         .await
         .map_err(|error| Unrealized::of_registry(&error))?;
 

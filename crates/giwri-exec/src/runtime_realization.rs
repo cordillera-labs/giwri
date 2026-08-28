@@ -907,18 +907,20 @@ mod tests {
     /// Provider adapter modules whose whole point is to speak one ecosystem's
     /// vocabulary. `crate::hermetic_provider` is the one place this crate
     /// selects among providers by name — see that module's own doc comment —
-    /// and the four modules beside it are the adapter's own interior: the
+    /// and the modules beside it are the adapter's own interior: the
     /// resolution path, the cache it owns, the registry its tests run
-    /// against, and those tests. All are exempt from this scan by design
-    /// rather than by oversight, and this constant is the one place that
-    /// exemption is stated.
+    /// against, those tests, and the M2.2 O6 least-authority specimen that
+    /// exercises the adapter under real provider realization. All are exempt
+    /// from this scan by design rather than by oversight, and this constant
+    /// is the one place that exemption is stated.
     ///
     /// Every name here is checked below to genuinely contain the vocabulary it
     /// exempts, so an exemption that silently stopped applying — a rename, a
     /// moved file — fails this test loudly rather than widening quietly.
-    const PROVIDER_ADAPTER_FILES: [&str; 5] = [
+    const PROVIDER_ADAPTER_FILES: [&str; 6] = [
         "hermetic_blob_cache.rs",
         "hermetic_conformance.rs",
+        "hermetic_least_authority_conformance.rs",
         "hermetic_provider.rs",
         "hermetic_registry_fixture.rs",
         "hermetic_resolution.rs",

@@ -248,6 +248,13 @@ mod runtime_fixture;
 #[cfg(all(test, target_os = "linux"))]
 mod runtime_conformance;
 
+// The M2.2 O6 sequel: the same repair/test/publish separation, over a real
+// provider realization obtained through the hermetic registry fixture. Named
+// alongside the adapter's own interior (`runtime_realization`'s exemption
+// allowlist) rather than after the provider ecosystem it exercises.
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_least_authority_conformance;
+
 pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };

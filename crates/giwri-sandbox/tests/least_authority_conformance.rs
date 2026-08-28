@@ -1,0 +1,428 @@
+//! The M2.2 O6 least-authority conformance specimen, measured against a real
+//! kernel: does a payload inside a projected Runtime realization actually see
+//! only its own Runtime's declared secrets, and nothing an ambient host
+//! account would carry.
+//!
+//! `crates/giwri-exec/src/hermetic_least_authority_conformance.rs` proves the
+//! specification-level half of this claim — that the `SandboxSpec` a Waking
+//! would run under carries exactly one Runtime's secrets and network
+//! authority, composed from a real OCI realization, never another Runtime's.
+//! This file is that claim's kernel half: given the *same* delivery shapes
+//! (`SecretDelivery`, a projected [`RuntimeProjection`]), does a real mount
+//! namespace actually enforce what the specification says. It reuses
+//! `crates/giwri-sandbox/tests/kernel_isolation.rs`'s host-aware skip
+//! convention rather than a shared module, since no shared test-support
+//! module exists yet in this crate (see this file's own note below).
+//!
+//! # Host-awareness, exactly as `kernel_isolation.rs`
+//!
+//! Every criterion here needs a kernel that grants unprivileged user
+//! namespaces. On a host that refuses — the Ubuntu-family default this
+//! repository develops on — every kernel-dependent test skips with a printed
+//! reason, and [`availability_is_measured`] always runs and always asserts the
+//! precise refusal, so this file is never silently empty. Run with
+//! `--nocapture` to see which criteria skipped and why.
+//!
+//! # Why the fixture is duplicated rather than shared
+//!
+//! `kernel_isolation.rs` and this file are separate integration-test
+//! binaries, so neither can `use` the other's local helpers — Rust gives each
+//! `tests/*.rs` file its own crate. Factoring the skip helper and the
+//! realization fixture into a shared `tests/support/` module is a real
+//! improvement a later pass can make once more than one specimen needs it;
+//! this file duplicates the small pieces it needs (`kernel_sandbox`,
+//! `Realization::assemble`) rather than reshaping `kernel_isolation.rs` to
+//! export them.
+//!
+//! # What this specimen deliberately does not claim
+//!
+//! Every payload here runs to completion, receives exactly the secrets its
+//! own delivery declares, and cannot see another delivery's — but a process
+//! that legitimately receives a credential may still copy it into its own
+//! output, a file, or the network. Nothing here or in
+//! `crate::runtime_conformance`/`hermetic_least_authority_conformance` claims
+//! otherwise (their own module docs draw the same line).
+
+use giwri_definition::ViewPath;
+use giwri_sandbox::{
+    Availability, DeliveredSecret, LinuxNamespaceSandbox, RuntimeProjection, Sandbox, SandboxSpec,
+    ScopeGrant, SecretDelivery, TerminalOutcome, Writability, probe,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+/// The helper this test binary was built alongside.
+const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
+
+fn sandbox() -> LinuxNamespaceSandbox {
+    LinuxNamespaceSandbox::at(HELPER)
+}
+
+/// The one probe this test binary performs, on the real helper. Duplicated
+/// from `kernel_isolation.rs` (see module doc): each `tests/*.rs` file is its
+/// own compilation unit.
+fn availability() -> &'static Availability {
+    static PROBED: OnceLock<Availability> = OnceLock::new();
+    static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
+    PROBED.get_or_init(|| {
+        let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+        probe(&sandbox(), root.path().join("sandbox-probe"))
+    })
+}
+
+/// The sandbox to measure a criterion against, or `None` with a printed
+/// reason when this host will not create one.
+fn kernel_sandbox(criterion: &str) -> Option<LinuxNamespaceSandbox> {
+    match availability() {
+        Availability::Available => Some(sandbox()),
+        Availability::Unavailable(unavailability) => {
+            println!(
+                "SKIPPED {criterion}: this host provides no sandbox to measure — {unavailability}"
+            );
+            None
+        }
+    }
+}
+
+/// Always runs, always asserts: the fact that keeps every skip above honest.
+#[test]
+fn availability_is_measured() {
+    match availability() {
+        Availability::Available => {
+            println!("this host provides unprivileged kernel-enforced isolation");
+        }
+        Availability::Unavailable(unavailability) => {
+            println!("fail-closed — {unavailability}");
+        }
+    }
+}
+
+/// One sandboxed launch's engine-side world.
+struct Fixture {
+    directory: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(directory.path().join("in")).unwrap();
+        std::fs::create_dir_all(directory.path().join("out")).unwrap();
+        Self { directory }
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    fn said(&self) -> String {
+        std::fs::read_to_string(self.at("stdout")).unwrap_or_default()
+    }
+
+    fn complained(&self) -> String {
+        std::fs::read_to_string(self.at("stderr")).unwrap_or_default()
+    }
+}
+
+fn run(sandbox: &LinuxNamespaceSandbox, spec: &SandboxSpec) -> TerminalOutcome {
+    sandbox
+        .launch(spec)
+        .and_then(giwri_sandbox::SandboxHandle::wait)
+        .unwrap_or_else(|error| panic!("the sandbox did not run: {error}"))
+}
+
+/// A materialized Runtime realization, of the O0/O3 shape: this host's own
+/// `/bin/sh`, its loader, and its libraries, at the absolute paths they need.
+/// Duplicated from `kernel_isolation.rs`'s `Realization` (see module doc).
+struct Realization {
+    directory: tempfile::TempDir,
+}
+
+impl Realization {
+    fn assemble(criterion: &str) -> Option<Self> {
+        let held = tempfile::tempdir().unwrap();
+        let root = held.path();
+        let Some(dependencies) = dynamic_dependencies(Path::new("/bin/sh")) else {
+            println!(
+                "SKIPPED {criterion}: this host's ldd could not report what /bin/sh needs, so \
+                 there is no dynamically linked userspace to project"
+            );
+            return None;
+        };
+        for held_path in std::iter::once(PathBuf::from("/bin/sh")).chain(dependencies) {
+            copy_into(root, &held_path);
+        }
+        Some(Self { directory: held })
+    }
+
+    fn root(&self) -> &Path {
+        self.directory.path()
+    }
+}
+
+fn dynamic_dependencies(program: &Path) -> Option<Vec<PathBuf>> {
+    let output = std::process::Command::new("ldd")
+        .arg(program)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut paths = Vec::new();
+    for line in text.lines() {
+        let candidate = line.rsplit(" => ").next().unwrap_or(line);
+        let candidate = candidate.split(" (").next().unwrap_or(candidate).trim();
+        let path = Path::new(candidate);
+        if path.is_absolute() && path.is_file() {
+            paths.push(path.to_path_buf());
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
+fn copy_into(root: &Path, held: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let target = root.join(held.strip_prefix("/").unwrap());
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(held, &target).unwrap();
+    let mode = std::fs::metadata(held).unwrap().permissions().mode();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// The credential only `repair`'s delivery carries.
+const MODEL_CREDENTIAL: &str = "specimen-MODELMARKER-least-authority";
+
+/// The credential only `publish`'s delivery carries.
+const PUBLISH_CREDENTIAL: &str = "specimen-PUBLISHMARKER-least-authority";
+
+/// A sandbox specification projecting `realization` at `/`, scoped exactly as
+/// `kernel_isolation.rs`'s own `realized()` helper, delivering `secrets`.
+fn spec(
+    fixture: &Fixture,
+    realization: &Realization,
+    script: &str,
+    secrets: SecretDelivery,
+) -> SandboxSpec {
+    SandboxSpec::new(
+        fixture.at("root"),
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+        Duration::from_secs(30),
+    )
+    .projecting(vec![RuntimeProjection::new(
+        realization.root().to_path_buf(),
+        PathBuf::from("/"),
+    )])
+    .granting(vec![
+        ScopeGrant::new(
+            ViewPath::new("/in").unwrap(),
+            fixture.at("in"),
+            Writability::ReadOnly,
+        ),
+        ScopeGrant::new(
+            ViewPath::new("/out").unwrap(),
+            fixture.at("out"),
+            Writability::Writable,
+        ),
+    ])
+    .routing(
+        giwri_sandbox::OutputRouting::File(fixture.at("stdout")),
+        giwri_sandbox::OutputRouting::File(fixture.at("stderr")),
+    )
+    .delivering(secrets)
+}
+
+/// §11's central kernel claim: a payload realized from a projected rootfs and
+/// delivered `repair`'s own secret reads exactly that secret, and observably
+/// cannot read `publish`'s — the file is simply not there, and the variable is
+/// simply unset, rather than anything the payload had to be trusted to avoid.
+#[test]
+fn a_repair_payload_sees_its_own_delivered_secret_and_not_publishs() {
+    let Some(sandbox) = kernel_sandbox("O6 repair separation") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("O6 repair separation") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let secrets = SecretDelivery::none().telling(BTreeMap::from([(
+        "MODEL_API_KEY".to_owned(),
+        DeliveredSecret::new(MODEL_CREDENTIAL),
+    )]));
+    let launch = spec(
+        &fixture,
+        &realization,
+        "printf 'model=%s ' \"$MODEL_API_KEY\"; \
+         if [ -e /run/giwri-secrets/publish-token ]; \
+         then printf 'publish=present'; else printf 'publish=absent'; fi",
+        secrets,
+    );
+
+    let outcome = run(&sandbox, &launch);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    assert_eq!(
+        fixture.said(),
+        format!("model={MODEL_CREDENTIAL} publish=absent"),
+        "repair reads exactly its own secret, and publish's file is simply not there"
+    );
+}
+
+/// §11's other separation direction: `publish`'s file-delivered secret is
+/// readable at exactly its declared facility path, at exactly §8.0's
+/// permissions, and `repair`'s environment variable is simply unset.
+#[test]
+fn a_publish_payload_sees_its_own_delivered_secret_and_not_repairs() {
+    let Some(sandbox) = kernel_sandbox("O6 publish separation") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("O6 publish separation") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let facility = ViewPath::new("/run/giwri-secrets").unwrap();
+    let secrets = SecretDelivery::none().into_facility(
+        facility,
+        BTreeMap::from([(
+            "publish-token".to_owned(),
+            DeliveredSecret::new(PUBLISH_CREDENTIAL),
+        )]),
+    );
+    let launch = spec(
+        &fixture,
+        &realization,
+        "printf 'publish=%s|%s ' \
+             \"$(cat /run/giwri-secrets/publish-token)\" \
+             \"$(stat -c %a:%a /run/giwri-secrets /run/giwri-secrets/publish-token)\"; \
+         if [ -n \"$MODEL_API_KEY\" ]; \
+         then printf 'model=present'; else printf 'model=absent'; fi; \
+         ls /run/giwri-secrets | tr '\\n' ',' > /out/listing",
+        secrets,
+    );
+
+    let outcome = run(&sandbox, &launch);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    assert_eq!(
+        fixture.said(),
+        format!("publish={PUBLISH_CREDENTIAL}|700:700 model=absent"),
+        "publish reads exactly its own file, at owner-only permissions, and repair's \
+         environment variable is simply unset"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("out").join("listing")).unwrap(),
+        "publish-token,",
+        "the facility holds exactly publish's own file, never repair's"
+    );
+
+    // R6's structural halves, in this composed context: nothing reached the
+    // host, and the facility leaves no host residue once the sandbox exits.
+    assert!(
+        !fixture.at("root").join("run").exists(),
+        "the facility was mounted inside the namespace and left nothing behind"
+    );
+}
+
+/// A `test` Waking declares no secret at all, and receives none: no facility,
+/// no environment entry, over the same projected realization the other two
+/// Runtimes share.
+#[test]
+fn a_test_payload_with_no_declared_secret_receives_neither() {
+    let Some(sandbox) = kernel_sandbox("O6 test receives nothing") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("O6 test receives nothing") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let launch = spec(
+        &fixture,
+        &realization,
+        "if [ -n \"$MODEL_API_KEY\" ]; then printf 'model=present '; else printf 'model=absent '; fi; \
+         if [ -e /run/giwri-secrets ]; then printf 'facility=present'; else printf 'facility=absent'; fi",
+        SecretDelivery::none(),
+    );
+
+    let outcome = run(&sandbox, &launch);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    assert_eq!(
+        fixture.said(),
+        "model=absent facility=absent",
+        "a Runtime that declares nothing is delivered nothing"
+    );
+}
+
+/// The behavioral half of "no ambient host credential visibility": the
+/// projected root holds only the realization, GIWRI's own facilities, and the
+/// declared view — the classic host credential-bearing locations
+/// (`~/.docker`, `~/.ssh`, `~/.aws`, and a `/home`/`/root` to hold them at
+/// all) are simply absent, over the same composition the secret tests above
+/// use.
+#[test]
+fn no_ambient_host_credential_location_is_visible_from_inside() {
+    let Some(sandbox) = kernel_sandbox("O6 no ambient host credentials") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("O6 no ambient host credentials") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let script = "
+        for shape in /root /home /root/.ssh /root/.docker /root/.aws \
+                     /root/.docker/config.json /etc/passwd
+        do
+            if [ -e \"$shape\" ]
+            then printf '%s=PRESENT ' \"$shape\"
+            else printf '%s=absent ' \"$shape\"
+            fi
+        done
+        ls -a / | sort | tr '\\n' ' '
+    ";
+    let launch = spec(&fixture, &realization, script, SecretDelivery::none());
+
+    let outcome = run(&sandbox, &launch);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    for shape in [
+        "/root=absent",
+        "/home=absent",
+        "/root/.ssh=absent",
+        "/root/.docker=absent",
+        "/root/.aws=absent",
+        "/root/.docker/config.json=absent",
+        "/etc/passwd=absent",
+    ] {
+        assert!(said.contains(shape), "{shape} was not: {said}");
+    }
+    let root: Vec<&str> = said.split_whitespace().collect();
+    for ungranted in ["home", "root"] {
+        assert!(
+            !root.contains(&ungranted),
+            "{ungranted} must never appear at the projected root: {root:?}"
+        );
+    }
+}

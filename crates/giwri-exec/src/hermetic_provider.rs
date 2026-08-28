@@ -59,6 +59,7 @@ use crate::runtime_realization::{
 use giwri_definition::{Name, OciDigest, OciReference, RuntimeDefinition, RuntimeSource};
 use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
+use oci_client::secrets::RegistryAuth;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -192,16 +193,23 @@ pub(crate) struct OciRuntimeProvider {
     provider: Name,
     cache: BlobCache,
     client: Client,
+    /// The engine-private registry credential this provider authenticates
+    /// with. Anonymous for every ordinary construction; O6 is the one seam
+    /// that supplies anything else, and it does so only in tests — a
+    /// production credential store is M3's concern, not this adapter's.
+    /// This is a per-call value `oci-client` takes, never retained anywhere
+    /// a durable record or a payload could see it (module doc above).
+    credentials: RegistryAuth,
 }
 
 impl OciRuntimeProvider {
     /// The provider caching beneath `cache_root` and speaking to registries
-    /// over TLS.
+    /// over TLS, anonymously.
     pub(crate) fn under(cache_root: PathBuf) -> Self {
-        Self::speaking(cache_root, ClientProtocol::Https)
+        Self::speaking(cache_root, ClientProtocol::Https, RegistryAuth::Anonymous)
     }
 
-    /// The provider speaking `protocol`.
+    /// The provider speaking `protocol`, with `credentials`.
     ///
     /// The protocol is stated rather than assumed so the hermetic local
     /// registry the tests run against — plain HTTP on the loopback interface —
@@ -211,10 +219,27 @@ impl OciRuntimeProvider {
     /// which is how the tests reach the hermetic loopback registry.
     #[cfg(test)]
     pub(crate) fn plainly_under(cache_root: PathBuf) -> Self {
-        Self::speaking(cache_root, ClientProtocol::Http)
+        Self::speaking(cache_root, ClientProtocol::Http, RegistryAuth::Anonymous)
     }
 
-    fn speaking(cache_root: PathBuf, protocol: ClientProtocol) -> Self {
+    /// As [`Self::plainly_under`], authenticating every resolution with
+    /// `username`/`password` — the O6 seam that measures where a registry
+    /// credential can and cannot reach, over the real hermetic registry
+    /// fixture rather than a mock of this adapter's own call shape.
+    #[cfg(test)]
+    pub(crate) fn plainly_under_authenticated(
+        cache_root: PathBuf,
+        username: impl Into<String>,
+        password: impl Into<String>,
+    ) -> Self {
+        Self::speaking(
+            cache_root,
+            ClientProtocol::Http,
+            RegistryAuth::Basic(username.into(), password.into()),
+        )
+    }
+
+    fn speaking(cache_root: PathBuf, protocol: ClientProtocol, credentials: RegistryAuth) -> Self {
         Self {
             provider: canonical("oci"),
             cache: BlobCache::open(cache_root),
@@ -224,6 +249,7 @@ impl OciRuntimeProvider {
                 protocol,
                 ..ClientConfig::default()
             }),
+            credentials,
         }
     }
 }
@@ -269,9 +295,15 @@ impl RuntimeProvider for OciRuntimeProvider {
             }
         };
 
-        realize(shared_runtime(), &self.client, &self.cache, &source)
-            .map(|obtained| OciRealization::of(&source, obtained))
-            .map_err(|unrealized| refused(&source, &unrealized))
+        realize(
+            shared_runtime(),
+            &self.client,
+            &self.cache,
+            &source,
+            &self.credentials,
+        )
+        .map(|obtained| OciRealization::of(&source, obtained))
+        .map_err(|unrealized| refused(&source, &unrealized))
     }
 
     fn available(&self, realization: &Self::Realization) -> bool {
