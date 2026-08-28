@@ -240,6 +240,14 @@ impl OciRuntimeProvider {
     }
 
     fn speaking(cache_root: PathBuf, protocol: ClientProtocol, credentials: RegistryAuth) -> Self {
+        // A materialized realization becomes a sandbox projection source, and
+        // every path crossing the sandbox boundary must be absolute. The
+        // operator is allowed to name the project root relatively —
+        // `--project` defaults to the current directory — and that spelling is
+        // resolved here, where the location enters the provider, rather than
+        // surviving into a boundary refusal whose frozen detail code cannot
+        // explain it.
+        let cache_root = std::path::absolute(&cache_root).unwrap_or(cache_root);
         Self {
             provider: canonical("oci"),
             cache: BlobCache::open(cache_root),
@@ -644,6 +652,30 @@ pub(crate) mod tests {
             root.path(),
         );
         assert!(!oci.available(&realization));
+    }
+
+    /// The operator may name the project root relatively — `--project`
+    /// defaults to the current directory — but a materialized realization
+    /// becomes a sandbox projection source, and the sandbox boundary refuses
+    /// every relative path. First observed live: a default-project `awaken`
+    /// of an OCI-sourced Runtime resolved, authorized, and then never
+    /// spawned, because the projection source inherited the operator's
+    /// relative spelling.
+    #[test]
+    fn a_relatively_named_cache_root_becomes_absolute_before_it_can_be_projected() {
+        let provider = OciRuntimeProvider::under(PathBuf::from(".giwri/runtime"));
+        assert!(
+            provider
+                .cache
+                .root_filesystem(
+                    &OciDigest::parse(
+                        "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    )
+                    .expect("well-formed digest")
+                )
+                .is_absolute(),
+            "every executor-local realization location must be spellable across the sandbox boundary"
+        );
     }
 
     /// Whatever the composed tooling said becomes a readable, bounded fact —
