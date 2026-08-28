@@ -72,6 +72,13 @@ impl Sandbox for LinuxNamespaceSandbox {
 
     fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
         let request = encode_request(spec, SetupStage::NamespaceCreation)?;
+        // The mount point before the mount. Stage 2 mounts the private tmpfs
+        // over the engine-owned root, and a mount over a path that does not
+        // exist fails with ENOENT from inside a helper that had no way to know
+        // whose fault that was. Preparing it here — after validation, before
+        // anything is spawned — makes every producer of a specification,
+        // including the availability probe, reach the helper the same way.
+        spec.prepare_root()?;
         let mut command = Command::new(&self.helper);
         command
             .arg(request)
@@ -201,6 +208,57 @@ pub(crate) mod tests {
             sandbox.launch(&invalid),
             Err(SandboxError::Refused(_))
         ));
+    }
+
+    /// The blocker this module was changed for. Every producer of a
+    /// specification names a root that is engine-owned and, in production, has
+    /// never been created — the probe names `<workspace>/sandbox-probe`, a
+    /// Waking names `<attempt>/sandbox`. The mount point has to exist before
+    /// the helper mounts a tmpfs over it, and this is where it comes into
+    /// being.
+    #[test]
+    fn a_root_that_does_not_exist_yet_is_prepared_before_the_helper_is_spawned() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("invocation").join("sandbox-probe");
+        assert!(!root.exists());
+
+        let sandbox = reporting(&HelperReport::Exited { code: 0 });
+        assert_eq!(
+            sandbox.launch(&spec(&root)).unwrap().wait().unwrap(),
+            TerminalOutcome::Exited { code: 0 }
+        );
+        assert!(
+            root.is_dir(),
+            "the mount point exists by the time the helper could mount over it"
+        );
+    }
+
+    /// And a root that cannot be created is refused here, so the failure names
+    /// the engine-owned directory rather than arriving as a mount error from a
+    /// helper that should never have been started.
+    #[test]
+    fn a_root_that_cannot_be_created_never_reaches_the_helper() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut permissions = fs::metadata(scratch.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(scratch.path(), permissions.clone()).unwrap();
+
+        let sandbox = stand_in("printf 'the helper must never run'");
+        let error = sandbox
+            .launch(&spec(&scratch.path().join("sandbox")))
+            .expect_err("an unwritable parent cannot hold a sandbox root");
+
+        permissions.set_mode(0o755);
+        fs::set_permissions(scratch.path(), permissions).unwrap();
+
+        assert!(
+            error
+                .refusal()
+                .is_some_and(|detail| detail.contains("could not be prepared as the sandbox root")),
+            "a root that cannot be prepared is a staging refusal: {error}"
+        );
     }
 
     #[test]

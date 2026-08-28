@@ -50,7 +50,9 @@ fn availability() -> &'static Availability {
     static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
     PROBED.get_or_init(|| {
         let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
-        probe(&sandbox(), root.path().to_path_buf())
+        // The same shape the engine hands a probe: a leaf beneath a workspace
+        // that nothing has created yet.
+        probe(&sandbox(), root.path().join("sandbox-probe"))
     })
 }
 
@@ -77,7 +79,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(directory.path().join("root")).unwrap();
+        // `root` is deliberately *not* created here. Production never creates
+        // it either — the engine names `<attempt>/sandbox` and the probe names
+        // `<workspace>/sandbox-probe`, both leaves that do not exist — and a
+        // fixture that pre-created it hid a mount over a missing mount point
+        // from every criterion below until the first native run found it.
         std::fs::create_dir_all(directory.path().join("in")).unwrap();
         std::fs::create_dir_all(directory.path().join("out")).unwrap();
         std::fs::write(directory.path().join("in").join("input.txt"), b"declared\n").unwrap();
@@ -264,7 +270,15 @@ fn criterion_3_the_payload_sees_only_its_execution_view() {
         return;
     };
     let fixture = Fixture::new();
+    assert!(
+        !fixture.at("root").exists(),
+        "the sandbox root is a leaf nothing has created, as in production"
+    );
     let outcome = run(&sandbox, &fixture.running("ls -a / | tr '\\n' ' '"));
+    assert!(
+        fixture.at("root").is_dir(),
+        "and realizing the specification is what brought it into being"
+    );
     assert_eq!(
         outcome,
         TerminalOutcome::Exited { code: 0 },

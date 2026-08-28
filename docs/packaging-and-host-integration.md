@@ -83,9 +83,32 @@ file.
 
 ### What the payload gets
 
-The payload is stacked into the `giwri_payload` subprofile, which denies
+The payload is stacked into the `giwri_payload` profile, which denies
 `capability` and `change_profile` and is otherwise permissive — matching the
 stock `unprivileged_userns` profile.
+
+The transition names that profile in full:
+
+```text
+allow px /** -> giwri-sandbox-helper//&giwri_payload,
+```
+
+`giwri_payload` is a peer profile in the same file rather than a child of the
+helper's, so the unqualified `&giwri_payload` this rule first carried resolved
+against an empty set of children. The kernel then refused the payload's `exec`
+with `EACCES` and `info="profile transition not found"`, and the engine reported
+an image that could not be started — truthful, and with no hint that policy was
+the cause. Ubuntu's own bwrap profile spells the same transition
+`bwrap//&unpriv_bwrap`.
+
+An installation whose `/etc/apparmor.d/giwri-sandbox-helper` predates this
+correction isolates correctly and starts no payload. Refresh and reload it:
+
+```sh
+sudo install -m 644 packaging/apparmor/giwri-sandbox-helper \
+    /etc/apparmor.d/giwri-sandbox-helper
+sudo apparmor_parser -r /etc/apparmor.d/giwri-sandbox-helper
+```
 
 That permissiveness is deliberate. AppArmor is not the payload's confinement
 mechanism. What actually constrains a Waking is per-Waking and derived from its

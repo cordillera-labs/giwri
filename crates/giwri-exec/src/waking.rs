@@ -272,8 +272,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         sandbox_root: PathBuf,
     ) -> AttemptOutcome {
         // One arm for every way an attempt can fail to become a terminal
-        // outcome: a root that cannot be prepared, a specification the sandbox
-        // refuses, an image that cannot be started, and a sandbox that ends
+        // outcome: a specification the sandbox refuses — a root it cannot
+        // prepare among them — an image that cannot be started, and a sandbox
+        // that ends
         // without a report are all "no process ran under this Waking", and
         // separating them here would only invite them to be handled
         // differently for no reason the record can express.
@@ -286,14 +287,19 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         }
     }
 
-    /// Prepares the sandbox root and starts the payload under it.
+    /// Starts the payload under the specification this attempt authorizes.
+    ///
+    /// Making the sandbox root exist is not done here. It belongs to
+    /// [`SandboxSpec::prepare_root`], called from the implementation that
+    /// realizes a specification, so that the executor and the availability
+    /// probe — the two producers of a specification — cannot disagree about
+    /// whose directory it was.
     fn started(
         &self,
         view: &ExecutionView,
         plan: &ActivationPlan,
         sandbox_root: PathBuf,
     ) -> Result<SandboxHandle, giwri_sandbox::SandboxError> {
-        prepare_root(&sandbox_root)?;
         self.sandbox.launch(&sandbox_spec(view, plan, sandbox_root))
     }
 
@@ -381,21 +387,6 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             )),
         })
     }
-}
-
-/// Makes sure the directory the sandbox will be rooted at exists.
-///
-/// A root that cannot be created is a specification that cannot be realized,
-/// which is what [`SandboxError::Refused`] means — and it is refused *before*
-/// anything is launched, so no process runs under a Waking whose sandbox could
-/// not be prepared.
-fn prepare_root(sandbox_root: &Path) -> Result<(), giwri_sandbox::SandboxError> {
-    std::fs::create_dir_all(sandbox_root).map_err(|error| {
-        giwri_sandbox::SandboxError::Refused(format!(
-            "{} could not be prepared: {error}",
-            sandbox_root.display()
-        ))
-    })
 }
 
 /// Removes the private execution state, reporting what happened either way.
@@ -1855,20 +1846,6 @@ mod tests {
         );
         std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-        // The root a sandbox cannot be given is refused before anything runs.
-        let unwritable = engine.root.join("unwritable");
-        std::fs::create_dir(&unwritable).unwrap();
-        std::fs::set_permissions(&unwritable, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let refusal = prepare_root(&unwritable.join("sandbox"))
-            .expect_err("the engine cannot create a root beneath a read-only directory");
-        assert!(
-            refusal
-                .refusal()
-                .is_some_and(|detail| detail.contains("could not be prepared")),
-            "an unrealizable specification is refused, never approximated: {refusal}"
-        );
-        std::fs::set_permissions(&unwritable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        prepare_root(&unwritable.join("sandbox")).expect("and prepared once it can be");
         std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 

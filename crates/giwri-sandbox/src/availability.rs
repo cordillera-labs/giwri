@@ -179,6 +179,25 @@ mod tests {
         assert!(format!("{availability:?}").contains("Available"));
     }
 
+    /// The probe is handed the shape the engine actually produces: a root
+    /// beneath a per-invocation workspace whose leaf nothing has created yet.
+    /// It was this, and not a host facility, that made the first native
+    /// sandboxed run fail — stage 2 mounted its tmpfs over a path that did not
+    /// exist and reported ENOENT, which classifies as `mount-denied`.
+    #[test]
+    fn a_probe_prepares_the_root_it_was_given_rather_than_requiring_one() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("sandbox-probe");
+        assert!(!root.exists(), "exactly what `awaken` hands the probe");
+
+        let availability = probe(&reporting(&HelperReport::Exited { code: 0 }), root.clone());
+        assert_eq!(availability, Availability::Available);
+        assert!(
+            root.is_dir(),
+            "the probe's own mount point exists before the helper mounts over it"
+        );
+    }
+
     /// The classification the S11 host actually produces, and the one this
     /// crate must get right before any other: the identity-map write is where
     /// an `AppArmor`-restricted host stops.

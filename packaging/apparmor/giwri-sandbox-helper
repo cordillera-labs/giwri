@@ -105,6 +105,17 @@ profile giwri-sandbox-helper /usr/lib/giwri/giwri-sandbox-helper
   # privilege and is therefore permitted. Ubuntu's profile carries the same note
   # about bwrap for the same reason.
   #
+  # The target is named `giwri-sandbox-helper//&giwri_payload` — this profile's
+  # own name, then the stacking separator, then the peer — and not the bare
+  # `&giwri_payload` this rule first said. `giwri_payload` is a *top-level*
+  # profile in this file rather than a child of this one, so an unqualified
+  # `&giwri_payload` resolves against this profile's (empty) set of children,
+  # finds nothing, and the kernel refuses the exec with EACCES and
+  # `info="profile transition not found"`. The payload never starts, and the
+  # engine reports an image that could not be started — truthfully, and with no
+  # hint that policy was the cause. Ubuntu's own bwrap profile spells the same
+  # transition `bwrap//&unpriv_bwrap` for exactly this reason.
+  #
   # Lower-case `px`, not `Px`: the upper-case form makes AppArmor scrub the
   # environment across the exec the way a setuid transition does. Stage 2 builds
   # the payload's environment explicitly from the declared specification and
@@ -112,7 +123,7 @@ profile giwri-sandbox-helper /usr/lib/giwri/giwri-sandbox-helper
   # Waking that legitimately declares an LD_* variable would have it silently
   # removed, turning a declared input into a discarded one. The environment is
   # GIWRI's to control here, and it already does.
-  allow px /** -> &giwri_payload,
+  allow px /** -> giwri-sandbox-helper//&giwri_payload,
 
   # Site-specific additions and overrides. Understand the user-namespace
   # restriction above before using this.

@@ -293,9 +293,14 @@ impl UnavailableReason {
                  kernel.apparmor_restrict_unprivileged_userns=0"
             }
             Self::MountDenied => {
-                "the user namespace was created but its mount topology was refused; an outer \
-                 container is most likely blocking mount, umount2 or pivot_root through its \
-                 seccomp profile or masking /proc submounts"
+                "the user namespace was created but its mount topology was refused. Read the \
+                 diagnosis before the remedy: a root-tmpfs or bind failure reporting ENOENT (No \
+                 such file or directory) is a missing mount point, not a denied mount — the \
+                 engine-owned directory the mount would attach to was never created, which is an \
+                 engine fault on this host rather than a host restriction. Any other refusal, and \
+                 EPERM in particular, points outward: an outer container is most likely blocking \
+                 mount, umount2 or pivot_root through its seccomp profile, or masking /proc \
+                 submounts"
             }
             Self::LandlockUnavailable => {
                 "Landlock is absent or would not enforce; it requires Linux 5.13 or later with \
@@ -618,6 +623,25 @@ mod tests {
             UnavailableReason::LandlockUnavailable
                 .guidance()
                 .contains("refusal rather than degradation")
+        );
+    }
+
+    /// The first native sandboxed run was diagnosed `mount-denied` for a
+    /// missing mount point, and the guidance sent its reader looking for an
+    /// outer container that did not exist. The cheap, local cause must be named
+    /// before the expensive, remote speculation.
+    #[test]
+    fn the_mount_guidance_names_a_missing_mount_point_before_an_outer_container() {
+        let guidance = UnavailableReason::MountDenied.guidance();
+        let missing = guidance
+            .find("ENOENT")
+            .expect("the guidance names the errno a missing mount point produces");
+        let container = guidance
+            .find("outer container")
+            .expect("and still names the case it was written for");
+        assert!(
+            missing < container,
+            "the local cause is read first: {guidance}"
         );
     }
 

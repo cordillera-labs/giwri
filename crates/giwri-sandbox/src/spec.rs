@@ -465,6 +465,37 @@ impl SandboxSpec {
         }
         Ok(())
     }
+
+    /// Makes the mount point this sandbox's private root will be mounted over
+    /// exist.
+    ///
+    /// This lives on the specification, rather than in each implementation or
+    /// each producer of one, because `sandbox_root` is documented as a
+    /// directory the engine owns — and owning it means creating it. There were
+    /// two producers, the availability probe and a real Waking, and only the
+    /// second created its root; the first therefore reached
+    /// `mount("tmpfs", root, ...)` against a path that did not exist, failed
+    /// with `ENOENT`, and was diagnosed as a host refusing mounts. One owner,
+    /// reached from the single place a specification is realized, is what makes
+    /// both paths the same path.
+    ///
+    /// Creating the root is idempotent, so a producer that has already made it
+    /// is neither refused nor disturbed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SandboxError::Refused`] naming the root and the reason. A root
+    /// that cannot be created is a specification that cannot be realized: a
+    /// staging refusal recorded before anything is launched, never a mount
+    /// failure reported from inside a sandbox that should not have started.
+    pub fn prepare_root(&self) -> Result<(), SandboxError> {
+        std::fs::create_dir_all(&self.sandbox_root).map_err(|error| {
+            refused(format!(
+                "{} could not be prepared as the sandbox root: {error}",
+                self.sandbox_root.display()
+            ))
+        })
+    }
 }
 
 fn refused(detail: impl Into<String>) -> SandboxError {
@@ -803,5 +834,54 @@ mod tests {
             Duration::from_secs(1),
         );
         assert_eq!(refusal(&nul_argument), "an argument contains a NUL");
+    }
+
+    /// The defect this method exists for: the engine names a root whose leaf
+    /// has never been created, and the mount point has to exist before anything
+    /// is mounted over it. Preparation is also idempotent, because a producer
+    /// that already made the directory is the ordinary case.
+    #[test]
+    fn a_root_that_does_not_exist_yet_is_prepared_before_it_is_mounted_over() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("attempt").join("sandbox-probe");
+        assert!(
+            !root.exists(),
+            "the leaf is absent, as production produces it"
+        );
+
+        let spec = SandboxSpec::new(root.clone(), Vec::new(), Duration::from_secs(1));
+        spec.prepare_root().expect("the root can be created");
+        assert!(root.is_dir(), "the mount point exists before any mount");
+
+        spec.prepare_root()
+            .expect("preparing an existing root disturbs nothing");
+        assert!(root.is_dir());
+    }
+
+    /// A root that cannot be created is a specification that cannot be
+    /// realized, and it says which root and why.
+    #[test]
+    fn a_root_that_cannot_be_created_is_refused_rather_than_left_to_the_mount() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut permissions = std::fs::metadata(scratch.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        std::fs::set_permissions(scratch.path(), permissions.clone()).unwrap();
+
+        let root = scratch.path().join("sandbox");
+        let refusal = SandboxSpec::new(root.clone(), Vec::new(), Duration::from_secs(1))
+            .prepare_root()
+            .expect_err("an unwritable parent cannot hold a sandbox root");
+
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(scratch.path(), permissions).unwrap();
+
+        let detail = refusal.refusal().unwrap_or_default().to_owned();
+        assert!(detail.contains(&root.display().to_string()), "{refusal}");
+        assert!(
+            detail.contains("could not be prepared as the sandbox root"),
+            "{refusal}"
+        );
     }
 }

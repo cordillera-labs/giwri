@@ -650,13 +650,20 @@ pub fn run(
     )
 }
 
-/// Where [`run`] roots the executor's own private, ephemeral workspace: a
-/// fresh directory per invocation, beneath the system temporary root and
-/// named for no project the engine tracks, so it is never captured as
-/// ordinary project content and never aliases the project's own
-/// `.giwri` engine-private root (see [`run_observed`]'s workspace comment).
+/// Where [`run`] puts the executor's own private, ephemeral workspace: the
+/// system temporary root, beneath which [`run_observed`] creates one fresh
+/// directory per invocation, named for no project the engine tracks, so it is
+/// never captured as ordinary project content and never aliases the project's
+/// own `.giwri` engine-private root (see [`run_observed`]'s workspace
+/// comment).
+///
+/// There is deliberately no intermediate `giwri-awaken` directory. An engine
+/// that creates a stable parent has to decide who removes it, and every
+/// answer to that is either a leak or a race between concurrent invocations;
+/// the invocation directory alone is enough to be unique, and it is owned by
+/// something that removes it.
 fn default_workspace_root() -> std::path::PathBuf {
-    std::env::temp_dir().join("giwri-awaken")
+    std::env::temp_dir()
 }
 
 /// As [`run`], additionally interleaving `observation` with every physical
@@ -697,16 +704,30 @@ fn run_observed(
     // beneath), so the executor's own private workspace — where attempt
     // views are actually assembled — must sit *outside* it, not nested
     // inside it. It is equally not ordinary project content: an ephemeral,
-    // per-invocation directory beneath the system temporary root, keyed by
+    // per-invocation directory beneath the system temporary root, named for
     // this invocation's own executor identity, is neither.
+    //
+    // It is a `TempDir` rather than a directory this function creates and
+    // hopes to remove, because the removal has to happen on every exit path:
+    // this function returns early for a document that will not load, an entry
+    // that is not offered, a sandbox the host will not provide, and every
+    // infrastructure failure below. A drop guard is the only construction
+    // that covers all of them, and the boring one already exists. Nothing
+    // survives an invocation deliberately: durable content, records and
+    // evidence all live beneath the project's own engine root, and the
+    // executor's attempt views are staged here precisely because they must
+    // not.
     let executor_instance = ExecutorInstanceId::generate();
-    let workspace = workspace_root.join(executor_instance.to_string());
-    std::fs::create_dir_all(&workspace).map_err(|error| {
-        GiwriError::from(ExecError::new(
-            workspace.display().to_string(),
-            ExecErrorKind::Storage(error.to_string()),
-        ))
-    })?;
+    let invocation = tempfile::Builder::new()
+        .prefix(&format!("giwri-awaken-{executor_instance}-"))
+        .tempdir_in(workspace_root)
+        .map_err(|error| {
+            GiwriError::from(ExecError::new(
+                workspace_root.display().to_string(),
+                ExecErrorKind::Storage(error.to_string()),
+            ))
+        })?;
+    let workspace = invocation.path().to_path_buf();
 
     let content = Arc::new(ContentStore::observed_by(
         LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
@@ -753,6 +774,9 @@ fn run_observed(
     let entries: Vec<String> = entry.to_vec();
     let rendered_payload = payload(&entries, sandbox_kind, &traversal);
     let sound = is_sound(&rendered_payload);
+    // The completed path, stated rather than implied. Every early return above
+    // removes the same directory through the same guard.
+    drop(invocation);
     Ok((rendered_payload, sound))
 }
 
@@ -852,6 +876,80 @@ mod tests {
                 .all(|visit| visit.disposition == "resolved")
         );
         assert!(render_summary(&payload).starts_with("awakened: 2/2"));
+    }
+
+    /// Every invocation stages a private workspace, and every invocation must
+    /// take it away again. Before this was a drop guard, a test suite left
+    /// thousands of `/tmp/giwri-awaken/<uuid>` directories behind, one per
+    /// `awaken`, because only the ordinary path ever removed anything.
+    ///
+    /// Both directions are asserted from the same seam: a run that resolves
+    /// everything, and a run that fails after the workspace already exists —
+    /// the project root becomes unwritable, which the content store refuses,
+    /// which is several steps past the creation this test is about.
+    #[test]
+    fn an_invocation_removes_its_workspace_whichever_way_it_ends() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        fn left_behind(root: &Path) -> usize {
+            fs::read_dir(root).unwrap().count()
+        }
+
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        // Never the shared system temporary directory: a test in this suite
+        // must not put anything into a place it does not own.
+        let workspace_root = TempDir::new().unwrap();
+
+        let (_, sound) = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            None,
+            DurabilityObservation::unobserved(),
+            workspace_root.path(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(sound);
+        assert_eq!(
+            left_behind(workspace_root.path()),
+            0,
+            "a completed invocation leaves nothing beneath the temporary root"
+        );
+
+        // A project of its own, because the engine-private root the first run
+        // already created beneath the first project would be writable whatever
+        // the project directory's own mode says.
+        let refusing = TempDir::new().unwrap();
+        let refused_path = write_ritual(refusing.path(), LINEAR);
+        let mut permissions = fs::metadata(refusing.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(refusing.path(), permissions.clone()).unwrap();
+        let error = run_observed(
+            refusing.path(),
+            &refused_path,
+            &[],
+            true,
+            None,
+            DurabilityObservation::unobserved(),
+            workspace_root.path(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        permissions.set_mode(0o755);
+        fs::set_permissions(refusing.path(), permissions).unwrap();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+        assert_eq!(
+            left_behind(workspace_root.path()),
+            0,
+            "and a failing one leaves nothing either"
+        );
     }
 
     /// `report`'s `file`-kind slot is produced but never consumed by
@@ -1250,12 +1348,28 @@ mod tests {
         assert_eq!(crate::error_code::code(&error), "execution_staging_failed");
     }
 
+    /// Without the flag, the run is sandboxed or it does not happen. Which of
+    /// those two a host produces is a property of the host — a machine with the
+    /// package installed and its profile loaded provides isolation, a build
+    /// host or CI runner does not — so this asserts the law rather than either
+    /// outcome: no invocation without `--unsandboxed` ever runs unsandboxed.
     #[test]
-    fn without_unsandboxed_the_real_sandbox_is_refused_when_unavailable() {
+    fn without_unsandboxed_a_run_is_either_isolated_or_refused() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
-        let error = run(project.path(), &path, &[], false, None, &mut Vec::new()).unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "sandbox_unavailable");
+        // Asserted without branching on the host's answer, so that both hosts
+        // exercise the same statement: the outcome is rendered and the one
+        // thing it must never say is looked for. A refusal names
+        // `--unsandboxed` as its locus, so the field is matched rather than
+        // the word.
+        let outcome = format!(
+            "{:?}",
+            run(project.path(), &path, &[], false, None, &mut Vec::new())
+        );
+        assert!(
+            !outcome.contains("sandbox: \"unsandboxed\""),
+            "without the flag a run is isolated or refused, never degraded: {outcome}"
+        );
     }
 
     #[test]
@@ -1480,22 +1594,27 @@ mod tests {
         .unwrap();
         assert_eq!(selected.kind(), SandboxKind::LinuxNamespaces);
 
-        // A representative diagnosis: this environment has no installed
-        // sandbox helper, so a real probe reliably reports `Unavailable`.
+        // A representative diagnosis, produced by a real probe of a helper that
+        // is definitely not there. Probing the packaged path would make this
+        // assertion a property of the machine running the suite rather than of
+        // the composition: a host with the package installed answers
+        // `Available`.
         let scratch = TempDir::new().unwrap();
-        let packaged = giwri_sandbox::PACKAGED_HELPER_PATH;
+        let absent = scratch.path().join("giwri-sandbox-helper");
         let unavailable = probe(
-            &LinuxNamespaceSandbox::at(packaged),
-            scratch.path().to_path_buf(),
+            &LinuxNamespaceSandbox::at(&absent),
+            scratch.path().join("sandbox-probe"),
         );
         assert!(!unavailable.is_available());
         assert!(
-            unavailable.to_string().contains(packaged),
+            unavailable
+                .to_string()
+                .contains(&absent.display().to_string()),
             "the refusal names the helper that was probed: {unavailable}"
         );
 
         let refused =
-            select_real_sandbox(LinuxNamespaceSandbox::at(packaged), &unavailable).unwrap_err();
+            select_real_sandbox(LinuxNamespaceSandbox::at(&absent), &unavailable).unwrap_err();
         assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
     }
 
@@ -1558,22 +1677,23 @@ mod tests {
         );
 
         // A helper that *is* named and is not there: this reaches the real
-        // probe, which is the composition under test. The test environment has
-        // no installed sandbox helper, so the probe reliably refuses.
+        // probe, which is the composition under test. The path is one this test
+        // owns and has not created, so the probe refuses on every host —
+        // naming the packaged path here would instead assert that the machine
+        // running the suite has no giwri package installed.
+        let missing = scratch.path().join("giwri-sandbox-helper");
         let named = select_resolved_sandbox(
             Ok(InstalledHelper::new(
-                giwri_sandbox::PACKAGED_HELPER_PATH,
+                &missing,
                 giwri_sandbox::HelperOrigin::Packaged,
             )),
             scratch.path(),
             &mut warnings,
         )
-        .expect_err("the named helper is not installed in the test environment");
+        .expect_err("a helper that is not there cannot provide isolation");
         assert_eq!(crate::error_code::code(&named), "sandbox_unavailable");
         assert!(
-            named
-                .to_string()
-                .contains(giwri_sandbox::PACKAGED_HELPER_PATH),
+            named.to_string().contains(&missing.display().to_string()),
             "the refusal names the helper that was probed: {named}"
         );
         assert!(
@@ -1628,14 +1748,21 @@ mod tests {
         );
         assert!(warnings.is_empty(), "an unsandboxed run selects no helper");
 
-        // Without the flag, this environment gets a refusal rather than an
-        // unsandboxed run — which is the whole law: unavailability is refusal,
-        // never degradation. It refuses for one of two reasons depending on how
-        // the suite was built, and `select_resolved_sandbox`'s own test covers
-        // both; what matters here is that neither reason produces a sandbox.
-        let refused = select_sandbox(false, scratch.path(), &mut warnings)
-            .expect_err("no working sandbox is installed in the test environment");
-        assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
+        // Without the flag, this composes the helper resolution with a real
+        // probe, and what that answers is a property of the host: a machine
+        // with the package installed and its profile loaded resolves and probes
+        // a working helper, and one without resolves nothing runnable. The law
+        // holds either way, and it is the law that is asserted — no path
+        // through this function but the flag yields an unsandboxed run.
+        //
+        // Asserted without branching on which answer this host gives: a
+        // refusal has no kind at all, and a selection's kind is the real one.
+        let selected = select_sandbox(false, scratch.path(), &mut warnings);
+        assert_ne!(
+            selected.as_ref().ok().map(AnySandbox::kind),
+            Some(SandboxKind::Unsandboxed),
+            "no path through this function but the flag yields an unsandboxed run"
+        );
     }
 
     #[test]
