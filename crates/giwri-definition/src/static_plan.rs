@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn the_plan_is_independent_of_authored_declaration_order() {
         let reordered = concat!(
-            "giwri_schema = \"0.2.2\"\n",
+            "giwri_schema = \"0.2.3\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\n",
             "entries = [\"fetch-sources\"]\n",
@@ -223,7 +223,7 @@ mod tests {
             "slots.sources = { path = \"/workspace/\", kind = \"tree\" }\n"
         );
         let canonical = concat!(
-            "giwri_schema = \"0.2.2\"\n",
+            "giwri_schema = \"0.2.3\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\n",
             "entries = [\"fetch-sources\"]\n",
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn a_wired_pair_plans_producer_before_consumer() {
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn plans_are_plain_comparable_values() {
         let computed = plan(concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         ));
         let cloned = computed.clone();

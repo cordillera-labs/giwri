@@ -916,7 +916,7 @@ mod tests {
     }
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         // Unsandboxed sets the payload's working directory to the view
         // root but does not remap `/`, so `/dist` here would be the real
@@ -934,7 +934,7 @@ mod tests {
     );
 
     const TWO_ENTRIES: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -971,7 +971,7 @@ mod tests {
     /// One Runtime declaring a payload-secret requirement, delivered through
     /// the companion path variable rather than a plaintext environment merge.
     const DECLARES_A_SECRET: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.runtime.agent]\ncapabilities = []\n",
         "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -1150,7 +1150,7 @@ mod tests {
     fn a_downstream_summon_may_read_a_file_kind_slot() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"produce\"]\n\n",
             "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
@@ -1179,7 +1179,7 @@ mod tests {
     fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1225,7 +1225,7 @@ mod tests {
     fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1319,7 +1319,7 @@ mod tests {
 
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\n",
             "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
@@ -1536,7 +1536,7 @@ mod tests {
     fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"broken\"]\n\n",
             "[ritual.summon.broken]\ncommand = [\"true\"]\n",
             "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
@@ -1582,7 +1582,7 @@ mod tests {
     fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -1602,7 +1602,7 @@ mod tests {
     fn a_downstream_consumer_of_a_failed_producer_is_skipped_not_attempted() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1643,7 +1643,7 @@ mod tests {
     fn an_evidence_from_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1664,7 +1664,7 @@ mod tests {
     fn a_project_capture_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
             "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
@@ -1681,7 +1681,7 @@ mod tests {
     fn a_collection_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"sh\", \"-c\", \"echo '[]' > out/manifest.json\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1962,7 +1962,7 @@ mod tests {
     fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -2046,7 +2046,7 @@ mod tests {
     fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -2126,7 +2126,7 @@ mod tests {
     fn a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",

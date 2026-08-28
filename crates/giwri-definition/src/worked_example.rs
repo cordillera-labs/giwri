@@ -10,7 +10,7 @@
 
 /// The worked example of the `docs/authored-surface-schema.md` "Worked
 /// example" section, byte for byte.
-pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.2.2"
+pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.2.3"
 
 [ritual]
 name = "ci-pipeline"
