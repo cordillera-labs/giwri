@@ -228,6 +228,11 @@ mod dataflow_fixture;
 #[cfg(test)]
 mod runtime_fixture;
 
+// The M2.1 least-authority conformance specimen runs real processes through the
+// whole Waking lifecycle, so it lives where the lifecycle does.
+#[cfg(all(test, target_os = "linux"))]
+mod runtime_conformance;
+
 pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
