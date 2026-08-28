@@ -1,4 +1,8 @@
 /target/
+# Throwaway spike packages under spike/ are detached from the workspace and
+# build into their own target directory. The sources are tracked as evidence;
+# their build output is not.
+/spike/*/target/
 /.idea/
 /.vscode/
 *.swp
