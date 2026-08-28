@@ -1096,6 +1096,10 @@ mod tests {
             attempt,
             &plan,
             ReuseOutcome::Miss,
+            &giwri_exec::ObtainedRuntimeReference::new(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                &giwri_exec::EffectiveEnvironment::default(),
+            ),
             EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),

@@ -246,6 +246,7 @@ mod tests {
     use super::*;
     use crate::activation::{ActivationPlan, ReuseOutcome};
     use crate::exec_records::EnvelopeSummary;
+    use crate::runtime_fixture::any_obtained_runtime;
     use crate::view_assembly::{BoundScope, ViewSpec};
     use giwri_core::{
         ActivationId, ClockQuality, ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
@@ -307,6 +308,7 @@ mod tests {
             plan.mint_waking(),
             &plan,
             ReuseOutcome::Miss,
+            &any_obtained_runtime(),
             EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::ZERO),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),

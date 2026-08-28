@@ -1,8 +1,9 @@
 //! The engine's side of the real sandbox.
 //!
-//! Everything this module does is spawn one ordinary process, hand it one
-//! ordinary argument, and read one ordinary line back. That is the whole point
-//! of the composition the S11 spike validated: the primitives that build a
+//! Everything this module does is spawn one ordinary process, write it one
+//! ordinary request on a pipe, and read one ordinary line back. That is the
+//! whole point of the composition the S11 spike validated: the primitives that
+//! build a
 //! sandbox are all `unsafe` when reached through `fork` and `pre_exec`, and all
 //! safe when reached through a re-executed helper, so the engine never touches
 //! them and `unsafe_code = "forbid"` survives intact workspace-wide.
@@ -81,18 +82,22 @@ impl Sandbox for LinuxNamespaceSandbox {
         spec.prepare_root()?;
         let mut command = Command::new(&self.helper);
         command
-            .arg(request)
+            // Protocol version 2 hands the request over this pipe rather than
+            // as `argv[1]`, because a request may now carry ephemeral secret
+            // delivery and `/proc/<pid>/cmdline` is world-readable.
+            .stdin(Stdio::piped())
             // The payload's own streams are routed by stage 2, from inside the
             // sandbox and against paths resolved before the pivot. What flows
             // on this pipe is one bounded report line and nothing else.
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .env_clear();
-        let supervised =
-            Supervised::start(&mut command, spec.timeout() + BACKSTOP_GRACE).map_err(|error| {
-                SandboxError::unstartable(&self.helper.display().to_string(), &error)
-            })?;
+        let supervised = Supervised::start_telling(
+            &mut command,
+            spec.timeout() + BACKSTOP_GRACE,
+            Some(&request),
+        )
+        .map_err(|error| SandboxError::unstartable(&self.helper.display().to_string(), &error))?;
         Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
     }
 }

@@ -19,7 +19,7 @@
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use std::io::{self, Read as _};
+use std::io::{self, Read as _, Write as _};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -117,10 +117,42 @@ impl Supervised {
     /// must only pipe something bounded — the helper's single report line is,
     /// and a payload's own output never travels this way.
     pub(crate) fn start(command: &mut Command, limit: Duration) -> io::Result<Self> {
+        Self::start_telling(command, limit, None)
+    }
+
+    /// Starts `command` as [`Self::start`] does, first writing `input` to its
+    /// standard input and closing it.
+    ///
+    /// The write happens before the wait rather than during it, which is safe
+    /// for exactly one reason: the helper reads its whole request as its first
+    /// act, so the pipe cannot fill while nothing is draining it. Anything
+    /// larger or later would need a reader thread, and nothing here is either.
+    pub(crate) fn start_telling(
+        command: &mut Command,
+        limit: Duration,
+        input: Option<&str>,
+    ) -> io::Result<Self> {
         // A group of its own, so the timeout kill can address the payload's
         // descendants without ever being able to address the engine's.
         command.process_group(0);
-        let child = spawn_past_transient_busy(command)?;
+        let mut child = spawn_past_transient_busy(command)?;
+        if let Some(input) = input {
+            // Taken rather than borrowed, so the descriptor is dropped — and
+            // the helper's read reaches end of file — the moment it is written.
+            let mut pipe = child
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::other("the child was given no standard input to read"))?;
+            // A child that ended before reading its request is not a failure to
+            // start it: it is a child that will report — or fail to report — for
+            // its own reasons, and diagnosing that as an unstartable helper
+            // would name the wrong fault. A truncated request is read as a
+            // protocol refusal at the far end, which is the truthful diagnosis.
+            match pipe.write_all(input.as_bytes()) {
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+                settled => settled?,
+            }
+        }
         let pid = child.id();
         Ok(Self { child, pid, limit })
     }
@@ -358,6 +390,50 @@ mod tests {
             std::fs::read(&beats).unwrap().len(),
             at_kill,
             "heartbeats stop dead at the kill and never resume"
+        );
+    }
+
+    /// A caller that asks for a request to be written but pipes no standard
+    /// input is a caller with a bug, and it is reported as one rather than
+    /// silently starting a helper that will never receive its request.
+    #[test]
+    fn writing_a_request_to_a_child_with_no_piped_input_is_reported() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("exit 0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let error = Supervised::start_telling(&mut command, Duration::from_millis(200), Some("x"))
+            .expect_err("there is nothing to write to");
+        assert!(error.to_string().contains("no standard input"));
+    }
+
+    /// A child that ends before reading is not an unstartable child. The write
+    /// fails with `EPIPE`, and the child's own report — or its absence — is the
+    /// fact, not the broken pipe.
+    #[test]
+    fn a_child_that_never_reads_its_request_is_not_reported_as_unstartable() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("exit 3")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Large enough that the write cannot fit the pipe buffer, so it is the
+        // reader's absence rather than a buffer that decides.
+        let request = "x".repeat(1 << 20);
+        let supervised =
+            Supervised::start_telling(&mut command, Duration::from_secs(5), Some(&request))
+                .expect("the child started");
+        assert_eq!(
+            supervised.wait().unwrap(),
+            RunOutcome::Exited {
+                code: 3,
+                captured: String::new()
+            }
         );
     }
 }

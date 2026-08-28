@@ -262,6 +262,130 @@ impl fmt::Display for OutputRouting {
     }
 }
 
+/// One ephemeral secret value on its way into a payload, whose `Debug` never
+/// renders it.
+///
+/// This crate delivers secrets; it never resolves, compares, or retains them.
+/// The wrapper exists for the same reason `giwri-exec`'s own secret value type
+/// does: a derived `Debug` anywhere above it would otherwise put a credential
+/// into every panic message and every rendered [`SandboxSpec`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeliveredSecret(String);
+
+impl DeliveredSecret {
+    /// The value `value`, held for delivery and for nothing else.
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The value itself, at the one boundary where it must exist in the clear:
+    /// the environment a payload is told, or the bytes of the ephemeral file it
+    /// is written into.
+    #[must_use]
+    pub fn expose_for_delivery(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for DeliveredSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DeliveredSecret(<redacted>)")
+    }
+}
+
+/// The ephemeral secret delivery of one Waking: a GIWRI-created private
+/// facility, the files written into it, and the environment entries the payload
+/// is told secretly.
+///
+/// `docs/runtime-environment-and-secret-semantics.md` §8.0 makes the sandboxed
+/// placement a law rather than a convenience: the file lives "under a
+/// GIWRI-created sandbox facility path on the sandbox's own private `tmpfs` —
+/// the same class of minimal facility as the sandbox's `/proc`, `/dev`, and
+/// `/tmp`". That is exactly what [`Self::facility`] names and what the helper
+/// mounts, so the file never touches the host filesystem and dies with the
+/// mount namespace.
+///
+/// The environment half is held here rather than in [`SandboxSpec::told`] for
+/// the same reason [`DeliveredSecret`] exists: the composed non-secret
+/// environment is a value the engine explains and retains, and a credential
+/// merged into it would be retained with it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecretDelivery {
+    facility: Option<ViewPath>,
+    files: BTreeMap<String, DeliveredSecret>,
+    environment: BTreeMap<String, DeliveredSecret>,
+}
+
+impl SecretDelivery {
+    /// Delivering nothing, which is what every Waking whose Runtime declares no
+    /// secret requirement gets.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// The same delivery, writing `files` — keyed by their single-component
+    /// file name — into a private `tmpfs` facility mounted at `facility`.
+    #[must_use]
+    pub fn into_facility(
+        self,
+        facility: ViewPath,
+        files: BTreeMap<String, DeliveredSecret>,
+    ) -> Self {
+        self.at_facility(facility).writing(files)
+    }
+
+    /// The same delivery, mounting its private facility at `facility`.
+    #[must_use]
+    pub fn at_facility(mut self, facility: ViewPath) -> Self {
+        self.facility = Some(facility);
+        self
+    }
+
+    /// The same delivery, writing `files` into whatever facility it has.
+    ///
+    /// A file with no facility is not silently dropped and not silently written
+    /// somewhere else: it is a delivery [`SandboxSpec::validate`] refuses, which
+    /// is why this may be set on its own at all.
+    #[must_use]
+    pub fn writing(mut self, files: BTreeMap<String, DeliveredSecret>) -> Self {
+        self.files = files;
+        self
+    }
+
+    /// The same delivery, additionally telling the payload `environment`.
+    #[must_use]
+    pub fn telling(mut self, environment: BTreeMap<String, DeliveredSecret>) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    /// Where the private facility is mounted, absent when no file is delivered.
+    #[must_use]
+    pub const fn facility(&self) -> Option<&ViewPath> {
+        self.facility.as_ref()
+    }
+
+    /// Each ephemeral file, by the name it takes within the facility.
+    #[must_use]
+    pub const fn files(&self) -> &BTreeMap<String, DeliveredSecret> {
+        &self.files
+    }
+
+    /// Each environment entry the payload is told and nothing retains.
+    #[must_use]
+    pub const fn environment(&self) -> &BTreeMap<String, DeliveredSecret> {
+        &self.environment
+    }
+
+    /// Whether anything at all is delivered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.environment.is_empty()
+    }
+}
+
 /// The complete authorization one Waking runs under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxSpec {
@@ -271,6 +395,7 @@ pub struct SandboxSpec {
     timeout: Duration,
     ceilings: BTreeMap<ResourceCeiling, u64>,
     environment: BTreeMap<String, String>,
+    secrets: SecretDelivery,
     working_directory: ViewPath,
     argv: Vec<String>,
     stdout: OutputRouting,
@@ -298,6 +423,7 @@ impl SandboxSpec {
             timeout,
             ceilings: BTreeMap::new(),
             environment: BTreeMap::new(),
+            secrets: SecretDelivery::none(),
             working_directory: ViewPath::root(),
             argv,
             stdout: OutputRouting::Discard,
@@ -330,6 +456,18 @@ impl SandboxSpec {
     #[must_use]
     pub fn told(mut self, environment: BTreeMap<String, String>) -> Self {
         self.environment = environment;
+        self
+    }
+
+    /// The same sandbox, delivering `secrets` into its payload.
+    ///
+    /// The delivery is separate from [`Self::told`] on purpose: a secret is
+    /// never merged into the composed non-secret environment the engine
+    /// explains and retains, and the file half needs a private facility the
+    /// non-secret environment has no concept of.
+    #[must_use]
+    pub fn delivering(mut self, secrets: SecretDelivery) -> Self {
+        self.secrets = secrets;
         self
     }
 
@@ -382,6 +520,12 @@ impl SandboxSpec {
     #[must_use]
     pub const fn environment(&self) -> &BTreeMap<String, String> {
         &self.environment
+    }
+
+    /// The ephemeral secret delivery, empty for a Waking that requires none.
+    #[must_use]
+    pub const fn secrets(&self) -> &SecretDelivery {
+        &self.secrets
     }
 
     /// Where the payload starts.
@@ -458,9 +602,75 @@ impl SandboxSpec {
             }
         }
 
+        self.validate_secrets()?;
+
         for routing in [&self.stdout, &self.stderr] {
             if let OutputRouting::File(path) = routing {
                 absolute_utf8(path, "an output routing")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses an ephemeral secret delivery that could not be carried out as
+    /// §8.0 states it.
+    ///
+    /// Every refusal here names the requirement's non-secret target — a
+    /// variable name, a file name, a facility path — and never a value.
+    fn validate_secrets(&self) -> Result<(), SandboxError> {
+        for name in self.secrets.environment.keys() {
+            if name.is_empty() || name.contains('=') || name.contains('\0') {
+                return Err(refused(format!(
+                    "{name:?} is not an environment variable name"
+                )));
+            }
+            if self.environment.contains_key(name) {
+                return Err(refused(format!(
+                    "{name} is told both as composed environment and as a delivered secret, and \
+                     no order between them would be a decision the engine made"
+                )));
+            }
+        }
+        for value in self.secrets.environment.values() {
+            if value.expose_for_delivery().contains('\0') {
+                return Err(refused("a delivered secret value contains a NUL"));
+            }
+        }
+
+        let Some(facility) = self.secrets.facility.as_ref() else {
+            if self.secrets.files.is_empty() {
+                return Ok(());
+            }
+            return Err(refused(
+                "an ephemeral secret file was delivered with no private facility to write it \
+                 into, and the host filesystem is not an alternative",
+            ));
+        };
+        if facility.as_node() == "/" {
+            return Err(refused(
+                "the secret facility cannot be the process root: it is a private tmpfs mounted \
+                 within the sandbox, not the sandbox itself",
+            ));
+        }
+        for scope in &self.scopes {
+            if giwri_definition::containment(&scope.view_path, facility).is_some() {
+                return Err(refused(format!(
+                    "{} would place the secret facility inside a declared scope, where the alias \
+                     walk and harvest reach",
+                    scope.view_path.as_node()
+                )));
+            }
+        }
+        for name in self.secrets.files.keys() {
+            if name.is_empty()
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\0')
+            {
+                return Err(refused(format!(
+                    "{name:?} is not a single-component secret file name"
+                )));
             }
         }
         Ok(())
@@ -883,5 +1093,138 @@ mod tests {
             detail.contains("could not be prepared as the sandbox root"),
             "{refusal}"
         );
+    }
+
+    fn secret(value: &str) -> DeliveredSecret {
+        DeliveredSecret::new(value)
+    }
+
+    fn delivering(files: &[(&str, &str)], environment: &[(&str, &str)]) -> SecretDelivery {
+        SecretDelivery::none()
+            .into_facility(
+                view_path("/run/giwri-secrets"),
+                files
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), secret(value)))
+                    .collect(),
+            )
+            .telling(
+                environment
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), secret(value)))
+                    .collect(),
+            )
+    }
+
+    /// A delivered secret exists to be handed to a payload and to appear
+    /// nowhere else — not in a rendered specification, not in a panic message,
+    /// not in a log line somebody added later.
+    #[test]
+    fn a_delivered_secret_is_carried_without_ever_being_rendered() {
+        let delivery = delivering(&[("github-token", "ghp_live")], &[("API_KEY", "sk_live")]);
+        let built = spec().delivering(delivery.clone());
+
+        assert_eq!(
+            built.secrets().facility().map(ViewPath::as_node),
+            Some("/run/giwri-secrets")
+        );
+        assert_eq!(
+            built.secrets().files()["github-token"].expose_for_delivery(),
+            "ghp_live"
+        );
+        assert_eq!(
+            built.secrets().environment()["API_KEY"].expose_for_delivery(),
+            "sk_live"
+        );
+        assert!(!built.secrets().is_empty());
+        assert!(SecretDelivery::none().is_empty());
+        assert!(spec().secrets().is_empty());
+        built.validate().unwrap();
+
+        let rendered = format!("{built:?}");
+        assert!(
+            !rendered.contains("ghp_live") && !rendered.contains("sk_live"),
+            "a rendered specification published a credential: {rendered}"
+        );
+        assert!(rendered.contains("DeliveredSecret(<redacted>)"));
+        assert!(format!("{:?}", secret("ghp_live")).contains("<redacted>"));
+        assert_eq!(delivery.clone(), delivery);
+        assert_ne!(delivery, SecretDelivery::none());
+        assert_eq!(secret("a"), secret("a"));
+        assert_ne!(secret("a"), secret("b"));
+    }
+
+    /// §8.0 makes the sandboxed placement a law, so every way of breaking it is
+    /// a refusal before anything is launched rather than a secret written
+    /// somewhere weaker than the law allows. None of the refusals quotes a
+    /// value.
+    #[test]
+    fn an_ephemeral_secret_delivery_that_would_break_the_placement_law_is_refused() {
+        let no_facility = spec().delivering(
+            SecretDelivery::none()
+                .writing(BTreeMap::from([("token".to_owned(), secret("ghp_live"))])),
+        );
+        let detail = refusal(&no_facility);
+        assert!(detail.contains("no private facility"), "{detail}");
+        assert!(!detail.contains("ghp_live"), "{detail}");
+
+        let at_root = spec().delivering(SecretDelivery::none().at_facility(view_path("/")));
+        assert!(refusal(&at_root).contains("cannot be the process root"));
+
+        let inside_scope = spec()
+            .granting(vec![ScopeGrant::new(
+                view_path("/run"),
+                PathBuf::from("/views/w0/run"),
+                Writability::ReadOnly,
+            )])
+            .delivering(delivering(&[("token", "ghp_live")], &[]));
+        let detail = refusal(&inside_scope);
+        assert!(detail.contains("inside a declared scope"), "{detail}");
+
+        for name in ["", ".", "..", "a/b", "a\0b"] {
+            let bad = spec().delivering(SecretDelivery::none().into_facility(
+                view_path("/run/giwri-secrets"),
+                BTreeMap::from([(name.to_owned(), secret("ghp_live"))]),
+            ));
+            let detail = refusal(&bad);
+            assert!(
+                detail.contains("single-component secret file name"),
+                "{name:?}: {detail}"
+            );
+            assert!(!detail.contains("ghp_live"));
+        }
+
+        for name in ["", "A=B", "A\0B"] {
+            let bad = spec().delivering(
+                SecretDelivery::none()
+                    .telling(BTreeMap::from([(name.to_owned(), secret("sk_live"))])),
+            );
+            assert!(
+                refusal(&bad).contains("is not an environment variable name"),
+                "{name:?}"
+            );
+        }
+
+        let nul = spec().delivering(
+            SecretDelivery::none()
+                .telling(BTreeMap::from([("API_KEY".to_owned(), secret("a\0b"))])),
+        );
+        assert!(refusal(&nul).contains("contains a NUL"));
+
+        let collides = spec()
+            .told(BTreeMap::from([(
+                "API_KEY".to_owned(),
+                "public".to_owned(),
+            )]))
+            .delivering(
+                SecretDelivery::none()
+                    .telling(BTreeMap::from([("API_KEY".to_owned(), secret("sk_live"))])),
+            );
+        let detail = refusal(&collides);
+        assert!(
+            detail.contains("told both as composed environment"),
+            "{detail}"
+        );
+        assert!(!detail.contains("sk_live"));
     }
 }

@@ -1,11 +1,31 @@
 //! The versioned text protocol the engine and the helper speak.
 //!
-//! Two directions, one encoding. The engine hands stage 1 a request as a
-//! single argument; stage 1 hands the identical request, restaged, to the
-//! stage-2 process it re-executes; stage 2 writes one report back on its
-//! standard output. Nothing else crosses the boundary — no shared file, no
-//! environment channel, no ambient inheritance — which is what makes the whole
-//! authorization inspectable as text and testable without a kernel.
+//! Two directions, one encoding. The engine writes stage 1 a request on its
+//! standard input; stage 1 writes the identical request, restaged, to the
+//! standard input of the stage-2 process it re-executes; stage 2 writes one
+//! report back on its standard output. Nothing else crosses the boundary — no
+//! shared file, no environment channel, no ambient inheritance — which is what
+//! makes the whole authorization inspectable as text and testable without a
+//! kernel.
+//!
+//! # Why the request travels on a pipe rather than in `argv`
+//!
+//! Protocol version 1 handed the request to the helper as `argv[1]`, which is
+//! world-readable through `/proc/<pid>/cmdline` for the life of the process.
+//! That was survivable while a request carried only non-secret authorization,
+//! and it stopped being survivable the moment
+//! `docs/runtime-environment-and-secret-semantics.md` §8's ephemeral secret
+//! delivery had to reach a sandboxed payload: a delivered credential in `argv`
+//! is a credential published to every process on the host. A pipe is private to
+//! the two ends that hold it, so version 2 moves the whole request there rather
+//! than carrying a second, differently-shaped channel beside the first.
+//!
+//! # Secret fields
+//!
+//! `secret-env` and `secret-file` carry values, and nothing else in this module
+//! does. Their decode arms therefore never echo the offending line into a
+//! [`ProtocolError`]: an error message is exactly the kind of place a
+//! credential ends up in a log.
 //!
 //! # Why the version line is defensive rather than decorative
 //!
@@ -27,7 +47,8 @@
 use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
-    NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant, Writability,
+    DeliveredSecret, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
+    SecretDelivery, Writability,
 };
 use giwri_definition::ViewPath;
 use std::collections::BTreeMap;
@@ -36,7 +57,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// The protocol revision this build speaks.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -205,6 +226,31 @@ fn absolute_path(line: &str, value: &str) -> Result<PathBuf, ProtocolError> {
     }
 }
 
+/// Reads one field of a secret-bearing line, refusing without quoting it.
+///
+/// Every other decode arm reports the whole offending line, which is the most
+/// useful diagnosis there is. Here it would be the most dangerous one, so the
+/// refusal names the field's shape and nothing of its content.
+fn secret_field(value: &str) -> Result<String, ProtocolError> {
+    unescape(value).map_err(|detail| ProtocolError::Field {
+        line: "<a secret-bearing field, not quoted>".to_owned(),
+        detail,
+    })
+}
+
+/// The delivery the decoded secret fields describe.
+fn secret_delivery(
+    facility: Option<ViewPath>,
+    files: BTreeMap<String, DeliveredSecret>,
+    environment: BTreeMap<String, DeliveredSecret>,
+) -> SecretDelivery {
+    let delivery = SecretDelivery::none().telling(environment).writing(files);
+    match facility {
+        Some(facility) => delivery.at_facility(facility),
+        None => delivery,
+    }
+}
+
 fn view_path(line: &str, value: &str) -> Result<ViewPath, ProtocolError> {
     let plain = unescape(value).map_err(|detail| field(line, detail))?;
     ViewPath::new(plain).map_err(|error| field(line, error.to_string()))
@@ -277,6 +323,26 @@ pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, S
     for (name, value) in spec.environment() {
         lines.push(format!("env {} {}", escape(name), escape(value)));
     }
+    if let Some(facility) = spec.secrets().facility() {
+        lines.push(format!(
+            "secret-facility {}",
+            escape(&facility.to_authored())
+        ));
+    }
+    for (name, value) in spec.secrets().files() {
+        lines.push(format!(
+            "secret-file {} {}",
+            escape(name),
+            escape(value.expose_for_delivery())
+        ));
+    }
+    for (name, value) in spec.secrets().environment() {
+        lines.push(format!(
+            "secret-env {} {}",
+            escape(name),
+            escape(value.expose_for_delivery())
+        ));
+    }
     lines.push(format!(
         "workdir {}",
         escape(&spec.working_directory().to_authored())
@@ -306,6 +372,9 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut timeout = None;
     let mut ceilings = BTreeMap::new();
     let mut environment = BTreeMap::new();
+    let mut facility = None;
+    let mut secret_files = BTreeMap::new();
+    let mut secret_environment = BTreeMap::new();
     let mut working_directory = None;
     let mut stdout = None;
     let mut stderr = None;
@@ -357,6 +426,21 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     unescape(value).map_err(|detail| field(line, detail))?,
                 );
             }
+            ["secret-facility", value] => facility = Some(view_path(line, value)?),
+            // The two arms below are the only ones carrying a value, and the
+            // only ones whose refusal must not quote the line it came from.
+            ["secret-file", name, value] => {
+                secret_files.insert(
+                    secret_field(name)?,
+                    DeliveredSecret::new(secret_field(value)?),
+                );
+            }
+            ["secret-env", name, value] => {
+                secret_environment.insert(
+                    secret_field(name)?,
+                    DeliveredSecret::new(secret_field(value)?),
+                );
+            }
             ["workdir", value] => working_directory = Some(view_path(line, value)?),
             ["stdout", rest @ ..] => stdout = Some(routing(line, rest)?),
             ["stderr", rest @ ..] => stderr = Some(routing(line, rest)?),
@@ -376,6 +460,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
     .bounded_by(ceilings)
     .told(environment)
+    .delivering(secret_delivery(facility, secret_files, secret_environment))
     .starting_in(working_directory.ok_or(ProtocolError::Missing { field: "workdir" })?)
     .routing(
         stdout.ok_or(ProtocolError::Missing { field: "stdout" })?,
@@ -583,6 +668,88 @@ mod tests {
         );
     }
 
+    /// The ephemeral secret delivery crosses the boundary whole — a facility, a
+    /// file whose value survives escaping, and an environment entry — and it
+    /// crosses it on the private channel rather than in a command line.
+    #[test]
+    fn an_ephemeral_secret_delivery_survives_the_round_trip_exactly() {
+        let delivery = SecretDelivery::none()
+            .into_facility(
+                path("/run/giwri-secrets"),
+                BTreeMap::from([(
+                    "github-token".to_owned(),
+                    DeliveredSecret::new("gh p\tt\nok\\en"),
+                )]),
+            )
+            .telling(BTreeMap::from([(
+                "API_KEY".to_owned(),
+                DeliveredSecret::new("sk live"),
+            )]));
+        let spec = full_spec().delivering(delivery);
+        let text = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        let (_, decoded) = decode_request(&text).unwrap();
+
+        assert_eq!(decoded, spec);
+        assert_eq!(
+            decoded.secrets().files()["github-token"].expose_for_delivery(),
+            "gh p\tt\nok\\en"
+        );
+        assert_eq!(
+            decoded.secrets().environment()["API_KEY"].expose_for_delivery(),
+            "sk live"
+        );
+        assert_eq!(
+            decoded.secrets().facility().map(ViewPath::to_authored),
+            Some("/run/giwri-secrets".to_owned())
+        );
+        assert!(
+            !text.lines().any(|line| line.starts_with("env API_KEY")),
+            "a delivered secret must never travel as composed environment"
+        );
+    }
+
+    /// A malformed secret field is refused like any other, and — unlike any
+    /// other — the refusal does not quote the line it came from, because the
+    /// line is the credential.
+    #[test]
+    fn a_malformed_secret_field_is_refused_without_quoting_it() {
+        let mut text = encode_request(&full_spec(), SetupStage::RootConstruction).unwrap();
+        text.push_str("secret-env API_KEY sk\\qlive\n");
+        let error = decode_request(&text).expect_err("\\q is not an escape this protocol emits");
+        let rendered = error.to_string();
+        assert!(
+            rendered.contains("not an escape this protocol emits"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("sk"), "{rendered}");
+        assert!(rendered.contains("not quoted"), "{rendered}");
+
+        let mut text = encode_request(&full_spec(), SetupStage::RootConstruction).unwrap();
+        text.push_str("secret-file token gh\\qp\n");
+        let rendered = decode_request(&text)
+            .expect_err("the same refusal reaches the file adapter")
+            .to_string();
+        assert!(!rendered.contains("gh"), "{rendered}");
+    }
+
+    /// A file delivered with no facility is carried rather than dropped, so the
+    /// specification — not the decoder — is what refuses it.
+    #[test]
+    fn a_secret_file_with_no_facility_decodes_and_is_then_refused() {
+        let spec = full_spec().delivering(SecretDelivery::none().writing(BTreeMap::from([(
+            "t".to_owned(),
+            DeliveredSecret::new("v"),
+        )])));
+        // `encode_request` validates, so the text is built by hand from a valid
+        // one: what is under test is that decoding preserves the file.
+        let mut text = encode_request(&full_spec(), SetupStage::RootConstruction).unwrap();
+        text.push_str("secret-file t v\n");
+        let (_, decoded) = decode_request(&text).unwrap();
+        assert_eq!(decoded.secrets().files()["t"].expose_for_delivery(), "v");
+        assert!(decoded.secrets().facility().is_none());
+        assert!(spec.validate().is_err());
+    }
+
     /// The probe form: every setup step, no payload, nothing granted.
     #[test]
     fn the_no_payload_form_round_trips() {
@@ -690,7 +857,7 @@ mod tests {
         assert!(
             version
                 .to_string()
-                .contains("is not the 1 this build speaks")
+                .contains("is not the 2 this build speaks")
         );
 
         let missing_version = decode_failure(REQUEST_HEADER);

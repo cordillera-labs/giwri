@@ -362,15 +362,61 @@ resolve Activation inputs
                     |
              reuse miss / physical execution required
                     |
+             select the pinned Runtime definition
+                    |
+             obtain a successful RuntimeResolutionResult
+                    |     (a provider refusal stops here: no Waking exists)
+                    |
              prepare and materialize private execution view
                     |
-             record Waking
+             record Waking, referencing that result
                     |
                     v
+             resolve payload secrets under Waking authority
+                    |
+             construct the effective process environment
+                    |
              user process may be spawned
+                    |
+             observe, harvest, record terminal facts
 ```
 
 > **No user process may be spawned before its Waking is durably authoritative.**
+
+Milestone 2.1 inserted two steps into that order, one on each side of the
+authorization boundary, and both belong to it rather than sitting beside it.
+
+Obtaining executable userspace is externally observable work, so it gets its own
+durable authority before it happens and its own durable result afterwards
+(`RuntimeResolution` / `RuntimeResolutionResult`, frozen in
+[`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md)).
+A Waking then records exactly the successful result whose realization it used,
+and cannot be recorded without one. A provider refusal therefore stops *before*
+any Waking exists, exactly as a staging failure does — but unlike a staging
+failure it leaves durable evidence that the provider work was attempted, because
+it was.
+
+Resolving a payload secret may itself be observed or audited by the secret
+provider, so it happens *after* the Waking is authoritative and before the
+payload starts. That creates a second way for the engine to know no payload ran,
+which is the subject of the next section.
+
+### Known non-launch, and why it is not a spawn failure
+
+Two steps between a durable Waking and a running payload can fail while the
+engine is watching: the sandbox can refuse to realize the specification, and a
+required payload secret can fail to resolve or to be delivered. In both cases the
+engine *observed* that no process started, so both are **known** outcomes with an
+ordinary `WakingResult` — not the ambiguous state of a Waking with no result.
+
+The execution-level outcome is therefore `never_launched`, carrying which of the
+two it was; the sandbox's own refusal taxonomy is nested within it rather than
+becoming the general vocabulary. They reach two distinct registered detail codes,
+`spawn_failed` and `secret_unresolved`, because `spawn_failed` asserts a spawn was
+attempted and here it was not.
+
+Both follow ordinary retry policy. `ambiguous_retry` governs a Waking with **no**
+authoritative `WakingResult`, and is not consulted for either of these.
 
 The unavoidable crash window between durable Waking record and operating-system process creation is handled conservatively. Therefore:
 

@@ -453,6 +453,20 @@ Its removal is part of the Waking's **recorded cleanup outcome**, not a best-eff
 
 > **An ephemeral secret file is never inside a declared scope, never inside the project or engine-private roots, and never reachable by the alias walk. Its removal is recorded, not assumed.**
 
+**How a payload learns the path.** GIWRI owns the directory, so the path is not
+authorable — §8.0 would be defeated by a document that could name one. The payload
+is therefore told, at launch, through a companion **non-secret** environment
+variable named `GIWRI_SECRET_FILE_<REFERENCE>`: the requirement's own canonical
+reference name, upper-cased, with every character that cannot appear in a variable
+name replaced by `_`. Its value is the absolute path the file was placed at — the
+host tempfile path under the bootstrap realization, and the in-sandbox facility
+path under a sandboxed one.
+
+The variable is part of the ordinary composed process environment rather than part
+of the secret delivery, and is recorded on the Waking body as engine-supplied
+provenance. That is the point of the split: a path is not a credential, so it may
+be explained and retained, while the content it names exists only in the file.
+
 **Accepted weakness.** If the engine is `SIGKILL`ed between delivery and cleanup, the unsandboxed bootstrap can leave the file on the host filesystem. This is documented as an accepted weakness of an already-weak realization rather than repaired: the bootstrap realization makes no least-authority claim in the first place (§6), and a process running unsandboxed on that host can reach equivalent host credentials regardless. The sandboxed realization has no equivalent residue, because the tmpfs dies with the namespace. Least-authority guarantees therefore continue to require a sandboxed Runtime realization.
 
 A secret requirement is **not** an immutable workflow value. It cannot be routed downstream through ordinary slot/dataflow references merely because a Waking received it.
@@ -754,10 +768,10 @@ These statements are framing, not additional kernel semantics, but they explain 
 - the provider-neutral Rust trait/API shape;
 - the exact executor-local caching/availability mechanism used to decide whether a successful RuntimeResolutionResult can be reused without new provider activity;
 - whether the first minimal secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration;
-- exact secret-file path conventions within the placement law of §8.0;
-- the final registered spelling of the `secret_unresolved` detail code, which may follow registry naming conventions;
-- exact Rust naming/shape for the generalized `NeverLaunched` / pre-launch-failure type;
-- how provider-supplied default environment and Ritual-authored environment compose;
+- ~~exact secret-file path conventions within the placement law of §8.0~~ — settled by M2.1 R6, below;
+- ~~the final registered spelling of the `secret_unresolved` detail code~~ — registered as `secret_unresolved`, with absent terminal evidence;
+- ~~exact Rust naming/shape for the generalized `NeverLaunched` / pre-launch-failure type~~ — `AttemptOutcome::NeverLaunched(PreLaunchFailure)`, with `PreLaunchFailure::Sandbox(SandboxError)` and `PreLaunchFailure::SecretUnresolved { reference, detail }`;
+- ~~how provider-supplied default environment and Ritual-authored environment compose~~ — authored entries win a name collision, frozen by M2.1 R4: a provider default is ambient convenience supplied beneath the authored contract, not a peer authority over it;
 - the precise migration/deprecation schedule for `--unsandboxed`;
 - exact runtime/platform metadata retained for unsandboxed execution;
 - provider-specific RuntimeResolution replay/reconciliation rules, which M2.2/M2.3 must settle against each provider's real behavior;

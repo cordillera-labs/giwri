@@ -58,9 +58,14 @@
 use crate::exec_records::CleanupOutcome;
 use crate::process_environment::InvocationEnvironmentSelection;
 use crate::record_encoding::member;
-use crate::secret_placement::EphemeralSecretDirectory;
+use crate::secret_placement::{
+    EphemeralSecretDirectory, sandbox_facility_root, sandbox_secret_path,
+};
 use giwri_core::RecordId;
-use giwri_definition::{CanonicalJson, EffectiveRuntime, Name, SecretDelivery, SecretRequirement};
+use giwri_definition::{
+    CanonicalJson, EffectiveRuntime, Name, SecretDelivery, SecretRequirement, ViewPath,
+};
+use giwri_sandbox::{DeliveredSecret, SecretDelivery as SandboxSecretDelivery};
 use giwri_store::Finalized;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -265,6 +270,20 @@ impl InvocationSecretSource {
         Self::default()
     }
 
+    /// The same empty source, constructible in a constant.
+    ///
+    /// An executor given no source resolves through one of these, so it has to
+    /// exist without a heap allocation at start-up. It answers exactly as
+    /// [`Self::new`] does, because it *is* the same source: no selection is
+    /// configured, so every reference is
+    /// [`SecretUnresolved::Unconfigured`].
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            selections: BTreeMap::new(),
+        }
+    }
+
     /// The same source, additionally able to answer for `reference` by reading
     /// `selection`.
     #[must_use]
@@ -412,6 +431,14 @@ pub enum DeliveryFailure {
     NoPlacement(Name),
     /// The filesystem refused the ephemeral file.
     Unwritable { reference: Name, source: io::Error },
+    /// A declared file name has no in-sandbox path, which is the one thing a
+    /// sandboxed delivery can still refuse: it writes nothing itself.
+    Unnameable {
+        /// The requirement whose file could not be named.
+        reference: Name,
+        /// Why the name has no execution-view spelling.
+        detail: String,
+    },
 }
 
 impl fmt::Display for DeliveryFailure {
@@ -424,6 +451,22 @@ impl fmt::Display for DeliveryFailure {
             Self::Unwritable { reference, source } => {
                 write!(f, "secret '{reference}' could not be written: {source}")
             }
+            Self::Unnameable { reference, detail } => write!(
+                f,
+                "secret '{reference}' has no in-sandbox path for its declared file name: {detail}"
+            ),
+        }
+    }
+}
+
+impl DeliveryFailure {
+    /// The requirement that could not be delivered.
+    #[must_use]
+    pub const fn reference(&self) -> &Name {
+        match self {
+            Self::NoPlacement(reference)
+            | Self::Unwritable { reference, .. }
+            | Self::Unnameable { reference, .. } => reference,
         }
     }
 }
@@ -431,7 +474,7 @@ impl fmt::Display for DeliveryFailure {
 impl std::error::Error for DeliveryFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NoPlacement(_) => None,
+            Self::NoPlacement(_) | Self::Unnameable { .. } => None,
             Self::Unwritable { source, .. } => Some(source),
         }
     }
@@ -485,6 +528,98 @@ pub fn deliver_secrets(
             cleanup: None,
         },
     })
+}
+
+/// Delivers every resolved secret into a sandboxed realization's own private
+/// facility, without any of it touching the host filesystem.
+///
+/// This is §8.0's sandboxed placement, and it is a different operation from
+/// [`deliver_secrets`] rather than a parameter of it: there is no engine-side
+/// write at all. The values are handed to `giwri-sandbox` as part of the
+/// specification, and the helper writes them onto a `tmpfs` that exists only
+/// inside the Waking's mount namespace — so the file "never touches the host
+/// filesystem" and "dies with the mount namespace, needing no separate deletion
+/// step to be correct".
+///
+/// Because nothing is written here, nothing here can fail on a filesystem. The
+/// one refusal left is a file name with no execution-view spelling.
+///
+/// # Errors
+///
+/// Returns [`DeliveryFailure::Unnameable`] when a declared file name has no
+/// in-sandbox path.
+pub fn deliver_secrets_into_sandbox(
+    resolved: ResolvedSecrets,
+) -> Result<SandboxDeliveredSecrets, DeliveryFailure> {
+    let mut environment = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    let mut secrets = Vec::new();
+    for (requirement, value) in resolved.entries {
+        match &requirement.delivery {
+            SecretDelivery::Environment(variable) => {
+                environment.insert(
+                    variable.as_str().to_owned(),
+                    DeliveredSecret::new(value.expose_for_delivery()),
+                );
+            }
+            SecretDelivery::File(file) => {
+                let path =
+                    sandbox_secret_path(file).map_err(|source| DeliveryFailure::Unnameable {
+                        reference: requirement.reference.clone(),
+                        detail: source.to_string(),
+                    })?;
+                files.insert(
+                    file.as_str().to_owned(),
+                    DeliveredSecret::new(value.expose_for_delivery()),
+                );
+                paths.insert(requirement.reference.clone(), path);
+            }
+        }
+        secrets.push(SecretProvenance::of(&requirement, resolved.source));
+    }
+    Ok(SandboxDeliveredSecrets {
+        delivery: SandboxSecretDelivery::none()
+            .into_facility(sandbox_facility_root(), files)
+            .telling(environment),
+        paths,
+        provenance: SecretDeliveryProvenance {
+            secrets,
+            // The facility is the removal: it exists only inside a mount
+            // namespace that collapses with the Waking, so there is no state
+            // left to remove and the record says so rather than promising a
+            // deletion step that never runs.
+            cleanup: Some(CleanupOutcome::Removed),
+        },
+    })
+}
+
+/// Everything one sandboxed Waking's declared secrets became.
+#[derive(Debug)]
+pub struct SandboxDeliveredSecrets {
+    delivery: SandboxSecretDelivery,
+    paths: BTreeMap<Name, ViewPath>,
+    provenance: SecretDeliveryProvenance,
+}
+
+impl SandboxDeliveredSecrets {
+    /// The delivery the launch path hands to the sandbox specification.
+    #[must_use]
+    pub const fn delivery(&self) -> &SandboxSecretDelivery {
+        &self.delivery
+    }
+
+    /// Where each file-delivered secret will be, as the payload sees it.
+    #[must_use]
+    pub const fn paths(&self) -> &BTreeMap<Name, ViewPath> {
+        &self.paths
+    }
+
+    /// The non-secret provenance the `WakingResult` records.
+    #[must_use]
+    pub const fn provenance(&self) -> &SecretDeliveryProvenance {
+        &self.provenance
+    }
 }
 
 /// Everything one Waking's declared secrets became: an environment
@@ -1213,5 +1348,86 @@ mod tests {
         ] {
             scan("a Debug rendering", rendered.as_bytes());
         }
+    }
+
+    /// §8.0's sandboxed placement, at the boundary this module owns: nothing is
+    /// written, the values become part of the specification the helper realizes,
+    /// and the cleanup outcome is `removed` because the facility exists only
+    /// inside a mount namespace that collapses with the Waking.
+    #[test]
+    fn a_sandboxed_delivery_writes_nothing_and_needs_no_removal_step() {
+        let registry = MemoryRecordRegistry::new();
+        let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
+        let graph = graph(BOTH_ADAPTERS);
+        let runtime = effective_runtime(&graph, &name("only")).expect("a declared Summon");
+        let source = source().selecting(
+            name("github"),
+            InvocationEnvironmentSelection::named(FIXTURE_VARIABLE),
+        );
+        let expected = std::env::var(FIXTURE_VARIABLE).expect("cargo sets this");
+
+        let resolved = resolve_runtime_secrets(&authority, runtime, &source).expect("both resolve");
+        let delivered = deliver_secrets_into_sandbox(resolved).expect("nothing can refuse this");
+
+        let delivery = delivered.delivery();
+        assert_eq!(
+            delivery.facility().map(ViewPath::as_node),
+            Some(crate::secret_placement::SANDBOX_SECRET_FACILITY)
+        );
+        assert_eq!(
+            delivery.files()["github-token"].expose_for_delivery(),
+            expected
+        );
+        assert_eq!(
+            delivery.environment()["AGENT_API_KEY"].expose_for_delivery(),
+            expected
+        );
+        assert_eq!(
+            delivered.paths()[&name("github")].as_node(),
+            "/run/giwri-secrets/github-token"
+        );
+        assert_eq!(
+            delivered.provenance().cleanup(),
+            Some(&CleanupOutcome::Removed)
+        );
+        assert_eq!(delivered.provenance().secrets().len(), 2);
+        assert!(!format!("{delivered:?}").contains(&expected));
+    }
+
+    /// The one refusal a sandboxed delivery can still produce, and the only one
+    /// it can: it writes nothing, so nothing filesystem-shaped can fail.
+    #[test]
+    fn a_file_name_with_no_in_sandbox_path_is_refused_by_name_alone() {
+        let unnameable = DeliveryFailure::Unnameable {
+            reference: name("github"),
+            detail: "a view path refuses the separator style".to_owned(),
+        };
+        assert_eq!(unnameable.reference(), &name("github"));
+        assert!(
+            unnameable
+                .to_string()
+                .contains("no in-sandbox path for its declared file name")
+        );
+        assert!(std::error::Error::source(&unnameable).is_none());
+        assert_eq!(
+            DeliveryFailure::NoPlacement(name("github")).reference(),
+            &name("github")
+        );
+    }
+
+    /// The source an executor that was given none resolves through answers
+    /// exactly as an unconfigured one does, because it is one.
+    #[test]
+    fn the_constant_empty_source_is_configured_for_nothing() {
+        let empty = InvocationSecretSource::empty();
+        let registry = MemoryRecordRegistry::new();
+        let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
+
+        assert_eq!(empty, InvocationSecretSource::new());
+        assert_eq!(empty.selection(&name("agent-api")), None);
+        assert_eq!(
+            empty.resolve(&authority, &name("agent-api")),
+            Err(SecretUnresolved::Unconfigured)
+        );
     }
 }

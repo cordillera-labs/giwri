@@ -15,12 +15,23 @@
 //!                     |
 //!              reuse miss / physical execution required
 //!                     |
+//!              select the pinned Runtime definition
+//!                     |
+//!              obtain a successful RuntimeResolutionResult      <- R2/R3
+//!                     |     (provider refusal stops here, before any Waking)
+//!                     |
 //!              prepare and materialize private execution view
 //!                     |
-//!              record Waking
+//!              record Waking, referencing that result           <- R6, §9.1
 //!                     |
 //!                     v
+//!              resolve payload secrets under Waking authority   <- R5, §8.2
+//!                     |
+//!              construct the effective process environment      <- R4
+//!                     |
 //!              user process may be spawned
+//!                     |
+//!              observe, harvest, record terminal facts
 //! ```
 //!
 //! > **No user process may be spawned before its Waking is durably
@@ -48,6 +59,26 @@
 //! fact. Synthesizing an `execution_failed` to make ordinary retry policy
 //! applicable is exactly what the effect-ambiguity conformance forbids.
 //!
+//! # No Waking without a realization to run it in
+//!
+//! `docs/runtime-environment-and-secret-semantics.md` §9.1 requires every
+//! Waking to record "the successful `RuntimeResolutionResult` whose local
+//! realization it used". [`crate::Waking::new`] therefore *takes* that identity
+//! rather than accepting an absence, so the refusal is structural: there is no
+//! way to construct a Waking without one, on any path, and the provider step
+//! below runs before anything is staged rather than only for the bootstrap
+//! realization.
+//!
+//! # Two known ways not to launch
+//!
+//! Between the durable Waking and the payload there is now a second step that
+//! can fail while the engine is watching: §8.2 puts payload-secret resolution
+//! after Waking authorization and before launch. Both failures are **known** —
+//! the engine observed that no payload started — so both record an ordinary
+//! `WakingResult`, carrying [`AttemptOutcome::NeverLaunched`] with the
+//! [`crate::PreLaunchFailure`] that says which one it was. `ambiguous_retry` is
+//! not consulted for either: it governs a Waking with *no* result.
+//!
 //! # Why the executor, not the sandbox, owns the specification
 //!
 //! `giwri-sandbox` knows about namespaces and knows nothing about Wakings,
@@ -60,27 +91,35 @@ use crate::activation::{ActivationPlan, plan_reuse};
 use crate::bootstrap_runtime::BootstrapProvider;
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeSummary, EvidenceRetention,
-    ExecutionRecordError, HarvestEvidenceError, HarvestedValue, Waking, WakingResult,
-    harvest_evidence, record_terminal, record_waking,
+    ExecutionRecordError, HarvestEvidenceError, HarvestedValue, ObtainedRuntimeReference, Waking,
+    WakingResult, harvest_evidence, record_terminal, record_waking,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::input_conflict::TerminalDisposition;
 use crate::materialization_cache::MaterializationCache;
 use crate::process_environment::EffectiveEnvironment;
+use crate::runtime_realization::RuntimeRealization;
 use crate::runtime_resolution::{ResolutionRequest, RuntimeResolutionError, resolve_runtime};
+use crate::secret_placement::{EphemeralSecretDirectory, PlacementBoundary, PlacementError};
+use crate::secret_resolution::{
+    DeliveryFailure, InvocationSecretSource, ResolvedSecrets, SecretAuthority,
+    SecretDeliveryProvenance, SecretProvenance, SecretResolutionFailure, SecretSource,
+    deliver_secrets, deliver_secrets_into_sandbox, resolve_runtime_secrets,
+};
 use crate::slot_observation::{SlotObservation, SlotObservationError, observe_slots};
-use crate::terminal::{AttemptOutcome, TerminalClassification, classify};
+use crate::terminal::{AttemptOutcome, PreLaunchFailure, TerminalClassification, classify};
 use crate::view_assembly::{AssemblyError, assemble};
 use giwri_core::{
     ClockQuality, ExecutorInstanceId, ObservationDuration, ObservationTimestamp, RecordKind,
     WakingId,
 };
-use giwri_definition::{Disposition, EffectiveRuntime};
+use giwri_definition::{Disposition, EffectiveRuntime, Name};
 use giwri_sandbox::{
-    NetworkAuthority, Sandbox, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
-    TerminalOutcome, Writability,
+    DeliveredSecret, NetworkAuthority, Sandbox, SandboxHandle, SandboxKind, SandboxSpec,
+    ScopeGrant, SecretDelivery as SandboxSecretDelivery, TerminalOutcome, Writability,
 };
-use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
+use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -109,26 +148,26 @@ pub fn scope_grant(scope: &ResolvedScope) -> ScopeGrant {
 /// payload simply starts in the directory it is given, so [`execute`] hands it
 /// the view root and the payload sees the view it was assembled.
 ///
-/// The payload's process environment is exactly [`plan`]'s effective
-/// environment (R4): the selected Runtime's authored `env`, composed with the
-/// (currently empty, pending R2/R3) provider-default contribution through
-/// [`EffectiveEnvironment::compose`]. Nothing here reads this engine process's
+/// `environment` is the effective non-secret process environment (R4): the
+/// selected Runtime's authored `env`, composed with the realization's own
+/// provider-default contribution, plus the companion variables naming where
+/// file-delivered secrets were placed. Nothing here reads this engine process's
 /// own environment — a payload inherits nothing ambient, and an engine
 /// operational variable cannot leak into it merely because the engine
 /// received it.
+///
+/// `secrets` is the ephemeral delivery, held apart from `environment` all the
+/// way down: §8.3 forbids retaining plaintext values that carry a credential,
+/// and `environment` is the map the Waking body explains and the engine
+/// retains.
 #[must_use]
 pub fn sandbox_spec(
     view: &ExecutionView,
     plan: &ActivationPlan,
     sandbox_root: PathBuf,
+    environment: &EffectiveEnvironment,
+    secrets: SandboxSecretDelivery,
 ) -> SandboxSpec {
-    // R2/R3 have not landed a provider yet, so the provider-default
-    // contribution is the empty map this seam is defined to accept; a
-    // provider fills it later without this call site changing shape.
-    let provider_default = std::collections::BTreeMap::new();
-    let environment = EffectiveEnvironment::compose(&provider_default, plan.environment())
-        .as_process_environment();
-
     SandboxSpec::new(
         sandbox_root,
         plan.command().to_vec(),
@@ -136,7 +175,8 @@ pub fn sandbox_spec(
     )
     .granting(view.scopes().iter().map(scope_grant).collect())
     .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
-    .told(environment)
+    .told(environment.as_process_environment())
+    .delivering(secrets)
 }
 
 /// Everything one executor instance needs to run attempts, and nothing about
@@ -152,6 +192,8 @@ pub struct Executor<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandb
     instance: ExecutorInstanceId,
     retention: EvidenceRetention,
     clock: ClockQuality,
+    secrets: Option<&'engine dyn SecretSource>,
+    ephemeral_root: Option<PathBuf>,
 }
 
 impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'engine, P, R, S> {
@@ -178,7 +220,38 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             instance: executor,
             retention: EvidenceRetention::default(),
             clock: ClockQuality::Unknown,
+            secrets: None,
+            ephemeral_root: None,
         }
+    }
+
+    /// The same executor, creating the bootstrap realization's ephemeral secret
+    /// directories beneath `parent` rather than beneath the host's temporary
+    /// directory.
+    ///
+    /// §8.0 fixes where such a directory may *not* be — inside a declared
+    /// scope, the project, or an engine-private root — and leaves where it *is*
+    /// to the deployment, which is what this is: a host whose `/tmp` is a disk
+    /// rather than a tmpfs is a host where an operator may reasonably want them
+    /// somewhere else. The law is unchanged either way, because the placement
+    /// boundary is checked after creation regardless of which parent was used.
+    #[must_use]
+    pub fn placing_ephemeral_secrets_in(mut self, parent: impl Into<PathBuf>) -> Self {
+        self.ephemeral_root = Some(parent.into());
+        self
+    }
+
+    /// The same executor, resolving declared payload secrets through `source`.
+    ///
+    /// An executor without one is not an executor that guesses: a Runtime that
+    /// declares a requirement and an engine that holds no source for it produce
+    /// a known [`crate::DetailCode::SecretUnresolved`] result, exactly as an
+    /// unconfigured reference does. A Runtime that declares none never reaches
+    /// a source at all.
+    #[must_use]
+    pub const fn resolving_secrets(mut self, source: &'engine dyn SecretSource) -> Self {
+        self.secrets = Some(source);
+        self
     }
 
     /// The same executor, retaining eligible state by `retention`.
@@ -205,24 +278,29 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// Runs one attempt at `plan`, in the frozen order.
     ///
     /// `runtime` is the exact pinned Runtime definition this Summon resolved
-    /// to (R0/R1). When this executor's sandbox is
-    /// [`SandboxKind::Unsandboxed`], every attempt obtains a fresh weak
-    /// bootstrap Runtime realization (R3) before its Waking is authorized —
-    /// see [`crate::bootstrap_runtime`] — and the operation is recorded
-    /// durably whether or not the attempt beyond it ever runs. A sandboxed
-    /// executor does not yet consult `runtime` at all: sandboxed provider
-    /// realization is a later milestone, and this parameter exists now so a
-    /// caller need not be revised twice.
+    /// to (R0/R1). Every attempt — sandboxed or not — obtains a
+    /// `RuntimeResolutionResult` through the provider boundary before its
+    /// Waking is authorized, and the Waking records exactly the successful
+    /// result it used. M2.1's only provider is the deliberately weak bootstrap
+    /// one (R3), whose realization is ambient host userspace and which
+    /// [`crate::BootstrapProvider::available`] never offers for reuse, so every
+    /// Waking here names a fresh honest observation rather than one result
+    /// reused as if the host were immutable (§6). A hermetic provider replaces
+    /// the provider without moving this seam.
     ///
     /// # Errors
     ///
-    /// Returns [`ExecutionFailure::RuntimeUnavailable`] when the bootstrap
-    /// Runtime could not be durably resolved, [`ExecutionFailure::Staging`]
+    /// Returns [`ExecutionFailure::RuntimeUnavailable`] when no successful
+    /// `RuntimeResolutionResult` could be obtained, [`ExecutionFailure::Staging`]
     /// or [`ExecutionFailure::Authorization`] when the attempt was never
     /// authorized and no Waking exists, and [`ExecutionFailure::Unobserved`]
     /// when a Waking was authorized and the engine could not observe what
     /// became of it — a state left ambiguous on purpose rather than resolved
     /// by invention.
+    ///
+    /// A payload secret that cannot be resolved after the Waking is
+    /// authoritative is **not** an error here: it is a known terminal fact, and
+    /// this returns the [`Attempt`] that records it.
     pub fn execute(
         &self,
         plan: &ActivationPlan,
@@ -232,33 +310,32 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // never be reached after a view has been built for it to invalidate.
         let reuse = plan_reuse(plan.reuse());
 
+        // The provider operation comes first, before anything is staged: it is
+        // externally observable work under its own durable authority, and a
+        // refusal here must stop before a Waking exists rather than after an
+        // execution view has been built for one that will not happen.
+        let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
+        let obtained = resolve_runtime(
+            self.content,
+            self.registry,
+            &BootstrapProvider::new(),
+            &request,
+            self.clock,
+        )
+        .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
+
         let attempt_root = self.workspace.join(plan.activation().to_string());
         let view_root = attempt_root.join("view");
         let view = assemble(plan.view(), self.content, self.cache, &view_root)
             .map_err(|error| ExecutionFailure::Staging(Box::new(error)))?;
 
-        // R3: an unsandboxed Waking's launch flows through the bootstrap
-        // Runtime realization boundary — a durable, authorized, honestly
-        // weak RuntimeResolution/RuntimeResolutionResult, obtained fresh for
-        // every attempt (§6) and admitted before this Waking is — rather
-        // than starting a process against ambient host state with no
-        // retained authority for having done so. R6 links the Waking body
-        // to this result and refuses authorization without one; this seam
-        // only obtains and records it.
-        if self.sandbox.kind() == SandboxKind::Unsandboxed {
-            let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
-            if let Err(error) = resolve_runtime(
-                self.content,
-                self.registry,
-                &BootstrapProvider::new(),
-                &request,
-                self.clock,
-            ) {
-                drop(view.discard());
-                drop(std::fs::remove_dir_all(&attempt_root));
-                return Err(ExecutionFailure::RuntimeUnavailable(Box::new(error)));
-            }
-        }
+        // R4: composed from the realization's own contribution and the pinned
+        // Runtime's authored `env`, with the authored entry winning a name
+        // collision. Nothing ambient participates.
+        let environment = EffectiveEnvironment::compose(
+            &provider_default(obtained.realization()),
+            plan.environment(),
+        );
 
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
         let envelope = EnvelopeSummary::of_view(
@@ -273,6 +350,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             waking_id,
             plan,
             reuse,
+            &ObtainedRuntimeReference::new(obtained.result(), &environment),
             envelope,
             self.sandbox.kind(),
             self.instance,
@@ -281,14 +359,25 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         // The launch-authorization boundary. Everything above this line is
         // engine staging; nothing below it may happen if this does not return.
-        if let Err(cause) = record_waking(self.content, self.registry, &waking) {
-            drop(view.discard());
-            drop(std::fs::remove_dir_all(&attempt_root));
-            return Err(ExecutionFailure::Authorization(Box::new(cause)));
-        }
+        let admitted = match record_waking(self.content, self.registry, &waking) {
+            Ok(admitted) => admitted,
+            Err(cause) => {
+                drop(view.discard());
+                drop(std::fs::remove_dir_all(&attempt_root));
+                return Err(ExecutionFailure::Authorization(Box::new(cause)));
+            }
+        };
 
         let started = Instant::now();
-        let outcome = self.run(&view, plan, sandbox_root);
+        let outcome = self.attempt(
+            plan,
+            runtime,
+            &view,
+            &waking,
+            &admitted,
+            environment,
+            sandbox_root,
+        );
         let elapsed = ObservationDuration::since(started);
         let observed_at = ObservationTimestamp::observe(self.clock);
 
@@ -305,6 +394,161 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             waking: waking_id,
             cause: Box::new(cause),
         })
+    }
+
+    /// Everything between the durable Waking and a terminal outcome: secrets,
+    /// the effective environment, the launch, and the removal of whatever the
+    /// delivery left behind.
+    ///
+    /// §8.2's ordering is the shape of this function. The
+    /// [`SecretAuthority`] cannot exist before `admitted` does, so no source is
+    /// reached before the Waking is durable; and a requirement that cannot be
+    /// resolved or delivered returns [`AttemptOutcome::NeverLaunched`] without
+    /// the sandbox ever being asked for anything.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the launch sequence is exactly these facts in exactly this order;                   a struct holding them would name the same obligation twice"
+    )]
+    fn attempt(
+        &self,
+        plan: &ActivationPlan,
+        runtime: EffectiveRuntime<'_>,
+        view: &ExecutionView,
+        waking: &Waking,
+        admitted: &Finalized,
+        environment: EffectiveEnvironment,
+        sandbox_root: PathBuf,
+    ) -> AttemptedOutcome {
+        let authority = SecretAuthority::granted(admitted, waking.id());
+        let resolved = match resolve_runtime_secrets(
+            &authority,
+            runtime,
+            self.secrets.unwrap_or(&NO_SECRET_SOURCE),
+        ) {
+            Ok(resolved) => resolved,
+            Err(failure) => return AttemptedOutcome::unresolved(runtime, &failure),
+        };
+
+        match self.sandbox.kind() {
+            SandboxKind::LinuxNamespaces => {
+                self.launch_sandboxed(plan, view, environment, sandbox_root, resolved)
+            }
+            SandboxKind::Unsandboxed => {
+                self.launch_unsandboxed(plan, view, environment, sandbox_root, resolved)
+            }
+        }
+    }
+
+    /// The sandboxed realization: §8.0's private facility, written by the
+    /// helper onto a `tmpfs` inside the Waking's own mount namespace.
+    fn launch_sandboxed(
+        &self,
+        plan: &ActivationPlan,
+        view: &ExecutionView,
+        environment: EffectiveEnvironment,
+        sandbox_root: PathBuf,
+        resolved: ResolvedSecrets,
+    ) -> AttemptedOutcome {
+        let delivered = match deliver_secrets_into_sandbox(resolved) {
+            Ok(delivered) => delivered,
+            Err(failure) => return AttemptedOutcome::undelivered(&failure),
+        };
+        let environment = environment.telling_secret_paths(
+            delivered
+                .paths()
+                .iter()
+                .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
+        );
+        AttemptedOutcome {
+            outcome: self.run(
+                view,
+                plan,
+                sandbox_root,
+                &environment,
+                delivered.delivery().clone(),
+            ),
+            secrets: delivered.provenance().clone(),
+        }
+    }
+
+    /// The bootstrap realization: §8.0's owner-only host directory, whose
+    /// removal is a recorded fact rather than an assumption.
+    fn launch_unsandboxed(
+        &self,
+        plan: &ActivationPlan,
+        view: &ExecutionView,
+        environment: EffectiveEnvironment,
+        sandbox_root: PathBuf,
+        resolved: ResolvedSecrets,
+    ) -> AttemptedOutcome {
+        let placement = if resolved.needs_ephemeral_directory() {
+            let boundary = self.placement_boundary(view);
+            let created = match self.ephemeral_root.as_deref() {
+                Some(parent) => EphemeralSecretDirectory::create_within(&boundary, parent),
+                None => EphemeralSecretDirectory::create(&boundary),
+            };
+            match created {
+                Ok(placement) => Some(placement),
+                Err(error) => {
+                    return AttemptedOutcome::unplaceable(&error);
+                }
+            }
+        } else {
+            None
+        };
+
+        let delivered = match deliver_secrets(resolved, placement.as_ref()) {
+            Ok(delivered) => delivered,
+            Err(failure) => {
+                let cleanup =
+                    placement.map_or(CleanupOutcome::Removed, EphemeralSecretDirectory::discard);
+                let mut refused = AttemptedOutcome::undelivered(&failure);
+                refused.secrets = refused.secrets.with_cleanup(cleanup);
+                return refused;
+            }
+        };
+
+        let environment = environment.telling_secret_paths(
+            delivered
+                .files()
+                .iter()
+                .map(|(reference, path)| (reference.as_str(), path.display().to_string())),
+        );
+        let secrets = SandboxSecretDelivery::none().telling(
+            delivered
+                .process_environment_contribution()
+                .iter()
+                .map(|(name, value)| (name.clone(), DeliveredSecret::new(value)))
+                .collect(),
+        );
+        let outcome = self.run(view, plan, sandbox_root, &environment, secrets);
+
+        // Removal is part of the recorded terminal fact, and it happens as soon
+        // as the payload is finished with it rather than being deferred to a
+        // caller who might not perform it.
+        let cleanup = placement.map_or(CleanupOutcome::Removed, EphemeralSecretDirectory::discard);
+        AttemptedOutcome {
+            outcome,
+            secrets: delivered.provenance_after(cleanup),
+        }
+    }
+
+    /// Where an ephemeral secret directory may not land, for this attempt.
+    ///
+    /// §8.0 names three forbidden regions. Two of them this executor knows
+    /// exactly: every declared scope of the assembled view, and its own
+    /// engine-private workspace. The third — the project root — is above this
+    /// crate, and the tempfile placement never lands inside one in practice
+    /// because it is created beneath the host temporary directory; the boundary
+    /// still checks what it can rather than checking nothing.
+    fn placement_boundary(&self, view: &ExecutionView) -> PlacementBoundary {
+        PlacementBoundary::new()
+            .outside_scopes(
+                view.scopes()
+                    .iter()
+                    .map(|scope| scope.host_path().to_path_buf()),
+            )
+            .outside_engine_root(&self.workspace)
     }
 
     /// Where the sandbox is rooted for this attempt.
@@ -327,6 +571,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         plan: &ActivationPlan,
         sandbox_root: PathBuf,
+        environment: &EffectiveEnvironment,
+        secrets: SandboxSecretDelivery,
     ) -> AttemptOutcome {
         // One arm for every way an attempt can fail to become a terminal
         // outcome: a specification the sandbox refuses — a root it cannot
@@ -336,11 +582,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // separating them here would only invite them to be handled
         // differently for no reason the record can express.
         match self
-            .started(view, plan, sandbox_root)
+            .started(view, plan, sandbox_root, environment, secrets)
             .and_then(Self::waited)
         {
             Ok(outcome) => AttemptOutcome::Ended(outcome),
-            Err(error) => AttemptOutcome::NeverRan(error),
+            Err(error) => AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(error)),
         }
     }
 
@@ -356,8 +602,16 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         plan: &ActivationPlan,
         sandbox_root: PathBuf,
+        environment: &EffectiveEnvironment,
+        secrets: SandboxSecretDelivery,
     ) -> Result<SandboxHandle, giwri_sandbox::SandboxError> {
-        self.sandbox.launch(&sandbox_spec(view, plan, sandbox_root))
+        self.sandbox.launch(&sandbox_spec(
+            view,
+            plan,
+            sandbox_root,
+            environment,
+            secrets,
+        ))
     }
 
     /// Waits for a started sandbox to end.
@@ -379,10 +633,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         waking: &Waking,
         view: &ExecutionView,
         attempt_root: &Path,
-        outcome: AttemptOutcome,
+        attempted: AttemptedOutcome,
         elapsed: ObservationDuration,
         observed_at: ObservationTimestamp,
     ) -> Result<Attempt, ObservationFailure> {
+        let AttemptedOutcome { outcome, secrets } = attempted;
         let candidates = observe_slots(self.content, view, plan.slots())?;
         let classification = classify(&outcome, &candidates);
 
@@ -407,6 +662,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             self.retention,
             harvested,
             cleanup,
+            secrets,
             observed_at,
             elapsed,
         );
@@ -444,6 +700,95 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             )),
         })
     }
+}
+
+/// What one authorized attempt came to, and what its secret delivery was.
+///
+/// The two travel together because they are observed together: a terminal
+/// `WakingResult` records both, and an attempt that never launched because a
+/// secret could not be delivered has provenance to record precisely *because*
+/// it did not launch.
+struct AttemptedOutcome {
+    outcome: AttemptOutcome,
+    secrets: SecretDeliveryProvenance,
+}
+
+impl AttemptedOutcome {
+    /// A requirement the engine could not resolve at all.
+    ///
+    /// Only the failing requirement's provenance is stated. The engine knows it
+    /// was not resolved; it does not know what would have become of the ones it
+    /// never reached, and a record that claimed otherwise would be inventing.
+    fn unresolved(runtime: EffectiveRuntime<'_>, failure: &SecretResolutionFailure) -> Self {
+        let secrets = runtime
+            .definition()
+            .secret(failure.reference())
+            .map(|requirement| {
+                SecretDeliveryProvenance::of(vec![SecretProvenance::unresolved(
+                    requirement,
+                    "engine-private",
+                )])
+            })
+            .unwrap_or_default();
+        Self {
+            outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
+                reference: failure.reference().clone(),
+                detail: failure.reason().to_string(),
+            }),
+            secrets,
+        }
+    }
+
+    /// A requirement that resolved and could not be delivered, which §8.2
+    /// classifies identically: the payload did not launch.
+    fn undelivered(failure: &DeliveryFailure) -> Self {
+        Self {
+            outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
+                reference: failure.reference().clone(),
+                detail: failure.to_string(),
+            }),
+            secrets: SecretDeliveryProvenance::default(),
+        }
+    }
+
+    /// A placement §8.0 would not admit, or that the filesystem refused.
+    ///
+    /// Nothing was written: [`EphemeralSecretDirectory::create`] removes a
+    /// refused directory before returning, so there is no residue and the
+    /// cleanup outcome is `removed` rather than a claim about a directory that
+    /// never held anything.
+    fn unplaceable(error: &PlacementError) -> Self {
+        Self {
+            outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
+                reference: Name::new("ephemeral-placement")
+                    .expect("'ephemeral-placement' is a canonical name"),
+                detail: error.to_string(),
+            }),
+            secrets: SecretDeliveryProvenance::default().with_cleanup(CleanupOutcome::Removed),
+        }
+    }
+}
+
+/// The source an executor that was given none resolves through.
+///
+/// It answers [`crate::SecretUnresolved::Unconfigured`] for everything, which
+/// is the truthful answer: an engine holding no configured selection has not
+/// failed to find a credential, it was never told where to look. A Runtime that
+/// declares no requirement never reaches it.
+static NO_SECRET_SOURCE: InvocationSecretSource = InvocationSecretSource::empty();
+
+/// The non-secret environment one realization contributes, as a map.
+fn provider_default(realization: &impl RuntimeRealization) -> BTreeMap<String, String> {
+    realization
+        .environment()
+        .iter()
+        .map(|contribution| {
+            (
+                contribution.name().as_str().to_owned(),
+                contribution.value().as_str().to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// Removes the private execution state, reporting what happened either way.
@@ -652,6 +997,7 @@ pub fn observed_slots(attempt: &Attempt) -> &[SlotObservation] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activation::ReuseOutcome;
     use crate::activation::{AttemptCoordinates, DEFAULT_CEILING};
     use crate::materialization_cache::CopyMechanism;
     use crate::runtime_fixture::any_effective_runtime;
@@ -662,7 +1008,8 @@ mod tests {
         ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, RecordId, RecordKind,
     };
     use giwri_definition::{
-        BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ValidatedRitual, ViewPath,
+        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon,
+        ValidatedRitual, ViewPath,
     };
     use giwri_sandbox::{SandboxError, SandboxHandle, SandboxSpec, Unsandboxed};
     use giwri_store::{
@@ -792,6 +1139,10 @@ mod tests {
         behaviour: Behaviour,
         kind: SandboxKind,
         inner: Unsandboxed,
+        /// The last specification this sandbox was asked to realize, so a test
+        /// can assert what the payload would have been given without having to
+        /// run one on a host that cannot sandbox.
+        last: Mutex<Option<SandboxSpec>>,
     }
 
     impl Watched {
@@ -801,7 +1152,17 @@ mod tests {
                 behaviour: Behaviour::Run,
                 kind: SandboxKind::Unsandboxed,
                 inner: Unsandboxed::new(),
+                last: Mutex::new(None),
             }
+        }
+
+        /// The specification the last launch carried.
+        fn last(&self) -> SandboxSpec {
+            self.last
+                .lock()
+                .expect("the capture is not poisoned")
+                .clone()
+                .expect("a launch was reached")
         }
 
         fn refusing(timeline: &Timeline) -> Self {
@@ -828,12 +1189,90 @@ mod tests {
 
         fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
             note(&self.timeline, format!("launch:{}", spec.argv().join(" ")));
+            *self.last.lock().expect("the capture is not poisoned") = Some(spec.clone());
             match self.behaviour {
                 Behaviour::Run => self.inner.launch(spec),
                 Behaviour::Refuse => Err(SandboxError::Refused(
                     "this sandbox exists to record that it was reached".to_owned(),
                 )),
             }
+        }
+    }
+
+    /// The one variable the fixture secret source reads.
+    ///
+    /// Cargo sets it for every test binary it runs, so this is a real read of
+    /// the real invoking environment rather than a value a test fabricated.
+    const FIXTURE_VARIABLE: &str = "CARGO_PKG_NAME";
+
+    /// A graph whose Runtime declares `secrets`, and whose one Summon runs
+    /// `script`.
+    fn secret_fixture(secrets: &str, script: &str) -> ValidatedRitual {
+        let document = format!(
+            "giwri_schema = \"0.2.2\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+             name = \"r\"\nentries = [\"build\"]\n[ritual.runtime.agent]\n{secrets}\
+             [ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"{script}\"]\n\
+             ambiguous_retry = \"unsafe\"\n"
+        );
+        let ritual = RitualDocument::parse(&document)
+            .expect("the document parses")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The plan and the pinned Runtime one secret fixture produces, which have
+    /// to be built together because the plan borrows the graph's own Runtime.
+    fn secret_plan(graph: &ValidatedRitual) -> ActivationPlan {
+        ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &graph.ritual().summons[&name("build")],
+            graph.runtime(&name("build")).expect("one pinned Runtime"),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+        )
+    }
+
+    /// A secret source that writes every reference it is asked for into the
+    /// timeline before answering, so the ordering law can be asserted as an
+    /// ordering rather than as an outcome.
+    #[derive(Debug)]
+    struct WatchedSecrets {
+        timeline: Timeline,
+        inner: InvocationSecretSource,
+    }
+
+    impl WatchedSecrets {
+        fn configured(timeline: &Timeline, references: &[&str]) -> Self {
+            let mut inner = InvocationSecretSource::new();
+            for reference in references {
+                inner = inner.selecting(
+                    name(reference),
+                    crate::process_environment::InvocationEnvironmentSelection::named(
+                        FIXTURE_VARIABLE,
+                    ),
+                );
+            }
+            Self {
+                timeline: Arc::clone(timeline),
+                inner,
+            }
+        }
+    }
+
+    impl SecretSource for WatchedSecrets {
+        fn class(&self) -> &'static str {
+            self.inner.class()
+        }
+
+        fn resolve(
+            &self,
+            authority: &SecretAuthority,
+            reference: &Name,
+        ) -> Result<crate::secret_resolution::SecretValue, crate::SecretUnresolved> {
+            note(&self.timeline, format!("secret:{reference}"));
+            self.inner.resolve(authority, reference)
         }
     }
 
@@ -860,6 +1299,12 @@ mod tests {
             .runtime(&name("build"))
             .expect("every declared Summon resolves to one Runtime")
             .clone()
+    }
+
+    /// The effective environment a plan composes against a provider that
+    /// contributes nothing, which is what the bootstrap realization does.
+    fn composed(plan: &ActivationPlan) -> EffectiveEnvironment {
+        EffectiveEnvironment::compose(&BTreeMap::new(), plan.environment())
     }
 
     /// A plan running `script` under `/bin/sh`, writing into a `create` scope
@@ -1149,7 +1594,7 @@ mod tests {
     /// this executor (see `giwri_sandbox::probe`); it is never silently
     /// downgraded into an unsandboxed attempt here.
     #[test]
-    fn a_sandboxed_attempt_never_performs_bootstrap_runtime_resolution() {
+    fn every_attempt_names_the_runtime_resolution_result_it_actually_used() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();
         let timeline: Timeline = Arc::default();
@@ -1167,12 +1612,26 @@ mod tests {
             .execute(&shell("exit 0", ""), any_effective_runtime())
             .expect("a refused launch is still a known, recorded outcome");
         assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
-        assert!(
+
+        // R6 makes the provider step every path's, not the bootstrap path's:
+        // §9.1 requires *every* Waking to name the successful result whose
+        // realization it used, and the sandbox kind does not change that.
+        let results = registry
+            .enumerate(Some(RecordKind::RuntimeResolutionResult))
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            attempt.waking().runtime_resolution_result(),
+            results[0].id(),
+            "the Waking names the result it ran under, not some other one"
+        );
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::RuntimeResolution))
                 .unwrap()
-                .is_empty(),
-            "a sandboxed request never routes through the bootstrap provider"
+                .len(),
+            1,
+            "and the durable authority for that provider work exists too"
         );
     }
 
@@ -1210,8 +1669,20 @@ mod tests {
         assert!(matches!(failure, ExecutionFailure::Staging(_)));
         assert!(!failure.may_have_executed());
         assert!(
-            registry.is_empty(),
+            registry
+                .enumerate(Some(RecordKind::Waking))
+                .unwrap()
+                .is_empty(),
             "a staging failure is not a half-created Waking"
+        );
+        assert!(
+            !registry
+                .enumerate(Some(RecordKind::RuntimeResolutionResult))
+                .unwrap()
+                .is_empty(),
+            "the provider operation preceding it is nonetheless durable: it happened, \
+             and a record of externally observable work is not withdrawn because a \
+             later step failed"
         );
         assert!(entries(&timeline).is_empty());
         assert!(failure.to_string().contains("no Waking was authorized"));
@@ -1909,7 +2380,13 @@ mod tests {
         )
         .unwrap();
 
-        let spec = sandbox_spec(&view, &plan, engine.root.join("sandbox"));
+        let spec = sandbox_spec(
+            &view,
+            &plan,
+            engine.root.join("sandbox"),
+            &composed(&plan),
+            SandboxSecretDelivery::none(),
+        );
         let grants: Vec<(&str, Writability)> = spec
             .scopes()
             .iter()
@@ -1975,7 +2452,13 @@ mod tests {
         )
         .unwrap();
 
-        let spec = sandbox_spec(&view, &plan, engine.root.join("sandbox"));
+        let spec = sandbox_spec(
+            &view,
+            &plan,
+            engine.root.join("sandbox"),
+            &composed(&plan),
+            SandboxSecretDelivery::none(),
+        );
         assert_eq!(
             spec.environment(),
             &BTreeMap::from([("GREETING".to_owned(), "hi".to_owned())])
@@ -2251,7 +2734,13 @@ mod tests {
             crate::scheduler::TraversalError::Decision(_)
         ));
         assert!(runner.attempts.is_empty());
-        assert!(registry.is_empty());
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::Waking))
+                .unwrap()
+                .is_empty(),
+            "an aliasing view is refused before any Waking exists"
+        );
     }
 
     /// A real sandbox is rooted in an engine-owned directory of its own; the
@@ -2400,5 +2889,630 @@ mod tests {
             assert!(std::error::Error::source(&failure).is_some());
             assert!(format!("{failure:?}").len() > 2);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // M2.1 R6 — the required ordering, and the two known ways not to launch
+    // -----------------------------------------------------------------------
+
+    /// **The R6 ordering law**, asserted as an order rather than as a set of
+    /// outcomes: the provider operation becomes durable, then the Waking, then
+    /// a secret source is reached, and only then is a process started.
+    ///
+    /// Each step's authority precedes the action it authorizes. The secret
+    /// source cannot be reached earlier even by mistake, because
+    /// [`SecretAuthority`] cannot be constructed before `record_waking`
+    /// returns — but a type that makes an order impossible is worth checking
+    /// against the order actually observed.
+    #[test]
+    fn the_full_ordering_runs_provider_then_waking_then_secret_then_launch() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::observed_by(DurabilityObservation::by(
+            Watching::recording(&timeline),
+        ));
+        let sandbox = Watched::running(&timeline);
+        let secrets = WatchedSecrets::configured(&timeline, &["agent-api"]);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets);
+
+        let graph = secret_fixture(
+            "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n",
+            "exit 0",
+        );
+        let plan = secret_plan(&graph);
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        let attempt = executor.execute(&plan, runtime).expect("the attempt ran");
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+
+        let observed = entries(&timeline);
+        let secret = observed
+            .iter()
+            .position(|entry| entry == "secret:agent-api")
+            .expect("the source was reached");
+        let launch = observed
+            .iter()
+            .position(|entry| entry.starts_with("launch:"))
+            .expect("a process was started");
+        let registry_crossings: Vec<usize> = observed
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.starts_with("registry:"))
+            .map(|(index, _)| index)
+            .collect();
+
+        assert!(
+            registry_crossings
+                .first()
+                .is_some_and(|first| *first < secret),
+            "provider and Waking authority precede any secret access: {observed:?}"
+        );
+        assert!(
+            secret < launch,
+            "a secret is resolved before the payload starts: {observed:?}"
+        );
+        assert!(
+            registry_crossings
+                .iter()
+                .filter(|crossing| **crossing < secret)
+                .count()
+                >= 3,
+            "the two provider records and the Waking are all durable first: {observed:?}"
+        );
+
+        // The Waking names the result, and the WakingResult explains the
+        // secret without carrying it.
+        let results = registry
+            .enumerate(Some(RecordKind::RuntimeResolutionResult))
+            .unwrap();
+        assert_eq!(
+            attempt.waking().runtime_resolution_result(),
+            results[0].id()
+        );
+        let provenance = attempt.result().secrets();
+        assert_eq!(provenance.secrets().len(), 1);
+        assert_eq!(provenance.secrets()[0].reference().as_str(), "agent-api");
+        assert!(provenance.secrets()[0].resolved());
+        assert_eq!(provenance.cleanup(), Some(&CleanupOutcome::Removed));
+    }
+
+    /// §8.2: a required secret that cannot be resolved after the Waking is
+    /// authoritative is a **known** result. The payload never launched, so the
+    /// record carries no exit status, no signal, and no fabricated sandbox
+    /// refusal — and it reaches its own registered code rather than
+    /// `spawn_failed`, which would assert a spawn was attempted.
+    #[test]
+    fn an_unresolvable_secret_is_a_known_never_launched_result_with_no_invented_evidence() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::running(&timeline);
+        // Configured for nothing: an engine that was never told where to look
+        // has not failed to find a credential.
+        let secrets = WatchedSecrets::configured(&timeline, &[]);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets);
+
+        let graph = secret_fixture(
+            "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n",
+            "exit 0",
+        );
+        let plan = secret_plan(&graph);
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("a known non-launch is a recorded outcome, not an error");
+
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::SecretUnresolved
+        );
+        let outcome = attempt.result().outcome();
+        assert!(!outcome.ran());
+        assert_eq!(
+            outcome,
+            &AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
+                reference: name("agent-api"),
+                detail: crate::SecretUnresolved::Unconfigured.to_string(),
+            }),
+            "the record names the requirement and the non-secret reason, and \
+             spells neither as a sandbox refusal nor as an exit status"
+        );
+        assert!(
+            !entries(&timeline)
+                .iter()
+                .any(|entry| entry.starts_with("launch:")),
+            "the sandbox was never reached"
+        );
+
+        // §8.3: the record explains the requirement and carries nothing of it.
+        let provenance = attempt.result().secrets();
+        assert_eq!(provenance.secrets().len(), 1);
+        assert!(!provenance.secrets()[0].resolved());
+        assert_eq!(provenance.secrets()[0].delivery(), "env");
+
+        // And it is a Waking with a result, so ambiguity recovery never sees it.
+        assert!(
+            !registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// §8.2's retry law: a known secret failure follows *ordinary* retry
+    /// policy, and `ambiguous_retry` is not consulted even when it is `unsafe`.
+    /// `ambiguous_retry` governs a Waking with no result; this Waking has one.
+    #[test]
+    fn a_known_secret_failure_follows_ordinary_retry_policy_even_under_unsafe() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::running(&timeline);
+        let secrets = WatchedSecrets::configured(&timeline, &[]);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets);
+
+        let graph = secret_fixture(
+            "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n",
+            "exit 0",
+        );
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        // Another attempt is authorized: the failure records alone and leaves
+        // the Activation open, exactly as any other known failure would.
+        let permitted = secret_plan(&graph).authorizing(AttemptAuthority::AnotherPermitted);
+        let attempt = executor
+            .execute(&permitted, runtime)
+            .expect("a known outcome");
+        assert_eq!(attempt.waking().ambiguous_retry(), AmbiguousRetry::Unsafe);
+        assert!(
+            attempt.left_activation_unresolved(),
+            "ordinary retry policy decides, and it permitted another attempt"
+        );
+
+        // No further attempt is authorized: this one settles the Activation as
+        // an execution failure — not as `abandoned/ambiguous_retry_unsafe`,
+        // which is what consulting `ambiguous_retry` would have produced.
+        let final_attempt = executor
+            .execute(&secret_plan(&graph), runtime)
+            .expect("a known outcome");
+        let fate = final_attempt
+            .fate()
+            .expect("a final known failure settles the Activation");
+        assert_eq!(fate.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::TerminalDisposition))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    /// The whole §8 path on the bootstrap realization: both adapters reach the
+    /// payload, the file lands owner-only outside every declared scope, the
+    /// payload is told where it is by the companion variable, and the removal
+    /// of the ephemeral state is a recorded fact rather than an assumption.
+    #[test]
+    fn a_delivered_secret_reaches_the_payload_and_its_removal_is_recorded() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::running(&timeline);
+        let secrets = WatchedSecrets::configured(&timeline, &["agent-api", "github"]);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets)
+        .retaining(EvidenceRetention::Always);
+
+        let expected = std::env::var(FIXTURE_VARIABLE).expect("cargo sets this");
+        let graph = secret_fixture(
+            "secrets = [\n  { ref = \"agent-api\", env = \"AGENT_API_KEY\" },\n  \
+             { ref = \"github\", file = \"github-token\" },\n]\n",
+            // Writes what it received into the one create scope, so the claim is
+            // about what the payload actually got rather than about the plan.
+            "printf '%s|%s|%s' $AGENT_API_KEY $(cat $GIWRI_SECRET_FILE_GITHUB) \
+             $GIWRI_SECRET_FILE_GITHUB > dist/received",
+        );
+        let plan = secret_plan(&graph);
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        let attempt = executor.execute(&plan, runtime).expect("the attempt ran");
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+
+        let received = retained_evidence(&attempt)
+            .iter()
+            .find(|value| value.path().as_node() == "/dist/received")
+            .and_then(|value| value.change().value())
+            .and_then(|digest| engine.store.load(&digest).ok())
+            .expect("the payload's own record of what it received");
+        let received = String::from_utf8(received).expect("text");
+        let fields: Vec<&str> = received.split('|').collect();
+        assert_eq!(fields[0], expected, "the environment adapter delivered");
+        assert_eq!(fields[1], expected, "the file adapter delivered");
+        assert!(
+            !fields[2].is_empty() && std::path::Path::new(fields[2]).is_absolute(),
+            "the companion variable named an absolute path: {received}"
+        );
+
+        // §8.0's law about where that path was, and that it is gone.
+        let placed = std::path::Path::new(fields[2]);
+        assert!(!placed.exists(), "the ephemeral directory was removed");
+        assert!(
+            !placed.starts_with(&engine.root),
+            "and it was never inside the engine's own workspace"
+        );
+        assert_eq!(
+            attempt.result().secrets().cleanup(),
+            Some(&CleanupOutcome::Removed),
+            "removal is a recorded fact, not an assumption"
+        );
+
+        // §8.3: nothing durable carries the value.
+        for record in registry.enumerate(None).unwrap() {
+            let body = engine
+                .store
+                .load(&record.digest())
+                .expect("a preserved body");
+            assert!(!String::from_utf8_lossy(&body).contains(&expected));
+        }
+    }
+
+    /// §9.1's per-Waking provenance, and the reason there is deliberately no
+    /// graph-wide binding: two Wakings of one `GraphInstance` may name different
+    /// results, each strong, when the provider genuinely re-resolved between
+    /// them. GIWRI records the variation rather than manufacturing an
+    /// equivalence claim over it.
+    #[test]
+    fn two_wakings_of_one_instance_may_name_different_strong_realization_results() {
+        use crate::runtime_fixture::{QueuedProvider, WholeTreeRuntime};
+        use crate::runtime_resolution::{HeldRuntimes, RuntimeAcquisition};
+
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationId::generate();
+        let executor_id = ExecutorInstanceId::generate();
+        let runtime = any_effective_runtime();
+
+        // A mutable provider: two strong realizations, genuinely different,
+        // because the source it resolves from moved between the two operations.
+        let provider = QueuedProvider::answering(
+            "mutable",
+            vec![
+                Ok(WholeTreeRuntime::exactly("sha256:aaaa", "/held/one")),
+                Ok(WholeTreeRuntime::exactly("sha256:bbbb", "/held/two")),
+            ],
+        );
+
+        let mut held = HeldRuntimes::new();
+        let request = ResolutionRequest::new(runtime, continuation, executor_id);
+        let mut wakings = Vec::new();
+        for attempt in 0..2 {
+            // The first realization stops being available, so the executor
+            // performs a second authoritative operation rather than reusing it.
+            provider.holding(false);
+            let result = {
+                let (acquisition, obtained) = held
+                    .obtain(
+                        &engine.store,
+                        &registry,
+                        &provider,
+                        &request,
+                        ClockQuality::Unknown,
+                    )
+                    .expect("the provider realized");
+                assert_eq!(acquisition, RuntimeAcquisition::Resolved, "{attempt}");
+                obtained.result()
+            };
+            let body = "command = [\"/bin/true\"]\n";
+            let plan = ActivationPlan::of_summon(
+                ActivationId::generate(),
+                continuation,
+                name("build"),
+                &summon(body),
+                &runtime_of(body),
+                RecordId::generate(RecordKind::ResolvedInputSet),
+                ViewSpec::new(Vec::new()),
+            );
+            wakings.push(Waking::new(
+                plan.mint_record(RecordKind::Waking),
+                plan.mint_waking(),
+                &plan,
+                ReuseOutcome::Miss,
+                &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
+                EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
+                SandboxKind::Unsandboxed,
+                executor_id,
+                ObservationTimestamp::observe(ClockQuality::Unknown),
+            ));
+        }
+
+        assert_eq!(provider.asked(), 2, "the provider really re-resolved");
+        assert_ne!(
+            wakings[0].runtime_resolution_result(),
+            wakings[1].runtime_resolution_result(),
+            "each Waking names the operation that actually supplied it, and no \
+             graph-wide binding claims they were the same environment"
+        );
+        // Both results are strong, and both are durable: the divergence is
+        // recorded rather than reconciled.
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RuntimeResolutionResult))
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    /// The sandboxed realization's whole §8.0 path, above the kernel: both
+    /// adapters become part of the specification, the facility is the one
+    /// GIWRI names, the payload is told where the file will be, and none of it
+    /// is merged into the composed environment the engine retains.
+    #[test]
+    fn a_sandboxed_attempt_delivers_its_secrets_through_the_private_facility() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        // Claims kernel enforcement and refuses the launch, which is what lets
+        // the delivery be asserted on a host that cannot sandbox.
+        let sandbox = Watched::claiming_isolation(&timeline);
+        let secrets = WatchedSecrets::configured(&timeline, &["agent-api", "github"]);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets);
+
+        let expected = std::env::var(FIXTURE_VARIABLE).expect("cargo sets this");
+        let graph = secret_fixture(
+            "secrets = [\n  { ref = \"agent-api\", env = \"AGENT_API_KEY\" },\n  \
+             { ref = \"github\", file = \"github-token\" },\n]\n",
+            "exit 0",
+        );
+        let plan = secret_plan(&graph);
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        let spec = sandbox.last();
+
+        assert_eq!(
+            spec.secrets()
+                .facility()
+                .map(giwri_definition::ViewPath::as_node),
+            Some("/run/giwri-secrets")
+        );
+        assert_eq!(
+            spec.secrets().files()["github-token"].expose_for_delivery(),
+            expected
+        );
+        assert_eq!(
+            spec.secrets().environment()["AGENT_API_KEY"].expose_for_delivery(),
+            expected
+        );
+        assert_eq!(
+            spec.environment()["GIWRI_SECRET_FILE_GITHUB"],
+            "/run/giwri-secrets/github-token",
+            "the payload is told where GIWRI put it, because it could not have authored it"
+        );
+        assert!(!spec.environment().contains_key("AGENT_API_KEY"));
+
+        // The facility dies with the mount namespace, so removal is complete
+        // without a step that could fail to run.
+        assert_eq!(
+            attempt.result().secrets().cleanup(),
+            Some(&CleanupOutcome::Removed)
+        );
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::SpawnFailed,
+            "the sandbox refused the launch, which is a spawn that was attempted"
+        );
+    }
+
+    /// A resolved secret that cannot be *delivered* is the same known
+    /// non-launch as one that could not be resolved: the payload did not start,
+    /// and §8.2 requires the record to say so rather than invent a failure.
+    #[test]
+    fn a_secret_that_resolves_and_cannot_be_delivered_is_the_same_known_non_launch() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::claiming_isolation(&timeline);
+        let secrets = WatchedSecrets::configured(&timeline, &["github"]);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets);
+
+        // A file name a secret requirement admits and an execution view path
+        // does not: the backslash is the one such case.
+        let graph = secret_fixture(
+            "secrets = [{ ref = \"github\", file = \"a\\\\b\" }]\n",
+            "exit 0",
+        );
+        let plan = secret_plan(&graph);
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::SecretUnresolved
+        );
+        assert!(!attempt.result().outcome().ran());
+        assert!(
+            !entries(&timeline)
+                .iter()
+                .any(|entry| entry.starts_with("launch:"))
+        );
+    }
+
+    /// §8.0's placement law is checked against the directory that was actually
+    /// created, so a configured placement parent inside an engine-private root
+    /// is refused — and nothing is written, so the recorded removal outcome is
+    /// not a claim about a directory that ever held a value.
+    #[test]
+    fn an_ephemeral_placement_the_law_refuses_never_launches_the_payload() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::running(&timeline);
+        let secrets = WatchedSecrets::configured(&timeline, &["github"]);
+        std::fs::create_dir_all(engine.workspace()).expect("an engine-private workspace");
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets)
+        // The engine's own workspace: exactly where §8.0 forbids one.
+        .placing_ephemeral_secrets_in(engine.workspace());
+
+        let graph = secret_fixture(
+            "secrets = [{ ref = \"github\", file = \"github-token\" }]\n",
+            "exit 0",
+        );
+        let plan = secret_plan(&graph);
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::SecretUnresolved
+        );
+        assert_eq!(
+            attempt.result().secrets().cleanup(),
+            Some(&CleanupOutcome::Removed),
+            "a refused placement is removed before the refusal, so nothing remains"
+        );
+        assert!(
+            !entries(&timeline)
+                .iter()
+                .any(|entry| entry.starts_with("launch:"))
+        );
+    }
+
+    /// The provider-default half of R4's composition: a realization that
+    /// contributes an environment supplies it, and the authored `env` still
+    /// wins a name collision.
+    #[test]
+    fn a_realizations_own_environment_contribution_composes_beneath_the_authored_one() {
+        use crate::runtime_fixture::WholeTreeRuntime;
+
+        let realization = WholeTreeRuntime::exactly("sha256:aaaa", "/held/one");
+        let contributed = provider_default(&realization);
+        assert_eq!(contributed["PATH"], "/usr/bin:/bin");
+
+        let composed = EffectiveEnvironment::compose(
+            &contributed,
+            &BTreeMap::from([("PATH".to_owned(), "/opt/bin".to_owned())]),
+        );
+        assert_eq!(composed.as_process_environment()["PATH"], "/opt/bin");
+        assert_eq!(
+            composed.source_of("PATH"),
+            Some(crate::EnvironmentVariableSource::Authored)
+        );
+    }
+
+    /// The bootstrap realization's delivery is a real write to a real
+    /// filesystem, and a write can be refused. A declared file name longer than
+    /// any filesystem component is the reproducible way: the requirement is
+    /// well formed on the authored surface and unwritable on this host, nothing
+    /// was launched, and the directory is still removed — with the removal
+    /// recorded, because §8.0 makes that a fact the record carries.
+    #[test]
+    fn an_ephemeral_file_the_filesystem_refuses_never_launches_and_is_still_removed() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::running(&timeline);
+        let secrets = WatchedSecrets::configured(&timeline, &["one"]);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .resolving_secrets(&secrets);
+
+        let graph = secret_fixture(
+            &format!(
+                "secrets = [{{ ref = \"one\", file = \"{}\" }}]\n",
+                "t".repeat(300)
+            ),
+            "exit 0",
+        );
+        let plan = secret_plan(&graph);
+        let runtime =
+            giwri_definition::effective_runtime(&graph, &name("build")).expect("one Runtime");
+
+        let attempt = executor.execute(&plan, runtime).expect("a known outcome");
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::SecretUnresolved
+        );
+        assert_eq!(
+            attempt.result().secrets().cleanup(),
+            Some(&CleanupOutcome::Removed),
+            "what had already been written is gone, and the record says so"
+        );
+        assert!(
+            !entries(&timeline)
+                .iter()
+                .any(|entry| entry.starts_with("launch:")),
+            "the payload never started"
+        );
     }
 }

@@ -99,7 +99,8 @@ pub use protocol::{
     decode_request, encode_report, encode_request,
 };
 pub use spec::{
-    NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant, Writability,
+    DeliveredSecret, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
+    SecretDelivery, Writability,
 };
 
 #[cfg(target_os = "linux")]

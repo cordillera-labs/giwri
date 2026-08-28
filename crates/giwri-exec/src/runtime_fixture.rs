@@ -54,6 +54,19 @@ pub(crate) fn any_effective_runtime() -> EffectiveRuntime<'static> {
     effective_runtime(shared_graph(), &name("only")).expect("the fixture declares this Summon")
 }
 
+/// The Runtime-realization reference any fixture Waking records, when the
+/// test's own point is not which realization it received.
+///
+/// A Waking cannot be constructed without one — that is R6's structural
+/// refusal — so a fixture that does not care still has to name something, and
+/// naming a freshly minted result identity is the honest way to not care.
+pub(crate) fn any_obtained_runtime() -> crate::exec_records::ObtainedRuntimeReference {
+    crate::exec_records::ObtainedRuntimeReference::new(
+        giwri_core::RecordId::generate(giwri_core::RecordKind::RuntimeResolutionResult),
+        &crate::process_environment::EffectiveEnvironment::default(),
+    )
+}
+
 /// A canonical name, for a fixture that has no reason to handle a refusal.
 pub(crate) fn name(text: &str) -> Name {
     Name::new(text).expect("a canonical fixture name")

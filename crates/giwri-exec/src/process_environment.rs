@@ -82,6 +82,39 @@ pub enum EnvironmentVariableSource {
     ProviderDefault,
     /// Authored on the selected Runtime definition's `env` table.
     Authored,
+    /// Named by GIWRI itself, as the companion variable that tells a payload
+    /// where a file-delivered secret was placed.
+    ///
+    /// The *path* is not a secret — the secret is the file's content — and it
+    /// cannot be authored, because §8.0 makes placement GIWRI's to decide. So
+    /// it is a third non-secret source rather than a fourth adapter: a variable
+    /// the payload receives, whose value the engine chose, and which is recorded
+    /// as engine-supplied so nobody later mistakes it for something the author
+    /// wrote.
+    SecretFilePath,
+}
+
+impl EnvironmentVariableSource {
+    /// Every source, in the order they are documented.
+    pub const ALL: [Self; 3] = [Self::ProviderDefault, Self::Authored, Self::SecretFilePath];
+
+    /// The stable keyword this source is recorded as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::ProviderDefault => "provider_default",
+            Self::Authored => "authored",
+            Self::SecretFilePath => "secret_file_path",
+        }
+    }
+
+    /// The source a recorded keyword names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|source| source.keyword() == value)
+    }
 }
 
 /// One effective process-environment variable: its value and where it came
@@ -185,6 +218,50 @@ impl EffectiveEnvironment {
         &self.variables
     }
 
+    /// The same environment, additionally telling the payload where each
+    /// file-delivered secret was placed.
+    ///
+    /// §8.0 makes the placement GIWRI's decision rather than the author's, so a
+    /// payload cannot know the path unless it is told: this is the convention
+    /// M2.1 R6 settles for telling it. The variable is
+    /// `GIWRI_SECRET_FILE_<REFERENCE>`, with the requirement's canonical name
+    /// upper-cased and every character that cannot appear in a variable name
+    /// replaced by `_`.
+    ///
+    /// The value is a path, not a credential, and it is recorded as
+    /// [`EnvironmentVariableSource::SecretFilePath`] rather than merged into
+    /// the secret delivery — which is the point: a payload can be told where to
+    /// look through the ordinary, explainable, retained environment, while the
+    /// content itself only ever exists in the file.
+    #[must_use]
+    pub fn telling_secret_paths<'name>(
+        mut self,
+        paths: impl IntoIterator<Item = (&'name str, String)>,
+    ) -> Self {
+        for (reference, path) in paths {
+            self.variables.insert(
+                secret_path_variable(reference),
+                EffectiveVariable {
+                    value: path,
+                    source: EnvironmentVariableSource::SecretFilePath,
+                },
+            );
+        }
+        self
+    }
+
+    /// Where each effective variable came from, without any of their values.
+    ///
+    /// This is what a durable Waking body retains (§8.3): the explanation, not
+    /// the content.
+    #[must_use]
+    pub fn provenance(&self) -> BTreeMap<String, EnvironmentVariableSource> {
+        self.variables
+            .iter()
+            .map(|(name, variable)| (name.clone(), variable.source))
+            .collect()
+    }
+
     /// The bare name-to-value mapping a launch path tells the sandbox
     /// specification to construct the payload's process environment from.
     ///
@@ -199,6 +276,21 @@ impl EffectiveEnvironment {
             .map(|(name, variable)| (name.clone(), variable.value.clone()))
             .collect()
     }
+}
+
+/// The companion variable that tells a payload where the file-delivered secret
+/// `reference` was placed.
+#[must_use]
+pub fn secret_path_variable(reference: &str) -> String {
+    let mut name = String::from("GIWRI_SECRET_FILE_");
+    for character in reference.chars() {
+        if character.is_ascii_alphanumeric() {
+            name.extend(character.to_uppercase());
+        } else {
+            name.push('_');
+        }
+    }
+    name
 }
 
 /// A declared, engine-private read of exactly one named value from the
@@ -366,5 +458,73 @@ mod tests {
 
         assert_ne!(present, absent);
         assert!(format!("{present:?}").contains("CARGO_PKG_NAME"));
+    }
+
+    /// The recorded vocabulary, whole: every source has one keyword, every
+    /// keyword names one source, and nothing else names any of them.
+    #[test]
+    fn every_environment_source_round_trips_its_recorded_keyword() {
+        let expected = [
+            (
+                EnvironmentVariableSource::ProviderDefault,
+                "provider_default",
+            ),
+            (EnvironmentVariableSource::Authored, "authored"),
+            (
+                EnvironmentVariableSource::SecretFilePath,
+                "secret_file_path",
+            ),
+        ];
+        assert_eq!(expected.len(), EnvironmentVariableSource::ALL.len());
+        for (index, (source, keyword)) in expected.into_iter().enumerate() {
+            assert_eq!(EnvironmentVariableSource::ALL[index], source);
+            assert_eq!(source.keyword(), keyword);
+            assert_eq!(EnvironmentVariableSource::of_keyword(keyword), Some(source));
+        }
+        assert_eq!(EnvironmentVariableSource::of_keyword("ambient"), None);
+    }
+
+    /// §8.0 makes the placement GIWRI's decision, so a payload has to be told
+    /// where the file went. The companion variable is derived from the
+    /// requirement's own name, is recorded as engine-supplied rather than
+    /// authored, and carries a path rather than a credential.
+    #[test]
+    fn a_file_delivered_secret_is_named_to_the_payload_by_a_companion_variable() {
+        assert_eq!(
+            secret_path_variable("agent-api"),
+            "GIWRI_SECRET_FILE_AGENT_API"
+        );
+        assert_eq!(secret_path_variable("github"), "GIWRI_SECRET_FILE_GITHUB");
+        assert_eq!(secret_path_variable("a.b-c"), "GIWRI_SECRET_FILE_A_B_C");
+
+        let composed = EffectiveEnvironment::compose(
+            &BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]),
+            &BTreeMap::from([("LANG".to_owned(), "C".to_owned())]),
+        )
+        .telling_secret_paths([("agent-api", "/run/giwri-secrets/token".to_owned())]);
+
+        assert_eq!(
+            composed.source_of("GIWRI_SECRET_FILE_AGENT_API"),
+            Some(EnvironmentVariableSource::SecretFilePath)
+        );
+        assert_eq!(
+            composed.as_process_environment()["GIWRI_SECRET_FILE_AGENT_API"],
+            "/run/giwri-secrets/token"
+        );
+        assert_eq!(
+            composed.provenance(),
+            BTreeMap::from([
+                (
+                    "PATH".to_owned(),
+                    EnvironmentVariableSource::ProviderDefault
+                ),
+                ("LANG".to_owned(), EnvironmentVariableSource::Authored),
+                (
+                    "GIWRI_SECRET_FILE_AGENT_API".to_owned(),
+                    EnvironmentVariableSource::SecretFilePath
+                ),
+            ]),
+            "the provenance explains every variable and states none of their values"
+        );
     }
 }

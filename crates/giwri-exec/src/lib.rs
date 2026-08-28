@@ -240,8 +240,9 @@ pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
     EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
-    HarvestedChange, HarvestedValue, RecordedSlot, TerminalGroupError, Waking, WakingResult,
-    WakingResultEvidence, WakingResultFacts, harvest_evidence, record_terminal, record_waking,
+    HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot, TerminalGroupError,
+    Waking, WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence,
+    record_terminal, record_waking,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
@@ -265,7 +266,7 @@ pub use instance_recovery::{
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use process_environment::{
     EffectiveEnvironment, EffectiveVariable, EnvironmentVariableSource,
-    InvocationEnvironmentSelection,
+    InvocationEnvironmentSelection, secret_path_variable,
 };
 pub use publish::{
     Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
@@ -297,17 +298,17 @@ pub use secret_placement::{
     sandbox_facility_root, sandbox_secret_path,
 };
 pub use secret_resolution::{
-    DeliveredSecrets, DeliveryFailure, InvocationSecretSource, ResolvedSecrets, SecretAuthority,
-    SecretDeliveryProvenance, SecretProvenance, SecretResolutionFailure, SecretSource,
-    SecretUnresolved, SecretValue, deliver_secrets, resolve_declared_secret,
-    resolve_runtime_secrets,
+    DeliveredSecrets, DeliveryFailure, InvocationSecretSource, ResolvedSecrets,
+    SandboxDeliveredSecrets, SecretAuthority, SecretDeliveryProvenance, SecretProvenance,
+    SecretResolutionFailure, SecretSource, SecretUnresolved, SecretValue, deliver_secrets,
+    deliver_secrets_into_sandbox, resolve_declared_secret, resolve_runtime_secrets,
 };
 pub use slot_observation::{
     SlotCandidate, SlotFailure, SlotObservation, SlotObservationError, observe_slots,
 };
 pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, TerminalClassification, TerminalEvidence, classify,
+    EvidenceShape, PreLaunchFailure, TerminalClassification, TerminalEvidence, classify,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,

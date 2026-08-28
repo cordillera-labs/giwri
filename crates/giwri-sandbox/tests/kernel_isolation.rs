@@ -22,9 +22,9 @@
 
 use giwri_definition::ViewPath;
 use giwri_sandbox::{
-    Availability, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, ResourceCeiling, Sandbox,
-    SandboxError, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant, SetupStage, SetupStep,
-    TerminalOutcome, UnavailableReason, Writability, probe,
+    Availability, DeliveredSecret, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
+    ResourceCeiling, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
+    SecretDelivery, SetupStage, SetupStep, TerminalOutcome, UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -312,6 +312,77 @@ fn criterion_3_the_payload_sees_only_its_execution_view() {
     assert!(
         fixture.said().contains("UNREACHABLE"),
         "engine-private storage is absent from the payload's mount namespace: {}",
+        fixture.said()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 3a — the ephemeral secret facility (M2.1 R6)
+// ---------------------------------------------------------------------------
+
+/// `docs/runtime-environment-and-secret-semantics.md` §8.0's sandboxed
+/// placement, measured rather than asserted: the file is on the sandbox's own
+/// private `tmpfs`, its directory is owner-only and the file owner-read/write,
+/// it is outside every declared scope, and nothing of it exists on the host —
+/// so there is no cleanup step that could fail to run.
+#[test]
+fn the_ephemeral_secret_facility_is_private_owner_only_and_leaves_no_host_residue() {
+    let Some(sandbox) = kernel_sandbox("secret facility") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let facility = ViewPath::new("/run/giwri-secrets").unwrap();
+    let spec = fixture
+        .running(
+            "printf '%s|%s|%s|%s' \
+             \"$(cat /run/giwri-secrets/github-token)\" \
+             \"$API_KEY\" \
+             \"$(stat -c %a /run/giwri-secrets)\" \
+             \"$(stat -c %a /run/giwri-secrets/github-token)\"",
+        )
+        .delivering(
+            SecretDelivery::none()
+                .into_facility(
+                    facility,
+                    BTreeMap::from([(
+                        "github-token".to_owned(),
+                        DeliveredSecret::new("ghp_measured"),
+                    )]),
+                )
+                .telling(BTreeMap::from([(
+                    "API_KEY".to_owned(),
+                    DeliveredSecret::new("sk_measured"),
+                )])),
+        );
+
+    let outcome = run(&sandbox, &spec);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    assert_eq!(
+        fixture.said(),
+        "ghp_measured|sk_measured|700|600",
+        "the payload receives both adapters, at exactly §8.0's permissions"
+    );
+
+    // The two structural halves of §8.0: nothing reached the host, and nothing
+    // reached a declared scope — so neither the alias walk nor harvest could
+    // ever see it, without a filter existing to exclude it.
+    assert!(
+        !fixture.at("root").join("run").exists(),
+        "the facility was mounted inside the namespace and left nothing behind"
+    );
+    let outcome = run(
+        &sandbox,
+        &fixture.running("ls /out /in | tr '\\n' ' '; echo; ls /run/giwri-secrets"),
+    );
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 2 });
+    assert!(
+        !fixture.said().contains("giwri-secrets"),
+        "a Waking that delivers nothing has no facility at all: {}",
         fixture.said()
     );
 }

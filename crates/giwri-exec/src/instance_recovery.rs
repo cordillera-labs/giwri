@@ -1587,6 +1587,7 @@ mod tests {
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
+            crate::secret_resolution::SecretDeliveryProvenance::default(),
             ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
             ObservationDuration::from_millis(1),
         );
@@ -1847,5 +1848,102 @@ mod tests {
             }
         );
         assert_eq!(frontier.resume().activations(), [plan.activation()]);
+    }
+
+    /// §9.1's linkage survives a restart: a recovered Waking still names the
+    /// `RuntimeResolutionResult` whose realization it ran under, and that
+    /// result is itself still durable and still successful — so a later
+    /// exact-reuse decision can be made from history rather than from a live
+    /// executor's memory.
+    #[test]
+    fn a_recovered_waking_still_names_the_realization_it_ran_under() {
+        let project = Project::new();
+        let plan = shell("exit 0", "");
+        project.run(&plan).expect("the attempt completed");
+
+        let (wakings, results) = project.with(|open| {
+            let wakings: Vec<Waking> = open
+                .registry()
+                .enumerate(Some(RecordKind::Waking))
+                .expect("the authority answers")
+                .into_iter()
+                .map(|record| {
+                    Waking::decode(&open.content().load(&record.digest()).expect("a body"))
+                        .expect("a Waking reads back")
+                })
+                .collect();
+            let results: Vec<RecordId> = open
+                .registry()
+                .enumerate(Some(RecordKind::RuntimeResolutionResult))
+                .expect("the authority answers")
+                .into_iter()
+                .map(|record| record.id())
+                .collect();
+            (wakings, results)
+        });
+
+        assert_eq!(wakings.len(), 1);
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            wakings[0].runtime_resolution_result(),
+            results[0],
+            "the linkage is in the body, so it survives whatever the executor forgot"
+        );
+
+        // And the provider's own operations are recovered as their own family,
+        // distinct from Waking recovery: a resolved provider operation is not a
+        // Waking, and its state is not a Waking's ambiguity.
+        let operations = project.with(|open| {
+            crate::runtime_resolution::provider_operations(open.content(), open.registry())
+                .expect("the provider history is readable")
+        });
+        assert_eq!(operations.len(), 1);
+        assert!(operations[0].state().authorizes_waking());
+        assert!(
+            !operations[0].state().proves_payload_ran(),
+            "a realized Runtime says nothing about whether a payload ran, which is \
+             what keeps provider ambiguity distinct from Waking ambiguity"
+        );
+        assert!(project.frontier().unresolved().next().is_none());
+    }
+
+    /// The two ambiguities stay distinct after a restart. An interrupted
+    /// provider operation leaves a `RuntimeResolution` with no result — the
+    /// provider may have acted — and no Waking at all, so nothing about it
+    /// enters the Waking frontier or its `ambiguous_retry` recovery.
+    #[test]
+    fn provider_ambiguity_is_recovered_separately_from_waking_ambiguity() {
+        let project = Project::new();
+        let plan = shell(
+            "exit 0",
+            "runtime = \"net\"\nambiguous_retry = \"unsafe\"\n",
+        );
+        let failure = project
+            .interrupted(
+                &plan,
+                DurabilityPoint::Registry(RegistryFailPoint::BeforeFinalizationBarrier),
+                2,
+            )
+            .expect_err("the provider's result could not be made durable");
+
+        assert!(
+            !failure.may_have_executed(),
+            "no Waking exists, so no payload can have run"
+        );
+        let frontier = project.frontier();
+        assert!(
+            frontier.of(plan.activation()).ambiguity().is_none(),
+            "an incomplete provider operation is not an ambiguous Waking"
+        );
+
+        let operations = project.with(|open| {
+            crate::runtime_resolution::provider_operations(open.content(), open.registry())
+                .expect("the provider history is readable")
+        });
+        assert_eq!(operations.len(), 1);
+        assert!(
+            !operations[0].state().authorizes_waking(),
+            "an operation with no successful result authorizes nothing"
+        );
     }
 }
