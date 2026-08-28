@@ -706,9 +706,9 @@ The deterministic fault locus is the complete effective execution envelope prese
 
 > **If a declared or bound value changes what the Waking can observe, execute, access, produce, or is permitted to do, it participates in the fault locus.**
 
-This includes exact resolved semantic inputs, filesystem bindings/paths/access, mapped bindings, outputs/result contracts, capabilities, network/effect permissions, relevant runtime/resources, and other declared values that change the sandbox contract.
+This includes exact resolved semantic inputs, filesystem bindings/paths/access, mapped bindings, outputs/result contracts, capabilities, network/effect permissions, relevant runtime/resources, the pinned Runtime definition, the realization the Waking actually executed against, and other declared values that change the sandbox contract.
 
-Historical identities and descriptive metadata such as GraphInstance/Activation/Waking IDs, scheduler order, wall time, titles/tags, and unrelated topology do not perturb fault assignment merely because they identify the observation.
+Historical identities and descriptive metadata such as GraphInstance/Continuation/Activation/Waking IDs, scheduler order, wall time, titles/tags, and unrelated topology do not perturb fault assignment merely because they identify the observation. A changed Runtime realization is the opposite case and is not metadata: it changed what the payload executed against, so it may legitimately change the locus. See [`fault-injection-semantics-and-conformance.md`](fault-injection-semantics-and-conformance.md) §4.1.
 
 Retry and revenance coordinates do participate as semantic repeated-execution coordinates.
 

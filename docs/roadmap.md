@@ -107,6 +107,33 @@ The rest of the original M2 list is also implemented on this branch, including t
 - Record basic cleanup outcome fields even before rich residue enforcement exists.
 - Add JSON/NDJSON output and `awaken`.
 
+### Milestone 2.1: Runtime semantics, environment, and secrets — **delivered**
+
+M2 executed payloads against whatever userspace the host happened to have, and carried capabilities on a per-Summon `runtime` block. M2.1 separated the reusable *execution environment* from the per-call-site *contract*, and is complete. Its full semantics are frozen in [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md); its place in the provider sequence is [`runtime-provider-milestone-sequencing.md`](runtime-provider-milestone-sequencing.md).
+
+As landed:
+
+- **Named Runtime definitions** declared once at Ritual scope (`[ritual.runtime.<name>]`), selected by Ritual `default-runtime` or per-Summon `runtime`, with the per-Summon `runtime` table retired and `timeout` staying a Summon-level key. A Summon selects a Runtime; it never narrows or extends one. `giwri_schema` reached `0.2.0`.
+- **Exact Runtime-definition identity** under its own digest domain, so an elaborated graph pins the definitions themselves rather than names whose meaning may since have changed.
+- **`RuntimeResolution` / `RuntimeResolutionResult` as authoritative retained records.** Obtaining executable userspace is externally observable work, so it gets durable authority before it happens and a durable result afterwards. Provider work is forbidden before resolution authority, and a Waking is forbidden without a successful result it names — so a provider refusal stops before any Waking exists while still leaving evidence that the work was attempted. Locally available successful results are reused opportunistically; cache loss or an executor change resolves afresh.
+- **A provider-neutral realization boundary**, with no provider integration behind it yet.
+- **The bootstrap provider**: the M2 unsandboxed path moved *underneath* Runtime selection rather than staying beside it. Its realization is always **weak** and fresh per Waking, it is fail-closed, and it serves sandboxed Wakings too until a hermetic provider exists — a truthful weakness rather than a hermeticity claim.
+- **Explicit non-secret process environment.** Runtime-authored `env` (`0.2.1`) composed with the provider's own contribution under a frozen conflict rule, and a payload environment constructed rather than inherited.
+- **Secret requirements** (`secrets = [{ ref, env|file }]`, `0.2.2`) with engine-private resolution, both V1 delivery adapters, and the placement law that keeps an ephemeral secret file outside every declared scope, unreachable by the alias walk, and never a harvest candidate.
+- **The full Waking lifecycle around both.** The Waking body gained its `runtime_resolution_result` link and `environment` provenance; `WakingResult` gained `secret_delivery`; and the two ways the engine can *watch* a payload fail to start — a sandbox refusal and an unresolved secret — became known non-launch outcomes with ordinary results, not the ambiguous state. The sandbox gained its ephemeral secret facility, and the helper protocol moved to version 2 so a delivered credential never travels in `argv`.
+- **Inspection**: `giwri why waking` explains the Runtime and secret sides of a Waking without values, `giwri why runtime-resolution` explains a resolution, `giwri awaken --secret <ref>=<VAR>` configures the engine-private source, and `--unsandboxed` carries deprecation wording pointing at Runtime selection.
+- **Conformance specimens** proving the least-authority idiom the layer exists for: separate Runtimes, separate credentials, and no Summon able to acquire authority its Runtime does not declare.
+
+M2.1 deliberately did **not** supply a hermetic provider, and claims no hermeticity, no filesystem/process least authority beyond what the kernel sandbox itself enforces, and no cross-Waking userspace equivalence for its bootstrap realization.
+
+### Milestone 2.2: OCI hermetic Runtime provider — next
+
+The first strongly identified sandboxable userspace provider, inside the M2.1 resolution authority/result lifecycle. This is the milestone that must demonstrate full sandboxed least-authority separation and supply realization identity strong enough for later exact-reuse reasoning. Scope and constraints are in [`runtime-provider-milestone-sequencing.md`](runtime-provider-milestone-sequencing.md).
+
+### Milestone 2.3: Nix Runtime provider and provider-neutrality proof
+
+Nix through the same `RuntimeRealization`→Waking contract. Its natural physical shape differs from OCI's, which is exactly why it is the conformance test that the abstraction is genuinely provider-neutral rather than "container image" under a generic name.
+
 ### Milestone 3: V1 content-addressed reuse, provenance, and basic reclamation
 
 The storage substrate this milestone was to introduce moved into Milestone 2, because M2 could not be built without it. What remains here is the work that sits above a working substrate rather than beside it: reuse, richer provenance, telemetry, reclamation, and cross-replica convergence.

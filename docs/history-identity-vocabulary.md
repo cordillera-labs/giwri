@@ -58,7 +58,7 @@ This applies both to normalized semantic identity and, more strongly, to exact a
 
 A **RitualRevision** is one immutable historical authoring observation within a Grimoire.
 
-Its `RitualRevisionId` is the durable observation identity of that event. The current M1 implementation calls this record `DefinitionRevision` and its identity `DefinitionRevisionId`; those names are transitional implementation vocabulary and should migrate to `RitualRevision` / `RitualRevisionId` when the history model is refactored.
+Its `RitualRevisionId` is the durable observation identity of that event. The M1 implementation called this record `DefinitionRevision` and its identity `DefinitionRevisionId`; those names were transitional implementation vocabulary and migrated to `RitualRevision` / `RitualRevisionId` with the history model in M2 slice S7.
 
 The settled observation/content split remains unchanged:
 

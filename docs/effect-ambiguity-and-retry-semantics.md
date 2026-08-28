@@ -72,7 +72,7 @@ The engine must preserve enough evidence to explain which Waking became ambiguou
 
 ## 3. Defaults follow declared external authority
 
-The default is derived from whether the Summon declares authority capable of changing external mutable reality.
+The default is derived from whether the effective execution contract declares authority capable of changing external mutable reality.
 
 ```text
 no declared external-effect authority
@@ -82,7 +82,11 @@ one or more declared external effects/capabilities
     -> ambiguous_retry = unsafe
 ```
 
-The workflow author may explicitly override the default.
+That authority is declared in two places, and the derivation reads both. Capabilities live **exclusively** on the named Runtime definition a Summon selects; `effect` bindings live on the Summon. Elaboration resolves the Summon's Runtime reference first, so every executable Summon has an exact pinned Runtime definition before any authority is derived, and the derivation then takes the union of any `effect` binding on the Summon and any capability on the **resolved** Runtime definition whose class is effect-capable.
+
+Moving capabilities onto the Runtime moved *where the derivation looks*, not *what the derivation is*. It remains one derivation with one implementation; no caller recomputes effective authority for itself. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §7.1.
+
+The workflow author may explicitly override the default on the Summon.
 
 The reason is mechanical rather than interpretive. With no external-effect authority, non-authoritative mutable process state is confined to the Waking's private execution view and can be abandoned before another Waking is created. Once external mutable authority is granted, GIWRI cannot determine what arbitrary code may already have changed before observation was lost.
 
@@ -178,19 +182,19 @@ The first implementation should include at least these cases.
 
 ### AR-01 — Default safe without effects
 
-A Summon declares no external-effect authority. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
+A Summon declares no `effect` binding and selects a Runtime declaring no capability. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
 
 Requirement: effective `ambiguous_retry` is `safe`; recovery may abandon/fence the incomplete private Waking and create another Waking subject to ordinary recovery/retry limits.
 
 ### AR-02 — Default unsafe with effects
 
-A Summon declares network or other external-effect authority and does not explicitly set `ambiguous_retry`. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
+A Summon selects a Runtime declaring `network`, or declares an `effect` binding of its own, and does not explicitly set `ambiguous_retry`. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
 
 Requirement: effective `ambiguous_retry` is `unsafe`; automatic replay is blocked and the Activation remains unresolved pending explicit recovery/reconciliation.
 
 ### AR-03 — Explicit safe override
 
-A Summon declares external-effect authority and explicitly sets:
+A Summon whose effective external-effect authority is non-empty explicitly sets:
 
 ```text
 ambiguous_retry = safe
@@ -200,7 +204,7 @@ Requirement: an ambiguous Waking may be followed automatically by another Waking
 
 ### AR-04 — Explicit unsafe override without effects
 
-A Summon with no external effects explicitly sets:
+A Summon with no `effect` binding, selecting a Runtime with no capability, explicitly sets:
 
 ```text
 ambiguous_retry = unsafe
@@ -228,7 +232,7 @@ Requirement: recovery does not synthesize `execution_failed`, `timeout`, or anot
 - **AR-INV-02:** `ambiguous_retry` is a closed `safe` / `unsafe` policy over the whole Summon/effective execution contract.
 - **AR-INV-03:** `ambiguous_retry` applies only to a recorded Waking lacking an authoritative `WakingResult`.
 - **AR-INV-04:** Known Waking outcomes remain governed by ordinary retry policy.
-- **AR-INV-05:** The default is `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared.
+- **AR-INV-05:** The default is `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. That authority is the union of the Summon's `effect` bindings and the effect-capable capabilities of the Runtime definition the Summon resolves to.
 - **AR-INV-06:** Explicit `ambiguous_retry` overrides the derived default.
 - **AR-INV-07:** `safe` authorizes replay after uncertainty; it does not provide or imply exactly-once external effects.
 - **AR-INV-08:** `unsafe` records inability to infer replay safety; it does not assert that an external effect definitely occurred.

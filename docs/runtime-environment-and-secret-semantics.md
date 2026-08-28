@@ -332,11 +332,11 @@ A future empirical tool may attempt to observe and Capture a host-derived Runtim
 
 ---
 
-## 6. Unsandboxed execution is the bootstrap Runtime realization
+## 6. The bootstrap Runtime realization is ambient host userspace
 
-Milestone 2 exposes an explicit unsandboxed development execution path. Milestone 2.1 should move that behavior underneath the Runtime abstraction rather than preserve it as a permanent top-level alternate execution model.
+**Landed in Milestone 2.1 R3.** Milestone 2 exposed an explicit unsandboxed development execution path beside the ordinary one. Milestone 2.1 moved that behavior *underneath* the Runtime abstraction rather than preserving it as a permanent top-level alternate execution model, and there is now one selection path rather than two unrelated execution systems.
 
-An unsandboxed Runtime realization means the payload executes against the host userspace without GIWRI's kernel filesystem/process confinement.
+A bootstrap Runtime realization means the payload executes against ambient host userspace: GIWRI supplies no environment of its own beyond the composition described in §4, and makes no claim about what the host happens to contain.
 
 It must still pass through ordinary Runtime selection, authoritative RuntimeResolution, and Waking recording so that GIWRI can retain truthful facts about:
 
@@ -351,11 +351,25 @@ It must still pass through ordinary Runtime selection, authoritative RuntimeReso
 
 The bootstrap realization has no strong exact userspace identity. V1 therefore does not reuse one RuntimeResolutionResult across multiple Wakings. Each Waking gets a fresh trivial host-runtime observation. This does not make the host hermetic; it merely avoids claiming that two temporally separated ambient host environments were equivalent when GIWRI cannot establish that fact.
 
-Unsandboxed execution is suitable for early development and tests. It is not a hermetic Runtime and must never be represented as one.
+Bootstrap execution is suitable for early development and tests. It is not a hermetic Runtime and must never be represented as one.
 
-GIWRI may still choose not to inject a credential into an unsandboxed Waking, but it cannot claim that the process lacks access to equivalent host credentials through ambient filesystem/process access. Least-authority guarantees therefore require a sandboxed Runtime realization.
+GIWRI may still choose not to inject a credential into a Waking realized this way, but it cannot claim that the process lacks access to equivalent host credentials through ambient filesystem/process access. Least-authority guarantees therefore require a Runtime realization with a userspace of its own.
 
-The existing `--unsandboxed` CLI may remain temporarily as migration sugar or a development override, but the architectural endpoint is one Runtime-selection path rather than two unrelated execution systems.
+### 6.1 In Milestone 2.1 the bootstrap provider serves sandboxed Wakings too
+
+**[Settled 2026-08-28]** The realization strength and the kernel confinement are two independent facts, and M2.1 deliberately ships one weak value of the first alongside both values of the second.
+
+Milestone 2.1 landed the provider-neutral realization boundary and exactly one provider behind it. Every attempt — sandboxed or not — therefore obtains its `RuntimeResolutionResult` from the bootstrap provider before its Waking is authorized. A sandboxed payload gets real kernel-enforced isolation: private mount, PID, user, IPC, and UTS namespaces, a pivoted root, a Landlock ruleset, and an empty network namespace where authority is denied. What it does **not** get is a userspace GIWRI obtained: it still executes against whatever the host's filesystem happens to provide, because until a hermetic provider exists there is nothing else for a realization to be made of.
+
+The consequence is stated rather than smoothed over:
+
+> **A sandboxed Milestone 2.1 Waking is strongly confined and weakly realized. The confinement is enforced; the userspace is ambient.**
+
+Both halves are recorded separately, which is the whole reason they are separate facts. The realization identity on the Waking's `RuntimeResolutionResult` is `Weak` — there is no code path that could make a bootstrap realization `Strong` — so no result is offered for reuse and each Waking names a fresh honest observation rather than a claim that two temporally separated host environments were equivalent. The sandbox kind is recorded on the Waking independently, so a reader can always tell which of the two a given attempt had.
+
+This composition is not a degraded sandbox. Sandbox unavailability remains refusal rather than degradation, and nothing here weakens the confinement contract; the weakness is exclusively in what the payload was confined *around*. Milestone 2.2 replaces the provider without moving the seam, and is the first milestone that may claim hermeticity or cross-Waking userspace equivalence.
+
+The `--unsandboxed` CLI flag survives as explicitly deprecated migration sugar for selecting this realization without kernel confinement. It remains functional and is not removed before a later milestone, but operator-facing diagnostics no longer name it: they name the weak, unsandboxed bootstrap Runtime realization, because that is what is being selected.
 
 ---
 

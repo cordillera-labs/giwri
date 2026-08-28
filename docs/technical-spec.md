@@ -530,13 +530,27 @@ The near-term rule is:
 
 The eventual shell-action contract is:
 
-> `command + declared semantic inputs + runtime/capability contract + output/result contract + reuse policy = GIWRI action`
+> `command + declared semantic inputs + selected Runtime + output/result contract + reuse policy = GIWRI action`
 
 GIWRI hashes what the workflow can name and records what it can observe. It does not claim the declared state exhausts reality.
 
 Reuse policy distinguishes exact substitution, evidence reuse, and never-reuse execution. Arbitrary shell actions should begin conservatively with `reuse = never` unless a stronger contract is deliberately declared.
 
-Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. That authority is the union of the Summon's `effect` bindings and the effect-capable capabilities of the Runtime it resolves to. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+
+### Runtime, environment, and secrets
+
+A **Runtime** is the reusable execution environment and ambient authority a Waking is realized from. Runtimes are declared once at Ritual scope and selected by name; capabilities, non-secret process `env`, and secret requirements live **exclusively** on the Runtime definition, while the per-call-site contract — bindings, outputs, reuse, retry, `timeout` — stays on the Summon. A Summon selects a Runtime and never narrows or extends one, so the least-authority idiom is declaring more environments rather than qualifying one per call site.
+
+The layer keeps two facts apart. The **Runtime definition** is authored and deterministic, and carries a content-derived identity the elaborated graph pins. The **Runtime realization** is executable userspace obtained on an executor, and is physical Waking provenance: obtaining it is externally observable work, so it is authorized by a `RuntimeResolution` record before it happens and settled by a `RuntimeResolutionResult` afterwards, and every Waking names the successful result it actually used. A provider refusal therefore stops before any Waking exists, while still leaving evidence that the attempt occurred.
+
+> **The definition says which environment. The realization says which userspace actually ran.**
+
+Because the second may vary between Wakings wherever the pinned definition permits a mutable source, a changed realization is a changed execution envelope — recorded rather than collapsed, and consequential for fault locus and later reuse reasoning alike.
+
+The process environment is **constructed, not inherited**: a payload receives what the Runtime's authored `env` and the provider's own contribution compose to, and nothing else. Secrets are ephemeral runtime injections rather than graph values: the Runtime names which engine-private credential it requires and through which adapter it arrives, resolution happens under Waking authority through an engine-private source, and durable provenance retains identity, delivery form, and outcome but never a value.
+
+Realization composes with the sandbox rather than replacing it. Kernel confinement is recorded separately on the Waking, so a weak realization inside a strong sandbox is described truthfully as exactly that. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md).
 
 ## Dependency and control graphs
 

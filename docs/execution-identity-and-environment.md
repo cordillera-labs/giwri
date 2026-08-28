@@ -38,6 +38,7 @@ The UUIDv7 rule applies uniformly to independently created durable observations 
 - `ExecutionContinuationId`;
 - `ActivationId`;
 - `WakingId`;
+- Runtime resolutions and their results;
 - runtime `ExpansionInstanceId`;
 - mapped occurrence identity;
 - Capture observations;
@@ -67,7 +68,9 @@ Copied observations preserve their UUIDs and therefore reconverge idempotently a
 
 ### Content-derived identity is a different identity class
 
-Canonical immutable semantic values use deterministic content-derived identities rather than observation UUIDs. Examples include immutable file/tree content, normalized definition revisions, collection values where represented canonically, and other immutable semantic values for which equal canonical content is intended to converge.
+Canonical immutable semantic values use deterministic content-derived identities rather than observation UUIDs. Examples include immutable file/tree content, normalized definition revisions, Runtime definitions, collection values where represented canonically, and other immutable semantic values for which equal canonical content is intended to converge.
+
+The Runtime definition is a clean illustration of the split, because the Runtime layer produces one of each. The *definition* — the authored capabilities, non-secret `env`, and secret requirements naming a reusable execution environment — is a canonical immutable value under its own digest domain: two Rituals declaring the same environment converge on one identity, which is what makes a realization obtained for one legitimately usable by the other. The *resolution* of that definition into executable userspace is an independently created durable observation with its own UUIDv7, because it happened at a time, on an executor, and may have produced a different realization than a later resolution of the same definition would.
 
 A content-derived identity must carry or imply enough version/domain information to interpret and verify it correctly, including as appropriate:
 
@@ -108,6 +111,7 @@ canonical elaborated graph
 input/content identities
 normalized effective non-secret configuration
 execution/reuse/retry/resource policy
+the pinned Runtime definition's content-derived identity
 runtime/tool/model identities where declared
 coarse environment profile where analytically relevant
 fault/treatment overlay
@@ -184,6 +188,14 @@ GIWRI should not retain by default:
 - motherboard serial numbers;
 - raw machine IDs;
 - unrelated usernames, hostnames, or network topology.
+
+### The coarse profile is not the payload's process environment
+
+Two things called "environment" meet here and must not be conflated. The coarse profile above describes *the executor*: what kind of machine and installation produced an observation, retained as an analysis dimension at deliberately blunt granularity.
+
+A Waking's **effective process environment** is a different fact and belongs to the execution envelope rather than to cohorting. It is explicitly constructed rather than inherited: the payload receives what the pinned Runtime definition's `env` and the provider's own contribution compose to, and nothing more. Its non-secret values are already durable in those two places, so what only the live executor knew is *which source supplied each name* — and that, per-name, is what the Waking body retains.
+
+Values are deliberately absent from that provenance, which is the same rule this document has always applied to the host side, arriving at it from the other direction: a retained plaintext environment value might carry a credential, and an indiscriminate environment dump is exactly the surveillance-shaped capture the coarse profile exists to avoid. A secret's *identity* and *delivery form* are provenance; a secret's value is never retained anywhere.
 
 ## Hardware-derived continuity is opt-in
 

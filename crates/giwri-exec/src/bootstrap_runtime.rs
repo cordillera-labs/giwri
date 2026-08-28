@@ -1,20 +1,26 @@
-//! The bootstrap Runtime realization (R3): unsandboxed execution against
-//! ambient host userspace, moved beneath the `RuntimeProvider`/
-//! `RuntimeRealization` boundary R2 drew, rather than kept as a permanent
-//! parallel execution model.
+//! The bootstrap Runtime realization (R3): execution against ambient host
+//! userspace, moved beneath the `RuntimeProvider`/`RuntimeRealization`
+//! boundary R2 drew, rather than kept as a permanent parallel execution
+//! model.
 //!
 //! `docs/runtime-environment-and-secret-semantics.md` §6 states exactly what
 //! this provider may honestly claim, and what it must never claim:
 //!
-//! > An unsandboxed Runtime realization means the payload executes against
-//! > the host userspace without GIWRI's kernel filesystem/process
-//! > confinement.
+//! > A bootstrap Runtime realization means the payload executes against
+//! > ambient host userspace: GIWRI supplies no environment of its own
+//! > beyond the composition described in §4, and makes no claim about what
+//! > the host happens to contain.
 //!
 //! and:
 //!
 //! > The bootstrap realization has no strong exact userspace identity. V1
 //! > therefore does not reuse one RuntimeResolutionResult across multiple
 //! > Wakings. Each Waking gets a fresh trivial host-runtime observation.
+//!
+//! Per §6.1 this provider serves sandboxed Wakings too, because M2.1 has no
+//! other provider: such a Waking is strongly confined and weakly realized,
+//! and the sandbox kind is recorded separately from this realization's
+//! strength precisely so a reader can tell the two apart.
 //!
 //! # Never strong, structurally
 //!
@@ -30,7 +36,8 @@
 //! whole of how §6's freshness law is enforced: whether a caller drives this
 //! provider directly through [`crate::runtime_resolution::resolve_runtime`]
 //! (which never reuses anything, and is what [`crate::waking::Executor`]
-//! calls for every unsandboxed Waking) or through
+//! calls for every Waking, sandboxed or not, because M2.1 has no other
+//! provider) or through
 //! [`crate::runtime_resolution::HeldRuntimes::obtain`] (whose reuse
 //! question this provider always answers no to), a realization this
 //! provider hands out for one Waking is never treated as available for
