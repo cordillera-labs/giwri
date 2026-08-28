@@ -108,11 +108,25 @@ impl OciRealization {
             ("layer-count", obtained.layers.to_string()),
             ("distribution-tool", DISTRIBUTION_TOOL.to_owned()),
             ("application-tool", APPLICATION_TOOL.to_owned()),
+            // What was read from `config.Env`, truthfully — never what was
+            // read from `Entrypoint`/`Cmd`/`Volumes`/`WorkingDir`/`User`,
+            // because nothing in this module reads any of those five at all
+            // (module doc, and O4's narrow metadata policy).
+            ("image-env-count", obtained.environment.len().to_string()),
         ];
         if let Some(index) = &obtained.index {
             // Retained, and deliberately here rather than in the identity:
             // provenance is never consulted for equivalence.
             provenance.push(("resolved-index-digest", index.to_string()));
+        }
+        if obtained.environment_malformed > 0 {
+            // A count only — the malformed text itself is never carried into
+            // a durable fact, so a broken line is never mistaken for one this
+            // provider honoured.
+            provenance.push((
+                "image-env-malformed-count",
+                obtained.environment_malformed.to_string(),
+            ));
         }
 
         Self {
@@ -124,10 +138,18 @@ impl OciRealization {
                 UserspaceProjection::new(obtained.root, PathBuf::from("/"))
                     .expect("the process root is an absolute path"),
             ],
-            // O2 contributes no environment. Admitting the image's own
-            // non-secret defaults is O4's narrow metadata policy, and
-            // adopting them here would be deciding that question early.
-            environment: Vec::new(),
+            // O4's whole environment contribution: the image's own `Env`
+            // entries, as the provider-default source
+            // `crate::process_environment::EffectiveEnvironment::compose`
+            // composes beneath the Runtime's authored `env` — authored always
+            // wins a name collision (R4).
+            environment: obtained
+                .environment
+                .iter()
+                .map(|(name, value)| {
+                    EnvironmentContribution::new(stated_text(name), stated_text(value))
+                })
+                .collect(),
             platform: facts(&[
                 ("os", obtained.operating_system),
                 ("architecture", obtained.architecture),

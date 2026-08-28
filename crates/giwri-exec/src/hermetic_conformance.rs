@@ -21,8 +21,9 @@ use crate::hermetic_provider::tests::{authority, sourced_graph};
 use crate::hermetic_provider::{OciRuntimeProvider, SelectedRealization, select_provider};
 use crate::hermetic_registry_fixture::{FixtureRegistry, layer};
 use crate::hermetic_resolution::{
-    UNAVAILABLE, UNMATERIALIZED, UNREACHABLE, UNRESOLVABLE, UNUSABLE,
+    UNAVAILABLE, UNMATERIALIZED, UNREACHABLE, UNRESOLVABLE, UNSUPPORTED_PLATFORM, UNUSABLE,
 };
+use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 use crate::runtime_fixture::name;
 use crate::runtime_realization::{
     ProviderRefusal, RealizationIdentity, RealizationStrength, RuntimeProvider, RuntimeRealization,
@@ -34,7 +35,8 @@ use crate::runtime_resolution::{
 use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp};
 use giwri_definition::{ValidatedRitual, effective_runtime};
 use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
-use std::collections::BTreeSet;
+use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -107,6 +109,31 @@ fn tree(root: &Path) -> BTreeSet<String> {
 
 fn workspace() -> tempfile::TempDir {
     tempfile::tempdir().expect("a temporary directory")
+}
+
+/// An image configuration document, serialized, with `layers`' own diff IDs
+/// and the given platform and `config.Config`.
+///
+/// This is O4's test seam into `config.Env`/`Entrypoint`/`Cmd`/`Volumes`/
+/// `WorkingDir`/`User` and into a declared platform, over the real
+/// `oci-client` decode path `hermetic_resolution.rs` reads.
+fn config_bytes(
+    layers: &[Vec<u8>],
+    architecture: Architecture,
+    os: Os,
+    config: Option<ImageConfig>,
+) -> Vec<u8> {
+    serde_json::to_vec(&ConfigFile {
+        architecture,
+        os,
+        config,
+        rootfs: Rootfs {
+            r#type: "layers".to_owned(),
+            diff_ids: layers.iter().map(|layer| sha256_of(layer)).collect(),
+        },
+        ..ConfigFile::default()
+    })
+    .expect("a config file serializes")
 }
 
 /// Not one registry request precedes the durable `RuntimeResolution` that
@@ -852,6 +879,234 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
         cache.path(),
     );
     assert!(!bootstrap.available(&realization));
+}
+
+/// O4: an image whose config declares a platform other than this host's is
+/// refused at resolution, never silently materialized as though it were
+/// usable — the client's default `platform_resolver` already filters an
+/// index, so this is the remaining single-manifest case.
+#[test]
+fn an_image_declaring_a_mismatched_platform_is_refused() {
+    let cache = workspace();
+    let registry = FixtureRegistry::start();
+    let layers = vec![layer(&[("bin/tool", b"only")])];
+    let config = config_bytes(
+        &layers,
+        Architecture::Other("bogus-arch".to_owned()),
+        Os::default(),
+        None,
+    );
+    registry.publish_image_with_config(Some("wrong-arch"), layers, config);
+
+    let provider = provider(cache.path());
+    let refused = realize(&provider, &sourced_graph(&registry.reference("wrong-arch")))
+        .expect_err("a userspace built for another architecture cannot execute here");
+    assert_eq!(refused.code(), &name(UNSUPPORTED_PLATFORM));
+    assert!(
+        refused
+            .provenance()
+            .get(&name("detail"))
+            .is_some_and(|detail| detail.as_str().contains("bogus-arch")),
+        "the refusal explains which platform the image declared"
+    );
+}
+
+/// O4: the image's own `Env` entries become this realization's provider-
+/// default environment contribution, and compose beneath the Runtime's
+/// authored `env` through M2.1's `EffectiveEnvironment::compose` — an
+/// authored entry always wins a name collision, and the composed key set is
+/// closed to exactly what the two sources named, so no ambient engine
+/// variable can appear.
+#[test]
+fn image_env_becomes_the_provider_default_and_authored_env_wins_a_collision() {
+    let cache = workspace();
+    let registry = FixtureRegistry::start();
+    let layers = vec![layer(&[("bin/tool", b"only")])];
+    let config = config_bytes(
+        &layers,
+        Architecture::default(),
+        Os::default(),
+        Some(ImageConfig {
+            env: Some(vec![
+                "FROM_IMAGE=image-value".to_owned(),
+                "SHARED=image-shared".to_owned(),
+            ]),
+            ..ImageConfig::default()
+        }),
+    );
+    registry.publish_image_with_config(Some("with-env"), layers, config);
+
+    let provider = provider(cache.path());
+    let realization =
+        realize(&provider, &sourced_graph(&registry.reference("with-env"))).expect("realizes");
+
+    let provider_default: BTreeMap<String, String> = realization
+        .environment()
+        .iter()
+        .map(|contribution| {
+            (
+                contribution.name().as_str().to_owned(),
+                contribution.value().as_str().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        provider_default,
+        BTreeMap::from([
+            ("FROM_IMAGE".to_owned(), "image-value".to_owned()),
+            ("SHARED".to_owned(), "image-shared".to_owned()),
+        ])
+    );
+
+    let authored = BTreeMap::from([
+        ("SHARED".to_owned(), "authored-shared".to_owned()),
+        ("AUTHORED_ONLY".to_owned(), "x".to_owned()),
+    ]);
+    let composed = EffectiveEnvironment::compose(&provider_default, &authored);
+
+    assert_eq!(
+        composed.as_process_environment(),
+        BTreeMap::from([
+            ("FROM_IMAGE".to_owned(), "image-value".to_owned()),
+            ("SHARED".to_owned(), "authored-shared".to_owned()),
+            ("AUTHORED_ONLY".to_owned(), "x".to_owned()),
+        ]),
+        "authored wins the collision, and the composed key set is closed to \
+         exactly the image's and the author's own entries -- no ambient \
+         engine variable is present"
+    );
+    assert_eq!(
+        composed.source_of("SHARED"),
+        Some(EnvironmentVariableSource::Authored)
+    );
+    assert_eq!(
+        composed.source_of("FROM_IMAGE"),
+        Some(EnvironmentVariableSource::ProviderDefault)
+    );
+}
+
+/// O4: an `Env` entry with no `=` at all is skipped rather than guessed at,
+/// and only its count — never its text — is recorded, so it is never mistaken
+/// for something this provider honoured.
+#[test]
+fn malformed_image_env_entries_are_skipped_and_recorded_as_a_count_only() {
+    let cache = workspace();
+    let registry = FixtureRegistry::start();
+    let layers = vec![layer(&[("bin/tool", b"only")])];
+    let config = config_bytes(
+        &layers,
+        Architecture::default(),
+        Os::default(),
+        Some(ImageConfig {
+            env: Some(vec!["GOOD=ok".to_owned(), "NO_EQUALS_SIGN".to_owned()]),
+            ..ImageConfig::default()
+        }),
+    );
+    registry.publish_image_with_config(Some("malformed-env"), layers, config);
+
+    let provider = provider(cache.path());
+    let realization = realize(
+        &provider,
+        &sourced_graph(&registry.reference("malformed-env")),
+    )
+    .expect("realizes: a malformed advisory line is not a hard refusal");
+
+    assert_eq!(realization.environment().len(), 1);
+    assert_eq!(realization.environment()[0].name().as_str(), "GOOD");
+    assert_eq!(
+        realization
+            .provenance()
+            .get(&name("image-env-malformed-count"))
+            .map(|value| value.as_str().to_owned()),
+        Some("1".to_owned())
+    );
+    assert!(
+        realization
+            .provenance()
+            .iter()
+            .all(|(_, value)| !value.as_str().contains("NO_EQUALS_SIGN")),
+        "the malformed line's own text is never carried into a durable fact"
+    );
+}
+
+/// O4's non-adoption law, proved at the one boundary through which image
+/// configuration could ever reach a payload: `Entrypoint`, `Cmd`, `Volumes`,
+/// `WorkingDir`, and `User` do not appear anywhere in the realization this
+/// provider hands back — not in its environment, not in its platform facts,
+/// not in its provenance — and the identifying tokens below are the only
+/// content of the config's `Env`, unlike the other five.
+///
+/// The generic executor's own argv comes from the authored Summon's
+/// `command`, its working directory from `giwri-sandbox`'s own view
+/// semantics, and it never asks a [`RuntimeRealization`] for any of the five:
+/// the trait carries no such method at all. This realization-level proof is
+/// therefore already the whole of what could be adopted; a sandboxed rootfs
+/// still awaits O3.
+#[test]
+fn entrypoint_cmd_volumes_workingdir_and_user_are_never_adopted() {
+    let cache = workspace();
+    let registry = FixtureRegistry::start();
+    let layers = vec![layer(&[("bin/tool", b"only")])];
+    let config = config_bytes(
+        &layers,
+        Architecture::default(),
+        Os::default(),
+        Some(ImageConfig {
+            entrypoint: Some(vec!["MAGIC_ENTRYPOINT_TOKEN".to_owned()]),
+            cmd: Some(vec!["MAGIC_CMD_TOKEN".to_owned()]),
+            volumes: Some(HashSet::from(["MAGIC_VOLUME_TOKEN".to_owned()])),
+            working_dir: Some("MAGIC_WORKDIR_TOKEN".to_owned()),
+            user: Some("MAGIC_USER_TOKEN".to_owned()),
+            env: Some(vec!["KEPT=env-is-the-only-honoured-field".to_owned()]),
+            ..ImageConfig::default()
+        }),
+    );
+    registry.publish_image_with_config(Some("ignored-fields"), layers, config);
+
+    let provider = provider(cache.path());
+    let realization = realize(
+        &provider,
+        &sourced_graph(&registry.reference("ignored-fields")),
+    )
+    .expect("realizes");
+
+    for token in [
+        "MAGIC_ENTRYPOINT_TOKEN",
+        "MAGIC_CMD_TOKEN",
+        "MAGIC_VOLUME_TOKEN",
+        "MAGIC_WORKDIR_TOKEN",
+        "MAGIC_USER_TOKEN",
+    ] {
+        assert!(
+            realization
+                .environment()
+                .iter()
+                .all(|contribution| contribution.name().as_str() != token
+                    && contribution.value().as_str() != token),
+            "{token} must never appear in the contributed environment"
+        );
+        assert!(
+            realization
+                .platform()
+                .iter()
+                .all(|(_, value)| value.as_str() != token),
+            "{token} must never appear as a platform fact"
+        );
+        assert!(
+            realization
+                .provenance()
+                .iter()
+                .all(|(_, value)| value.as_str() != token),
+            "{token} must never appear as provenance -- an ignored field is \
+             never recorded as if it had been honoured"
+        );
+    }
+    assert_eq!(
+        realization.environment().len(),
+        1,
+        "Env is the only one of the six fields this provider reads"
+    );
+    assert_eq!(realization.environment()[0].name().as_str(), "KEPT");
 }
 
 // The one thing this file cannot measure is a public registry: TLS, a real

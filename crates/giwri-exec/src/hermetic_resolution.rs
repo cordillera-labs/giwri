@@ -67,12 +67,39 @@
 //! spike measured Docker's own unprivileged export losing ownership
 //! identically (§9.2), so this is a property of extracting without a mapped
 //! subuid range rather than of `ocirender`. It is the mechanical reason
-//! arbitrary image-user semantics stay deferred to O4.
+//! `config.user` is never read here at all — O4's narrow metadata policy
+//! (`agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md` §8/§13 O4)
+//! leaves arbitrary image-user semantics deferred, not merely unimplemented.
+//!
+//! # O4's narrow metadata policy
+//!
+//! Plan §8 admits exactly one piece of image configuration as a provider
+//! contribution beyond rootfs/platform identity: the image's own `Env`
+//! entries, which [`image_environment`] extracts as this realization's
+//! non-secret provider-default environment
+//! (`crate::process_environment::EffectiveEnvironment::compose` composes it
+//! beneath the Runtime's authored `env`, and authored always wins — R4).
+//! `Entrypoint`, `Cmd`, `Volumes`, `WorkingDir`, and `User` are read by
+//! nothing in this module: GIWRI's authored `command` alone decides argv,
+//! `giwri-sandbox`'s own view semantics alone decide the working directory,
+//! no mount is ever synthesized from `Volumes`, and unprivileged extraction
+//! already makes `User` mechanically unhonourable. A refusal or a fact never
+//! claims to have honoured any of the five.
+//!
+//! A malformed `Env` entry — one line with no `=` at all, or an empty
+//! name before one — is a truthful provider concern rather than a hard
+//! refusal: the entry is silently unusable as a variable assignment, so it is
+//! skipped and its *count* (never its text) is recorded as provenance, the
+//! same "state what was true, bound what could be unbounded" treatment
+//! [`stated_text`](crate::hermetic_provider) gives every other provider
+//! detail. Refusing the whole realization over one broken advisory line would
+//! be treating a non-authoritative provider default as if it were a peer
+//! authority over the Runtime — exactly what R4 already rejects.
 
 use crate::hermetic_blob_cache::BlobCache;
 use giwri_definition::{OciDigest, OciReference};
 use oci_client::client::Config;
-use oci_client::config::ConfigFile;
+use oci_client::config::{Architecture, ConfigFile, Os};
 use oci_client::errors::OciDistributionError;
 use oci_client::manifest::OciImageManifest;
 use oci_client::secrets::RegistryAuth;
@@ -109,6 +136,18 @@ pub(crate) const UNMATERIALIZED: &str = "oci_materialization_failed";
 
 /// The declared runtime named no source for this provider to realize.
 pub(crate) const SOURCELESS: &str = "oci_source_absent";
+
+/// The image's own config/manifest platform does not match the executing
+/// host.
+///
+/// The client's default `platform_resolver` already selects a matching
+/// manifest wherever an index offers a choice, so this is reached only by a
+/// single-manifest or pinned-digest reference that names one platform with no
+/// index to filter it. Refusing here is the only honest answer: a userspace
+/// built for a different OS/architecture cannot execute on this host, and
+/// materializing it anyway would be silent adoption of an unusable rootfs
+/// rather than a truthful provider result.
+pub(crate) const UNSUPPORTED_PLATFORM: &str = "oci_platform_unsupported";
 
 /// Why one authored reference did not become a realization.
 ///
@@ -166,6 +205,14 @@ pub(crate) struct ResolvedUserspace {
     pub(crate) layers: usize,
     pub(crate) operating_system: String,
     pub(crate) architecture: String,
+    /// The image's own `Env` entries that parsed as a well-formed `NAME=VALUE`
+    /// assignment, in the order the config listed them. This is O4's whole
+    /// provider-default environment contribution — nothing else in
+    /// `config.Config` is read into anything.
+    pub(crate) environment: Vec<(String, String)>,
+    /// How many `Env` entries did not parse as `NAME=VALUE` and were skipped.
+    /// Never the malformed text itself — only the count is retained.
+    pub(crate) environment_malformed: usize,
     /// Executor-local, and never identity.
     pub(crate) root: PathBuf,
 }
@@ -216,6 +263,8 @@ async fn obtain(
         annotations: None,
     })
     .map_err(|error| Unrealized::new(UNUSABLE, error))?;
+    honour_platform(&described)?;
+    let (environment, environment_malformed) = image_environment(&described);
 
     let held = acquire(client, cache, &addressed, &manifest).await?;
     let root = if cache.materialized(&manifest_digest) {
@@ -233,8 +282,58 @@ async fn obtain(
         layers: manifest.layers.len(),
         operating_system: described.os.to_string(),
         architecture: described.architecture.to_string(),
+        environment,
+        environment_malformed,
         root,
     })
+}
+
+/// Refuses unless `described`'s platform is the one this host executes.
+///
+/// See this module's doc comment and [`UNSUPPORTED_PLATFORM`] for why this is
+/// a refusal and not a downgrade or a silent import.
+fn honour_platform(described: &ConfigFile) -> Result<(), Unrealized> {
+    let host_os = Os::default();
+    let host_architecture = Architecture::default();
+    if described.os == host_os && described.architecture == host_architecture {
+        return Ok(());
+    }
+    Err(Unrealized::new(
+        UNSUPPORTED_PLATFORM,
+        format!(
+            "image declares {}/{}, this host executes {host_os}/{host_architecture}",
+            described.os, described.architecture
+        ),
+    ))
+}
+
+/// The image's `config.Env` entries, split into well-formed `(name, value)`
+/// pairs and a count of entries that were not.
+///
+/// An entry with no `=` at all, or with nothing before the first `=`, names
+/// no variable and is skipped rather than guessed at. This is total: an image
+/// with no `config` at all, or a `config` with no `Env`, contributes no
+/// environment and no malformed count.
+fn image_environment(described: &ConfigFile) -> (Vec<(String, String)>, usize) {
+    let Some(entries) = described
+        .config
+        .as_ref()
+        .and_then(|config| config.env.as_ref())
+    else {
+        return (Vec::new(), 0);
+    };
+
+    let mut environment = Vec::with_capacity(entries.len());
+    let mut malformed = 0;
+    for entry in entries {
+        match entry.split_once('=') {
+            Some((name, value)) if !name.is_empty() => {
+                environment.push((name.to_owned(), value.to_owned()));
+            }
+            _ => malformed += 1,
+        }
+    }
+    (environment, malformed)
 }
 
 /// Every layer blob, held in this executor's cache and verified against the
@@ -493,5 +592,93 @@ mod tests {
         assert_eq!(unrealized.detail(), "a detail");
         assert_eq!(unrealized.clone(), unrealized);
         assert!(format!("{unrealized:?}").contains("Unrealized"));
+    }
+
+    fn described(config: Option<oci_client::config::Config>) -> ConfigFile {
+        ConfigFile {
+            architecture: Architecture::default(),
+            os: Os::default(),
+            config,
+            ..ConfigFile::default()
+        }
+    }
+
+    /// A config whose platform matches this host is honoured.
+    #[test]
+    fn a_matching_platform_is_honoured() {
+        assert_eq!(honour_platform(&described(None)), Ok(()));
+    }
+
+    /// A config whose platform does not match this host is refused, never
+    /// silently materialized as if it were usable.
+    #[test]
+    fn a_mismatched_platform_is_refused() {
+        let mut mismatched = described(None);
+        mismatched.architecture = Architecture::Other("bogus-arch".to_owned());
+        let refused = honour_platform(&mismatched).expect_err("a mismatched arch is refused");
+        assert_eq!(refused.code(), UNSUPPORTED_PLATFORM);
+        assert!(refused.detail().contains("bogus-arch"));
+
+        let mut wrong_os = described(None);
+        wrong_os.os = Os::Other("bogus-os".to_owned());
+        let refused = honour_platform(&wrong_os).expect_err("a mismatched os is refused");
+        assert_eq!(refused.code(), UNSUPPORTED_PLATFORM);
+        assert!(refused.detail().contains("bogus-os"));
+    }
+
+    /// No `config` at all, or a `config` with no `Env`, contributes no
+    /// environment and no malformed count — total, not a special case.
+    #[test]
+    fn no_config_or_no_env_contributes_nothing() {
+        assert_eq!(image_environment(&described(None)), (Vec::new(), 0));
+        assert_eq!(
+            image_environment(&described(Some(oci_client::config::Config::default()))),
+            (Vec::new(), 0)
+        );
+    }
+
+    fn with_env(entries: Vec<&str>) -> oci_client::config::Config {
+        oci_client::config::Config {
+            env: Some(entries.into_iter().map(str::to_owned).collect()),
+            ..oci_client::config::Config::default()
+        }
+    }
+
+    /// Well-formed `NAME=VALUE` entries become pairs, in order.
+    #[test]
+    fn well_formed_env_entries_become_ordered_pairs() {
+        let config = with_env(vec!["PATH=/usr/bin", "LANG=C"]);
+        assert_eq!(
+            image_environment(&described(Some(config))),
+            (
+                vec![
+                    ("PATH".to_owned(), "/usr/bin".to_owned()),
+                    ("LANG".to_owned(), "C".to_owned())
+                ],
+                0
+            )
+        );
+    }
+
+    /// An entry with no `=`, or with an empty name before one, is skipped and
+    /// counted rather than guessed at or refused.
+    #[test]
+    fn malformed_entries_are_skipped_and_counted_not_guessed_at() {
+        let config = with_env(vec!["GOOD=ok", "NO_EQUALS_SIGN", "=no-name"]);
+        assert_eq!(
+            image_environment(&described(Some(config))),
+            (vec![("GOOD".to_owned(), "ok".to_owned())], 2)
+        );
+    }
+
+    /// A value itself containing `=` is split only on the first one, so a
+    /// value that legitimately contains `=` is preserved whole.
+    #[test]
+    fn only_the_first_equals_sign_splits_name_from_value() {
+        let config = with_env(vec!["OPTS=a=b=c"]);
+        assert_eq!(
+            image_environment(&described(Some(config))),
+            (vec![("OPTS".to_owned(), "a=b=c".to_owned())], 0)
+        );
     }
 }

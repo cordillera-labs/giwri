@@ -303,6 +303,8 @@ GIWRI must not make OCI layer formats, registry protocols, whiteout handling, im
 
 OCI is a runtime source/provider ecosystem. The Waking still runs under GIWRI's own execution lifecycle and sandbox policy.
 
+M2.2 O4 lands the narrow metadata policy this admits: the image config's `Env` entries become the OCI realization's provider-default environment contribution, composing beneath the Runtime's authored `env` under §9's rule below (authored wins a collision). A config/manifest platform that does not match the executing host is refused at resolution rather than adopted. `Entrypoint`, `Cmd`, `Volumes`, `WorkingDir`, and `User` are read by nothing: GIWRI's authored `command` alone decides argv, `giwri-sandbox`'s own view semantics alone decide the working directory, no mount is synthesized from `Volumes`, and unprivileged layer extraction already flattens image `uid`/`gid` onto the extracting user, which is the mechanical reason `User` stays unhonoured rather than merely unimplemented.
+
 ### 4.3 Future providers
 
 Other providers may be added if real workloads justify them. The executor and Waking lifecycle should depend on the provider-neutral realization contract rather than on Nix or OCI APIs.
