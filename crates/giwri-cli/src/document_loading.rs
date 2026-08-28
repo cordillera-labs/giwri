@@ -284,4 +284,38 @@ mod tests {
         };
         assert_eq!(flagged.resolve().unwrap(), PathBuf::from("b"));
     }
+
+    /// The shipped examples are operator-facing documentation, and a schema
+    /// bump that regenerates every test fixture would otherwise rot them
+    /// silently: nothing else in the workspace reads them. Every
+    /// `examples/*/ritual.toml` must load — parse, carry canonical domain
+    /// identities, and validate as a graph — at the current schema.
+    #[test]
+    fn every_shipped_example_loads_at_the_current_schema() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("examples");
+        let mut loaded = 0;
+        for entry in fs::read_dir(&examples).expect("the examples directory ships with the repo") {
+            let ritual = entry
+                .expect("a readable directory entry")
+                .path()
+                .join("ritual.toml");
+            if !ritual.is_file() {
+                continue;
+            }
+            let outcome = load(&ritual);
+            let description = format!(
+                "{} must load at the current schema: {outcome:?}",
+                ritual.display()
+            );
+            assert!(outcome.is_ok(), "{description}");
+            loaded += 1;
+        }
+        assert!(
+            loaded >= 3,
+            "the shipped examples were found and loaded, not silently skipped: {loaded}"
+        );
+    }
 }

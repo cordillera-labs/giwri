@@ -1,0 +1,49 @@
+giwri_schema = "0.2.3"
+
+[ritual]
+name = "least-authority"
+entries = ["repair"]
+default-runtime = "test"
+
+# Three Runtimes, three authority envelopes. Capabilities and secrets live
+# exclusively on the named Runtime a Summon selects: a Summon may neither
+# narrow nor extend them, so reading one definition answers "what can this
+# process reach?" completely.
+
+# The agent Runtime: network, plus its own credential — and only its own.
+[ritual.runtime.agent]
+source = { oci = "docker.io/library/busybox:latest" }
+capabilities = ["network"]
+secrets = [{ ref = "model", env = "MODEL_API_KEY" }]
+
+# The test Runtime: nothing. No network, no secrets.
+[ritual.runtime.test]
+source = { oci = "docker.io/library/busybox:latest" }
+
+# The publish Runtime: network, plus a file-delivered credential of its own.
+[ritual.runtime.publish]
+source = { oci = "docker.io/library/busybox:latest" }
+capabilities = ["network"]
+secrets = [{ ref = "publish", file = "publish-token" }]
+
+# Each witness records what the payload could and could not see. `absent`
+# lines are the point: separation is not the payload's restraint, the other
+# Runtime's credential is simply not there.
+[ritual.summon.repair]
+runtime = "agent"
+command = ["/bin/sh", "-c", "printf 'model=%s publish-token=%s\n' \"${MODEL_API_KEY:+present}\" \"${GIWRI_SECRET_FILE_PUBLISH:-absent}\" > /work/patch.txt"]
+binding = [{ kind = "create", path = "/work/" }]
+slots.patch = { path = "/work/patch.txt", kind = "file" }
+
+[ritual.summon.offline-test]
+command = ["/bin/sh", "-c", "cat /in/patch.txt > /results/report.txt; printf 'model=%s publish-token=%s\n' \"${MODEL_API_KEY:-absent}\" \"${GIWRI_SECRET_FILE_PUBLISH:-absent}\" >> /results/report.txt"]
+input = [{ from = "repair.patch", target = "/in/patch.txt", access = "read" }]
+binding = [{ kind = "create", path = "/results/" }]
+slots.report = { path = "/results/report.txt", kind = "file" }
+
+[ritual.summon.publish]
+runtime = "publish"
+command = ["/bin/sh", "-c", "cat /in/report.txt > /out/published.txt; printf 'publish=%s model=%s\n' \"$(cat \"$GIWRI_SECRET_FILE_PUBLISH\" > /dev/null && echo readable)\" \"${MODEL_API_KEY:-absent}\" >> /out/published.txt"]
+input = [{ from = "offline-test.report", target = "/in/report.txt", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.published = { path = "/out/published.txt", kind = "file" }
