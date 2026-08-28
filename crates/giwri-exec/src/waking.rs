@@ -88,13 +88,13 @@
 //! the effective ceiling all already are.
 
 use crate::activation::{ActivationPlan, plan_reuse};
-use crate::bootstrap_runtime::BootstrapProvider;
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeSummary, EvidenceRetention,
     ExecutionRecordError, HarvestEvidenceError, HarvestedValue, ObtainedRuntimeReference, Waking,
     WakingResult, harvest_evidence, record_terminal, record_waking,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
+use crate::hermetic_provider::select_provider;
 use crate::input_conflict::TerminalDisposition;
 use crate::materialization_cache::MaterializationCache;
 use crate::process_environment::EffectiveEnvironment;
@@ -281,12 +281,16 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// to (R0/R1). Every attempt — sandboxed or not — obtains a
     /// `RuntimeResolutionResult` through the provider boundary before its
     /// Waking is authorized, and the Waking records exactly the successful
-    /// result it used. M2.1's only provider is the deliberately weak bootstrap
-    /// one (R3), whose realization is ambient host userspace and which
-    /// [`crate::BootstrapProvider::available`] never offers for reuse, so every
-    /// Waking here names a fresh honest observation rather than one result
-    /// reused as if the host were immutable (§6). A hermetic provider replaces
-    /// the provider without moving this seam.
+    /// result it used. Which provider that is depends only on `runtime`'s own
+    /// declared source (Milestone 2.2 O1): a Runtime with no declared source
+    /// still routes to the deliberately weak bootstrap provider (R3), whose
+    /// realization is ambient host userspace and which
+    /// [`crate::BootstrapProvider::available`] never offers for reuse, so
+    /// every Waking under it names a fresh honest observation rather than one
+    /// result reused as if the host were immutable (§6). A Runtime that
+    /// declares a source routes to that provider's adapter instead — this
+    /// generic method never learns which one, or whether it succeeded for a
+    /// reason other than "the pinned definition asked for it".
     ///
     /// # Errors
     ///
@@ -315,14 +319,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // refusal here must stop before a Waking exists rather than after an
         // execution view has been built for one that will not happen.
         let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
-        let obtained = resolve_runtime(
-            self.content,
-            self.registry,
-            &BootstrapProvider::new(),
-            &request,
-            self.clock,
-        )
-        .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
+        let provider = select_provider(runtime.definition());
+        let obtained =
+            resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
+                .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
 
         let attempt_root = self.workspace.join(plan.activation().to_string());
         let view_root = attempt_root.join("view");
@@ -778,7 +778,14 @@ impl AttemptedOutcome {
 static NO_SECRET_SOURCE: InvocationSecretSource = InvocationSecretSource::empty();
 
 /// The non-secret environment one realization contributes, as a map.
-fn provider_default(realization: &impl RuntimeRealization) -> BTreeMap<String, String> {
+///
+/// Takes a trait object rather than `impl RuntimeRealization`: this is a
+/// small, non-perf-critical helper called from exactly one seam (below), and
+/// a generic here would monomorphize separately per calling crate for the
+/// concrete realization type each one routes through, which is a known
+/// source-coverage instrumentation gap for cross-crate generics rather than
+/// a difference in what actually runs.
+fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
     realization
         .environment()
         .iter()
@@ -905,8 +912,10 @@ pub enum ExecutionFailure {
     /// this is an infrastructure/staging failure rather than a declared input
     /// the workflow did not provide.
     Staging(Box<AssemblyError>),
-    /// The bootstrap Runtime this unsandboxed attempt would run under could
-    /// not be durably resolved (R3). No Waking exists: this is checked
+    /// The provider selected for this attempt's pinned Runtime — the
+    /// bootstrap provider (R3) when it declares no source, or a hermetic
+    /// provider such as OCI's (Milestone 2.2 O1) when it does — could not
+    /// durably resolve a realization. No Waking exists: this is checked
     /// before authorization, exactly as a staging failure is.
     RuntimeUnavailable(Box<RuntimeResolutionError>),
     /// The Waking could not be made authoritative. No process was started,
@@ -954,7 +963,7 @@ impl fmt::Display for ExecutionFailure {
             ),
             Self::RuntimeUnavailable(error) => write!(
                 f,
-                "the bootstrap Runtime could not be durably resolved, so no Waking was \
+                "the Runtime could not be durably resolved, so no Waking was \
                  authorized: {error}"
             ),
             Self::Authorization(error) => write!(
@@ -1209,7 +1218,7 @@ mod tests {
     /// `script`.
     fn secret_fixture(secrets: &str, script: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.2.3\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"build\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"{script}\"]\n\
              ambiguous_retry = \"unsafe\"\n"
@@ -1278,7 +1287,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -1372,7 +1381,7 @@ mod tests {
         assert!(
             failure
                 .to_string()
-                .contains("the bootstrap Runtime could not be durably resolved")
+                .contains("the Runtime could not be durably resolved")
         );
         assert!(std::error::Error::source(&failure).is_some());
 
@@ -1396,6 +1405,65 @@ mod tests {
                 .iter()
                 .any(|entry| entry.starts_with("launch:")),
             "the same sandbox is reached the moment authorization finalizes"
+        );
+    }
+
+    /// A Runtime declaring a provider source (Milestone 2.2 O1) routes to
+    /// that provider's adapter rather than silently executing against host
+    /// userspace. The one landed adapter is a truthful skeleton that always
+    /// refuses today, so this attempt yields exactly the same shape of
+    /// failure R3's bootstrap unavailability does —
+    /// `ExecutionFailure::RuntimeUnavailable`, no Waking, and the sandbox
+    /// never reached — proving the zero-Waking law holds for a
+    /// provider-routed Runtime and not only for the bootstrap one.
+    #[test]
+    fn a_runtime_declaring_a_provider_source_routes_away_from_the_host_and_yields_zero_wakings() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::refusing(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let document = concat!(
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
+            "runtime.hermetic = { source = { oci = \"example.test/base:v1\" } }\n",
+            "default-runtime = \"hermetic\"\nname = \"r\"\nentries = [\"only\"]\n\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        let ritual = RitualDocument::parse(document)
+            .expect("the document parses")
+            .ritual;
+        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let runtime = giwri_definition::effective_runtime(&graph, &name("only"))
+            .expect("the fixture declares this Summon");
+
+        let plan = shell("printf ran > /dev/null", "");
+        let failure = executor
+            .execute(&plan, runtime)
+            .expect_err("the OCI adapter is a truthful skeleton that always refuses today");
+
+        assert!(matches!(failure, ExecutionFailure::RuntimeUnavailable(_)));
+        assert!(
+            entries(&timeline).is_empty(),
+            "the refusal happens before the sandbox is ever reached, so nothing is logged to it"
+        );
+        assert_eq!(
+            failure.ambiguous_waking(),
+            None,
+            "nothing was authorized, so nothing can have run"
+        );
+        assert!(!failure.may_have_executed());
+        assert!(
+            failure
+                .to_string()
+                .contains("the Runtime could not be durably resolved")
         );
     }
 
@@ -1883,7 +1951,7 @@ mod tests {
         assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
 
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -2421,7 +2489,7 @@ mod tests {
     fn the_specification_is_told_the_selected_runtimes_authored_environment() {
         let engine = engine();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
@@ -2545,7 +2613,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.2\"\n\n",
+                "giwri_schema = \"0.2.3\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\n",
                 "command = [\"/bin/sh\", \"-c\", \"printf hello > dist/report.txt\"]\n",
@@ -2642,7 +2710,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.2\"\n\n",
+                "giwri_schema = \"0.2.3\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"exit 4\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
@@ -2710,7 +2778,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.2\"\n\n",
+                "giwri_schema = \"0.2.3\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",

@@ -420,7 +420,37 @@ pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> Canonica
         })
         .collect();
     push_unless_empty(&mut members, "secret", canonical_set(secrets));
+    // `source` is execution-relevant and non-secret (Milestone 2.2 O1): which
+    // provider realizes this Runtime, and that provider's own reference, is
+    // exactly the kind of environment-contract fact `capabilities`, `env`,
+    // and `secrets` already are. Absence is absence, matching every other
+    // omitted member this record digests.
+    if let Some(source) = &runtime.source {
+        members.push(member("source", runtime_source_record(source)));
+    }
     CanonicalJson::object_of_distinct_members(members)
+}
+
+fn runtime_source_record(source: &crate::runtime_source::RuntimeSource) -> CanonicalJson {
+    match source {
+        crate::runtime_source::RuntimeSource::Oci(oci) => {
+            let reference = oci.reference();
+            let mut members = vec![member(
+                "repository",
+                CanonicalJson::string(reference.repository()),
+            )];
+            if let Some(tag) = reference.tag() {
+                members.push(member("tag", CanonicalJson::string(tag.as_str())));
+            }
+            if let Some(digest) = reference.digest() {
+                members.push(member("digest", CanonicalJson::string(digest.as_str())));
+            }
+            CanonicalJson::object_of_distinct_members(vec![member(
+                "oci",
+                CanonicalJson::object_of_distinct_members(members),
+            )])
+        }
+    }
 }
 
 /// Which spelling of an authored path a record states.
@@ -607,7 +637,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.2.2\"\n",
+                "giwri_schema = \"0.2.3\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -624,7 +654,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n",
+        "giwri_schema = \"0.2.3\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -641,7 +671,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.2.2","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.2.3","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "a Runtime declaring nothing records an empty definition",
@@ -656,7 +686,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n",
+            "giwri_schema = \"0.2.3\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
@@ -697,7 +727,7 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.2.2","#,
+                r#""name":"r","ritual_schema":"0.2.3","#,
                 r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""ambiguous_retry":"safe","#,
@@ -717,7 +747,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n",
+            "giwri_schema = \"0.2.3\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -832,7 +862,7 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes moved to `0.2.2`, and the overlay domain — which that
+    /// the author writes moved to `0.2.3`, and the overlay domain — which that
     /// row deliberately did not move — still records `0.0.1`, so every stored
     /// `normalized-fault-overlay` digest survives the bump byte for byte. The
     /// Ritual domain, which the row did move, records the new version and
@@ -844,10 +874,10 @@ mod tests {
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use crate::document::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.2.2");
+        assert_eq!(SCHEMA_VERSION, "0.2.3");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
-        assert_eq!(schemas.ritual.to_string(), "0.2.2");
+        assert_eq!(schemas.ritual.to_string(), "0.2.3");
 
         let overlay = FaultOverlay {
             root_seed: "b7f2".to_owned(),
@@ -872,7 +902,7 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.2.2""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.2.3""#),
             "while the moved domain carries the new surface version"
         );
     }
@@ -889,7 +919,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.2.2","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.2.3","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "neither `env` nor `secrets` was authored, so neither member appears"
@@ -904,7 +934,7 @@ mod tests {
     #[test]
     fn runtime_secret_requirements_record_reference_and_delivery_as_a_set() {
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n",
+            "giwri_schema = \"0.2.3\"\n",
             "[ritual]\n",
             "default-runtime = \"publish\"\n",
             "name = \"r\"\n",
@@ -961,7 +991,7 @@ mod tests {
     #[test]
     fn runtime_env_is_a_keyed_map_absent_when_omitted() {
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n",
+            "giwri_schema = \"0.2.3\"\n",
             "[ritual]\n",
             "runtime.local.capabilities = []\n",
             "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",

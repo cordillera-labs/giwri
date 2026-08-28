@@ -16,6 +16,7 @@ use crate::authored_duration::AuthoredDuration;
 use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
+use crate::runtime_source::{OciReference, OciRuntimeSource, RuntimeSource};
 use crate::scope::ViewPath;
 use crate::secret_requirement::{
     EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
@@ -201,11 +202,18 @@ impl fmt::Display for Capability {
 /// only. A secret *value* has no representation on this surface — see
 /// [`SecretRequirement`] — so no authored document, no normalized record, and
 /// no Runtime-definition identity can hold one.
+///
+/// `source` is the Runtime's optional declared provider source (Milestone 2.2
+/// O1, `giwri_schema = "0.2.3"`): a tagged table naming which provider
+/// realizes this Runtime's userspace and that provider's own reference. A
+/// Runtime with no `source` keeps meaning today's bootstrap/host realization,
+/// unchanged. See [`RuntimeSource`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeDefinition {
     pub capabilities: Vec<Capability>,
     pub env: BTreeMap<String, String>,
     pub secrets: Vec<SecretRequirement>,
+    pub source: Option<RuntimeSource>,
 }
 
 impl RuntimeDefinition {
@@ -279,11 +287,16 @@ impl RuntimeDefinition {
             }
             None => Vec::new(),
         };
+        let source = match reader.optional("source") {
+            Some(entry) => Some(parse_runtime_source(&entry)?),
+            None => None,
+        };
         reader.finish()?;
         Ok(Self {
             capabilities,
             env,
             secrets,
+            source,
         })
     }
 
@@ -336,6 +349,25 @@ fn parse_secret_requirement(value: &ValueReader<'_>) -> Result<SecretRequirement
         reference,
         delivery,
     })
+}
+
+/// Parses one Runtime's `source` tagged table.
+///
+/// V1 admits exactly one tag, `oci`; an authored key other than `oci` is
+/// refused as unknown by [`TableReader::finish`], exactly as every other
+/// closed surface in this module is. A later provider's tag joins this same
+/// match arm by arm, never by displacing it.
+fn parse_runtime_source(value: &ValueReader<'_>) -> Result<RuntimeSource> {
+    let mut reader = value.table()?;
+    let oci = reader.optional("oci");
+    // Claim every recognized tag before deciding one is missing, so an
+    // unrecognized tag such as a future `nix` is reported as the unknown key
+    // it is rather than being masked by "no `oci` was authored either".
+    reader.finish()?;
+    let oci = oci.ok_or_else(|| value.error(DefinitionErrorKind::MissingKey))?;
+    let reference = OciReference::parse(oci.string()?)
+        .map_err(|error| oci.error(DefinitionErrorKind::InvalidOciReference(error)))?;
+    Ok(RuntimeSource::Oci(OciRuntimeSource::new(reference)))
 }
 
 /// How a consumer's view exposes a bound value. V1 declares reads only.
@@ -1052,14 +1084,14 @@ mod tests {
     /// Runtime of its own, for the tests whose subject *is* the Runtime
     /// declaration.
     fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.2.2\"\n[ritual]\n{body}\n");
+        let text = format!("giwri_schema = \"0.2.3\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
         let text = format!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
         );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
@@ -1469,6 +1501,122 @@ mod tests {
         );
     }
 
+    /// A Runtime with no `source` keeps meaning today's bootstrap/host
+    /// realization: the field is absent, not a distinguished "bootstrap"
+    /// variant.
+    #[test]
+    fn a_runtime_with_no_source_declares_none() {
+        let declared = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"local\"\n",
+            "[ritual.runtime.local]\n",
+            "capabilities = []\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ))
+        .unwrap();
+        assert_eq!(declared.runtimes[&name("local")].source, None);
+    }
+
+    /// The one V1 tag, `oci`, parses into the reference the Runtime declares.
+    #[test]
+    fn a_runtime_declares_an_oci_source() {
+        fn runtime(source: &str) -> std::result::Result<Ritual, DefinitionError> {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"agent\"\n",
+                    "[ritual.runtime.agent]\n",
+                    "{}",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                source
+            ))
+        }
+
+        let declared =
+            runtime("source = { oci = \"example.test/base:v1\" }\n").expect("a valid reference");
+        let source = declared.runtimes[&name("agent")]
+            .source
+            .as_ref()
+            .expect("the source was declared");
+        let RuntimeSource::Oci(oci) = source;
+        assert_eq!(oci.reference().repository(), "example.test/base");
+        assert_eq!(
+            oci.reference()
+                .tag()
+                .map(crate::runtime_source::OciTag::as_str),
+            Some("v1")
+        );
+        assert_eq!(
+            oci.reference().immutability(),
+            crate::runtime_source::OciImmutability::Mutable
+        );
+    }
+
+    /// A malformed OCI reference is a located rejection naming the exact key,
+    /// never a silently accepted string.
+    #[test]
+    fn a_malformed_oci_reference_is_a_located_rejection() {
+        let rejected = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"agent\"\n",
+            "[ritual.runtime.agent]\n",
+            "source = { oci = \"\" }\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(rejected.location(), "ritual.runtime.agent.source.oci");
+        assert_eq!(
+            rejected.kind(),
+            &DefinitionErrorKind::InvalidOciReference(
+                crate::runtime_source::OciReferenceError::Empty
+            )
+        );
+    }
+
+    /// The `source` table is closed: only `oci` is admitted today, and an
+    /// unrecognized tag or a missing one is a located rejection rather than a
+    /// silently ignored key.
+    #[test]
+    fn the_source_table_admits_only_the_oci_tag() {
+        let missing = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"agent\"\n",
+            "[ritual.runtime.agent]\n",
+            "source = {}\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(missing.location(), "ritual.runtime.agent.source");
+        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
+
+        let unknown = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"agent\"\n",
+            "[ritual.runtime.agent]\n",
+            "source = { nix = \"./runtime#offline\" }\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(
+            unknown.kind(),
+            &DefinitionErrorKind::UnknownKey("nix".to_owned())
+        );
+    }
+
     /// Every way a secret requirement can fail to name one credential and one
     /// destination, each rejected at the authored entry that failed.
     #[test]
@@ -1636,6 +1784,7 @@ mod tests {
             capabilities: vec![Capability::Network],
             env: BTreeMap::new(),
             secrets: Vec::new(),
+            source: None,
         };
 
         for (body, runtime, authority, expected) in [
@@ -2151,7 +2300,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.2.2\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.2.3\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),

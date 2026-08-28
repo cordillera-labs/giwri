@@ -220,6 +220,8 @@ mod view_assembly;
 // mechanism on Linux and a vocabulary everywhere. Gating by target keeps a
 // non-Linux build compiling everything that is not a running process.
 #[cfg(target_os = "linux")]
+mod hermetic_provider;
+#[cfg(target_os = "linux")]
 mod waking;
 
 #[cfg(test)]
