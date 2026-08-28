@@ -1,0 +1,268 @@
+//! `giwri init`: establish a project root explicitly, with a starter
+//! configuration that documents itself.
+//!
+//! The substrates a project is made of already come into being implicitly —
+//! the engine substrate on the first `awaken`/`capture`, the definition
+//! history on the first `ritual track` — and this command changes none of
+//! that. What has no other origin is `giwri.toml`: `capture` requires one and
+//! nothing writes one, so a new project's first contact with the
+//! configuration surface would otherwise be an error message. `init` writes a
+//! starter whose commented sections describe the surface in place, and
+//! refuses to touch a configuration that already exists — it initializes,
+//! it never reinitializes.
+
+use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use giwri_definition::SCHEMA_VERSION;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// The `--json` payload of a successful `init`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitPayload {
+    /// The project name the starter configuration declares.
+    pub project: String,
+    /// The configuration file that was written.
+    pub configuration: String,
+}
+
+/// The starter `giwri.toml` for a project named `name`.
+///
+/// Everything beyond the two required declarations is present as commentary:
+/// the file teaches its own surface, and every commented option is real —
+/// uncommenting it (with real values) must always yield a configuration the
+/// current schema accepts.
+fn starter_configuration(name: &str) -> String {
+    format!(
+        r#"# giwri project configuration.
+#
+# This file and the project's Ritual root documents are one authored surface
+# across several files: they declare the same giwri_schema constant, and it
+# moves in lockstep when the surface changes. Which paths participate in a
+# Capture is answered by this file alone — there is deliberately no separate
+# ignore file.
+
+giwri_schema = "{SCHEMA_VERSION}"
+
+[project]
+name = "{name}"
+
+# --- Capture ----------------------------------------------------------------
+# `giwri capture` preserves the mutable project root as one immutable,
+# durably recorded observation. With no [capture] table the whole project
+# root participates. GIWRI's own engine state under .giwri/ is always
+# excluded, unconditionally, and Git's .git/ administrative state is never
+# captured as project content.
+#
+# [capture]
+# # Narrow what participates; omission means the whole project root.
+# include = ["src/", "docs/"]
+# # Refine the effective boundary: excluded from whatever include selects.
+# exclude = ["target/", "node_modules/"]
+
+# --- Tracked Rituals --------------------------------------------------------
+# Project-facing aliases for tracked Ritual definition histories. Establish
+# one with `giwri ritual track <path>`: the operation records the history and
+# prints the exact stanza to declare here. The values below are schematic —
+# the real identities come from that operation's output.
+#
+# [rituals.build]
+# # The tracked document's project-root-relative path.
+# path = "ritual.toml"
+# # The authoritative Grimoire this alias consumes.
+# grimoire = "grimoire:00000000-0000-0000-0000-000000000000"
+# # The Bloodline ordinary operations select through, when one is maintained.
+# default_bloodline = "bloodline:00000000-0000-0000-0000-000000000000"
+
+# --- What happens next ------------------------------------------------------
+# giwri validate <ritual.toml>   parse and graph-validate a Ritual document
+# giwri awaken <ritual.toml>     execute its declared entries (the engine
+#                                substrate under .giwri/ is created on first
+#                                use; no further initialization exists)
+# giwri capture                  preserve this project root as an observation
+# giwri ritual track <path>      establish a document's definition history
+# giwri why ...                  ask the recorded history why a fact holds
+"#
+    )
+}
+
+/// The project name a root directory implies: its own name, when it has a
+/// spellable one.
+fn implied_name(project_root: &Path) -> String {
+    project_root.file_name().map_or_else(
+        || "project".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+fn summary_line(payload: &InitPayload) -> String {
+    format!(
+        "initialized project '{}': {} written",
+        payload.project, payload.configuration
+    )
+}
+
+/// Writes the starter configuration for the project rooted at `project_root`.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the refusal: the root is not an existing
+/// directory, a `giwri.toml` already exists there (this command never
+/// overwrites one), or the file could not be written.
+pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
+    if !project_root.is_dir() {
+        return Err(GiwriError::from(CliError::new(
+            project_root.display().to_string(),
+            CliErrorKind::ProjectRootMissing,
+        )));
+    }
+    let configuration = project_root.join("giwri.toml");
+    if configuration.exists() {
+        return Err(GiwriError::from(CliError::new(
+            configuration.display().to_string(),
+            CliErrorKind::ProjectAlreadyInitialized,
+        )));
+    }
+
+    let name = implied_name(project_root);
+    std::fs::write(&configuration, starter_configuration(&name)).map_err(|source| {
+        GiwriError::from(CliError::new(
+            configuration.display().to_string(),
+            CliErrorKind::UnwritableProjectConfiguration(source.to_string()),
+        ))
+    })?;
+
+    let payload = InitPayload {
+        project: name,
+        configuration: configuration.display().to_string(),
+    };
+    Ok(crate::execute::render_success(
+        json,
+        Vec::new(),
+        payload.clone(),
+        |_| summary_line(&payload),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use giwri_definition::ProjectConfig;
+    use std::fs;
+    use tempfile::TempDir;
+
+    /// The starter must parse as-written: a generated configuration the
+    /// current schema refuses would teach the surface wrongly from the first
+    /// minute of a project's life.
+    #[test]
+    fn the_starter_configuration_parses_at_the_current_schema() {
+        let config = ProjectConfig::parse(&starter_configuration("fresh")).unwrap();
+        assert_eq!(config.project.name, "fresh");
+        assert!(
+            config.rituals.is_empty(),
+            "the tracked-Ritual stanzas are commentary until `ritual track` supplies real ones"
+        );
+        assert!(
+            config.capture.include.is_none() && config.capture.exclude.is_empty(),
+            "the Capture boundary defaults to the whole root until authored"
+        );
+    }
+
+    /// The commented options are real surface, not lore: uncommenting the
+    /// Capture table exactly as shown must yield a configuration the current
+    /// schema accepts.
+    #[test]
+    fn the_commented_capture_options_uncomment_into_a_valid_configuration() {
+        let starter = starter_configuration("fresh");
+        let mut uncommented = String::new();
+        for line in starter.lines() {
+            let candidate = line.strip_prefix("# ").unwrap_or(line);
+            // Only the Capture section's example lines round-trip verbatim;
+            // prose comments stay comments (they begin with another `#` or
+            // ordinary words that are not TOML).
+            if candidate.starts_with("[capture]")
+                || candidate.starts_with("include = ")
+                || candidate.starts_with("exclude = ")
+            {
+                uncommented.push_str(candidate);
+            } else {
+                uncommented.push_str(line);
+            }
+            uncommented.push('\n');
+        }
+        let config = ProjectConfig::parse(&uncommented).unwrap();
+        assert_eq!(
+            config.capture.include.as_ref().map(Vec::len),
+            Some(2),
+            "the example include patterns are accepted as authored"
+        );
+        assert_eq!(config.capture.exclude.len(), 2);
+    }
+
+    #[test]
+    fn init_writes_the_starter_and_reports_it() {
+        let root = TempDir::new().unwrap();
+        let rendered = run(false, root.path()).unwrap();
+        let name = root.path().file_name().unwrap().to_string_lossy();
+        assert!(rendered.contains(&format!("initialized project '{name}'")));
+        let written = fs::read_to_string(root.path().join("giwri.toml")).unwrap();
+        ProjectConfig::parse(&written).expect("what init writes, the schema accepts");
+    }
+
+    #[test]
+    fn init_refuses_to_reinitialize() {
+        let root = TempDir::new().unwrap();
+        run(false, root.path()).unwrap();
+        let error = run(false, root.path()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "project_already_initialized"
+        );
+        assert_eq!(
+            error.location(),
+            root.path().join("giwri.toml").display().to_string()
+        );
+    }
+
+    /// An unwritable root refuses with the write failure located at the file
+    /// it could not create.
+    #[test]
+    fn an_unwritable_root_is_a_located_refusal() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = TempDir::new().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let error = run(false, root.path()).unwrap_err();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_project_configuration"
+        );
+        assert_eq!(
+            error.location(),
+            root.path().join("giwri.toml").display().to_string()
+        );
+    }
+
+    #[test]
+    fn a_missing_project_root_is_a_located_refusal() {
+        let error = run(false, Path::new("/nonexistent/giwri-init-root")).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "project_root_missing");
+    }
+
+    #[test]
+    fn the_json_payload_names_the_project_and_the_file() {
+        let root = TempDir::new().unwrap();
+        let rendered = run(true, root.path()).unwrap();
+        let envelope: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(
+            envelope["payload"]["configuration"],
+            root.path().join("giwri.toml").display().to_string()
+        );
+    }
+
+    /// A root spelled as `.` has no file name; the starter still gets a name
+    /// rather than an empty one.
+    #[test]
+    fn a_nameless_root_still_names_its_project() {
+        assert_eq!(implied_name(Path::new("/")), "project");
+    }
+}

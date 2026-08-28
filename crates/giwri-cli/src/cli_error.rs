@@ -55,6 +55,11 @@ pub enum CliErrorKind {
     /// `ritual --note`: the given value cannot be preserved as the
     /// operation's explanatory message.
     InvalidProvenanceNote(OperationMessageError),
+    /// `init`: a `giwri.toml` already exists at the project root. This
+    /// command initializes; it never overwrites an existing configuration.
+    ProjectAlreadyInitialized,
+    /// `init`: the starter configuration could not be written.
+    UnwritableProjectConfiguration(String),
 }
 
 impl fmt::Display for CliErrorKind {
@@ -100,6 +105,15 @@ impl fmt::Display for CliErrorKind {
             }
             Self::InvalidProvenanceNote(error) => {
                 write!(f, "'--note' cannot be preserved: {error}")
+            }
+            Self::ProjectAlreadyInitialized => f.write_str(
+                "a giwri.toml already exists here; init never overwrites an existing configuration",
+            ),
+            Self::UnwritableProjectConfiguration(message) => {
+                write!(
+                    f,
+                    "the starter configuration could not be written: {message}"
+                )
             }
         }
     }
@@ -344,6 +358,16 @@ mod tests {
             (
                 CliErrorKind::InvalidProvenanceNote(malformed_note()),
                 format!("'--note' cannot be preserved: {}", malformed_note()),
+            ),
+            (
+                CliErrorKind::ProjectAlreadyInitialized,
+                "a giwri.toml already exists here; init never overwrites an existing \
+                 configuration"
+                    .to_owned(),
+            ),
+            (
+                CliErrorKind::UnwritableProjectConfiguration("denied".to_owned()),
+                "the starter configuration could not be written: denied".to_owned(),
             ),
         ];
         for (kind, message) in cases {

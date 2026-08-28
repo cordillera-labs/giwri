@@ -158,6 +158,8 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
         CliErrorKind::InvalidRitualName(_) => "invalid_ritual_name",
         CliErrorKind::InvalidProvenanceNote(_) => "invalid_provenance_note",
+        CliErrorKind::ProjectAlreadyInitialized => "project_already_initialized",
+        CliErrorKind::UnwritableProjectConfiguration(_) => "unwritable_project_configuration",
     }
 }
 
@@ -705,6 +707,14 @@ mod tests {
                     giwri_core::OperationMessage::new("").unwrap_err(),
                 ),
                 "invalid_provenance_note",
+            ),
+            (
+                CliErrorKind::ProjectAlreadyInitialized,
+                "project_already_initialized",
+            ),
+            (
+                CliErrorKind::UnwritableProjectConfiguration(String::new()),
+                "unwritable_project_configuration",
             ),
         ];
         for (kind, expected) in cases {

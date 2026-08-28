@@ -49,6 +49,12 @@ pub struct Cli {
 
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum Command {
+    /// Establish this directory as a project root: write a starter
+    /// `giwri.toml` whose commented sections document the configuration
+    /// surface in place. Never overwrites an existing configuration; the
+    /// engine substrate and definition history still come into being on
+    /// their own first use.
+    Init,
     /// Parse and graph-validate a Ritual root document.
     Validate {
         #[command(flatten)]
@@ -299,6 +305,7 @@ mod tests {
     /// string carries the same fact without an uncoverable branch.
     fn shape(command: &Command) -> String {
         match command {
+            Command::Init => "init".to_owned(),
             Command::Validate { .. } => "validate".to_owned(),
             Command::Inspect { .. } => "inspect".to_owned(),
             Command::Why { question, .. } => format!(
@@ -337,6 +344,12 @@ mod tests {
     fn ritual_migrate_names_no_document() {
         let cli = Cli::try_parse_from(["giwri", "ritual", "migrate"]).unwrap();
         assert_eq!(shape(&cli.command), "ritual.migrate");
+    }
+
+    #[test]
+    fn init_parses_with_no_arguments_of_its_own() {
+        let cli = Cli::try_parse_from(["giwri", "init"]).unwrap();
+        assert_eq!(shape(&cli.command), "init");
     }
 
     #[test]

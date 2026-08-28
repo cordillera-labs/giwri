@@ -79,6 +79,7 @@ mod error_code;
 mod exec_error;
 mod execute;
 mod identity_payload;
+mod init_command;
 mod inspect_command;
 mod provenance;
 mod publish_command;

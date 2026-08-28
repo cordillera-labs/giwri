@@ -173,15 +173,15 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 err,
             );
         }
+        Command::Init => {
+            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            let rendered = crate::init_command::run(cli.json, &project_root);
+            return report_rendered(rendered, cli.json, out, err);
+        }
         Command::Capture => {
             let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
-            return match crate::capture_command::run(cli.json, &project_root) {
-                Ok(rendered) => {
-                    let _ = writeln!(out, "{rendered}");
-                    ExitCode::from(EXIT_SUCCESS)
-                }
-                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
-            };
+            let rendered = crate::capture_command::run(cli.json, &project_root);
+            return report_rendered(rendered, cli.json, out, err);
         }
         Command::Publish { tree_digest, to } => {
             let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
@@ -391,6 +391,24 @@ fn report_error(
 /// `warnings` rides along only in the machine envelope; the human report has
 /// already had them printed to stderr, so that they are visible even when the
 /// command that follows goes on to fail.
+/// Reports a project command whose success is one rendered line: the
+/// rendering on stdout and success, or the located error as every command
+/// reports one.
+fn report_rendered(
+    rendered: Result<String, GiwriError>,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match rendered {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, json, Vec::new(), out, err),
+    }
+}
+
 pub(crate) fn render_success<T: Serialize>(
     json: bool,
     warnings: Vec<MachineWarning>,
@@ -1179,6 +1197,36 @@ mod tests {
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn init_writes_a_starter_and_reports_it_and_refuses_a_second_time() {
+        let project = tempfile::TempDir::new().unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "init",
+        ]);
+        assert!(stdout.starts_with("initialized project '"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "init",
+        ]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("never overwrites"), "{stderr}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
         );
     }
 
