@@ -866,7 +866,11 @@ impl CleanupOutcome {
     ///
     /// Lossless: a refusal's own detail is written, so this is the one
     /// terminal member that can be read back without inventing anything.
-    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+    ///
+    /// `pub(crate)` rather than private: [`crate::secret_resolution`]'s
+    /// recorded secret-delivery provenance embeds a `cleanup` member in this
+    /// exact shape and reuses this decoder rather than restating it.
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let keyword = reader.text("outcome")?;
         // Spelled through `keyword` rather than against literals, so the
         // written and read vocabularies cannot drift apart.
@@ -1215,6 +1219,7 @@ pub struct WakingResultEvidence {
     elapsed_ms: u64,
     candidates: Vec<RecordedSlot>,
     cleanup: CleanupOutcome,
+    secrets: crate::secret_resolution::RecordedSecretDelivery,
 }
 
 impl WakingResultEvidence {
@@ -1252,6 +1257,9 @@ impl WakingResultEvidence {
                 .map(|(name, value)| RecordedSlot::decode(name, value))
                 .collect::<Result<Vec<_>, _>>()?,
             cleanup: CleanupOutcome::decode(&reader.object("cleanup")?)?,
+            secrets: crate::secret_resolution::RecordedSecretDelivery::decode(
+                &reader.object("secret_delivery")?,
+            )?,
         })
     }
 
@@ -1295,6 +1303,15 @@ impl WakingResultEvidence {
     #[must_use]
     pub const fn cleanup(&self) -> &CleanupOutcome {
         &self.cleanup
+    }
+
+    /// The non-secret provenance of this attempt's payload secrets: what was
+    /// required, how it was delivered, from which class of source, whether it
+    /// resolved, and whether the ephemeral delivery state was removed. Never a
+    /// secret value.
+    #[must_use]
+    pub const fn secrets(&self) -> &crate::secret_resolution::RecordedSecretDelivery {
+        &self.secrets
     }
 }
 
@@ -1785,6 +1802,10 @@ mod tests {
                 CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
             ),
             member(
+                "secret_delivery",
+                SecretDeliveryProvenance::default().to_canonical_value(),
+            ),
+            member(
                 "waking",
                 CanonicalJson::string(WakingId::generate().to_string()),
             ),
@@ -1859,6 +1880,52 @@ mod tests {
         assert_eq!(
             WakingResultEvidence::decode(&detached).unwrap_err(),
             RecordDecodeError::MissingMember("detail".to_owned())
+        );
+    }
+
+    /// The `secret_delivery` member is read through the same trusted reader
+    /// as every other member, and refuses just as truthfully when its own
+    /// recorded shape does not decode.
+    #[test]
+    fn a_malformed_secret_delivery_member_is_refused() {
+        let empty = CanonicalJson::object_of_distinct_members(Vec::new());
+        let malformed = body(vec![
+            member("candidate", empty),
+            member("cleanup", cleanup_value("removed")),
+            member(
+                "disposition",
+                CanonicalJson::string(Disposition::Resolved.key()),
+            ),
+            member("disposition_detail", CanonicalJson::null()),
+            member("elapsed_ms", CanonicalJson::integer(7)),
+            member(
+                "id",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "secret_delivery",
+                CanonicalJson::object_of_distinct_members(vec![
+                    member("secret", CanonicalJson::array(Vec::new())),
+                    member(
+                        "cleanup",
+                        CanonicalJson::object_of_distinct_members(vec![member(
+                            "outcome",
+                            CanonicalJson::string("not-a-real-outcome"),
+                        )]),
+                    ),
+                ]),
+            ),
+            member(
+                "waking",
+                CanonicalJson::string(WakingId::generate().to_string()),
+            ),
+        ]);
+        assert_eq!(
+            WakingResultEvidence::decode(&malformed).unwrap_err(),
+            RecordDecodeError::UnreadableValue {
+                member: "outcome".to_owned(),
+                value: "not-a-real-outcome".to_owned(),
+            }
         );
     }
 
@@ -3189,5 +3256,18 @@ mod tests {
         assert!(rendered.contains(r#""ref":"agent-api""#), "{rendered}");
         assert!(rendered.contains(r#""delivery":"env""#), "{rendered}");
         assert!(rendered.contains(r#""resolved":false"#), "{rendered}");
+
+        // The read direction: `why waking` reads exactly this back through
+        // `WakingResultEvidence`, and never sees a secret value because none
+        // was ever written.
+        let evidence = WakingResultEvidence::decode(&result.to_canonical_bytes())
+            .expect("the evidence half reads the same body back");
+        assert_eq!(evidence.secrets().cleanup(), Some(&CleanupOutcome::Removed));
+        let recorded = &evidence.secrets().secrets()[0];
+        assert_eq!(recorded.reference().as_str(), "agent-api");
+        assert_eq!(recorded.delivery(), "env");
+        assert_eq!(recorded.target(), "AGENT_API_KEY");
+        assert_eq!(recorded.source(), "invocation-environment");
+        assert!(!recorded.resolved());
     }
 }

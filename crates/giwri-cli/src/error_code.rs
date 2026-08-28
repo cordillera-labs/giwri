@@ -186,8 +186,11 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
         ExecErrorKind::MalformedTreeDigest(_) => "malformed_tree_digest",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
+        ExecErrorKind::MalformedRuntimeResolutionId { .. } => "malformed_runtime_resolution_id",
         ExecErrorKind::UnknownWaking(_) => "unknown_waking",
         ExecErrorKind::UnknownActivation(_) => "unknown_activation",
+        ExecErrorKind::UnknownRuntimeResolution(_) => "unknown_runtime_resolution",
+        ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
         ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
@@ -937,6 +940,21 @@ mod tests {
             (
                 ExecErrorKind::UnknownActivation(String::new()),
                 "unknown_activation",
+            ),
+            (
+                ExecErrorKind::MalformedRuntimeResolutionId {
+                    value: String::new(),
+                    detail: String::new(),
+                },
+                "malformed_runtime_resolution_id",
+            ),
+            (
+                ExecErrorKind::UnknownRuntimeResolution(String::new()),
+                "unknown_runtime_resolution",
+            ),
+            (
+                ExecErrorKind::MalformedSecretSelection(String::new()),
+                "malformed_secret_selection",
             ),
             (
                 ExecErrorKind::RecordKindMismatch {

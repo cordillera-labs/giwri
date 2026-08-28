@@ -256,6 +256,14 @@ struct EventFact {
     summon: String,
     activation: ActivationId,
     disposition: Disposition,
+    /// The attempt this fact reports, absent when the Activation was
+    /// terminalized before any Waking existed (an input conflict, or a skip).
+    ///
+    /// A conservative, additive anchor rather than a duplication of `why
+    /// waking`'s whole rendering into every NDJSON line: the full Runtime
+    /// realization, payload-secret status, and weak-enforcement warning for
+    /// this attempt are one `giwri why waking <id>` call away.
+    waking: Option<giwri_core::WakingId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +271,8 @@ struct EventDetail {
     summon: String,
     activation: String,
     disposition: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waking: Option<String>,
 }
 
 fn write_event(out: &mut dyn Write, fact: &EventFact) {
@@ -270,6 +280,7 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) {
         summon: fact.summon.clone(),
         activation: fact.activation.to_string(),
         disposition: disposition_keyword(fact.disposition).to_owned(),
+        waking: fact.waking.map(|waking| waking.to_string()),
     };
     let envelope = EventEnvelope::new(fact.kind, detail);
     let rendered = serde_json::to_string(&envelope).expect("an event envelope always serializes");
@@ -438,11 +449,14 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         ViewSpec::new(scopes)
     }
 
+    /// The disposition this Activation reached, and the Waking it was
+    /// attempted under — absent for an input conflict, which is decided
+    /// before any Waking exists.
     fn decide_inner(
         &mut self,
         name: &Name,
         activation: ActivationId,
-    ) -> Result<Disposition, ExecError> {
+    ) -> Result<(Disposition, Option<giwri_core::WakingId>), ExecError> {
         // `traverse` builds its visitation order from this same graph's own
         // `summons()` (minus expansion templates), so every name it ever
         // hands `decide` already names a declared Summon.
@@ -475,7 +489,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 );
                 record_input_conflict(self.content, self.registry, &fact, &terminal)
                     .map_err(|error| map_input_conflict_error(name, &error))?;
-                return Ok(Disposition::InputConflicted);
+                return Ok((Disposition::InputConflicted, None));
             }
         };
 
@@ -515,10 +529,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             })?;
 
         let disposition = attempt.disposition();
+        let waking = attempt.waking().waking();
         if let Some(ActivationFate::Resolved(resolution)) = attempt.fate() {
             self.resolutions.insert(name.clone(), resolution.clone());
         }
-        Ok(disposition)
+        Ok((disposition, Some(waking)))
     }
 }
 
@@ -530,7 +545,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         summon: &Name,
         activation: ActivationId,
     ) -> Result<Disposition, Self::Error> {
-        let disposition = self.decide_inner(summon, activation)?;
+        let (disposition, waking) = self.decide_inner(summon, activation)?;
         if let Some(out) = self.events.as_deref_mut() {
             write_event(
                 out,
@@ -539,6 +554,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     summon: summon.as_str().to_owned(),
                     activation,
                     disposition,
+                    waking,
                 },
             );
         }
@@ -554,6 +570,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     summon: summon.as_str().to_owned(),
                     activation,
                     disposition: Disposition::Skipped,
+                    waking: None,
                 },
             );
         }
@@ -645,6 +662,7 @@ pub fn run(
     ritual_path: &Path,
     entry: &[String],
     unsandboxed: bool,
+    secret: &[String],
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
@@ -653,11 +671,68 @@ pub fn run(
         ritual_path,
         entry,
         unsandboxed,
+        secret,
         events_out,
         DurabilityObservation::unobserved(),
         &default_workspace_root(),
         warnings,
     )
+}
+
+/// Parses one `--secret` selection into the declared reference it configures
+/// and the invocation-environment variable it reads from.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when `value` is not `<reference>=<VARIABLE>`, or
+/// names a reference that is not a valid authored name.
+fn parse_secret_selection(
+    value: &str,
+) -> Result<
+    (
+        giwri_definition::Name,
+        giwri_exec::InvocationEnvironmentSelection,
+    ),
+    GiwriError,
+> {
+    let (reference, variable) = value.split_once('=').ok_or_else(|| {
+        GiwriError::from(ExecError::new(
+            "--secret",
+            ExecErrorKind::MalformedSecretSelection(value.to_owned()),
+        ))
+    })?;
+    if variable.is_empty() {
+        return Err(GiwriError::from(ExecError::new(
+            "--secret",
+            ExecErrorKind::MalformedSecretSelection(value.to_owned()),
+        )));
+    }
+    let reference = giwri_definition::Name::new(reference).map_err(|_| {
+        GiwriError::from(ExecError::new(
+            "--secret",
+            ExecErrorKind::MalformedSecretSelection(value.to_owned()),
+        ))
+    })?;
+    Ok((
+        reference,
+        giwri_exec::InvocationEnvironmentSelection::named(variable),
+    ))
+}
+
+/// The engine-private secret source `--secret` configures: an explicit,
+/// per-reference selection of one variable of the invocation environment
+/// `giwri` itself was run with, and nothing ambient.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] naming the first malformed selection.
+fn secret_source(selections: &[String]) -> Result<giwri_exec::InvocationSecretSource, GiwriError> {
+    let mut source = giwri_exec::InvocationSecretSource::new();
+    for value in selections {
+        let (reference, selection) = parse_secret_selection(value)?;
+        source = source.selecting(reference, selection);
+    }
+    Ok(source)
 }
 
 /// Where [`run`] puts the executor's own private, ephemeral workspace: the
@@ -691,11 +766,13 @@ fn run_observed(
     ritual_path: &Path,
     entry: &[String],
     unsandboxed: bool,
+    secret: &[String],
     events_out: Option<&mut dyn Write>,
     observation: DurabilityObservation,
     workspace_root: &Path,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    let secrets = secret_source(secret)?;
     let loaded = crate::document_loading::load(ritual_path)?;
 
     let mut selected = std::collections::BTreeSet::new();
@@ -766,7 +843,8 @@ fn run_observed(
         &cache,
         workspace.join("attempts"),
         executor_instance,
-    );
+    )
+    .resolving_secrets(&secrets);
 
     let mut engine = Engine {
         graph: &loaded.graph,
@@ -877,7 +955,7 @@ mod tests {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
         let (payload, sound) =
-            run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap();
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
         assert!(sound, "{payload:?}");
         assert_eq!(payload.sandbox, "unsandboxed");
         assert_eq!(payload.visits.len(), 2);
@@ -888,6 +966,104 @@ mod tests {
                 .all(|visit| visit.disposition == "resolved")
         );
         assert!(render_summary(&payload).starts_with("awakened: 2/2"));
+    }
+
+    /// One Runtime declaring a payload-secret requirement, delivered through
+    /// the companion path variable rather than a plaintext environment merge.
+    const DECLARES_A_SECRET: &str = concat!(
+        "giwri_schema = \"0.2.2\"\n\n",
+        "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
+        "[ritual.runtime.agent]\ncapabilities = []\n",
+        "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n",
+    );
+
+    /// `--secret` resolves a declared requirement from the named invocation
+    /// variable. `CARGO_PKG_NAME` is real and always set for a test binary,
+    /// so this is a real read of the real invoking environment rather than a
+    /// value the test fabricated — the same fixture discipline `giwri-exec`'s
+    /// own secret tests use.
+    #[test]
+    fn a_declared_secret_resolves_through_the_secret_flag() {
+        let project = project();
+        let path = write_ritual(project.path(), DECLARES_A_SECRET);
+        let (payload, sound) = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["agent-api=CARGO_PKG_NAME".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(sound, "{payload:?}");
+    }
+
+    /// A Runtime that declares a secret and receives no `--secret` selection
+    /// for it is truthfully `unconfigured`, never silently ambient.
+    #[test]
+    fn an_unconfigured_declared_secret_never_launches() {
+        let project = project();
+        let path = write_ritual(project.path(), DECLARES_A_SECRET);
+        let (payload, sound) = run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .expect("the attempt itself is authorized and its known outcome is reported");
+        assert!(!sound, "{payload:?}");
+        assert_eq!(payload.visits[0].disposition, "execution_failed");
+    }
+
+    /// `--secret` must be `<reference>=<VARIABLE>`, and a malformed selection
+    /// is refused before any Waking is even authorized.
+    #[test]
+    fn a_malformed_secret_selection_is_a_located_refusal() {
+        let project = project();
+        let path = write_ritual(project.path(), DECLARES_A_SECRET);
+
+        let no_equals = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["agent-api".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&no_equals),
+            "malformed_secret_selection"
+        );
+        assert_eq!(no_equals.location(), "--secret");
+
+        let empty_variable = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["agent-api=".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&empty_variable),
+            "malformed_secret_selection"
+        );
+
+        let bad_reference = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["not a name=CARGO_PKG_NAME".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&bad_reference),
+            "malformed_secret_selection"
+        );
     }
 
     /// Every invocation stages a private workspace, and every invocation must
@@ -918,6 +1094,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             None,
             DurabilityObservation::unobserved(),
             workspace_root.path(),
@@ -944,6 +1121,7 @@ mod tests {
             &refused_path,
             &[],
             true,
+            &[],
             None,
             DurabilityObservation::unobserved(),
             workspace_root.path(),
@@ -983,7 +1161,7 @@ mod tests {
         );
         let path = write_ritual(project.path(), text);
         let (payload, sound) =
-            run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap();
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
         assert!(sound, "{payload:?}");
         assert!(
             payload
@@ -1023,6 +1201,7 @@ mod tests {
             &path,
             &["a".to_owned(), "b".to_owned()],
             true,
+            &[],
             None,
             &mut Vec::new(),
         )
@@ -1078,6 +1257,7 @@ mod tests {
             &path,
             &["a".to_owned(), "b".to_owned()],
             true,
+            &[],
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
@@ -1180,6 +1360,7 @@ mod tests {
             &path,
             &["a".to_owned(), "b".to_owned()],
             true,
+            &[],
             Some(&mut sink),
             DurabilityObservation::unobserved(),
             &default_workspace_root(),
@@ -1199,7 +1380,7 @@ mod tests {
     fn several_entries_require_explicit_selection() {
         let project = project();
         let path = write_ritual(project.path(), TWO_ENTRIES);
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "no_entry_selected");
 
         let error = run(
@@ -1207,6 +1388,7 @@ mod tests {
             &path,
             &["nope".to_owned()],
             true,
+            &[],
             None,
             &mut Vec::new(),
         )
@@ -1218,6 +1400,7 @@ mod tests {
             &path,
             &["a".to_owned(), "b".to_owned()],
             true,
+            &[],
             None,
             &mut Vec::new(),
         )
@@ -1235,6 +1418,7 @@ mod tests {
             &path,
             &["not a name".to_owned()],
             true,
+            &[],
             None,
             &mut Vec::new(),
         )
@@ -1264,6 +1448,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             None,
             DurabilityObservation::unobserved(),
             workspace_parent.path(),
@@ -1290,7 +1475,7 @@ mod tests {
         permissions.set_mode(0o555);
         fs::set_permissions(project.path(), permissions.clone()).unwrap();
 
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
 
         permissions.set_mode(0o755);
         fs::set_permissions(project.path(), permissions).unwrap();
@@ -1321,7 +1506,7 @@ mod tests {
         permissions.set_mode(0o555);
         fs::set_permissions(&store_directory, permissions.clone()).unwrap();
 
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
 
         permissions.set_mode(0o755);
         fs::set_permissions(&store_directory, permissions).unwrap();
@@ -1336,7 +1521,7 @@ mod tests {
     fn a_broken_document_fails_before_any_execution() {
         let project = project();
         let path = write_ritual(project.path(), "giwri_schema = ");
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "syntax");
     }
 
@@ -1357,7 +1542,7 @@ mod tests {
             "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "execution_staging_failed");
     }
 
@@ -1377,7 +1562,15 @@ mod tests {
         // the word.
         let outcome = format!(
             "{:?}",
-            run(project.path(), &path, &[], false, None, &mut Vec::new())
+            run(
+                project.path(),
+                &path,
+                &[],
+                false,
+                &[],
+                None,
+                &mut Vec::new()
+            )
         );
         assert!(
             !outcome.contains("sandbox: \"unsandboxed\""),
@@ -1395,7 +1588,7 @@ mod tests {
         );
         let path = write_ritual(project.path(), text);
         let (payload, sound) =
-            run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap();
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
         assert!(!sound);
         assert_eq!(payload.visits[0].disposition, "execution_failed");
         assert!(render_summary(&payload).contains("not resolved"));
@@ -1424,6 +1617,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             Some(&mut events),
             &mut Vec::new(),
         )
@@ -1459,7 +1653,7 @@ mod tests {
             "input = [{ evidence-from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "unsupported_evidence_input"
@@ -1476,7 +1670,7 @@ mod tests {
             "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "unsupported_project_capture_input"
@@ -1497,7 +1691,7 @@ mod tests {
             "input = [{ from = \"list.items\", target = \"/in/\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "unsupported_collection_input"
@@ -1542,6 +1736,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
@@ -1570,6 +1765,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
@@ -1600,6 +1796,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
@@ -1628,6 +1825,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
@@ -2348,6 +2546,7 @@ mod tests {
             &path,
             &[],
             true,
+            &[],
             Some(&mut sink),
             observation,
             &default_workspace_root(),

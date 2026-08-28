@@ -154,6 +154,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             entry,
             events,
             unsandboxed,
+            secret,
         } => {
             if cli.json && *events {
                 let _ = writeln!(err, "--json and --events cannot both be given");
@@ -167,6 +168,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 entry,
                 *events,
                 *unsandboxed,
+                secret,
                 out,
                 err,
             );
@@ -272,6 +274,7 @@ fn report_awaken(
     entry: &[String],
     events: bool,
     unsandboxed: bool,
+    secret: &[String],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -283,6 +286,7 @@ fn report_awaken(
         path,
         entry,
         unsandboxed,
+        secret,
         events_sink,
         &mut warnings,
     );

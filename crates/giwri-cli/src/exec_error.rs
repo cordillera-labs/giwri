@@ -79,10 +79,24 @@ pub enum ExecErrorKind {
         /// What was given.
         value: String,
     },
+    /// `why runtime-resolution`: the given value is not a `kind:uuid` record
+    /// identity at all.
+    MalformedRuntimeResolutionId {
+        /// What was given.
+        value: String,
+        /// What the parser said.
+        detail: String,
+    },
     /// `why waking`: no admitted Waking record names this attempt.
     UnknownWaking(String),
     /// `why activation`: no admitted record mentions this Activation.
     UnknownActivation(String),
+    /// `why runtime-resolution`: no admitted `RuntimeResolution` or
+    /// `RuntimeResolutionResult` record names this identity.
+    UnknownRuntimeResolution(String),
+    /// `awaken --secret`: the given value is not `<reference>=<VARIABLE>`, or
+    /// names a reference that is not a valid authored name.
+    MalformedSecretSelection(String),
     /// The given identity names a recorded fact of a family the question is
     /// not about — a Waking handed to `why activation`, or the reverse.
     RecordKindMismatch {
@@ -109,6 +123,7 @@ pub enum ExecErrorKind {
 }
 
 impl fmt::Display for ExecErrorKind {
+    #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UndeclaredEntry(name) => {
@@ -152,9 +167,9 @@ impl fmt::Display for ExecErrorKind {
             }
             Self::SandboxUnavailable(message) => write!(
                 f,
-                "kernel-enforced isolation is unavailable on this host: {message}; pass \
-                 --unsandboxed to run without it, or provide a host that supports user, mount, \
-                 and PID namespaces plus Landlock"
+                "kernel-enforced isolation is unavailable on this host: {message}; run under the \
+                 weak, unsandboxed bootstrap Runtime realization instead, or provide a host that \
+                 supports user, mount, and PID namespaces plus Landlock"
             ),
             // Every one of these wraps a foreign crate's own, already
             // located `Display` rendering (the executor, sandbox, Capture,
@@ -180,6 +195,10 @@ impl fmt::Display for ExecErrorKind {
                 "'{value}' does not name a durable observation: {expected} identities are \
                  version 7 UUIDs"
             ),
+            Self::MalformedRuntimeResolutionId { value, detail } => write!(
+                f,
+                "'{value}' does not name a durable record identity: {detail}"
+            ),
             Self::UnknownWaking(id) => {
                 write!(f, "no recorded Waking is identified by '{id}'")
             }
@@ -189,6 +208,14 @@ impl fmt::Display for ExecErrorKind {
                     "no recorded fact mentions an Activation identified by '{id}'"
                 )
             }
+            Self::UnknownRuntimeResolution(id) => write!(
+                f,
+                "no recorded RuntimeResolution or RuntimeResolutionResult is identified by '{id}'"
+            ),
+            Self::MalformedSecretSelection(value) => write!(
+                f,
+                "'--secret' must be '<reference>=<VARIABLE>': '{value}' is not"
+            ),
             Self::RecordKindMismatch {
                 value,
                 asked,
@@ -328,9 +355,9 @@ mod tests {
             (ExecErrorKind::ExecutionUnobserved("bad".to_owned()), "bad"),
             (
                 ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
-                "kernel-enforced isolation is unavailable on this host: no landlock; pass \
-                 --unsandboxed to run without it, or provide a host that supports user, mount, \
-                 and PID namespaces plus Landlock",
+                "kernel-enforced isolation is unavailable on this host: no landlock; run under \
+                 the weak, unsandboxed bootstrap Runtime realization instead, or provide a host \
+                 that supports user, mount, and PID namespaces plus Landlock",
             ),
             (ExecErrorKind::CaptureObservation("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureEncoding("bad".to_owned()), "bad"),
@@ -375,6 +402,23 @@ mod tests {
                 "no recorded fact mentions an Activation identified by '018f'",
             ),
             (
+                ExecErrorKind::MalformedRuntimeResolutionId {
+                    value: "nope".to_owned(),
+                    detail: "record identity must be written as `kind:uuid`".to_owned(),
+                },
+                "'nope' does not name a durable record identity: record identity must be \
+                 written as `kind:uuid`",
+            ),
+            (
+                ExecErrorKind::UnknownRuntimeResolution("018f".to_owned()),
+                "no recorded RuntimeResolution or RuntimeResolutionResult is identified by \
+                 '018f'",
+            ),
+            (
+                ExecErrorKind::MalformedSecretSelection("agent-api".to_owned()),
+                "'--secret' must be '<reference>=<VARIABLE>': 'agent-api' is not",
+            ),
+            (
                 ExecErrorKind::RecordKindMismatch {
                     value: "018f".to_owned(),
                     asked: "Activation",
@@ -399,5 +443,101 @@ mod tests {
         for (kind, message) in cases {
             assert_eq!(kind.to_string(), message);
         }
+    }
+
+    /// `docs/runtime-environment-and-secret-semantics.md` migrates
+    /// `--unsandboxed` into Runtime-selection vocabulary: an operator reading
+    /// the sandbox-refusal advice this crate renders is told about the weak,
+    /// unsandboxed bootstrap Runtime realization, never told to type the
+    /// deprecated flag. The flag itself stays functional (`cli.rs` still
+    /// parses it); this is the wording half of the migration.
+    #[test]
+    fn the_sandbox_refusal_advice_no_longer_recommends_the_deprecated_flag() {
+        let advice = ExecErrorKind::SandboxUnavailable("no landlock".to_owned()).to_string();
+        assert!(
+            !advice.contains("--unsandboxed"),
+            "advice should point at Runtime selection, not the deprecated flag: {advice}"
+        );
+        assert!(advice.contains("unsandboxed bootstrap Runtime realization"));
+    }
+
+    /// A scan over every stable rendering this crate emits, plus the sandbox
+    /// helper's own shadowed-development warning: after the migration, no
+    /// operator-facing string recommends the deprecated `--unsandboxed` flag.
+    /// A future variant that quietly reintroduces the recommendation fails
+    /// this test rather than being noticed only in a changelog.
+    #[test]
+    fn no_operator_facing_string_recommends_the_deprecated_flag() {
+        let kinds: Vec<ExecErrorKind> = vec![
+            ExecErrorKind::UndeclaredEntry("x".to_owned()),
+            ExecErrorKind::NoEntrySelected(vec!["a".to_owned()]),
+            ExecErrorKind::InvalidEntryName("bad".to_owned()),
+            ExecErrorKind::UndecidableProducer("gather".to_owned()),
+            ExecErrorKind::GraphUnorderable("a, b".to_owned()),
+            ExecErrorKind::UnsupportedEvidenceInput {
+                producer: "build".to_owned(),
+                consumer: "diagnose".to_owned(),
+            },
+            ExecErrorKind::UnsupportedCollectionInput {
+                producer: "list".to_owned(),
+                slot: "items".to_owned(),
+            },
+            ExecErrorKind::UnsupportedProjectCaptureInput {
+                consumer: "fetch".to_owned(),
+            },
+            ExecErrorKind::InputResolution("bad".to_owned()),
+            ExecErrorKind::InputConflicted("bad".to_owned()),
+            ExecErrorKind::ExecutionStaging("bad".to_owned()),
+            ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
+            ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
+            ExecErrorKind::ExecutionUnobserved("bad".to_owned()),
+            ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
+            ExecErrorKind::CaptureObservation("bad".to_owned()),
+            ExecErrorKind::CaptureEncoding("bad".to_owned()),
+            ExecErrorKind::CaptureStorage("bad".to_owned()),
+            ExecErrorKind::PublishSource("bad".to_owned()),
+            ExecErrorKind::PublishDestination("bad".to_owned()),
+            ExecErrorKind::PublishEncoding("bad".to_owned()),
+            ExecErrorKind::PublishStorage("bad".to_owned()),
+            ExecErrorKind::MalformedTreeDigest("bad".to_owned()),
+            ExecErrorKind::MalformedObservationId {
+                expected: "Waking",
+                value: "nope".to_owned(),
+            },
+            ExecErrorKind::MalformedRuntimeResolutionId {
+                value: "nope".to_owned(),
+                detail: "bad".to_owned(),
+            },
+            ExecErrorKind::UnknownWaking("018f".to_owned()),
+            ExecErrorKind::UnknownActivation("018f".to_owned()),
+            ExecErrorKind::UnknownRuntimeResolution("018f".to_owned()),
+            ExecErrorKind::MalformedSecretSelection("agent-api".to_owned()),
+            ExecErrorKind::RecordKindMismatch {
+                value: "018f".to_owned(),
+                asked: "Activation",
+                found: "Waking",
+            },
+            ExecErrorKind::ActivationNotConflicted {
+                activation: "018f".to_owned(),
+                state: "resolved",
+            },
+            ExecErrorKind::UnreadableRecordedHistory("bad".to_owned()),
+            ExecErrorKind::Storage("bad".to_owned()),
+        ];
+        for kind in &kinds {
+            let rendered = kind.to_string();
+            assert!(
+                !rendered.contains("--unsandboxed"),
+                "{kind:?} recommends the deprecated flag: {rendered}"
+            );
+        }
+
+        let shadow = crate::sandbox_warning_report::shadowed_helper_warning(
+            &giwri_sandbox::ShadowedHelper::new(
+                "/usr/lib/giwri/giwri-sandbox-helper",
+                "/build/target/debug/giwri-sandbox-helper",
+            ),
+        );
+        assert!(!shadow.message.contains("--unsandboxed"));
     }
 }

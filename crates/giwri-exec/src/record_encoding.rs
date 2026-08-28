@@ -216,6 +216,13 @@ impl<'body> BodyReader<'body> {
             .map_err(|_| Self::shape(member, "a non-negative whole number"))
     }
 
+    /// The boolean this member is.
+    pub(crate) fn boolean(&self, member: &str) -> Result<bool, RecordDecodeError> {
+        self.required(member)?
+            .as_bool()
+            .ok_or_else(|| Self::shape(member, "a boolean"))
+    }
+
     /// Every member of this object, in canonical order.
     ///
     /// For the one recorded shape whose *names* are data rather than fixed
@@ -466,6 +473,14 @@ mod tests {
         assert_eq!(reader.text("shape"), Err(shape("a string")));
         assert_eq!(reader.optional_text("shape"), Err(shape("a string")));
         assert_eq!(reader.integral("shape"), Err(shape("a whole number")));
+        assert_eq!(reader.boolean("shape"), Ok(true));
+        assert_eq!(
+            reader.boolean("name"),
+            Err(RecordDecodeError::UnexpectedShape {
+                member: "name".to_owned(),
+                expected: "a boolean",
+            })
+        );
         assert_eq!(
             reader.object("shape").err(),
             Some(shape("an object")),

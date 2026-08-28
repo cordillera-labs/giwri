@@ -298,10 +298,11 @@ pub use secret_placement::{
     sandbox_facility_root, sandbox_secret_path,
 };
 pub use secret_resolution::{
-    DeliveredSecrets, DeliveryFailure, InvocationSecretSource, ResolvedSecrets,
-    SandboxDeliveredSecrets, SecretAuthority, SecretDeliveryProvenance, SecretProvenance,
-    SecretResolutionFailure, SecretSource, SecretUnresolved, SecretValue, deliver_secrets,
-    deliver_secrets_into_sandbox, resolve_declared_secret, resolve_runtime_secrets,
+    DeliveredSecrets, DeliveryFailure, InvocationSecretSource, RecordedSecretDelivery,
+    RecordedSecretProvenance, ResolvedSecrets, SandboxDeliveredSecrets, SecretAuthority,
+    SecretDeliveryProvenance, SecretProvenance, SecretResolutionFailure, SecretSource,
+    SecretUnresolved, SecretValue, deliver_secrets, deliver_secrets_into_sandbox,
+    resolve_declared_secret, resolve_runtime_secrets,
 };
 pub use slot_observation::{
     SlotCandidate, SlotFailure, SlotObservation, SlotObservationError, observe_slots,

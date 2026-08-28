@@ -57,7 +57,7 @@
 
 use crate::exec_records::CleanupOutcome;
 use crate::process_environment::InvocationEnvironmentSelection;
-use crate::record_encoding::member;
+use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::secret_placement::{
     EphemeralSecretDirectory, sandbox_facility_root, sandbox_secret_path,
 };
@@ -811,6 +811,121 @@ impl SecretDeliveryProvenance {
     }
 }
 
+/// One requirement's provenance, exactly as a recorded `WakingResult` states
+/// it.
+///
+/// Deliberately distinct from [`SecretProvenance`] rather than reused for
+/// reading: a live resolution's `delivery`/`source` are always `&'static str`
+/// literals an in-process [`SecretSource`]/[`giwri_definition::SecretDelivery`]
+/// supplied, and a recorded body can only ever state what those literals
+/// *were*, as owned text read back from storage — the same reason
+/// [`crate::RecordedSlot`] is not a [`crate::SlotObservation`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedSecretProvenance {
+    reference: Name,
+    delivery: String,
+    target: String,
+    source: String,
+    resolved: bool,
+}
+
+impl RecordedSecretProvenance {
+    /// Which secret was required.
+    #[must_use]
+    pub const fn reference(&self) -> &Name {
+        &self.reference
+    }
+
+    /// The recorded delivery adapter keyword (`env`/`file`).
+    #[must_use]
+    pub fn delivery(&self) -> &str {
+        &self.delivery
+    }
+
+    /// The recorded authored destination name — a variable name or a file
+    /// name, never a value.
+    #[must_use]
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// The recorded class of engine-private source consulted.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Whether the requirement was resolved and delivered.
+    #[must_use]
+    pub const fn resolved(&self) -> bool {
+        self.resolved
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            reference: reader.named("ref", |value| Name::new(value).ok())?,
+            delivery: reader.text("delivery")?.to_owned(),
+            target: reader.text("target")?.to_owned(),
+            source: reader.text("source")?.to_owned(),
+            resolved: reader.boolean("resolved")?,
+        })
+    }
+}
+
+/// The complete non-secret provenance of one Waking's secret requirements and
+/// their ephemeral delivery state, exactly as a recorded `WakingResult`
+/// states it.
+///
+/// The read half of [`SecretDeliveryProvenance::to_canonical_value`], kept
+/// beside it for that reason; [`CleanupOutcome::decode`] is reused rather
+/// than restated, because the `cleanup` member is written in exactly that
+/// shape.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecordedSecretDelivery {
+    secrets: Vec<RecordedSecretProvenance>,
+    cleanup: Option<CleanupOutcome>,
+}
+
+impl RecordedSecretDelivery {
+    /// Each requirement's recorded provenance.
+    #[must_use]
+    pub fn secrets(&self) -> &[RecordedSecretProvenance] {
+        &self.secrets
+    }
+
+    /// The recorded removal outcome of the ephemeral delivery state, or
+    /// `None` when there was none to remove.
+    #[must_use]
+    pub const fn cleanup(&self) -> Option<&CleanupOutcome> {
+        self.cleanup.as_ref()
+    }
+
+    /// The `secret_delivery` member one recorded `WakingResult` body states.
+    ///
+    /// `pub(crate)` because [`BodyReader`] is itself crate-private: the public
+    /// read path is [`crate::WakingResultEvidence::decode`], which opens the
+    /// member and calls this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let secrets = reader
+            .array("secret")?
+            .iter()
+            .map(|item| RecordedSecretProvenance::decode(&BodyReader::item("secret", item)?))
+            .collect::<Result<Vec<_>, _>>()?;
+        let cleanup = match reader.optional_member("cleanup") {
+            Some(value) => Some(CleanupOutcome::decode(&BodyReader::item(
+                "cleanup", value,
+            )?)?),
+            None => None,
+        };
+        Ok(Self { secrets, cleanup })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1223,6 +1338,82 @@ mod tests {
         );
         assert_eq!(provenance.clone(), provenance);
         assert!(format!("{provenance:?}").contains("agent-api"));
+    }
+
+    /// The read direction of the same canonical bytes `SecretDeliveryProvenance`
+    /// writes: a `WakingResult`'s `secret_delivery` member is read back by
+    /// name and status, without ever reconstructing a value that could carry
+    /// a credential.
+    #[test]
+    fn recorded_secret_delivery_reads_back_the_encoded_shape_without_a_value() {
+        let requirement = SecretRequirement {
+            reference: name("agent-api"),
+            delivery: SecretDelivery::Environment(
+                giwri_definition::EnvironmentVariableName::new("AGENT_API_KEY").unwrap(),
+            ),
+        };
+        let provenance = SecretDeliveryProvenance::of(vec![SecretProvenance::of(
+            &requirement,
+            "invocation-environment",
+        )])
+        .with_cleanup(CleanupOutcome::Removed);
+        let failed = SecretDeliveryProvenance::of(provenance.secrets().to_vec())
+            .with_cleanup(CleanupOutcome::Failed("device busy".to_owned()));
+
+        let body = provenance.to_canonical_value();
+        let reader = BodyReader::item("secret_delivery", &body).expect("an object");
+        let recorded = RecordedSecretDelivery::decode(&reader).expect("the encoded shape decodes");
+        assert_eq!(recorded.cleanup(), Some(&CleanupOutcome::Removed));
+        assert_eq!(recorded.secrets().len(), 1);
+        let agent = &recorded.secrets()[0];
+        assert_eq!(agent.reference().as_str(), "agent-api");
+        assert_eq!(agent.delivery(), "env");
+        assert_eq!(agent.target(), "AGENT_API_KEY");
+        assert_eq!(agent.source(), "invocation-environment");
+        assert!(agent.resolved());
+
+        let empty_body = SecretDeliveryProvenance::default().to_canonical_value();
+        let empty_reader = BodyReader::item("secret_delivery", &empty_body).expect("an object");
+        let empty_recorded =
+            RecordedSecretDelivery::decode(&empty_reader).expect("the empty shape decodes");
+        assert!(empty_recorded.secrets().is_empty());
+        assert_eq!(empty_recorded.cleanup(), None);
+
+        let unresolved = SecretProvenance::unresolved(&requirement, "invocation-environment");
+        let unresolved_provenance = SecretDeliveryProvenance::of(vec![unresolved]);
+        let unresolved_body = unresolved_provenance.to_canonical_value();
+        let unresolved_reader =
+            BodyReader::item("secret_delivery", &unresolved_body).expect("an object");
+        let unresolved_recorded = RecordedSecretDelivery::decode(&unresolved_reader)
+            .expect("an unresolved requirement decodes");
+        assert!(!unresolved_recorded.secrets()[0].resolved());
+
+        let failed_body = failed.to_canonical_value();
+        let failed_reader = BodyReader::item("secret_delivery", &failed_body).expect("an object");
+        let failed_recorded = RecordedSecretDelivery::decode(&failed_reader)
+            .expect("a failed cleanup outcome decodes");
+        assert_eq!(
+            failed_recorded.cleanup(),
+            Some(&CleanupOutcome::Failed("device busy".to_owned()))
+        );
+
+        // A `cleanup` member whose own shape does not decode is this
+        // family's failure too, not silently absorbed into "no cleanup was
+        // recorded" — the same law every other recorded member follows.
+        let malformed_body = CanonicalJson::object_of_distinct_members(vec![
+            member("secret", CanonicalJson::array(Vec::new())),
+            member(
+                "cleanup",
+                CanonicalJson::object_of_distinct_members(vec![member(
+                    "outcome",
+                    CanonicalJson::string("not-a-real-outcome"),
+                )]),
+            ),
+        ]);
+        let malformed_reader =
+            BodyReader::item("secret_delivery", &malformed_body).expect("an object");
+        RecordedSecretDelivery::decode(&malformed_reader)
+            .expect_err("an unrecorded cleanup keyword must not decode");
     }
 
     /// The scan §8.3 exists for: no durable byte GIWRI writes around a Waking

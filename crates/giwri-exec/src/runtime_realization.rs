@@ -272,6 +272,16 @@ impl ProviderFacts {
         self.0.is_empty()
     }
 
+    /// Every stated fact, in canonical name order.
+    ///
+    /// A read-only enumeration beside [`Self::get`], for a caller that needs to
+    /// explain everything a provider said rather than look up one named fact —
+    /// `giwri-cli`'s inspection surface is exactly that caller, and it must not
+    /// duplicate this type's own iteration.
+    pub fn iter(&self) -> impl Iterator<Item = (&Name, &ProviderText)> {
+        self.0.iter()
+    }
+
     fn to_canonical_value(&self) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(
             self.0
@@ -781,6 +791,15 @@ mod tests {
             "the order a provider happened to state its facts in is not content"
         );
         assert!(format!("{facts:?}").contains("ProviderFacts"));
+        assert_eq!(
+            facts
+                .iter()
+                .map(|(fact, value)| (fact.as_str(), value.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("architecture", "aarch64"), ("os", "linux")],
+            "iteration is in the same canonical name order as equality sees"
+        );
+        assert_eq!(empty.iter().count(), 0);
 
         let refused = refusal("unreachable");
         assert_eq!(refused.code(), &name("unreachable"));

@@ -767,12 +767,12 @@ These statements are framing, not additional kernel semantics, but they explain 
 - exact canonical body fields for RuntimeResolution and RuntimeResolutionResult beyond the semantic obligations above;
 - the provider-neutral Rust trait/API shape;
 - the exact executor-local caching/availability mechanism used to decide whether a successful RuntimeResolutionResult can be reused without new provider activity;
-- whether the first minimal secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration;
+- ~~whether the first minimal secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration~~ — settled by M2.1 R5: `InvocationSecretSource`, an explicitly configured, one-variable-at-a-time read of the invoking environment; R7 exposes its operator-facing selection as `giwri awaken --secret <reference>=<VARIABLE>`;
 - ~~exact secret-file path conventions within the placement law of §8.0~~ — settled by M2.1 R6, below;
 - ~~the final registered spelling of the `secret_unresolved` detail code~~ — registered as `secret_unresolved`, with absent terminal evidence;
 - ~~exact Rust naming/shape for the generalized `NeverLaunched` / pre-launch-failure type~~ — `AttemptOutcome::NeverLaunched(PreLaunchFailure)`, with `PreLaunchFailure::Sandbox(SandboxError)` and `PreLaunchFailure::SecretUnresolved { reference, detail }`;
 - ~~how provider-supplied default environment and Ritual-authored environment compose~~ — authored entries win a name collision, frozen by M2.1 R4: a provider default is ambient convenience supplied beneath the authored contract, not a peer authority over it;
-- the precise migration/deprecation schedule for `--unsandboxed`;
+- ~~the precise migration/deprecation schedule for `--unsandboxed`~~ — M2.1 R7 deprecates the flag's operator-facing wording (help text and sandbox-refusal advice move to Runtime-selection vocabulary) while keeping it functional as transitional sugar; no removal date is fixed, consistent with §6's "the existing `--unsandboxed` CLI may remain temporarily";
 - exact runtime/platform metadata retained for unsandboxed execution;
 - provider-specific RuntimeResolution replay/reconciliation rules, which M2.2/M2.3 must settle against each provider's real behavior;
 - provider-specific realization caching and cleanup.
