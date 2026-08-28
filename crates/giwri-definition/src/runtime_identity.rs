@@ -105,9 +105,19 @@ pub fn runtime_definition_identity(definition: &RuntimeDefinition) -> ContentDig
     // see this module's own doc comment on what may reach this identity. A
     // provider resolution obtained for one `env` contract must never be
     // silently reused for a Runtime whose authored environment differs.
+    // `secrets` (R5) is deliberately included, and is exactly the case this
+    // module's doc comment anticipated: a secret *reference name* and its
+    // *delivery form* are the environment contract — which credential this
+    // Runtime needs and where in the process it appears — while a secret
+    // *value* has no representation on the authored surface at all
+    // (`SecretRequirement` is two names). Including the requirement therefore
+    // adds no way to smuggle a value in, and excluding it would let a
+    // realization obtained for a Runtime requiring no credential be reused for
+    // one that requires a publishing token.
     let RuntimeDefinition {
         capabilities: _,
         env: _,
+        secrets: _,
     } = definition;
 
     ContentDigest::compute(
@@ -156,7 +166,7 @@ mod tests {
     /// One Summon, one Runtime table, everything else held still.
     fn ritual(runtimes: &str, default: &str, selection: &str) -> String {
         format!(
-            "giwri_schema = \"0.2.1\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
+            "giwri_schema = \"0.2.2\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n\
              command = [\"make\"]\n{selection}"
         )
@@ -238,6 +248,70 @@ mod tests {
             identity_of(&empty),
             identity_of(&omitted),
             "an empty env table and an omitted one are one contract"
+        );
+    }
+
+    /// Two Runtime definitions requiring different credentials, or delivering
+    /// one credential differently, are two environment contracts (R5). The
+    /// identity separates them for the same reason it separates `capabilities`:
+    /// a realization obtained for a Runtime that receives no credential must
+    /// never be reused for one that receives a publishing token.
+    ///
+    /// The secret *value* is absent from both sides of every comparison here,
+    /// and structurally so: the whole of a requirement is two names, and there
+    /// is no authored key a value could occupy.
+    #[test]
+    fn runtime_definitions_differing_only_in_secret_requirements_have_different_identities() {
+        let bare = ritual("runtime.local.capabilities = []\n", "local", "");
+        let agent = ritual(
+            "runtime.local = { secrets = [{ ref = \"agent-api\", env = \"KEY\" }] }\n",
+            "local",
+            "",
+        );
+        let publish = ritual(
+            "runtime.local = { secrets = [{ ref = \"github\", env = \"KEY\" }] }\n",
+            "local",
+            "",
+        );
+        let by_file = ritual(
+            "runtime.local = { secrets = [{ ref = \"agent-api\", file = \"KEY\" }] }\n",
+            "local",
+            "",
+        );
+
+        assert_ne!(identity_of(&bare), identity_of(&agent));
+        assert_ne!(
+            identity_of(&agent),
+            identity_of(&publish),
+            "which credential the environment requires is the contract"
+        );
+        assert_ne!(
+            identity_of(&agent),
+            identity_of(&by_file),
+            "and so is the form it arrives in"
+        );
+
+        let reordered_one = ritual(
+            "runtime.local = { secrets = [{ ref = \"a\", env = \"A\" }, { ref = \"b\", env = \"B\" }] }\n",
+            "local",
+            "",
+        );
+        let reordered_two = ritual(
+            "runtime.local = { secrets = [{ ref = \"b\", env = \"B\" }, { ref = \"a\", env = \"A\" }] }\n",
+            "local",
+            "",
+        );
+        assert_eq!(
+            identity_of(&reordered_one),
+            identity_of(&reordered_two),
+            "authored requirement order is not execution-relevant content"
+        );
+
+        let empty = ritual("runtime.local = { secrets = [] }\n", "local", "");
+        assert_eq!(
+            identity_of(&empty),
+            identity_of(&ritual("runtime.local = {}\n", "local", "")),
+            "an empty requirement list and an omitted one are one contract"
         );
     }
 

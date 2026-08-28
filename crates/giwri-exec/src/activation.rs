@@ -363,7 +363,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.2.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.2\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)

@@ -209,6 +209,8 @@ mod record_encoding;
 mod runtime_realization;
 mod runtime_resolution;
 mod scheduler;
+mod secret_placement;
+mod secret_resolution;
 mod slot_observation;
 mod terminal;
 mod view_assembly;
@@ -285,6 +287,17 @@ pub use projection::{
     relation_keyword,
 };
 pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
+pub use secret_placement::{
+    EphemeralSecretDirectory, PlacementBoundary, PlacementError, PlacementRefusal,
+    SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE, sandbox_facility_placement,
+    sandbox_facility_root, sandbox_secret_path,
+};
+pub use secret_resolution::{
+    DeliveredSecrets, DeliveryFailure, InvocationSecretSource, ResolvedSecrets, SecretAuthority,
+    SecretDeliveryProvenance, SecretProvenance, SecretResolutionFailure, SecretSource,
+    SecretUnresolved, SecretValue, deliver_secrets, resolve_declared_secret,
+    resolve_runtime_secrets,
+};
 pub use slot_observation::{
     SlotCandidate, SlotFailure, SlotObservation, SlotObservationError, observe_slots,
 };

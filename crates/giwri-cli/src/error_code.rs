@@ -68,6 +68,14 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
+        DefinitionErrorKind::InvalidEnvironmentVariableName(_) => {
+            "invalid_environment_variable_name"
+        }
+        DefinitionErrorKind::InvalidSecretFileName(_) => "invalid_secret_file_name",
+        DefinitionErrorKind::ConflictingSecretDelivery => "conflicting_secret_delivery",
+        DefinitionErrorKind::MissingSecretDelivery => "missing_secret_delivery",
+        DefinitionErrorKind::DuplicateSecretReference(_) => "duplicate_secret_reference",
+        DefinitionErrorKind::DuplicateSecretDeliveryTarget(_) => "duplicate_secret_delivery_target",
         DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
         DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
         DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
@@ -206,6 +214,46 @@ mod tests {
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
+    }
+
+    /// A Runtime's declared secret requirements have their own rejections, and
+    /// therefore their own stable codes.
+    #[test]
+    fn every_secret_requirement_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::InvalidEnvironmentVariableName(
+                    giwri_definition::EnvironmentVariableNameError::Empty,
+                ),
+                "invalid_environment_variable_name",
+            ),
+            (
+                DefinitionErrorKind::InvalidSecretFileName(
+                    giwri_definition::SecretFileNameError::Separator,
+                ),
+                "invalid_secret_file_name",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSecretDelivery,
+                "conflicting_secret_delivery",
+            ),
+            (
+                DefinitionErrorKind::MissingSecretDelivery,
+                "missing_secret_delivery",
+            ),
+            (
+                DefinitionErrorKind::DuplicateSecretReference(name("a")),
+                "duplicate_secret_reference",
+            ),
+            (
+                DefinitionErrorKind::DuplicateSecretDeliveryTarget("KEY".to_owned()),
+                "duplicate_secret_delivery_target",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
     }
 
     #[test]
@@ -572,7 +620,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.2.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

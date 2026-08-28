@@ -8,6 +8,7 @@
 use crate::document::{SCHEMA_VERSION, SchemaVersionError};
 use crate::name::{Name, NameError, SlotRefError};
 use crate::scope::{CapturePatternError, ViewPathError};
+use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
 use giwri_core::{LogicalPathError, RecordIdError, RecordKind};
 use std::fmt;
 
@@ -45,6 +46,22 @@ pub enum DefinitionErrorKind {
     /// Capabilities were declared on a Summon rather than on the named Runtime
     /// definition the Summon selects.
     CapabilitiesOnSummon,
+    /// A secret requirement's `env` is not a portable process-environment
+    /// variable name.
+    InvalidEnvironmentVariableName(EnvironmentVariableNameError),
+    /// A secret requirement's `file` is not a single ephemeral-file name.
+    InvalidSecretFileName(SecretFileNameError),
+    /// A secret requirement declares both delivery adapters. A secret is
+    /// delivered one way; two would be two deliveries of one credential.
+    ConflictingSecretDelivery,
+    /// A secret requirement declares neither delivery adapter, so nothing
+    /// states how the payload would receive it.
+    MissingSecretDelivery,
+    /// One Runtime requires the same secret reference twice.
+    DuplicateSecretReference(Name),
+    /// Two of one Runtime's secret requirements deliver to the same variable
+    /// or the same file, so which secret lands there would depend on order.
+    DuplicateSecretDeliveryTarget(String),
     /// A gather slot name other than the one V0.0.1 defines.
     UndefinedGatherSlot(Name),
     /// The `population` gather slot declares a kind other than `collection`.
@@ -120,6 +137,22 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidTimeout(error) => write!(f, "{error}"),
             Self::CapabilitiesOnSummon => f.write_str(
                 "capabilities are declared on the named Runtime a Summon selects, never on the Summon; a Summon that needs less authority selects a smaller Runtime",
+            ),
+            Self::InvalidEnvironmentVariableName(error) => write!(f, "{error}"),
+            Self::InvalidSecretFileName(error) => write!(f, "{error}"),
+            Self::ConflictingSecretDelivery => f.write_str(
+                "a secret requirement declares either 'env' or 'file', never both; one credential is delivered one way",
+            ),
+            Self::MissingSecretDelivery => f.write_str(
+                "a secret requirement must declare a delivery adapter: 'env' for a process-environment variable, or 'file' for an ephemeral file",
+            ),
+            Self::DuplicateSecretReference(reference) => write!(
+                f,
+                "this Runtime already requires the secret '{reference}', and it requires each secret once"
+            ),
+            Self::DuplicateSecretDeliveryTarget(target) => write!(
+                f,
+                "this Runtime already delivers a secret to '{target}', and which credential landed there would otherwise depend on authored order"
             ),
             Self::UndefinedGatherSlot(name) => write!(
                 f,
@@ -197,6 +230,7 @@ impl std::error::Error for DefinitionError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
     use giwri_core::LogicalPathError;
 
     #[test]
@@ -239,7 +273,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.2.1'",
+                "unsupported schema version '0.0.2'; this build accepts '0.2.2'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -316,6 +350,58 @@ mod tests {
                     .to_owned(),
             ),
         ];
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// The kinds that reject a Runtime's declared secret requirements.
+    #[test]
+    fn every_secret_requirement_error_kind_has_a_stable_message() {
+        let cases = [
+            (
+                DefinitionErrorKind::InvalidEnvironmentVariableName(
+                    EnvironmentVariableNameError::LeadingDigit,
+                ),
+                "environment-variable name must not start with a digit",
+            ),
+            (
+                DefinitionErrorKind::InvalidSecretFileName(SecretFileNameError::Separator),
+                concat!(
+                    "secret file name must be one path component; GIWRI owns where the file is ",
+                    "placed"
+                ),
+            ),
+            (
+                DefinitionErrorKind::ConflictingSecretDelivery,
+                concat!(
+                    "a secret requirement declares either 'env' or 'file', never both; one ",
+                    "credential is delivered one way"
+                ),
+            ),
+            (
+                DefinitionErrorKind::MissingSecretDelivery,
+                concat!(
+                    "a secret requirement must declare a delivery adapter: 'env' for a ",
+                    "process-environment variable, or 'file' for an ephemeral file"
+                ),
+            ),
+            (
+                DefinitionErrorKind::DuplicateSecretReference(Name::new("github").unwrap()),
+                concat!(
+                    "this Runtime already requires the secret 'github', and it requires each ",
+                    "secret once"
+                ),
+            ),
+            (
+                DefinitionErrorKind::DuplicateSecretDeliveryTarget("API_KEY".to_owned()),
+                concat!(
+                    "this Runtime already delivers a secret to 'API_KEY', and which credential ",
+                    "landed there would otherwise depend on authored order"
+                ),
+            ),
+        ];
+
         for (kind, message) in cases {
             assert_eq!(kind.to_string(), message);
         }

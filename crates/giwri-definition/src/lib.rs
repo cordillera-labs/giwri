@@ -35,6 +35,7 @@ mod reader;
 mod ritual;
 mod runtime_identity;
 mod scope;
+mod secret_requirement;
 mod static_plan;
 mod worked_example;
 
@@ -75,6 +76,10 @@ pub use ritual::{
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,
+};
+pub use secret_requirement::{
+    EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
+    SecretFileNameError, SecretRequirement,
 };
 pub use static_plan::StaticPlan;
 pub use worked_example::WORKED_EXAMPLE;

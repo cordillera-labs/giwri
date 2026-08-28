@@ -17,6 +17,9 @@ use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::scope::ViewPath;
+use crate::secret_requirement::{
+    EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -180,9 +183,8 @@ impl fmt::Display for Capability {
 /// named definition. A Summon needing less authority selects a smaller
 /// Runtime. See `docs/runtime-environment-and-secret-semantics.md` §2.1 and §7.
 ///
-/// The V1 vocabulary is deliberately minimal and additive. Provider sources and
-/// secret requirements are later Milestone 2.1 slices and are not part of this
-/// surface yet.
+/// The V1 vocabulary is deliberately minimal and additive. Provider sources are
+/// a later Milestone 2.1 slice and are not part of this surface yet.
 ///
 /// `env` is the Runtime-authored non-secret process environment (R4, `giwri_schema
 /// = "0.2.1"`): a table of string keys to string values that names variables the
@@ -192,13 +194,34 @@ impl fmt::Display for Capability {
 /// beside `capabilities` on the same reusable environment envelope rather than
 /// on the Summon: a Summon selects a Runtime and never restates what that
 /// Runtime declares (§2.1).
+///
+/// `secrets` is the Runtime's declared secret requirements (R5, `giwri_schema =
+/// "0.2.2"`): which engine-private credentials this environment needs, and
+/// through which delivery adapter each reaches the payload. It carries names
+/// only. A secret *value* has no representation on this surface — see
+/// [`SecretRequirement`] — so no authored document, no normalized record, and
+/// no Runtime-definition identity can hold one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeDefinition {
     pub capabilities: Vec<Capability>,
     pub env: BTreeMap<String, String>,
+    pub secrets: Vec<SecretRequirement>,
 }
 
 impl RuntimeDefinition {
+    /// The requirement this Runtime declares for `reference`, or `None` when it
+    /// requires no such secret.
+    ///
+    /// This is the whole of "only for declared requirements": engine-private
+    /// resolution asks this question and has no other way to reach a secret
+    /// reference.
+    #[must_use]
+    pub fn secret(&self, reference: &Name) -> Option<&SecretRequirement> {
+        self.secrets
+            .iter()
+            .find(|requirement| &requirement.reference == reference)
+    }
+
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let capabilities = match reader.optional("capabilities") {
@@ -220,8 +243,54 @@ impl RuntimeDefinition {
             }
             None => BTreeMap::new(),
         };
+        let secrets = match reader.optional("secrets") {
+            Some(entry) => {
+                let declared = entry
+                    .array()?
+                    .iter()
+                    .map(parse_secret_requirement)
+                    .collect::<Result<Vec<_>>>()?;
+                // Two requirements naming one reference, or two deliveries
+                // landing on one variable or one file, would make which
+                // credential arrives where depend on authored order. A
+                // credential's destination is not an ordering accident.
+                let mut references = BTreeSet::new();
+                let mut targets = BTreeSet::new();
+                for requirement in &declared {
+                    if !references.insert(requirement.reference.clone()) {
+                        return Err(entry.error(DefinitionErrorKind::DuplicateSecretReference(
+                            requirement.reference.clone(),
+                        )));
+                    }
+                    let target = format!(
+                        "{}:{}",
+                        requirement.delivery.keyword(),
+                        requirement.delivery.target()
+                    );
+                    if !targets.insert(target) {
+                        return Err(entry.error(
+                            DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                                requirement.delivery.target().to_owned(),
+                            ),
+                        ));
+                    }
+                }
+                declared
+            }
+            None => Vec::new(),
+        };
         reader.finish()?;
-        Ok(Self { capabilities, env })
+        Ok(Self {
+            capabilities,
+            env,
+            secrets,
+        })
+    }
+
+    /// Whether this Runtime requires any secret at all.
+    #[must_use]
+    pub fn requires_secrets(&self) -> bool {
+        !self.secrets.is_empty()
     }
 
     /// Whether this Runtime grants any authority capable of changing external
@@ -232,6 +301,41 @@ impl RuntimeDefinition {
             .iter()
             .any(|capability| capability.class() == CapabilityClass::EffectCapable)
     }
+}
+
+/// Parses one entry of a Runtime's `secrets` list.
+///
+/// The two delivery keys are exclusive by construction rather than by
+/// precedence: exactly one of `env` and `file` states how the payload receives
+/// the credential, and the whole entry is otherwise a `ref`. There is no key
+/// through which a secret value could be authored, and adding one would have to
+/// be authored *here* — where the closed surface refuses every key it does not
+/// name.
+fn parse_secret_requirement(value: &ValueReader<'_>) -> Result<SecretRequirement> {
+    let mut reader = value.table()?;
+    let reference = reader.required("ref")?.name()?;
+    let environment = reader.optional("env");
+    let file = reader.optional("file");
+    let delivery = match (environment, file) {
+        (Some(_), Some(_)) => {
+            return Err(value.error(DefinitionErrorKind::ConflictingSecretDelivery));
+        }
+        (Some(entry), None) => {
+            SecretDelivery::Environment(EnvironmentVariableName::new(entry.string()?).map_err(
+                |error| entry.error(DefinitionErrorKind::InvalidEnvironmentVariableName(error)),
+            )?)
+        }
+        (None, Some(entry)) => SecretDelivery::File(
+            SecretFileName::new(entry.string()?)
+                .map_err(|error| entry.error(DefinitionErrorKind::InvalidSecretFileName(error)))?,
+        ),
+        (None, None) => return Err(value.error(DefinitionErrorKind::MissingSecretDelivery)),
+    };
+    reader.finish()?;
+    Ok(SecretRequirement {
+        reference,
+        delivery,
+    })
 }
 
 /// How a consumer's view exposes a bound value. V1 declares reads only.
@@ -938,6 +1042,7 @@ mod tests {
     use crate::error::DefinitionError;
     use crate::name::{NameError, SlotRefError};
     use crate::scope::ViewPathError;
+    use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
@@ -947,14 +1052,14 @@ mod tests {
     /// Runtime of its own, for the tests whose subject *is* the Runtime
     /// declaration.
     fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.2.1\"\n[ritual]\n{body}\n");
+        let text = format!("giwri_schema = \"0.2.2\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
         let text = format!(
-            "giwri_schema = \"0.2.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
         );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
@@ -1294,6 +1399,171 @@ mod tests {
         assert_eq!(Capability::Network.to_string(), "network");
     }
 
+    /// A Runtime's `secrets` list names requirements and delivery adapters and
+    /// nothing else. There is exactly one V1 grammar for each of the two
+    /// adapters `docs/runtime-environment-and-secret-semantics.md` §8 names, and
+    /// no key at all through which a secret value could be authored — the
+    /// closed surface refuses every key it does not name, so a `value` key is a
+    /// located rejection rather than a leak.
+    #[test]
+    fn a_runtime_declares_secret_requirements_by_reference_and_delivery_adapter() {
+        fn runtime(secrets: &str) -> std::result::Result<Ritual, DefinitionError> {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"agent\"\n",
+                    "[ritual.runtime.agent]\n",
+                    "{}",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                secrets
+            ))
+        }
+
+        let declared = runtime(concat!(
+            "secrets = [\n",
+            "  { ref = \"agent-api\", env = \"OPENAI_API_KEY\" },\n",
+            "  { ref = \"github\", file = \"github-token\" },\n",
+            "]\n"
+        ))
+        .expect("both V1 adapters are authorable");
+        let definition = &declared.runtimes[&name("agent")];
+        assert_eq!(
+            definition.secrets,
+            vec![
+                SecretRequirement {
+                    reference: name("agent-api"),
+                    delivery: SecretDelivery::Environment(
+                        EnvironmentVariableName::new("OPENAI_API_KEY").unwrap()
+                    ),
+                },
+                SecretRequirement {
+                    reference: name("github"),
+                    delivery: SecretDelivery::File(SecretFileName::new("github-token").unwrap()),
+                },
+            ]
+        );
+        assert!(definition.requires_secrets());
+        assert_eq!(
+            definition.secret(&name("github")).map(|r| &r.delivery),
+            Some(&SecretDelivery::File(
+                SecretFileName::new("github-token").unwrap()
+            ))
+        );
+        assert_eq!(
+            definition.secret(&name("never-declared")),
+            None,
+            "an undeclared reference has no requirement to resolve"
+        );
+
+        let bare = runtime("capabilities = []\n").unwrap();
+        assert!(bare.runtimes[&name("agent")].secrets.is_empty());
+        assert!(!bare.runtimes[&name("agent")].requires_secrets());
+        assert!(
+            runtime("secrets = []\n").unwrap().runtimes[&name("agent")]
+                .secrets
+                .is_empty(),
+            "an explicitly empty requirement list requires nothing"
+        );
+    }
+
+    /// Every way a secret requirement can fail to name one credential and one
+    /// destination, each rejected at the authored entry that failed.
+    #[test]
+    fn a_secret_requirement_names_one_credential_and_exactly_one_destination() {
+        fn rejection(entry: &str) -> DefinitionError {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"agent\"\n",
+                    "[ritual.runtime.agent]\n",
+                    "secrets = [{}]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                entry
+            ))
+            .expect_err("this entry is not a secret requirement")
+        }
+
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\", file = \"k\" }").kind(),
+            &DefinitionErrorKind::ConflictingSecretDelivery
+        );
+        assert_eq!(
+            rejection("{ ref = \"a\" }").kind(),
+            &DefinitionErrorKind::MissingSecretDelivery
+        );
+        assert_eq!(
+            rejection("{ env = \"K\" }").kind(),
+            &DefinitionErrorKind::MissingKey,
+            "a delivery with no credential names nothing to resolve"
+        );
+
+        let malformed_variable = rejection("{ ref = \"a\", env = \"2KEY\" }");
+        assert_eq!(
+            malformed_variable.location(),
+            "ritual.runtime.agent.secrets[0].env"
+        );
+        assert_eq!(
+            malformed_variable.kind(),
+            &DefinitionErrorKind::InvalidEnvironmentVariableName(
+                EnvironmentVariableNameError::LeadingDigit
+            )
+        );
+
+        // The file adapter names a file, not a placement: §8.0 makes placement
+        // a law, and an authored path would let a document defeat it.
+        let escaping = rejection("{ ref = \"a\", file = \"../../etc/shadow\" }");
+        assert_eq!(escaping.location(), "ritual.runtime.agent.secrets[0].file");
+        assert_eq!(
+            escaping.kind(),
+            &DefinitionErrorKind::InvalidSecretFileName(SecretFileNameError::Separator)
+        );
+
+        // A value has no authored home at all. This is the structural claim
+        // that a secret never reaches a document, a normalized record, or an
+        // identity: it is refused as an unknown key on a closed surface.
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\", value = \"hunter2\" }").kind(),
+            &DefinitionErrorKind::UnknownKey("value".to_owned())
+        );
+
+        // Two requirements sharing a reference, or two deliveries landing on
+        // one destination, would make which credential arrives where depend on
+        // authored order.
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\" }, { ref = \"a\", env = \"J\" }").kind(),
+            &DefinitionErrorKind::DuplicateSecretReference(name("a"))
+        );
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\" }, { ref = \"b\", env = \"K\" }").kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget("K".to_owned())
+        );
+        assert_eq!(
+            rejection("{ ref = \"a\", file = \"k\" }, { ref = \"b\", file = \"k\" }").kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget("k".to_owned())
+        );
+        // One name is two destinations when the adapters differ, so this pair
+        // is admissible rather than a collision.
+        assert!(
+            bare_ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "default-runtime = \"agent\"\n",
+                "[ritual.runtime.agent]\n",
+                "secrets = [{ ref = \"a\", env = \"K\" }, { ref = \"b\", file = \"K\" }]\n",
+                "[ritual.summon.only]\n",
+                "command = [\"true\"]\n"
+            ))
+            .is_ok(),
+            "an environment variable and a file of one name are two destinations"
+        );
+    }
+
     /// `Capability` says what authority was granted, never what the process
     /// did with it. Classification is therefore the whole of the M2 effect
     /// surface: two values, and every declarable capability mapped onto one.
@@ -1365,6 +1635,7 @@ mod tests {
         let networked = RuntimeDefinition {
             capabilities: vec![Capability::Network],
             env: BTreeMap::new(),
+            secrets: Vec::new(),
         };
 
         for (body, runtime, authority, expected) in [
@@ -1880,7 +2151,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.2.1\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.2.2\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),

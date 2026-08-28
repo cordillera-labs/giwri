@@ -945,7 +945,7 @@ mod tests {
     /// definition R1 resolved rather than a name.
     fn graph(capabilities: &str) -> ValidatedRitual {
         let text = format!(
-            "giwri_schema = \"0.2.1\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
+            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
         );
