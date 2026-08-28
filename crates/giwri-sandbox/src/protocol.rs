@@ -20,6 +20,24 @@
 //! the two ends that hold it, so version 2 moves the whole request there rather
 //! than carrying a second, differently-shaped channel beside the first.
 //!
+//! # Why the Runtime projection is a version-2 field rather than version 3
+//!
+//! `runtime` names the resolved Runtime realization's userspace, and a request
+//! that carries none is byte-identical to the ones version 2 already carried —
+//! which every bootstrap-realization Waking still produces. The transport,
+//! the header, the escaping, and every other field are unchanged, so the
+//! version-2 → version-3 move version 1 → 2 made (a request that could no
+//! longer safely travel in `argv`) has no counterpart here.
+//!
+//! What makes adding it safe rather than merely convenient is the decoder's
+//! closed vocabulary: an unrecognized line is
+//! [`ProtocolError::Field`] and nothing else. A helper of an older build
+//! handed a request carrying `runtime` therefore refuses at
+//! [`SetupStep::ProtocolDecode`] before it has created a single namespace. The
+//! failure mode a version bump exists to prevent — a helper silently ignoring
+//! authority it does not understand and running the payload in a sandbox
+//! missing its whole base userspace — is unreachable by construction.
+//!
 //! # Secret fields
 //!
 //! `secret-env` and `secret-file` carry values, and nothing else in this module
@@ -47,8 +65,8 @@
 use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
-    DeliveredSecret, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
-    SecretDelivery, Writability,
+    DeliveredSecret, NetworkAuthority, OutputRouting, ResourceCeiling, RuntimeProjection,
+    SandboxSpec, ScopeGrant, SecretDelivery, Writability,
 };
 use giwri_definition::ViewPath;
 use std::collections::BTreeMap;
@@ -304,6 +322,16 @@ pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, S
         format!("stage {}", stage.keyword()),
         format!("root {}", escape(&spec.sandbox_root().to_string_lossy())),
     ];
+    // Before the scopes, because the wire order is the order the helper applies
+    // them and the realization's base userspace is what everything else is
+    // layered over.
+    for projection in spec.runtime() {
+        lines.push(format!(
+            "runtime {} {}",
+            escape(&projection.target().to_string_lossy()),
+            escape(&projection.source().to_string_lossy()),
+        ));
+    }
     for scope in spec.scopes() {
         lines.push(format!(
             "scope {} {} {}",
@@ -367,6 +395,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
 
     let mut stage = None;
     let mut root = None;
+    let mut runtime = Vec::new();
     let mut scopes = Vec::new();
     let mut network = None;
     let mut timeout = None;
@@ -393,6 +422,10 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                 );
             }
             ["root", value] => root = Some(absolute_path(line, value)?),
+            ["runtime", target, source] => runtime.push(RuntimeProjection::new(
+                absolute_path(line, source)?,
+                absolute_path(line, target)?,
+            )),
             ["scope", authority, path, host] => {
                 let writability = Writability::from_keyword(authority)
                     .ok_or_else(|| field(line, "no such scope authority"))?;
@@ -456,6 +489,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
             field: "timeout-ms",
         })?,
     )
+    .projecting(runtime)
     .granting(scopes)
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
     .bounded_by(ceilings)
@@ -616,6 +650,16 @@ mod tests {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), "echo a b".to_owned()],
             Duration::from_millis(1500),
         )
+        .projecting(vec![
+            RuntimeProjection::new(
+                PathBuf::from("/engine/runtime/aa/rootfs"),
+                PathBuf::from("/"),
+            ),
+            RuntimeProjection::new(
+                PathBuf::from("/engine/runtime/aa/opt dir"),
+                PathBuf::from("/opt/held"),
+            ),
+        ])
         .granting(vec![
             ScopeGrant::new(
                 path("/app/"),
@@ -660,6 +704,16 @@ mod tests {
             decoded.scopes()[0].view_path().to_authored(),
             "/app/",
             "the inert trailing slash survives too"
+        );
+        assert_eq!(
+            decoded.runtime()[0].target(),
+            std::path::Path::new("/"),
+            "the whole-tree form survives as itself, not as an expansion"
+        );
+        assert_eq!(
+            decoded.runtime()[1].source(),
+            std::path::Path::new("/engine/runtime/aa/opt dir"),
+            "a space inside a projected source is escaped rather than splitting the field"
         );
         assert_eq!(
             decoded.scopes()[1].host_path(),
@@ -891,6 +945,8 @@ mod tests {
         let cases = [
             ("stage stage-3", "no such isolation stage"),
             ("scope maybe /app /views/app", "no such scope authority"),
+            ("runtime opt /held/rootfs", "the path is not absolute"),
+            ("runtime /opt held/rootfs", "the path is not absolute"),
             ("network partial", "no such network authority"),
             ("rlimit goodwill 4", "no such resource ceiling"),
             ("stdout somewhere", "the routing names no destination"),
@@ -947,6 +1003,8 @@ mod tests {
             "arg bad\\q",
             "env NAME bad\\q",
             "env BAD\\q value",
+            "runtime /opt /bad\\q",
+            "runtime /bad\\q /held/rootfs",
             "root /bad\\q",
             "workdir /bad\\q",
             "stdout file /bad\\q",

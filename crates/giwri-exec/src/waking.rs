@@ -115,8 +115,8 @@ use giwri_core::{
 };
 use giwri_definition::{Disposition, EffectiveRuntime, Name};
 use giwri_sandbox::{
-    DeliveredSecret, NetworkAuthority, Sandbox, SandboxHandle, SandboxKind, SandboxSpec,
-    ScopeGrant, SecretDelivery as SandboxSecretDelivery, TerminalOutcome, Writability,
+    DeliveredSecret, NetworkAuthority, RuntimeProjection, Sandbox, SandboxHandle, SandboxKind,
+    SandboxSpec, ScopeGrant, SecretDelivery as SandboxSecretDelivery, TerminalOutcome, Writability,
 };
 use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::collections::BTreeMap;
@@ -137,6 +137,33 @@ pub fn scope_grant(scope: &ResolvedScope) -> ScopeGrant {
         scope.host_path().to_path_buf(),
         Writability::of_binding(scope.kind()),
     )
+}
+
+/// Every region of the resolved realization's userspace, as the sandbox
+/// projects it.
+///
+/// This is the whole of the translation, and its shortness is the point: a
+/// provider states where it is holding its userspace and where the realized
+/// process sees it, and the sandbox decides what a mount namespace has to do
+/// about that. Nothing here knows what a layer, a rootfs, or a store path is,
+/// which is what keeps the boundary M2.3 has to cross with Nix from being
+/// quietly rootfs-shaped.
+///
+/// A realization that projects nothing — the bootstrap one, whose userspace is
+/// the ambient host — yields nothing, and the specification is exactly the one
+/// the sandbox has always been given.
+#[must_use]
+pub fn runtime_projections(realization: &dyn RuntimeRealization) -> Vec<RuntimeProjection> {
+    realization
+        .userspace()
+        .iter()
+        .map(|projection| {
+            RuntimeProjection::new(
+                projection.source().to_path_buf(),
+                projection.target().to_path_buf(),
+            )
+        })
+        .collect()
 }
 
 /// The sandbox specification one attempt runs under.
@@ -165,6 +192,7 @@ pub fn sandbox_spec(
     view: &ExecutionView,
     plan: &ActivationPlan,
     sandbox_root: PathBuf,
+    projections: Vec<RuntimeProjection>,
     environment: &EffectiveEnvironment,
     secrets: SandboxSecretDelivery,
 ) -> SandboxSpec {
@@ -173,6 +201,7 @@ pub fn sandbox_spec(
         plan.command().to_vec(),
         plan.effective_ceiling(),
     )
+    .projecting(projections)
     .granting(view.scopes().iter().map(scope_grant).collect())
     .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
     .told(environment.as_process_environment())
@@ -341,6 +370,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         );
 
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
+        let projections = runtime_projections(obtained.realization());
         let envelope = EnvelopeSummary::of_view(
             &view,
             NetworkAuthority::of_capabilities(plan.capabilities()),
@@ -380,6 +410,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             &admitted,
             environment,
             sandbox_root,
+            projections,
         );
         let elapsed = ObservationDuration::since(started);
         let observed_at = ObservationTimestamp::observe(self.clock);
@@ -421,6 +452,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         admitted: &Finalized,
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
     ) -> AttemptedOutcome {
         let authority = SecretAuthority::granted(admitted, waking.id());
         let resolved = match resolve_runtime_secrets(
@@ -434,11 +466,16 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         match self.sandbox.kind() {
             SandboxKind::LinuxNamespaces => {
-                self.launch_sandboxed(plan, view, environment, sandbox_root, resolved)
+                self.launch_sandboxed(plan, view, environment, sandbox_root, projections, resolved)
             }
-            SandboxKind::Unsandboxed => {
-                self.launch_unsandboxed(plan, view, environment, sandbox_root, resolved)
-            }
+            SandboxKind::Unsandboxed => self.launch_unsandboxed(
+                plan,
+                view,
+                environment,
+                sandbox_root,
+                projections,
+                resolved,
+            ),
         }
     }
 
@@ -450,6 +487,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         resolved: ResolvedSecrets,
     ) -> AttemptedOutcome {
         let delivered = match deliver_secrets_into_sandbox(resolved) {
@@ -467,6 +505,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 view,
                 plan,
                 sandbox_root,
+                projections,
                 &environment,
                 delivered.delivery().clone(),
             ),
@@ -482,6 +521,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         resolved: ResolvedSecrets,
     ) -> AttemptedOutcome {
         let placement = if resolved.needs_ephemeral_directory() {
@@ -524,7 +564,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 .map(|(name, value)| (name.clone(), DeliveredSecret::new(value)))
                 .collect(),
         );
-        let outcome = self.run(view, plan, sandbox_root, &environment, secrets);
+        let outcome = self.run(view, plan, sandbox_root, projections, &environment, secrets);
 
         // Removal is part of the recorded terminal fact, and it happens as soon
         // as the payload is finished with it rather than being deferred to a
@@ -574,6 +614,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         plan: &ActivationPlan,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         environment: &EffectiveEnvironment,
         secrets: SandboxSecretDelivery,
     ) -> AttemptOutcome {
@@ -585,7 +626,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // separating them here would only invite them to be handled
         // differently for no reason the record can express.
         match self
-            .started(view, plan, sandbox_root, environment, secrets)
+            .started(view, plan, sandbox_root, projections, environment, secrets)
             .and_then(Self::waited)
         {
             Ok(outcome) => AttemptOutcome::Ended(outcome),
@@ -605,6 +646,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         plan: &ActivationPlan,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         environment: &EffectiveEnvironment,
         secrets: SandboxSecretDelivery,
     ) -> Result<SandboxHandle, giwri_sandbox::SandboxError> {
@@ -612,6 +654,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             view,
             plan,
             sandbox_root,
+            projections,
             environment,
             secrets,
         ))
@@ -2455,6 +2498,7 @@ mod tests {
             &view,
             &plan,
             engine.root.join("sandbox"),
+            Vec::new(),
             &composed(&plan),
             SandboxSecretDelivery::none(),
         );
@@ -2527,6 +2571,7 @@ mod tests {
             &view,
             &plan,
             engine.root.join("sandbox"),
+            Vec::new(),
             &composed(&plan),
             SandboxSecretDelivery::none(),
         );
@@ -3533,6 +3578,62 @@ mod tests {
             composed.source_of("PATH"),
             Some(crate::EnvironmentVariableSource::Authored)
         );
+    }
+
+    /// §9's law, at the seam this crate owns: what a sandboxed Waking sees as
+    /// base userspace is exactly what its resolved realization projects, and
+    /// the translation adds nothing, drops nothing, and reorders nothing.
+    #[test]
+    fn a_specification_projects_exactly_the_userspace_its_realization_states() {
+        use crate::runtime_fixture::{ScatteredPathsRuntime, WholeTreeRuntime};
+
+        let whole = runtime_projections(&WholeTreeRuntime::exactly("sha256:aaaa", "/held/one"));
+        assert_eq!(
+            whole,
+            [giwri_sandbox::RuntimeProjection::new(
+                PathBuf::from("/held/one"),
+                PathBuf::from("/"),
+            )],
+            "a rootfs-shaped provider states one tree at the process root"
+        );
+        assert!(whole[0].is_whole_tree());
+
+        let scattered = runtime_projections(&ScatteredPathsRuntime::weakly_from(&[
+            "/nix/store",
+            "/etc/static",
+        ]));
+        assert_eq!(
+            scattered
+                .iter()
+                .map(|projection| projection.target().display().to_string())
+                .collect::<Vec<_>>(),
+            ["/nix/store", "/etc/static"],
+            "a provider that is not rootfs-shaped is carried across unchanged and in order"
+        );
+        assert_eq!(
+            scattered[0].source(),
+            Path::new("/executor/local/nix/store")
+        );
+
+        let engine = engine();
+        let plan = shell("exit 0", "");
+        let view = assemble(
+            plan.view(),
+            &engine.store,
+            &engine.cache,
+            &engine.root.join("view"),
+        )
+        .unwrap();
+        let spec = sandbox_spec(
+            &view,
+            &plan,
+            engine.root.join("sandbox"),
+            whole.clone(),
+            &composed(&plan),
+            SandboxSecretDelivery::none(),
+        );
+        assert_eq!(spec.runtime(), whole.as_slice());
+        drop(view.discard());
     }
 
     /// The bootstrap realization's delivery is a real write to a real

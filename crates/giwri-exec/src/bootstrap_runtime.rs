@@ -288,6 +288,11 @@ mod tests {
         assert_eq!(realization.identity(), &RealizationIdentity::Weak);
         assert_eq!(realization.identity().strength(), RealizationStrength::Weak);
         assert!(realization.userspace().is_empty());
+        assert!(
+            crate::waking::runtime_projections(&realization).is_empty(),
+            "ambient host userspace projects nothing into a sandbox, so a bootstrap Waking's \
+             specification is the one the sandbox was always given"
+        );
         assert!(realization.environment().is_empty());
         assert!(realization.platform().is_empty());
         assert_eq!(realization.class(), &fixture_name("bootstrap"));

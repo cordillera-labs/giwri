@@ -88,6 +88,10 @@ pub enum SetupStep {
     /// Mounting the engine-owned directory that becomes the sandbox root as a
     /// fresh tmpfs.
     RootTmpfs,
+    /// Projecting the resolved Runtime realization's userspace into the private
+    /// root: reading the realization's own tree, and reproducing each of its
+    /// top-level entries as a read-only bind or as the symlink it is.
+    RuntimeProjection,
     /// Inspecting a declared scope's host path before binding it.
     BindSource,
     /// Creating the mount point a declared scope binds onto.
@@ -123,7 +127,7 @@ pub enum SetupStep {
 
 impl SetupStep {
     /// Every step, in the order the composition performs them.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::ProtocolDecode,
         Self::DeathSignal,
         Self::Unshare,
@@ -133,6 +137,7 @@ impl SetupStep {
         Self::ReExec,
         Self::PrivateRoot,
         Self::RootTmpfs,
+        Self::RuntimeProjection,
         Self::BindSource,
         Self::BindTarget,
         Self::Bind,
@@ -162,6 +167,7 @@ impl SetupStep {
             Self::ReExec => "re-exec",
             Self::PrivateRoot => "private-root",
             Self::RootTmpfs => "root-tmpfs",
+            Self::RuntimeProjection => "runtime-projection",
             Self::BindSource => "bind-source",
             Self::BindTarget => "bind-target",
             Self::Bind => "bind",
