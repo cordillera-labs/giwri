@@ -1,7 +1,7 @@
 # Runtime environment and secret semantics
 
 **Status:** normative architecture decision; implementation planned for Milestone 2.1  
-**Scope:** named Ritual runtimes, authoritative runtime resolution, runtime realization, runtime-provider boundaries, non-secret process environment, secret requirements and delivery, provenance, sandbox composition, and the migration of unsandboxed execution into the runtime model  
+**Scope:** named Ritual runtimes, authoritative runtime resolution, graph-instance runtime binding, runtime realization, runtime-provider boundaries, non-secret process environment, secret requirements and delivery, provenance, sandbox composition, and the migration of unsandboxed execution into the runtime model  
 **Non-goals:** implementing a package manager, container runtime, Nix evaluator, OCI registry client, automatic host-runtime reconstruction, exact-reuse policy, graduated network filtering, remote execution, or a permanent secret-provider ecosystem
 
 GIWRI Milestone 2 proved that a Waking can be authorized durably, given a private execution view, isolated by the kernel, observed, and recorded truthfully. That work exposed a missing layer: a process does not run on filesystem inputs alone. It also needs executable userspace, libraries, support data, an explicit process environment, and sometimes credentials.
@@ -170,6 +170,8 @@ Obtaining a Runtime realization is not merely an in-memory lookup. OCI resolutio
 
 GIWRI therefore gives runtime-provider activity its own authority boundary and retained history rather than performing it anonymously before a Waking.
 
+For **strong** providers, one additional authoritative fact separates semantic selection from physical acquisition: a graph instance binds each exact Runtime definition it uses to one exact Runtime realization identity. Provider-resolution observations may be repeated on different executors or after local cache loss; the graph-instance binding does not drift merely because the physical realization had to be acquired again.
+
 Conceptually:
 
 ```text
@@ -190,42 +192,60 @@ Preserve + Record RuntimeResolutionResult
         `---- resolved ----> exact Runtime realization identity/provenance
                                   |
                                   v
+                       establish / verify RuntimeBinding
+                       (strong realizations only)
+                                  |
+                                  v
+                   executor-local realization available
+                                  |
+                                  v
                               Waking authorization
 ```
 
-The V1 semantic record pair is:
+The V1 semantic record families are:
 
 - **RuntimeResolution** — one durable historical authorization for provider activity against one exact Runtime definition in an execution context;
-- **RuntimeResolutionResult** — the authoritative known result of that operation, successful or failed. A successful result identifies the exact Runtime realization at the strength the provider can honestly supply and retains non-secret provider provenance.
+- **RuntimeResolutionResult** — the authoritative known result of that operation, successful or failed. A successful result identifies the exact Runtime realization at the strength the provider can honestly supply and retains non-secret provider provenance;
+- **RuntimeBinding** — for a strong realization, the single authoritative graph-instance selection binding one `(GraphInstance, RuntimeDefinition)` pair to one exact Runtime realization identity. It references the successful RuntimeResolutionResult from which the binding was first established.
 
-These are historical observations and therefore follow the existing record-identity law: their durable record identities are independently generated UUIDv7 identities, while their canonical bodies are preserved in the CAS under content digests. A successful realization may additionally have a provider-native/content-derived identity suitable for comparison; that is not the historical identity of the RuntimeResolution observation.
+These are historical observations and therefore follow the existing record-identity law: their durable record identities are independently generated UUIDv7 identities, while their canonical bodies are preserved in the CAS under content digests. A strong realization additionally has a provider-native/content-derived identity suitable for comparison; that is not the historical identity of any RuntimeResolution, RuntimeResolutionResult, or RuntimeBinding observation.
 
-Introducing the pair deliberately widens the closed `RecordKind` vocabulary. Milestone 2.1 must update that vocabulary, its whole-set tests, canonical encodings, and RecordRegistry readers as one versioned architecture change rather than smuggling provider activity into an unrelated record family.
+Introducing these families deliberately widens the closed `RecordKind` vocabulary. Milestone 2.1 must update that vocabulary, its whole-set tests, canonical encodings, and RecordRegistry readers as one versioned architecture change rather than smuggling provider activity or selection into unrelated record families.
 
 Required ordering laws:
 
 1. provider activity that may be externally observable does not begin before the RuntimeResolution is durable;
 2. engine-private provider credentials, when needed, are resolved only after that authority exists;
-3. no Waking may depend on a Runtime resolution until a successful RuntimeResolutionResult is authoritative;
-4. a failed RuntimeResolutionResult produces no Waking and no fictional WakingResult;
-5. a RuntimeResolution with no RuntimeResolutionResult is an **ambiguous provider operation**, not an ambiguous Waking. It proves no workflow payload may have run;
-6. Summon `ambiguous_retry` does not govern RuntimeResolution replay. Each provider adapter must either establish that repeating its resolution/realization operation is safe under its provider contract or require explicit provider-resolution reconciliation before retry.
+3. a failed RuntimeResolutionResult produces no Waking and no fictional WakingResult;
+4. a RuntimeResolution with no RuntimeResolutionResult is an **ambiguous provider operation**, not an ambiguous Waking. It proves no workflow payload may have run;
+5. Summon `ambiguous_retry` does not govern RuntimeResolution replay. Each provider adapter must either establish that repeating its resolution/realization operation is safe under its provider contract or require explicit provider-resolution reconciliation before retry;
+6. for a strong provider, no Waking may be authorized until a RuntimeBinding exists for the graph-instance Runtime definition and the RuntimeResolutionResult supplying that Waking's local realization is compatible with that binding;
+7. once a strong RuntimeBinding exists, every later provider resolution for that graph-instance Runtime definition must target the binding's exact realization identity. A mutable authored provider reference is never re-followed to choose a different realization mid-instance;
+8. for a weak realization with no defensible exact identity, GIWRI must not manufacture a RuntimeBinding or imply cross-Waking equivalence that the provider cannot support.
 
-#### Resolution cardinality and reuse
+#### Resolution cardinality, binding, and local reuse
 
-A successful RuntimeResolutionResult is reusable evidence, not a per-Waking ceremony. Provider setup exists to be skipped:
+A RuntimeResolutionResult is an acquisition/materialization observation. A RuntimeBinding is the graph's semantic commitment. They deliberately have different cardinalities.
 
-- **Within one graph instance and executor context, every Waking whose Summon resolves to the same pinned Runtime definition links the same successful RuntimeResolutionResult** — across fan-out siblings, across retries of one Activation, and across later recurrences through the graph. Retries in particular must link the result their Activation's first Waking used, parallel to how a retry reuses its recorded resolved input set.
-- **A fresh RuntimeResolution is recorded only when reuse is impossible**: no successful result yet exists for that pinned definition in this instance and executor context; the recorded realization can no longer be materialized locally (provider cache eviction is a physical event, and the re-resolution is a new honest observation); or a different executor resumes the instance and must obtain its own local realization. In every such case involving a strong provider, the new resolution must target the **exact realization identity already pinned by the instance's first successful result** — never re-follow a mutable provider reference mid-instance, which could silently change the userspace a resumed instance executes under.
-- **Concurrent duplicate resolutions of one pinned definition are valid convergent observations, not an error.** No lock prevents two Activations, or two sibling continuations, from each recording a resolution; they converge on the same realization identity, and the duplicate history is truthful rather than noisy.
+For a **strong** provider:
 
-This is what keeps the history lean: resolutions occur per (graph instance, pinned definition, executor context) plus honest re-resolutions after physical loss, not per Waking.
+- The first successful RuntimeResolutionResult for an unbound `(GraphInstance, RuntimeDefinition)` is a candidate to establish the RuntimeBinding. Binding admission is atomic under a uniqueness invariant for that pair. The first admitted binding selects one exact realization identity.
+- Concurrent first resolutions are valid historical observations and require no global provider lock. If they resolve to the same exact realization, either result is compatible with the one binding. If they resolve to different exact realizations — for example because a mutable OCI tag changed during the race — exactly one realization wins the authoritative RuntimeBinding. The conflicting successful result remains retained evidence but **cannot support a Waking in that graph instance**.
+- When a RuntimeBinding already exists, provider setup should be skipped whenever the executor still has a compatible successful RuntimeResolutionResult whose local realization remains available. Fan-out, retry, and recurrence may reuse that result opportunistically.
+- If the compatible local realization has been evicted, lost, or is unavailable on a different executor, GIWRI records a **new RuntimeResolution and RuntimeResolutionResult** targeting the binding's exact realization identity. A later Waking links the new result that actually supplied its local userspace while retaining the same RuntimeBinding. Reacquisition is new empirical history; semantic runtime identity does not change.
+- A retried Activation therefore must preserve the same strong RuntimeBinding, but it need not preserve the same historical RuntimeResolutionResult if physical realization had to be reacquired.
 
-Executor-local cache paths, temporary unpack directories, mount points, and similar physical realization handles are not durable Runtime identity. The authoritative result records enough immutable/provider-native identity and provenance to reproduce or explain what userspace was selected without treating one machine's local paths as semantic state.
+For a **weak** provider such as the unsandboxed bootstrap Runtime:
 
-For the unsandboxed bootstrap realization, RuntimeResolution is a trivial local observation rather than a hermetic build. It still travels through this same authority/result path and records its weak realization class truthfully.
+- no RuntimeBinding is created because no exact realization equivalence is claimed;
+- V1 records a fresh trivial RuntimeResolution/RuntimeResolutionResult for each Waking rather than reusing one observation across Wakings whose ambient host userspace may have changed;
+- those results may carry coarse observed host/runtime metadata, but neither the engine nor later reuse policy may treat them as proof that two Wakings ran in the same executable environment.
 
-> **Runtime construction is evidence-bearing engine work. A Waking runs only after the engine has authoritatively recorded which Runtime realization it is prepared to give that Waking.**
+This keeps both histories honest: strong runtimes reuse one semantic binding while retaining physical reacquisition events; weak runtimes do not acquire a false stability guarantee merely because provider setup is cheap.
+
+Executor-local cache paths, temporary unpack directories, mount points, and similar physical realization handles are not durable Runtime identity. A RuntimeResolutionResult records enough immutable/provider-native identity and provenance to explain what userspace was obtained without treating one machine's local paths as semantic state. RuntimeBinding records the exact strong identity the graph instance committed to.
+
+> **Runtime construction is evidence-bearing engine work. RuntimeBinding records what strong userspace the graph committed to; RuntimeResolutionResult records how an executor obtained it; a Waking records which local acquisition it actually used.**
 
 ---
 
@@ -248,6 +268,7 @@ GIWRI owns:
 
 - Runtime selection by the Ritual/Summon;
 - authoritative RuntimeResolution / RuntimeResolutionResult history around provider activity;
+- authoritative graph-instance RuntimeBinding for strong realizations;
 - exact effective Runtime definition and realization provenance available to the Waking;
 - semantic inputs and outputs;
 - private execution-view construction;
@@ -313,13 +334,15 @@ An unsandboxed Runtime realization means the payload executes against the host u
 It must still pass through ordinary Runtime selection, authoritative RuntimeResolution, and Waking recording so that GIWRI can retain truthful facts about:
 
 - the selected Runtime definition;
-- the RuntimeResolution observation that produced the selected realization;
+- the RuntimeResolution observation that immediately preceded this Waking's weak realization;
 - the realization class (`unsandboxed` / host userspace);
 - explicitly constructed non-secret process environment;
 - requested secrets and which declared deliveries were resolved;
 - declared capabilities;
 - the absence of enforceable filesystem/process confinement;
 - relevant coarse host/runtime provenance.
+
+The bootstrap realization has no strong exact userspace identity, so it creates **no RuntimeBinding** and V1 does not reuse one RuntimeResolutionResult across multiple Wakings. Each Waking gets a fresh trivial host-runtime observation. This does not make the host hermetic; it merely avoids claiming that two temporally separated ambient host environments were equivalent when GIWRI cannot establish that fact.
 
 Unsandboxed execution is suitable for early development and tests. It is not a hermetic Runtime and must never be represented as one.
 
@@ -515,7 +538,12 @@ GIWRI cannot guarantee that a process which legitimately receives a secret will 
 
 The authored Runtime name is not sufficient execution provenance.
 
-Every Waking must be linked authoritatively to the successful RuntimeResolutionResult whose realization it received. That result, rather than a mutable provider name, identifies the pinned Runtime definition, exact realization identity/class at the provider's honest strength, and non-secret provider provenance.
+For a strong Runtime, every Waking must identify both:
+
+- the authoritative RuntimeBinding that fixes which exact realization identity the graph instance committed to; and
+- the successful RuntimeResolutionResult whose executor-local realization the Waking actually used.
+
+For a weak Runtime with no defensible exact realization identity, the Waking records only its fresh RuntimeResolutionResult and the absence of a strong binding.
 
 Conceptually:
 
@@ -523,18 +551,25 @@ Conceptually:
 RuntimeDefinition identity
     -> which declared reusable environment contract was selected?
 
+RuntimeBinding identity
+    -> which exact strong realization did this graph instance commit to?
+
 RuntimeResolutionResult identity
-    -> which authoritative provider operation successfully produced the runtime?
+    -> which authoritative provider operation made a compatible realization
+       available in this executor context?
 
 Runtime realization identity / fingerprint
-    -> which concrete executable userspace realization did that result establish?
+    -> which concrete executable userspace identity does the binding/results describe?
 ```
 
-The first two are different identity kinds: RuntimeResolutionResult is a historical UUIDv7 observation; a strong Runtime realization identity may be content/provider-derived and participates in later comparison/reuse.
+These remain distinct identity kinds. RuntimeBinding and RuntimeResolutionResult are historical UUIDv7 observations; a strong Runtime realization identity is provider/content-derived and participates in later comparison/reuse.
 
 ### 9.1 Record-encoding impact on the Waking body
 
-Retaining the resolution link extends an **existing frozen record family**. The Waking record body is a canonical shape with pinned byte fixtures and gains an authoritative reference to the successful RuntimeResolutionResult it depends on. That result in turn names the pinned Runtime definition and the exact realization identity/class.
+Retaining the runtime links extends an **existing frozen record family**. The Waking record body is a canonical shape with pinned byte fixtures and gains:
+
+- an authoritative reference to the RuntimeResolutionResult whose local realization it used; and
+- for a strong Runtime, an authoritative reference to the compatible RuntimeBinding. Weak Runtime Wakings explicitly carry no strong binding rather than manufacturing one.
 
 The encoding consequence must be stated precisely:
 
@@ -545,9 +580,9 @@ The encoding consequence must be stated precisely:
 
 This is the same observation/content split used throughout `RecordRegistry`: the historical identity answers *which Waking observation is this?* while the body digest answers *which immutable bytes encode that observation?* No durable history exists in the wild, so changing the body encoding is cheap now, but it does not rewrite GIWRI's identity model.
 
-For strongly reproducible providers, the successful RuntimeResolutionResult carries a stable content/provider-derived realization identity. For weak or unsandboxed execution, it instead retains a truthful coarse realization class and relevant observed environment/runtime metadata without pretending it is hermetic.
+For strongly reproducible providers, RuntimeBinding is the stable graph-instance comparability anchor and RuntimeResolutionResult is acquisition provenance. For weak or unsandboxed execution, no binding is asserted; each Waking retains a truthful coarse fresh observation without pretending it is hermetic or comparable across Wakings.
 
-Runtime realization belongs in the execution-comparability model and future exact-reuse compatibility. A historical result produced under one executable runtime must not be exactly substituted under a materially different runtime merely because semantic graph inputs are equal.
+Runtime realization belongs in the execution-comparability model and future exact-reuse compatibility. A historical result produced under one strong RuntimeBinding must not be exactly substituted under a materially different binding merely because semantic graph inputs are equal.
 
 Milestone 2.1 therefore precedes the authoritative exact-reuse work in Milestone 3.
 
@@ -557,13 +592,16 @@ Milestone 2.1 therefore precedes the authoritative exact-reuse work in Milestone
 
 A Nix closure or OCI image does not itself define GIWRI's Waking semantics.
 
-The provider constructs userspace under RuntimeResolution authority. GIWRI layers its own controls over the successful realization:
+The provider constructs userspace under RuntimeResolution authority. GIWRI selects a strong realization through RuntimeBinding where the provider can support one, then layers its own controls over the compatible local realization:
 
 ```text
 Nix / OCI / future provider
           |
           v
 RuntimeResolution -> RuntimeResolutionResult
+          |
+          v
+RuntimeBinding (strong providers)
           |
           v
 Runtime realization
@@ -668,7 +706,7 @@ A sandboxed conformance test should eventually demonstrate that each process rec
 
 Runtime providers sharpen rather than replace GIWRI's original build-system analogy.
 
-One layer uses established reproducible-build/package tooling to construct executable userspace. GIWRI's own layer applies content identity, immutable evidence, incremental execution, provenance, and graph causality to the computation itself. RuntimeResolution means the construction step is itself retained as empirical evidence rather than hidden setup.
+One layer uses established reproducible-build/package tooling to construct executable userspace. GIWRI's own layer applies content identity, immutable evidence, incremental execution, provenance, and graph causality to the computation itself. RuntimeResolution means the construction step is itself retained as empirical evidence rather than hidden setup; RuntimeBinding makes the selected strong userspace an explicit graph-instance fact rather than an accidental property of the first executor.
 
 > **GIWRI treats the runtime the way a build system treats its toolchain, and treats the agent computation graph the way a build system treats its dependency graph—but retains the failures, alternatives, interventions, and histories that ordinary build systems are designed to forget.**
 
@@ -691,9 +729,13 @@ These statements are framing, not additional kernel semantics, but they explain 
 - `timeout` remains an authored Summon-level key. The per-Summon `[ritual.summon.<x>.runtime]` block is retired, and that retirement is a ritual-domain schema bump under which every normalized-Ritual and elaborated-graph identity changes.
 - The effective `ambiguous_retry` derivation resolves the Summon's Runtime reference first, then derives external-effect authority from any `effect` binding or any effect-capable capability on the resolved Runtime — one derivation, one implementation, with the authored-versus-effective recording rules unchanged.
 - Runtime definition and Runtime realization are distinct.
-- Runtime provider activity is an empirically retained authoritative operation: a durable RuntimeResolution precedes provider activity, RuntimeResolutionResult records its known result, and only a successful result may support a Waking.
-- RuntimeResolution and RuntimeResolutionResult are historical UUIDv7 record families whose bodies live in the CAS; exact realization identity is separate provider/content identity.
+- Runtime provider activity is an empirically retained authoritative operation: a durable RuntimeResolution precedes provider activity and RuntimeResolutionResult records its known result.
+- RuntimeResolution, RuntimeResolutionResult, and RuntimeBinding are historical UUIDv7 record families whose bodies live in the CAS; exact strong realization identity is separate provider/content identity.
+- For a strong provider, one RuntimeBinding per `(GraphInstance, RuntimeDefinition)` authoritatively selects the exact realization identity. Binding admission is atomic; conflicting concurrent first-resolution results remain evidence but cannot support Wakings for that graph instance.
+- Once a strong RuntimeBinding exists, later provider resolutions target that exact identity. Cache loss or executor migration creates new RuntimeResolution/Result history without changing the binding.
+- A Waking under a strong Runtime references both its RuntimeBinding and the compatible RuntimeResolutionResult whose local realization it used. A retry preserves the binding but may use a later compatible resolution result after physical reacquisition.
 - A RuntimeResolution with no result is an ambiguous provider operation, never evidence that a workflow payload ran; Summon `ambiguous_retry` does not govern its replay.
+- Weak realizations do not receive a fabricated strong RuntimeBinding. The unsandboxed bootstrap records a fresh weak RuntimeResolution/Result per Waking and makes no cross-Waking userspace-equivalence claim.
 - Runtime providers construct executable userspace; GIWRI does not reimplement provider ecosystems.
 - OCI is the first hermetic provider milestone (M2.2); Nix follows as the provider-neutrality proof (M2.3). They remain peer provider semantics despite that implementation order.
 - Automatic complete host-runtime reconstruction is not required and is initially a non-goal.
@@ -703,15 +745,16 @@ These statements are framing, not additional kernel semantics, but they explain 
 - Known non-launch is generalized above `SandboxError`; sandbox failure remains one source of pre-launch failure rather than the execution-level vocabulary itself.
 - A required-secret pre-launch failure records a known-never-launched WakingResult with a dedicated registered detail code; it is not ambiguous. Ordinary retry policy decides whether the Activation settles or another Waking is permitted.
 - An ephemeral secret directory is owner-only `0700`; secret files are `0600`, outside every declared scope and outside project/engine-private roots, unreachable by the alias walk, never harvest candidates, with cleanup recorded.
-- A Waking authoritatively references the successful RuntimeResolutionResult it used. Extending the Waking body changes its canonical bytes/content digest and fixtures, not the UUIDv7 historical observation-identity law.
+- Extending the Waking body changes its canonical bytes/content digest and fixtures, not the UUIDv7 historical observation-identity law.
 - Sandboxed Wakings combine Runtime realization with the execution view rather than receiving arbitrary ambient host state.
 
 ### Open for Milestone 2.1 implementation
 
 - exact authored TOML spelling;
 - exact Runtime-definition identity record shape;
-- exact canonical body fields for RuntimeResolution and RuntimeResolutionResult beyond the semantic obligations above;
+- exact canonical body fields for RuntimeResolution, RuntimeResolutionResult, and RuntimeBinding beyond the semantic obligations above;
 - the provider-neutral Rust trait/API shape;
+- the exact RecordRegistry transaction/index mechanism enforcing one RuntimeBinding per `(GraphInstance, RuntimeDefinition)`;
 - whether the first minimal secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration;
 - exact secret-file path conventions within the placement law of §8.0;
 - the final registered spelling of the `secret_unresolved` detail code, which may follow registry naming conventions;
