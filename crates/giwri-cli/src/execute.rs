@@ -277,15 +277,47 @@ fn report_awaken(
 ) -> ExitCode {
     let render_json = json || events;
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
-    match crate::awaken_command::run(project_root, path, entry, unsandboxed, events_sink) {
+    let mut warnings = Vec::new();
+    let result = crate::awaken_command::run(
+        project_root,
+        path,
+        entry,
+        unsandboxed,
+        events_sink,
+        &mut warnings,
+    );
+    render_awaken_result(render_json, result, warnings, out, err)
+}
+
+/// [`report_awaken`]'s rendering half, taking the already-computed result and
+/// warnings rather than performing the run itself.
+///
+/// Split out so this half — the warning discipline this whole crate shares
+/// (stderr for humans, the `warnings` array either envelope for machines,
+/// unconditional on success or failure) — is directly testable against
+/// synthetic warnings, without a test needing a real shadowed sandbox helper
+/// installed on the machine running the suite to exercise it.
+fn render_awaken_result(
+    render_json: bool,
+    result: Result<(crate::awaken_command::AwakenPayload, bool), GiwriError>,
+    warnings: Vec<MachineWarning>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if !render_json {
+        for warning in &warnings {
+            let _ = writeln!(err, "{}", warning_line(warning));
+        }
+    }
+    match result {
         Ok((payload, sound)) => {
-            let rendered = render_success(render_json, Vec::new(), payload, |payload| {
+            let rendered = render_success(render_json, warnings, payload, |payload| {
                 crate::awaken_command::render_summary(payload)
             });
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
         }
-        Err(error) => report_error(&error, render_json, Vec::new(), out, err),
+        Err(error) => report_error(&error, render_json, warnings, out, err),
     }
 }
 
@@ -856,6 +888,101 @@ mod tests {
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// The one warning `awaken` itself can raise: the packaged sandbox helper
+    /// shadowing a development build. It cannot be reached through a real
+    /// installed helper in this suite (that would need a package installed at
+    /// a fixed, non-user-writable system path), so this exercises the same
+    /// rendering seam `report_awaken` itself calls, with a synthetic warning
+    /// standing in for one `giwri-sandbox`'s resolution would have produced.
+    /// `awaken_command`'s own tests cover the resolution that produces it.
+    #[test]
+    fn a_shadowed_sandbox_helper_warns_on_stderr_and_rides_the_json_warnings_array() {
+        use crate::sandbox_warning_report::shadowed_helper_warning;
+        use giwri_sandbox::ShadowedHelper;
+
+        let shadow = ShadowedHelper::new(
+            "/usr/lib/giwri/giwri-sandbox-helper",
+            "/build/target/debug/giwri-sandbox-helper",
+        );
+        let warning = shadowed_helper_warning(&shadow);
+        let payload = crate::awaken_command::AwakenPayload {
+            entries: vec!["build".to_owned()],
+            sandbox: "linux-namespaces".to_owned(),
+            visits: Vec::new(),
+        };
+
+        let mut human_out = Vec::new();
+        let mut human_err = Vec::new();
+        let human_status = render_awaken_result(
+            false,
+            Ok((payload.clone(), true)),
+            vec![warning.clone()],
+            &mut human_out,
+            &mut human_err,
+        );
+        let human_stderr = String::from_utf8(human_err).unwrap();
+        assert_eq!(human_stderr, format!("{}\n", warning_line(&warning)));
+        assert!(human_stderr.contains("/usr/lib/giwri/giwri-sandbox-helper"));
+        assert!(human_stderr.contains("/build/target/debug/giwri-sandbox-helper"));
+        assert_eq!(
+            format!("{human_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let mut json_out = Vec::new();
+        let mut json_err = Vec::new();
+        let json_status = render_awaken_result(
+            true,
+            Ok((payload.clone(), true)),
+            vec![warning.clone()],
+            &mut json_out,
+            &mut json_err,
+        );
+        let json_stdout = String::from_utf8(json_out).unwrap();
+        assert!(
+            String::from_utf8(json_err).unwrap().is_empty(),
+            "--json reports on stdout only"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert_eq!(value["warnings"][0]["code"], "sandbox_helper_shadowed");
+        assert_eq!(
+            value["warnings"][0]["location"],
+            "/usr/lib/giwri/giwri-sandbox-helper"
+        );
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        // Absent entirely when nothing was shadowed, and stdout is then
+        // byte-identical to a run that never had a warning channel at all.
+        let mut bare_out = Vec::new();
+        let mut bare_err = Vec::new();
+        let bare_status = render_awaken_result(
+            true,
+            Ok((payload, true)),
+            Vec::new(),
+            &mut bare_out,
+            &mut bare_err,
+        );
+        let bare_stdout = String::from_utf8(bare_out).unwrap();
+        assert!(String::from_utf8(bare_err).unwrap().is_empty());
+        let bare_value: serde_json::Value = serde_json::from_str(&bare_stdout).unwrap();
+        assert!(
+            bare_value.get("warnings").is_none(),
+            "an empty warnings array is omitted"
+        );
+        assert_eq!(
+            format!("{bare_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+        assert_ne!(
+            json_stdout, bare_stdout,
+            "the warning does change stdout when present, only exit status is untouched"
         );
     }
 

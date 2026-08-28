@@ -1022,8 +1022,9 @@ mod tests {
     /// reports whether every attempted Activation resolved.
     fn awaken(root: &Path, ritual: &Path, entries: &[&str]) -> bool {
         let selected: Vec<String> = entries.iter().map(|entry| (*entry).to_owned()).collect();
-        let (payload, sound) = crate::awaken_command::run(root, ritual, &selected, true, None)
-            .expect("the executor composes over a valid document");
+        let (payload, sound) =
+            crate::awaken_command::run(root, ritual, &selected, true, None, &mut Vec::new())
+                .expect("the executor composes over a valid document");
         assert!(!payload.visits.is_empty(), "the run visited something");
         sound
     }

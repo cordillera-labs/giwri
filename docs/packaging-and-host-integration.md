@@ -133,6 +133,23 @@ the diagnosis actionable: `userns-denied` against
 loaded, while the same classification against a path in a build tree means no
 profile could ever have attached.
 
+### The packaged helper can shadow a fresher build
+
+Layer 2 is checked before layer 3 unconditionally, which is a trap for a
+contributor with both a package installed and a freshly rebuilt helper in
+their build tree: `awaken` runs the packaged binary, not the one they just
+built, and says nothing by default. When resolution chooses the packaged
+helper while a build-layout helper also exists, `awaken` reports a
+`sandbox_helper_shadowed` warning naming both paths — a `warning:` line on
+stderr in human mode, and a `MachineWarning` in the `--json`/`--events`
+envelope's `warnings` array otherwise. It changes nothing about which helper
+runs or how the command exits; it only says so. The warning never fires for
+an override (`GIWRI_SANDBOX_HELPER` is an explicit choice) or for a
+development-layout resolution (nothing was shadowed to reach it). The two
+escapes it names are the same two options above: set `GIWRI_SANDBOX_HELPER` to
+run the development build instead, or reinstall the package to refresh the
+one that actually runs.
+
 ## Operator commands
 
 ### Install

@@ -41,6 +41,11 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
     }
 }
 
+/// The stable machine code for the warning raised when a chosen packaged
+/// sandbox helper shadows a development build that would otherwise have
+/// resolved.
+pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
+
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
         DefinitionErrorKind::Syntax(_) => "syntax",

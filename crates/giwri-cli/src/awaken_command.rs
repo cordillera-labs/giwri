@@ -34,6 +34,7 @@
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
+use crate::sandbox_warning_report::shadowed_helper_warning;
 use giwri_core::{ActivationId, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
 use giwri_definition::{Disposition, Name, SlotKind, ValidatedRitual};
 use giwri_exec::{
@@ -42,7 +43,7 @@ use giwri_exec::{
     PredecessorValue, Resolution, RoutedInput, TerminalDisposition, Traversal, TraversalError,
     ViewSpec, record_input_conflict, record_resolved_inputs, resolve_inputs, traverse,
 };
-use giwri_protocol::EventEnvelope;
+use giwri_protocol::{EventEnvelope, MachineWarning};
 use giwri_sandbox::{
     HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
     SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,
@@ -105,14 +106,21 @@ impl Sandbox for AnySandbox {
 /// Selects the sandbox this invocation runs under, refusing with a located
 /// diagnosis when the real sandbox is unavailable and `--unsandboxed` was
 /// not given.
-fn select_sandbox(unsandboxed: bool, workspace: &Path) -> Result<AnySandbox, GiwriError> {
+///
+/// Appends a warning to `warnings` when the chosen helper shadowed a
+/// development build — never when `--unsandboxed` selected no helper at all.
+fn select_sandbox(
+    unsandboxed: bool,
+    workspace: &Path,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<AnySandbox, GiwriError> {
     if unsandboxed {
         return Ok(AnySandbox::None(Unsandboxed::new()));
     }
     // Where the helper is, is `giwri-sandbox`'s own resolution — an override,
     // the packaged path a profile can attach to, then the build layout — and
     // not a constant this CLI keeps a second copy of.
-    select_resolved_sandbox(installed_helper(), workspace)
+    select_resolved_sandbox(installed_helper(), workspace, warnings)
 }
 
 /// [`select_sandbox`]'s default path, taking the helper resolution rather than
@@ -127,8 +135,12 @@ fn select_sandbox(unsandboxed: bool, workspace: &Path) -> Result<AnySandbox, Giw
 fn select_resolved_sandbox(
     resolved: Result<InstalledHelper, HelperResolutionError>,
     workspace: &Path,
+    warnings: &mut Vec<MachineWarning>,
 ) -> Result<AnySandbox, GiwriError> {
     let installed = resolved.map_err(|error| unresolvable_helper(&error))?;
+    if let Some(shadow) = installed.shadowed() {
+        warnings.push(shadowed_helper_warning(shadow));
+    }
     let real = LinuxNamespaceSandbox::at(installed.path());
     let availability = probe(&real, workspace.join("sandbox-probe"));
     select_real_sandbox(real, &availability)
@@ -604,6 +616,14 @@ fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
 /// group synchronously before this function ever writes a line, so nothing
 /// here can emit an event ahead of the record it reports.
 ///
+/// `warnings` is appended to, never replaced, so a caller can seed it with
+/// warnings collected before this call (a `--project` Capture narrowing, for
+/// instance) and still see everything in one place afterward. The one
+/// warning this function itself can add is the sandbox helper resolution
+/// naming a development build it shadowed; it is appended as soon as the
+/// sandbox is selected, before the document is even traversed, so it is
+/// there whether or not this call goes on to return `Err`.
+///
 /// # Errors
 ///
 /// Returns [`GiwriError`] when the document does not parse/validate, the
@@ -616,6 +636,7 @@ pub fn run(
     entry: &[String],
     unsandboxed: bool,
     events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     run_observed(
         project_root,
@@ -625,6 +646,7 @@ pub fn run(
         events_out,
         DurabilityObservation::unobserved(),
         &default_workspace_root(),
+        warnings,
     )
 }
 
@@ -655,6 +677,7 @@ fn run_observed(
     events_out: Option<&mut dyn Write>,
     observation: DurabilityObservation,
     workspace_root: &Path,
+    warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let loaded = crate::document_loading::load(ritual_path)?;
 
@@ -702,7 +725,7 @@ fn run_observed(
         ))
     })?;
     let cache = MaterializationCache::under(project_root);
-    let sandbox = select_sandbox(unsandboxed, &workspace)?;
+    let sandbox = select_sandbox(unsandboxed, &workspace, warnings)?;
     let sandbox_kind = sandbox.kind();
 
     let executor = Executor::new(
@@ -817,7 +840,8 @@ mod tests {
     fn a_linear_ritual_resolves_every_summon_unsandboxed() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
-        let (payload, sound) = run(project.path(), &path, &[], true, None).unwrap();
+        let (payload, sound) =
+            run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap();
         assert!(sound, "{payload:?}");
         assert_eq!(payload.sandbox, "unsandboxed");
         assert_eq!(payload.visits.len(), 2);
@@ -848,7 +872,8 @@ mod tests {
             "input = [{ from = \"produce.report\", target = \"/in.txt\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let (payload, sound) = run(project.path(), &path, &[], true, None).unwrap();
+        let (payload, sound) =
+            run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap();
         assert!(sound, "{payload:?}");
         assert!(
             payload
@@ -889,6 +914,7 @@ mod tests {
             &["a".to_owned(), "b".to_owned()],
             true,
             None,
+            &mut Vec::new(),
         )
         .unwrap();
         assert!(!sound);
@@ -944,6 +970,7 @@ mod tests {
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
+            &mut Vec::new(),
         )
         .unwrap_err();
         assert_eq!(crate::error_code::code(&error), "input_conflicted");
@@ -1045,6 +1072,7 @@ mod tests {
             Some(&mut sink),
             DurabilityObservation::unobserved(),
             &default_workspace_root(),
+            &mut Vec::new(),
         )
         .unwrap_err();
         std::io::Write::flush(&mut sink).unwrap();
@@ -1060,10 +1088,18 @@ mod tests {
     fn several_entries_require_explicit_selection() {
         let project = project();
         let path = write_ritual(project.path(), TWO_ENTRIES);
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "no_entry_selected");
 
-        let error = run(project.path(), &path, &["nope".to_owned()], true, None).unwrap_err();
+        let error = run(
+            project.path(),
+            &path,
+            &["nope".to_owned()],
+            true,
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap_err();
         assert_eq!(crate::error_code::code(&error), "undeclared_entry");
 
         let (payload, sound) = run(
@@ -1072,6 +1108,7 @@ mod tests {
             &["a".to_owned(), "b".to_owned()],
             true,
             None,
+            &mut Vec::new(),
         )
         .unwrap();
         assert!(sound);
@@ -1088,6 +1125,7 @@ mod tests {
             &["not a name".to_owned()],
             true,
             None,
+            &mut Vec::new(),
         )
         .unwrap_err();
         assert_eq!(crate::error_code::code(&error), "invalid_entry_name");
@@ -1118,6 +1156,7 @@ mod tests {
             None,
             DurabilityObservation::unobserved(),
             workspace_parent.path(),
+            &mut Vec::new(),
         )
         .unwrap_err();
 
@@ -1140,7 +1179,7 @@ mod tests {
         permissions.set_mode(0o555);
         fs::set_permissions(project.path(), permissions.clone()).unwrap();
 
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
 
         permissions.set_mode(0o755);
         fs::set_permissions(project.path(), permissions).unwrap();
@@ -1171,7 +1210,7 @@ mod tests {
         permissions.set_mode(0o555);
         fs::set_permissions(&store_directory, permissions.clone()).unwrap();
 
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
 
         permissions.set_mode(0o755);
         fs::set_permissions(&store_directory, permissions).unwrap();
@@ -1186,7 +1225,7 @@ mod tests {
     fn a_broken_document_fails_before_any_execution() {
         let project = project();
         let path = write_ritual(project.path(), "giwri_schema = ");
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "syntax");
     }
 
@@ -1207,7 +1246,7 @@ mod tests {
             "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "execution_staging_failed");
     }
 
@@ -1215,7 +1254,7 @@ mod tests {
     fn without_unsandboxed_the_real_sandbox_is_refused_when_unavailable() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
-        let error = run(project.path(), &path, &[], false, None).unwrap_err();
+        let error = run(project.path(), &path, &[], false, None, &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "sandbox_unavailable");
     }
 
@@ -1228,7 +1267,8 @@ mod tests {
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
         let path = write_ritual(project.path(), text);
-        let (payload, sound) = run(project.path(), &path, &[], true, None).unwrap();
+        let (payload, sound) =
+            run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap();
         assert!(!sound);
         assert_eq!(payload.visits[0].disposition, "execution_failed");
         assert!(render_summary(&payload).contains("not resolved"));
@@ -1252,7 +1292,15 @@ mod tests {
         );
         let path = write_ritual(project.path(), text);
         let mut events = Vec::new();
-        let (payload, sound) = run(project.path(), &path, &[], true, Some(&mut events)).unwrap();
+        let (payload, sound) = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            Some(&mut events),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert!(!sound);
         let report = payload
             .visits
@@ -1284,7 +1332,7 @@ mod tests {
             "input = [{ evidence-from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "unsupported_evidence_input"
@@ -1301,7 +1349,7 @@ mod tests {
             "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "unsupported_project_capture_input"
@@ -1322,7 +1370,7 @@ mod tests {
             "input = [{ from = \"list.items\", target = \"/in/\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, None).unwrap_err();
+        let error = run(project.path(), &path, &[], true, None, &mut Vec::new()).unwrap_err();
         assert_eq!(
             crate::error_code::code(&error),
             "unsupported_collection_input"
@@ -1370,6 +1418,7 @@ mod tests {
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
+            &mut Vec::new(),
         )
         .unwrap_err();
         assert_eq!(crate::error_code::code(&error), "input_resolution_failed");
@@ -1391,6 +1440,7 @@ mod tests {
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
+            &mut Vec::new(),
         )
         .unwrap_err();
         assert_eq!(
@@ -1415,6 +1465,7 @@ mod tests {
             None,
             DurabilityObservation::by(observer),
             &default_workspace_root(),
+            &mut Vec::new(),
         )
         .unwrap_err();
         assert_eq!(crate::error_code::code(&error), "execution_unobserved");
@@ -1491,14 +1542,20 @@ mod tests {
     fn the_default_path_refuses_whether_the_helper_cannot_be_named_or_cannot_be_run() {
         let scratch = TempDir::new().unwrap();
 
+        let mut warnings = Vec::new();
         let unnamed = select_resolved_sandbox(
             Err(HelperResolutionError::NotInstalled(vec![
                 giwri_sandbox::PACKAGED_HELPER_PATH.into(),
             ])),
             scratch.path(),
+            &mut warnings,
         )
         .expect_err("a helper that cannot be named cannot be probed");
         assert_eq!(crate::error_code::code(&unnamed), "sandbox_unavailable");
+        assert!(
+            warnings.is_empty(),
+            "an unresolvable helper shadows nothing"
+        );
 
         // A helper that *is* named and is not there: this reaches the real
         // probe, which is the composition under test. The test environment has
@@ -1509,6 +1566,7 @@ mod tests {
                 giwri_sandbox::HelperOrigin::Packaged,
             )),
             scratch.path(),
+            &mut warnings,
         )
         .expect_err("the named helper is not installed in the test environment");
         assert_eq!(crate::error_code::code(&named), "sandbox_unavailable");
@@ -1518,6 +1576,41 @@ mod tests {
                 .contains(giwri_sandbox::PACKAGED_HELPER_PATH),
             "the refusal names the helper that was probed: {named}"
         );
+        assert!(
+            warnings.is_empty(),
+            "a resolution that named nothing to shadow warns about nothing"
+        );
+    }
+
+    /// The one case that does warn: the packaged helper was chosen while a
+    /// development-layout helper also existed. The warning is appended
+    /// before the probe ever runs, so it survives even when the probe itself
+    /// goes on to refuse.
+    #[test]
+    fn a_shadowed_development_helper_appends_a_warning_before_probing() {
+        let scratch = TempDir::new().unwrap();
+        let installed = InstalledHelper::new(
+            giwri_sandbox::PACKAGED_HELPER_PATH,
+            giwri_sandbox::HelperOrigin::Packaged,
+        )
+        .with_shadowed(Some(giwri_sandbox::ShadowedHelper::new(
+            giwri_sandbox::PACKAGED_HELPER_PATH,
+            "/build/target/debug/giwri-sandbox-helper",
+        )));
+        let mut warnings = Vec::new();
+        let _ = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, "sandbox_helper_shadowed");
+        assert!(
+            warnings[0]
+                .message
+                .contains(giwri_sandbox::PACKAGED_HELPER_PATH)
+        );
+        assert!(
+            warnings[0]
+                .message
+                .contains("/build/target/debug/giwri-sandbox-helper")
+        );
     }
 
     /// The flag is the only thing that selects an unsandboxed run, and the
@@ -1526,17 +1619,21 @@ mod tests {
     #[test]
     fn only_the_flag_selects_an_unsandboxed_run() {
         let scratch = TempDir::new().unwrap();
+        let mut warnings = Vec::new();
         assert_eq!(
-            select_sandbox(true, scratch.path()).unwrap().kind(),
+            select_sandbox(true, scratch.path(), &mut warnings)
+                .unwrap()
+                .kind(),
             SandboxKind::Unsandboxed
         );
+        assert!(warnings.is_empty(), "an unsandboxed run selects no helper");
 
         // Without the flag, this environment gets a refusal rather than an
         // unsandboxed run — which is the whole law: unavailability is refusal,
         // never degradation. It refuses for one of two reasons depending on how
         // the suite was built, and `select_resolved_sandbox`'s own test covers
         // both; what matters here is that neither reason produces a sandbox.
-        let refused = select_sandbox(false, scratch.path())
+        let refused = select_sandbox(false, scratch.path(), &mut warnings)
             .expect_err("no working sandbox is installed in the test environment");
         assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
     }
@@ -1716,6 +1813,7 @@ mod tests {
             Some(&mut sink),
             observation,
             &default_workspace_root(),
+            &mut Vec::new(),
         )
         .unwrap();
         assert!(sound);

@@ -44,6 +44,19 @@
 //! `/sys/kernel/security/apparmor`, because whether the host actually confines
 //! the helper is answered by [`crate::probe`] launching one, on the same
 //! principle that keeps the availability probe away from sysctls.
+//!
+//! # A packaged helper can shadow a fresher build
+//!
+//! A contributor who rebuilds the helper while a packaged one is also
+//! installed still gets the packaged binary: layer 2 is checked before layer
+//! 3, unconditionally. That is the correct choice — only the packaged path
+//! can be confined — but it is a trap for whoever forgot the package was
+//! installed at all. When resolution chooses the packaged helper *and* a
+//! build-layout helper also exists, [`InstalledHelper::shadowed`] carries a
+//! [`ShadowedHelper`] naming both paths, so a caller can say so. Resolving to
+//! the override or to the development layout never shadows anything: an
+//! explicit override is an explicit choice, and there is nothing behind the
+//! development layout to shadow.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -108,21 +121,80 @@ impl fmt::Display for HelperOrigin {
     }
 }
 
+/// A development-layout helper that exists but was not chosen, because the
+/// packaged helper was preferred over it.
+///
+/// Carried as data on [`InstalledHelper`] rather than printed from here: this
+/// crate resolves paths, it does not decide how a caller reports them. A
+/// contributor who rebuilds the helper and runs the engine from the build
+/// tree still gets the stale packaged binary — this is the fact that lets a
+/// caller say so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShadowedHelper {
+    packaged: PathBuf,
+    development: PathBuf,
+}
+
+impl ShadowedHelper {
+    /// `packaged` was chosen; `development` is the build-layout helper it
+    /// shadowed.
+    #[must_use]
+    pub fn new(packaged: impl Into<PathBuf>, development: impl Into<PathBuf>) -> Self {
+        Self {
+            packaged: packaged.into(),
+            development: development.into(),
+        }
+    }
+
+    /// The packaged helper that was chosen.
+    #[must_use]
+    pub fn packaged(&self) -> &Path {
+        &self.packaged
+    }
+
+    /// The build-layout helper that was shadowed.
+    #[must_use]
+    pub fn development(&self) -> &Path {
+        &self.development
+    }
+}
+
+impl fmt::Display for ShadowedHelper {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} shadows {}",
+            self.packaged.display(),
+            self.development.display()
+        )
+    }
+}
+
 /// A helper that was found, and where the search found it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledHelper {
     path: PathBuf,
     origin: HelperOrigin,
+    shadowed: Option<ShadowedHelper>,
 }
 
 impl InstalledHelper {
-    /// The helper at `path`, found in `origin`'s layer.
+    /// The helper at `path`, found in `origin`'s layer, shadowing nothing.
     #[must_use]
     pub fn new(path: impl Into<PathBuf>, origin: HelperOrigin) -> Self {
         Self {
             path: path.into(),
             origin,
+            shadowed: None,
         }
+    }
+
+    /// The same helper, additionally carrying the build-layout helper it
+    /// shadowed, if any.
+    #[must_use]
+    pub fn with_shadowed(mut self, shadowed: Option<ShadowedHelper>) -> Self {
+        self.shadowed = shadowed;
+        self
     }
 
     /// Where the helper is.
@@ -135,6 +207,13 @@ impl InstalledHelper {
     #[must_use]
     pub const fn origin(&self) -> HelperOrigin {
         self.origin
+    }
+
+    /// The development-layout helper this resolution shadowed, if the
+    /// packaged helper was chosen while one also existed.
+    #[must_use]
+    pub const fn shadowed(&self) -> Option<&ShadowedHelper> {
+        self.shadowed.as_ref()
     }
 }
 
@@ -284,10 +363,15 @@ impl HelperSearch {
             return Ok(InstalledHelper::new(stated.clone(), HelperOrigin::Override));
         }
         if self.packaged.is_file() {
-            return Ok(InstalledHelper::new(
-                self.packaged.clone(),
-                HelperOrigin::Packaged,
-            ));
+            let shadowed = self
+                .development
+                .iter()
+                .find(|candidate| candidate.is_file())
+                .map(|development| ShadowedHelper::new(self.packaged.clone(), development.clone()));
+            return Ok(
+                InstalledHelper::new(self.packaged.clone(), HelperOrigin::Packaged)
+                    .with_shadowed(shadowed),
+            );
         }
         for candidate in &self.development {
             if candidate.is_file() {
@@ -460,12 +544,78 @@ mod tests {
         installed_at(&packaged);
         installed_at(&development);
 
-        let resolved = search(None, packaged.clone(), vec![development])
+        let resolved = search(None, packaged.clone(), vec![development.clone()])
             .resolve()
             .expect("both layers hold one");
         assert_eq!(resolved.path(), packaged);
         assert_eq!(resolved.origin(), HelperOrigin::Packaged);
         assert!(resolved.origin().is_confinable());
+        let shadow = resolved
+            .shadowed()
+            .expect("the packaged helper shadowed a real build-layout helper");
+        assert_eq!(shadow.packaged(), packaged);
+        assert_eq!(shadow.development(), development);
+        assert!(shadow.to_string().contains("shadows"));
+        assert_eq!(shadow.clone(), shadow.clone());
+    }
+
+    /// The packaged helper shadows nothing when no build-layout helper
+    /// actually exists: an absent candidate is not a shadow.
+    #[test]
+    fn the_packaged_helper_shadows_nothing_when_no_development_helper_exists() {
+        let scratch = tempfile::tempdir().unwrap();
+        let packaged = scratch.path().join("packaged/giwri-sandbox-helper");
+        let development = scratch.path().join("target/debug/giwri-sandbox-helper");
+        installed_at(&packaged);
+        assert!(!development.is_file());
+
+        let resolved = search(None, packaged, vec![development])
+            .resolve()
+            .expect("the packaged layer holds one");
+        assert_eq!(resolved.origin(), HelperOrigin::Packaged);
+        assert!(
+            resolved.shadowed().is_none(),
+            "nothing was actually shadowed"
+        );
+    }
+
+    /// A stated override never warns about shadowing, even when both the
+    /// packaged and development layers also hold a helper: an explicit
+    /// override is an explicit choice.
+    #[test]
+    fn a_stated_override_never_reports_a_shadow() {
+        let scratch = tempfile::tempdir().unwrap();
+        let stated = scratch.path().join("stated/giwri-sandbox-helper");
+        let packaged = scratch.path().join("packaged/giwri-sandbox-helper");
+        let development = scratch.path().join("target/debug/giwri-sandbox-helper");
+        installed_at(&stated);
+        installed_at(&packaged);
+        installed_at(&development);
+
+        let resolved = search(Some(stated), packaged, vec![development])
+            .resolve()
+            .expect("the stated helper is there");
+        assert_eq!(resolved.origin(), HelperOrigin::Override);
+        assert!(resolved.shadowed().is_none());
+    }
+
+    /// The development layout never reports a shadow: nothing more specific
+    /// was skipped to reach it.
+    #[test]
+    fn the_development_layout_never_reports_a_shadow() {
+        let scratch = tempfile::tempdir().unwrap();
+        let development = scratch.path().join("target/debug/giwri-sandbox-helper");
+        installed_at(&development);
+
+        let resolved = search(
+            None,
+            scratch.path().join("no-package/giwri-sandbox-helper"),
+            vec![development],
+        )
+        .resolve()
+        .expect("the development layer holds one");
+        assert_eq!(resolved.origin(), HelperOrigin::Development);
+        assert!(resolved.shadowed().is_none());
     }
 
     /// Layer 3 is reached only on absence, and its candidates are tried in the

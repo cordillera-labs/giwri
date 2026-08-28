@@ -83,6 +83,7 @@ mod inspect_command;
 mod provenance;
 mod publish_command;
 mod ritual_command;
+mod sandbox_warning_report;
 mod validate_command;
 mod why_command;
 mod why_execution_command;
