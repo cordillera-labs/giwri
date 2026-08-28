@@ -12,8 +12,8 @@ This document refines the implementation schedule after separating Runtime seman
 
 M2.1 implements the semantic/control layer:
 
-- named Runtime definitions;
-- Ritual default and per-Summon selection;
+- named Runtime definitions, carrying the capability vocabulary that the retired per-Summon `runtime` block used to carry, under a ritual-domain schema bump;
+- Ritual default and per-Summon selection, with `timeout` remaining an authored Summon-level key and no per-Summon capability narrowing or extension;
 - exact Runtime-definition identity;
 - provider-neutral `RuntimeRealization` boundary;
 - explicit non-secret environment composition;

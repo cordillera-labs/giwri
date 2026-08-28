@@ -22,9 +22,9 @@ Project-specific terms are justified when they make otherwise easy-to-confuse op
 Examples include:
 
 - **Summon / Activation / Waking** — declared executable template, semantic visit, and physical attempt are distinct things. Calling all three a task/run/job would obscure retry, reuse, and recurrence semantics.
-- **Grimoire / RitualRevision / Bloodline / Scion / TetherResolution** — GIWRI's workflow-history authority model is not Git branch/commit semantics. The vocabulary discourages accidental import of the wrong authority assumptions.
+- **Grimoire / RitualRevision / Bloodline / Scion / TetherResolution** — GIWRI's workflow-history authority model is not Git's branch and revision-pointer semantics. The vocabulary discourages accidental import of the wrong authority assumptions.
 - **Vigil** — a durable human/authority waiting boundary is more specific than a generic pause.
-- the persistence/state-transition suite **Preserve / Record / Capture / Materialize / Publish** — these deliberately separate operations that other systems often flatten into save/write/commit. The terms need not all be lore words; what matters is that the distinction remains explicit.
+- the persistence/state-transition suite **Preserve / Record / Capture / Materialize / Publish** — these deliberately separate operations that other systems often flatten into a single save or write. The terms need not all be lore words; what matters is that the distinction remains explicit.
 
 The metaphor is valuable where it creates a conceptual speed bump against collapsing separate operations.
 
@@ -62,5 +62,7 @@ If the answer to (1) is yes and the answer to (2) and (3) is no, keep the ordina
 ## Documentation posture
 
 Normative documents should define project-specific terms precisely on first use and avoid multiplying synonyms. Lore analogies may appear in explanatory prose, examples, or quotations when useful, but they must not silently become a second technical vocabulary.
+
+This document decides *whether* a project-specific term should exist; [`lore.md`](lore.md) governs *how* GIWRI's thematic prose is written once a term does, so the two authorities are complementary and a change to either should be checked against the other.
 
 The goal is a tool that is memorable without becoming a vocabulary exam.

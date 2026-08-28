@@ -92,6 +92,7 @@ secrets = ["github", "ci"]
 
 [ritual.summon.repair]
 runtime = "agent"
+timeout = "15m"
 
 [ritual.summon.test]
 runtime = "offline"
@@ -108,8 +109,23 @@ The exact authored spelling remains an implementation surface decision for Miles
 4. Elaboration resolves the default so every executable Summon has an explicit effective Runtime reference.
 5. Runtime names are author-facing references, not mutable execution-time aliases.
 6. A graph instance pins the exact Runtime definition selected for every Summon before execution.
+7. A Summon selects a Runtime by name and does not restate, narrow, or extend that Runtime's declared authority.
+8. The Summon keeps only per-attempt authored keys that are not part of the reusable environment envelope, of which `timeout` is the V1 instance.
 
 Changing the meaning of a Runtime name after a graph instance begins must not silently alter resumed Wakings.
+
+### 2.1 Retirement of the per-Summon `runtime` block
+
+The frozen `0.1.0` authored surface declares a per-Summon inline table `[ritual.summon.<x>.runtime]` carrying `capabilities` and `timeout`. That block is **retired**. Its two members separate by nature rather than moving together:
+
+- `capabilities` describes reusable ambient authority and moves to named Runtime definitions (§7);
+- `timeout` describes one attempt's wall-clock ceiling, which is an Activation/attempt concern rather than an environment concern, and therefore stays authored on the Summon — as a plain Summon-level key, not inside a surviving inline table.
+
+> **A Summon selects a Runtime; it never narrows or extends the selected Runtime's authority. A Summon that needs less authority selects a smaller Runtime.**
+
+Per-Summon narrowing and per-Summon extension are both excluded from V1. Narrowing would reintroduce two places where effective authority is declared, and the whole value of moving capabilities to the Runtime is that a reader can answer "what ambient authority does this process have?" by reading one named definition. The least-authority idiom is therefore declaring more Runtimes, not qualifying one Runtime per call site. That is exactly the shape §12's conformance specimen already uses.
+
+Retiring the block is a **ritual-domain schema change**: the authored surface moves to `giwri_schema = "0.2.0"` with the `ritual` domain version advancing and the other domains held where they are unless their own surfaces change. Because the domain version lives inside the digested normalized bytes, **every normalized-Ritual identity changes across the bump, and therefore every elaborated-graph identity changes.** No durable history exists in the wild, so this costs nothing now; it is stated plainly because it is exactly the cost the append-only schema table exists to make legible, and it is the same statement the `0.1.0` bump made.
 
 ---
 
@@ -272,7 +288,28 @@ Runtime "publish"
 
 This prevents a general agent process from receiving publishing credentials merely because a later workflow step needs them.
 
-Attempt-specific resource ceilings, retry/reuse policy, semantic bindings, and output contracts remain Summon/Activation concerns unless later evidence justifies reusable Runtime defaults for some of them.
+Capabilities live **exclusively** on the Runtime definition. There is no per-Summon capability list, no per-Summon narrowing qualifier, and no per-Summon extension qualifier in V1 (§2.1).
+
+Attempt-specific resource ceilings, retry/reuse policy, semantic bindings, and output contracts remain Summon/Activation concerns unless later evidence justifies reusable Runtime defaults for some of them. `timeout` is the V1 member of that set and stays authored on the Summon.
+
+### 7.1 The `ambiguous_retry` default derivation across the Runtime reference
+
+The frozen `0.1.0` surface derives a Summon's effective `ambiguous_retry` policy from declared external-effect authority, and reads capabilities off the Summon to do it. Moving capabilities to the Runtime moves *where the derivation looks*, not *what the derivation is*.
+
+Restated:
+
+1. Elaboration resolves the Summon's Runtime reference first — default or explicit — so every executable Summon has an exact pinned Runtime definition before any authority is derived.
+2. External-effect authority is then derived from the union of two declarations: any `effect` binding on the Summon, and any capability on the **resolved** Runtime definition whose class is effect-capable.
+3. The effective policy follows unchanged: an explicit authored `ambiguous_retry` on the Summon wins; otherwise the default is `unsafe` when external-effect authority is present and `safe` when it is not.
+
+This remains **one derivation with one implementation**. The Runtime reference is resolved before the derivation runs; the derivation itself does not grow a second branch, and no caller may recompute effective authority for itself.
+
+The authored-versus-effective recording rules carry over unchanged across the reference:
+
+- the normalized-definition record carries `ambiguous_retry` only when it was authored, because that record digests what was written and because provenance must be able to say that an explicit declaration — not a default — governed replay;
+- the elaborated graph carries the effective value always, alongside the pinned Runtime-definition reference the derivation consumed, so the effective policy stays explainable from the record without re-resolving a name whose meaning may since have changed.
+
+The capability vocabulary stays closed for the same reason it was closed at `0.1.0`: an open string list cannot be classified as effect-capable or inert without guessing, and guessing is what the effect-ambiguity invariants forbid. Widening it remains a schema-version change, not a parser relaxation.
 
 Network authority and a usable network userspace environment are separate facts. A granted network capability authorizes network reachability; the Runtime provider is responsible for supplying any userspace facilities the program needs, such as CA roots or resolver support. GIWRI must not silently copy arbitrary host configuration merely because network authority is granted.
 
@@ -296,7 +333,32 @@ The first minimum delivery adapters should be:
 - process environment variable;
 - ephemeral file visible only inside the Waking.
 
-Additional delivery adapters require concrete workflow evidence.
+Additional delivery adapters require concrete workflow evidence. Anonymous-memory delivery — `memfd`/file-descriptor passing, which would avoid a filesystem path entirely — is recorded here as a **deferred future third adapter**. It is attractive precisely where the bootstrap realization is weakest, but it is not designed now and nothing in M2.1 may assume it exists.
+
+### 8.0 Where an ephemeral secret file lives
+
+The file adapter is only as safe as its placement, so placement is a law rather than an implementation convenience. It differs by realization because the two realizations have genuinely different protections available, and the law states both honestly.
+
+**Sandboxed realizations.** The secret file is delivered under a GIWRI-created sandbox facility path on the sandbox's own private `tmpfs` — the same class of minimal facility as the sandbox's `/proc`, `/dev`, and `/tmp`. It therefore:
+
+- never touches the host filesystem;
+- dies with the mount namespace, needing no separate deletion step to be correct;
+- lies outside every declared scope and is structurally invisible to the alias walk, so it can never be resolved as a workflow path;
+- is never a harvest candidate, because it is not in any harvestable projection to begin with.
+
+Exclusion from harvest is thus structural rather than a filter applied to a path that would otherwise qualify.
+
+**The unsandboxed bootstrap realization.** There is no private namespace, so placement and cleanup are the only protections available. The file is delivered into a tempfile-managed directory created with mode `0600` (owner-only) that lies:
+
+- outside every declared scope of the graph instance;
+- outside the project root;
+- outside GIWRI's engine-private roots (CAS, RecordRegistry, administrative state).
+
+Its removal is part of the Waking's **recorded cleanup outcome**, not a best-effort afterthought: whether ephemeral delivery state was removed is a fact the record carries, in both realizations.
+
+> **An ephemeral secret file is never inside a declared scope, never inside the project or engine-private roots, and never reachable by the alias walk. Its removal is recorded, not assumed.**
+
+**Accepted weakness.** If the engine is `SIGKILL`ed between delivery and cleanup, the unsandboxed bootstrap can leave the file on the host filesystem. This is documented as an accepted weakness of an already-weak realization rather than repaired: the bootstrap realization makes no least-authority claim in the first place (§6), and a process running unsandboxed on that host can reach equivalent host credentials regardless. The sandboxed realization has no equivalent residue, because the tmpfs dies with the namespace. Least-authority guarantees therefore continue to require a sandboxed Runtime realization.
 
 A secret requirement is **not** an immutable workflow value. It cannot be routed downstream through ordinary slot/dataflow references merely because a Waking received it.
 
@@ -328,6 +390,8 @@ Secret resolution/delivery must occur **after durable Waking authorization and b
 This preserves the existing authority-before-action law: resolving a secret may itself be externally observable or audited by the secret provider, so GIWRI should not perform that access for an execution attempt that has no authoritative Waking identity.
 
 If a required secret cannot be resolved after the Waking is authoritative, the payload never ran. The terminal/ambiguity classification must preserve that truth rather than inventing a payload failure.
+
+Concretely: the Waking records a terminal `WakingResult` using the existing never-ran attempt-outcome shape, carrying **one new detail code** — working name `secret_unresolved` — added to the frozen terminal detail-code registry. This is a deliberate, versioned amendment of a closed set, made here rather than left to an implementor, because no existing code tells the truth: `spawn_failed` asserts a spawn was attempted and failed, and no spawn was attempted. The mapping is: no spawn attempted; the engine itself observed the non-launch, so the outcome is known rather than unknown; and the Activation is therefore terminal under **ordinary retry policy**. The `ambiguous_retry` machinery is deliberately *not* invoked — there is no ambiguity to adjudicate, and treating a known non-launch as ambiguous would block replay for a Waking that provably had no external effect.
 
 ### 8.3 Durable provenance
 
@@ -372,6 +436,15 @@ RuntimeDefinitionId
 RuntimeRealizationId / fingerprint
     -> which concrete executable userspace realization did this Waking receive?
 ```
+
+### 9.1 Record-encoding impact on the Waking body
+
+Retaining those facts extends an **existing frozen record family**. The Waking record body is a canonical shape with pinned byte fixtures, and it gains two things:
+
+- the pinned Runtime-**definition** identity selected for this Waking;
+- the Runtime-**realization** identity and realization class, at the strength actually available (§3, §6).
+
+The same treatment the schema bumps receive applies here, and is stated rather than discovered: the Waking body's canonical layout changes, its pinned byte fixtures are re-pinned as part of the change, and **every Waking record identity changes across it**. No durable history exists in the wild, so this costs nothing now. It is named because a record-family extension discovered mid-implementation is exactly the kind of unplanned encoding decision the milestone split exists to prevent.
 
 For strongly reproducible providers, the realization may have a stable content/provider-derived identity. For weak or unsandboxed execution, the record must instead retain a truthful coarse realization class and relevant observed environment/runtime metadata without pretending it is hermetic.
 
@@ -469,7 +542,7 @@ selection
 approval / later Vigil
       |
       v
-commit/push/open-PR Summon
+publish / open-PR Summon
 Runtime: publish
     GitHub/CI credential
     network
@@ -512,6 +585,11 @@ These statements are framing, not additional kernel semantics, but they explain 
 - Runtime is the public term; no lore synonym is introduced.
 - Rituals declare named Runtimes.
 - Every executable Summon resolves to one pinned Runtime definition, directly or by Ritual default.
+- Capabilities live exclusively on named Runtime definitions. A Summon selects a Runtime and may not narrow or extend its authority; a Summon needing less authority selects a smaller Runtime.
+- `timeout` remains an authored Summon-level key. The per-Summon `[ritual.summon.<x>.runtime]` block is retired, and that retirement is a ritual-domain schema bump under which every normalized-Ritual and elaborated-graph identity changes.
+- The effective `ambiguous_retry` derivation resolves the Summon's Runtime reference first, then derives external-effect authority from any `effect` binding or any effect-capable capability on the resolved Runtime — one derivation, one implementation, with the authored-versus-effective recording rules unchanged.
+- A required-secret pre-launch failure is terminal under ordinary retry policy and is recorded through the never-ran attempt outcome with a dedicated registered detail code; it is not ambiguous and not a synthesized payload failure.
+- An ephemeral secret file lies outside every declared scope and outside the project and engine-private roots, is unreachable by the alias walk, is never a harvest candidate, and has its removal recorded.
 - Runtime definition and Runtime realization are distinct.
 - Runtime providers construct executable userspace; GIWRI does not reimplement provider ecosystems.
 - Nix and OCI/container-image tooling are peer long-term provider targets rather than GIWRI semantics.
@@ -529,7 +607,8 @@ These statements are framing, not additional kernel semantics, but they explain 
 - the provider-neutral Rust trait/API shape;
 - whether Nix or OCI is the first hermetic provider to land;
 - whether the first secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration;
-- exact secret-file path conventions;
+- exact secret-file path conventions within the placement law of §8.0;
+- the final registered spelling of the `secret_unresolved` detail code, which may follow registry naming conventions;
 - how provider-supplied default environment and Ritual-authored environment compose;
 - the precise migration/deprecation schedule for `--unsandboxed`;
 - exact runtime/platform metadata retained for unsandboxed execution;
