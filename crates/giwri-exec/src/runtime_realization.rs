@@ -1,0 +1,956 @@
+//! The provider-neutral boundary between GIWRI and whatever built the
+//! executable userspace a Waking runs in.
+//!
+//! `docs/runtime-environment-and-secret-semantics.md` §4 draws this boundary
+//! and says exactly how narrow it is:
+//!
+//! > **GIWRI composes mature tools at narrow interfaces. It owns the semantics
+//! > that make the composition an empirical execution system; it does not
+//! > reimplement the tools that already know how to build, package, store, or
+//! > execute software.**
+//!
+//! So a provider owns resolving, fetching, building, caching, and projecting.
+//! What arrives here is the *result* of that work, described in terms every
+//! ecosystem can state truthfully:
+//!
+//! ```text
+//! RuntimeRealization
+//!     realization class
+//!     realization identity, at the provider's honest strength
+//!     executable userspace projections
+//!     non-secret environment contribution
+//!     platform requirements
+//!     provider provenance
+//! ```
+//!
+//! # Not one root filesystem
+//!
+//! §3 is explicit that a realization "does not have to be represented
+//! internally as one conventional root filesystem tree", so
+//! [`RuntimeRealization::userspace`] is a *list* of projections and nothing in
+//! this module privileges the one whose target is the root. An environment
+//! derived from a single tree supplies one projection; an environment assembled
+//! from an immutable dependency graph supplies many; a provider that needs
+//! neither supplies none. No ecosystem's physical model — none of its formats,
+//! its distribution protocols, or its store layout — appears in this vocabulary
+//! or anywhere else in this crate, and a test in this module enforces that by
+//! scanning the crate's own identifiers.
+//!
+//! # Honest strength, never upgraded
+//!
+//! §3.1's eighth ordering law is the one this module enforces structurally:
+//!
+//! > the strength of the realization identity claim is provider-specific and
+//! > must be recorded truthfully rather than upgraded by the engine.
+//!
+//! [`RealizationIdentity::Weak`] therefore carries *nothing comparable*. A weak
+//! realization's coarse observations live in [`RuntimeRealization::provenance`],
+//! which is provenance and is never consulted for equivalence, and
+//! [`RealizationIdentity::establishes_equivalence`] answers `false` whenever
+//! either side is weak — including two weak identities that are structurally
+//! equal, because two temporally separated observations of ambient host
+//! userspace are not a claim that one environment was obtained twice.
+//!
+//! # What becomes durable, and what cannot
+//!
+//! [`RealizationFacts::of`] is the one place a live realization becomes the
+//! facts a result records, and it consults the class, the identity, the
+//! platform requirements, and the provenance — never
+//! [`RuntimeRealization::userspace`]. That is §3.1's rule about physical
+//! handles made structural rather than remembered:
+//!
+//! > Executor-local cache paths, temporary unpack directories, mount points,
+//! > and similar physical realization handles are not durable Runtime identity.
+
+use crate::record_encoding::{BodyReader, RecordDecodeError, member};
+use giwri_core::RecordId;
+use giwri_definition::{CanonicalJson, EffectiveRuntime, Name};
+use giwri_store::Finalized;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// The longest a provider-stated string may be.
+///
+/// A durable record states bounded facts. The bound is not a security
+/// mechanism — a provider that wanted to write a secret into its own
+/// provenance could still write a short one — but it keeps one provider's
+/// diagnostic verbosity from becoming GIWRI's permanent history, and it makes
+/// every provenance value something an operator can read.
+pub const PROVIDER_TEXT_LIMIT: usize = 256;
+
+/// Why a provider-stated value cannot be carried in a durable record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderTextError {
+    /// A stated fact that says nothing is not a fact.
+    Empty,
+    /// Control characters would make the recorded history unreadable, and
+    /// their handling ambiguous across every tool that later displays it.
+    ControlCharacter,
+    /// Longer than [`PROVIDER_TEXT_LIMIT`].
+    TooLong,
+}
+
+impl fmt::Display for ProviderTextError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("a provider-stated value must not be empty"),
+            Self::ControlCharacter => {
+                f.write_str("a provider-stated value must not contain control characters")
+            }
+            Self::TooLong => write!(
+                f,
+                "a provider-stated value must be at most {PROVIDER_TEXT_LIMIT} characters"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ProviderTextError {}
+
+/// One non-secret string a provider states about what it realized.
+///
+/// Provider-native identities and provenance values are ordinary text — a
+/// content digest, a resolved reference, an architecture name — so unlike a
+/// [`Name`] this admits punctuation and separators. What it does not admit is
+/// emptiness, control characters, or unbounded length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderText(String);
+
+impl ProviderText {
+    /// The value `value`, after checking it is statable in a durable record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderTextError`] naming what a durable record could not
+    /// carry.
+    pub fn new(value: &str) -> Result<Self, ProviderTextError> {
+        if value.is_empty() {
+            return Err(ProviderTextError::Empty);
+        }
+        if value.chars().count() > PROVIDER_TEXT_LIMIT {
+            return Err(ProviderTextError::TooLong);
+        }
+        if value.chars().any(char::is_control) {
+            return Err(ProviderTextError::ControlCharacter);
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProviderText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// How strongly a provider can identify the userspace it realized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RealizationStrength {
+    /// A provider-native, content-derived identity that may be compared.
+    Strong,
+    /// No comparable identity. Coarse provenance may still be recorded, and it
+    /// remains provenance.
+    Weak,
+}
+
+impl RealizationStrength {
+    /// The stable keyword this strength is recorded as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Strong => "strong",
+            Self::Weak => "weak",
+        }
+    }
+
+    /// The strength one recorded keyword names.
+    #[must_use]
+    pub fn of_keyword(keyword: &str) -> Option<Self> {
+        match keyword {
+            "strong" => Some(Self::Strong),
+            "weak" => Some(Self::Weak),
+            _ => None,
+        }
+    }
+}
+
+/// What a provider can honestly say about *which* userspace it realized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RealizationIdentity {
+    /// A provider-native identity strong enough to compare.
+    Strong(ProviderText),
+    /// The provider cannot identify what it realized. There is deliberately
+    /// nothing here to compare: a value would invite the comparison the
+    /// provider said it could not support.
+    Weak,
+}
+
+impl RealizationIdentity {
+    /// How strongly this identifies a realization.
+    #[must_use]
+    pub const fn strength(&self) -> RealizationStrength {
+        match self {
+            Self::Strong(_) => RealizationStrength::Strong,
+            Self::Weak => RealizationStrength::Weak,
+        }
+    }
+
+    /// Whether these two identities establish that one executable userspace
+    /// was obtained twice.
+    ///
+    /// A weak identity establishes nothing, against anything, ever. This is
+    /// the whole of the engine's comparison authority: it reads what the
+    /// provider claimed and never strengthens it.
+    #[must_use]
+    pub fn establishes_equivalence(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Strong(one), Self::Strong(another)) => one == another,
+            _ => false,
+        }
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        let mut members = vec![member(
+            "strength",
+            CanonicalJson::string(self.strength().keyword()),
+        )];
+        if let Self::Strong(identity) = self {
+            members.push(member("identity", CanonicalJson::string(identity.as_str())));
+        }
+        CanonicalJson::object_of_distinct_members(members)
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        match reader.named("strength", RealizationStrength::of_keyword)? {
+            RealizationStrength::Weak => Ok(Self::Weak),
+            RealizationStrength::Strong => {
+                Ok(Self::Strong(reader.named("identity", |value| {
+                    ProviderText::new(value).ok()
+                })?))
+            }
+        }
+    }
+}
+
+/// A set of non-secret facts a provider states, keyed by fact name.
+///
+/// One type serves platform requirements and provider provenance because they
+/// are the same shape and the same kind of claim: something the provider said,
+/// recorded as it said it. Keying and ordering are the engine's, so two
+/// providers stating the same facts in different orders encode identically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderFacts(BTreeMap<Name, ProviderText>);
+
+impl ProviderFacts {
+    /// A provider that stated nothing.
+    #[must_use]
+    pub fn none() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    /// The facts `facts`, keyed by name.
+    #[must_use]
+    pub fn stating(facts: impl IntoIterator<Item = (Name, ProviderText)>) -> Self {
+        Self(facts.into_iter().collect())
+    }
+
+    /// What the provider stated for `fact`, when it stated anything.
+    #[must_use]
+    pub fn get(&self, fact: &Name) -> Option<&ProviderText> {
+        self.0.get(fact)
+    }
+
+    /// Whether the provider stated nothing at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(
+            self.0
+                .iter()
+                .map(|(fact, value)| member(fact.as_str(), CanonicalJson::string(value.as_str())))
+                .collect(),
+        )
+    }
+
+    fn decode(member_name: &str, reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let mut facts = BTreeMap::new();
+        for (fact, value) in reader.entries() {
+            let stated = value
+                .text()
+                .and_then(|text| ProviderText::new(text).ok())
+                .ok_or_else(|| RecordDecodeError::UnexpectedShape {
+                    member: member_name.to_owned(),
+                    expected: "a provider-stated value",
+                })?;
+            let fact = Name::new(fact).map_err(|_| RecordDecodeError::UnreadableValue {
+                member: member_name.to_owned(),
+                value: fact.clone(),
+            })?;
+            facts.insert(fact, stated);
+        }
+        Ok(Self(facts))
+    }
+}
+
+/// One region of executable userspace the realization makes visible, and where
+/// this executor currently holds it.
+///
+/// Both paths are executor-local physical mechanism. Neither is durable
+/// identity, and neither is reachable from [`RealizationFacts`], which is why
+/// two executors holding the same realization in different directories record
+/// the same facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserspaceProjection {
+    source: PathBuf,
+    target: PathBuf,
+}
+
+impl UserspaceProjection {
+    /// The projection of the executor-local `source` at `target` inside the
+    /// realized process, or `None` when `target` is not an absolute path.
+    #[must_use]
+    pub fn new(source: PathBuf, target: PathBuf) -> Option<Self> {
+        target.is_absolute().then_some(Self { source, target })
+    }
+
+    /// Where this executor currently holds the content.
+    #[must_use]
+    pub fn source(&self) -> &Path {
+        &self.source
+    }
+
+    /// Where the realized process sees it.
+    #[must_use]
+    pub fn target(&self) -> &Path {
+        &self.target
+    }
+}
+
+/// One non-secret environment variable the realization contributes.
+///
+/// The realization states what its own userspace needs; composing that with
+/// authored Ritual environment, and deciding what a payload finally receives,
+/// belongs to the process-environment layer rather than to this boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentContribution {
+    name: ProviderText,
+    value: ProviderText,
+}
+
+impl EnvironmentContribution {
+    /// The contribution of `value` under `name`.
+    #[must_use]
+    pub const fn new(name: ProviderText, value: ProviderText) -> Self {
+        Self { name, value }
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &ProviderText {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn value(&self) -> &ProviderText {
+        &self.value
+    }
+}
+
+/// The concrete executable environment one provider obtained.
+///
+/// Implemented by whatever a provider hands back. Nothing here is required to
+/// be a filesystem tree, an archive, or a package set — those are ecosystem
+/// mechanisms, and this trait exists precisely so the executor never learns
+/// which one it is talking to.
+pub trait RuntimeRealization {
+    /// The provider's own name for the kind of realization this is.
+    fn class(&self) -> &Name;
+
+    /// What the provider can honestly say about which userspace this is.
+    fn identity(&self) -> &RealizationIdentity;
+
+    /// Every region of executable userspace, in the order the provider states
+    /// them. A realization that needs no projection supplies none.
+    fn userspace(&self) -> &[UserspaceProjection];
+
+    /// The non-secret environment this realization contributes.
+    fn environment(&self) -> &[EnvironmentContribution];
+
+    /// What this realization requires of the executor's platform.
+    fn platform(&self) -> &ProviderFacts;
+
+    /// Non-secret provider provenance explaining what was obtained.
+    fn provenance(&self) -> &ProviderFacts;
+}
+
+/// The durable, non-secret facts a successful result records about one
+/// realization.
+///
+/// [`Self::of`] is the only way to build one from a live realization, and it
+/// is deliberately unable to reach [`RuntimeRealization::userspace`]. An
+/// executor-local path therefore has no route into durable history, however
+/// convenient one might later seem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealizationFacts {
+    class: Name,
+    identity: RealizationIdentity,
+    platform: ProviderFacts,
+    provenance: ProviderFacts,
+}
+
+impl RealizationFacts {
+    /// What a result records about `realization`.
+    pub fn of(realization: &dyn RuntimeRealization) -> Self {
+        Self {
+            class: realization.class().clone(),
+            identity: realization.identity().clone(),
+            platform: realization.platform().clone(),
+            provenance: realization.provenance().clone(),
+        }
+    }
+
+    #[must_use]
+    pub const fn class(&self) -> &Name {
+        &self.class
+    }
+
+    #[must_use]
+    pub const fn identity(&self) -> &RealizationIdentity {
+        &self.identity
+    }
+
+    #[must_use]
+    pub const fn platform(&self) -> &ProviderFacts {
+        &self.platform
+    }
+
+    #[must_use]
+    pub const fn provenance(&self) -> &ProviderFacts {
+        &self.provenance
+    }
+
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("class", CanonicalJson::string(self.class.as_str())),
+            member("identity", self.identity.to_canonical_value()),
+            member("platform", self.platform.to_canonical_value()),
+            member("provenance", self.provenance.to_canonical_value()),
+        ])
+    }
+
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let class = reader.named("class", |class| Name::new(class).ok())?;
+        let identity = RealizationIdentity::decode(&reader.object("identity")?)?;
+        let platform = ProviderFacts::decode("platform", &reader.object("platform")?)?;
+        let provenance = ProviderFacts::decode("provenance", &reader.object("provenance")?)?;
+        Ok(Self {
+            class,
+            identity,
+            platform,
+            provenance,
+        })
+    }
+}
+
+/// A provider's own statement that it could not realize what it was asked for.
+///
+/// The code is a provider-scoped keyword rather than free text, and the
+/// provenance is the same stated-fact set a success carries, so a failure
+/// explains itself in exactly the vocabulary a success does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRefusal {
+    code: Name,
+    provenance: ProviderFacts,
+}
+
+impl ProviderRefusal {
+    /// The refusal `code`, explained by `provenance`.
+    #[must_use]
+    pub const fn new(code: Name, provenance: ProviderFacts) -> Self {
+        Self { code, provenance }
+    }
+
+    #[must_use]
+    pub const fn code(&self) -> &Name {
+        &self.code
+    }
+
+    #[must_use]
+    pub const fn provenance(&self) -> &ProviderFacts {
+        &self.provenance
+    }
+
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("code", CanonicalJson::string(self.code.as_str())),
+            member("provenance", self.provenance.to_canonical_value()),
+        ])
+    }
+
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let code = reader.named("code", |code| Name::new(code).ok())?;
+        let provenance = ProviderFacts::decode("provenance", &reader.object("provenance")?)?;
+        Ok(Self { code, provenance })
+    }
+}
+
+/// Durable proof that provider activity is authorized, and what it is
+/// authorized for.
+///
+/// This is the ordering law expressed as a type. A provider cannot be asked
+/// for anything without one, and one cannot be built without a [`Finalized`] —
+/// which only [`giwri_store::RecordTransaction::finalize`] returns, and only
+/// after the admission it made is durable. So *provider activity that may be
+/// externally observable does not begin before the `RuntimeResolution` is
+/// durable* is not a rule someone must remember to follow, but a value nobody
+/// can otherwise obtain. Outside this crate it cannot be constructed at all.
+///
+/// It carries the pinned Runtime the resolution was taken over, so a provider
+/// reads the exact definition rather than resolving an author-facing name
+/// whose meaning may since have moved.
+#[derive(Debug, Clone, Copy)]
+pub struct ProviderAuthority<'graph> {
+    resolution: RecordId,
+    runtime: EffectiveRuntime<'graph>,
+}
+
+impl<'graph> ProviderAuthority<'graph> {
+    /// The authority `admitted` grants for `resolution` over `runtime`.
+    ///
+    /// That `admitted` names `resolution` is the registry's own contract
+    /// rather than a condition checked here: `finalize` "exposes every
+    /// admission this transaction made — never a subset", so a caller holding
+    /// the `Finalized` of a transaction that admitted `resolution` holds proof
+    /// of exactly that. What carries the coupling is the argument type — the
+    /// `Finalized` is otherwise unused, and is required for that reason alone.
+    pub(crate) const fn granted(
+        _admitted: &Finalized,
+        resolution: RecordId,
+        runtime: EffectiveRuntime<'graph>,
+    ) -> Self {
+        Self {
+            resolution,
+            runtime,
+        }
+    }
+
+    /// The durable operation this provider work belongs to.
+    #[must_use]
+    pub const fn resolution(&self) -> RecordId {
+        self.resolution
+    }
+
+    /// The exact pinned Runtime definition to realize.
+    #[must_use]
+    pub const fn runtime(&self) -> EffectiveRuntime<'graph> {
+        self.runtime
+    }
+}
+
+/// One runtime provider: the narrow interface GIWRI composes an ecosystem at.
+///
+/// Everything an ecosystem is good at happens behind [`Self::realize`].
+/// Everything GIWRI is responsible for — the durable authority that permits it,
+/// the record of what it produced, and the reuse decision — happens around it,
+/// in [`crate::runtime_resolution`].
+pub trait RuntimeProvider {
+    /// What this provider hands back.
+    type Realization: RuntimeRealization;
+
+    /// This provider's stable name, recorded on every resolution it performs.
+    fn provider(&self) -> &Name;
+
+    /// Obtains a realization of the Runtime definition `authority` names.
+    ///
+    /// Called only with an authority, and therefore only after the durable
+    /// `RuntimeResolution` exists. A provider may resolve, authenticate, fetch,
+    /// build, and materialize here.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderRefusal`] when the definition could not be realized.
+    /// A provider whose source is immutable must refuse rather than substitute
+    /// something else.
+    fn realize(
+        &self,
+        authority: &ProviderAuthority<'_>,
+    ) -> Result<Self::Realization, ProviderRefusal>;
+
+    /// Whether a realization obtained earlier is still available on this
+    /// executor.
+    ///
+    /// This is the whole of the reuse question GIWRI asks a provider. A `false`
+    /// answer is not a failure: it means the next Waking needs a new
+    /// authoritative operation, which the pinned definition — not the previous
+    /// realization — constrains.
+    fn available(&self, realization: &Self::Realization) -> bool;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_fixture::{
+        ScatteredPathsRuntime, WholeTreeRuntime, name, refusal, text as stated,
+    };
+    use std::path::{Path, PathBuf};
+
+    /// A durable record must be able to state what it carries, and a provider
+    /// is not a trusted author of unbounded text.
+    #[test]
+    fn a_provider_may_state_only_bounded_printable_text() {
+        assert_eq!(
+            ProviderText::new("example.test/base@sha256:0f")
+                .expect("an ordinary provider string")
+                .as_str(),
+            "example.test/base@sha256:0f"
+        );
+
+        assert_eq!(ProviderText::new(""), Err(ProviderTextError::Empty));
+        assert_eq!(
+            ProviderText::new("two\nlines"),
+            Err(ProviderTextError::ControlCharacter)
+        );
+        assert_eq!(
+            ProviderText::new(&"x".repeat(PROVIDER_TEXT_LIMIT + 1)),
+            Err(ProviderTextError::TooLong)
+        );
+        assert!(ProviderText::new(&"x".repeat(PROVIDER_TEXT_LIMIT)).is_ok());
+
+        for error in [
+            ProviderTextError::Empty,
+            ProviderTextError::ControlCharacter,
+            ProviderTextError::TooLong,
+        ] {
+            assert!(error.to_string().contains("provider-stated value"));
+            assert!(!format!("{error:?}").is_empty());
+        }
+        let statable = stated("linux");
+        assert_eq!(statable.to_string(), "linux");
+        assert_eq!(statable.clone(), statable);
+    }
+
+    /// The engine never upgrades a provider's honest weakness into an
+    /// equivalence claim, so a weak identity establishes nothing — not even
+    /// against another weak identity that happens to be structurally equal.
+    #[test]
+    fn a_weak_identity_never_establishes_that_two_realizations_are_one() {
+        let strong = RealizationIdentity::Strong(stated("sha256:aaa"));
+        let same = RealizationIdentity::Strong(stated("sha256:aaa"));
+        let other = RealizationIdentity::Strong(stated("sha256:bbb"));
+        let weak = RealizationIdentity::Weak;
+
+        assert!(strong.establishes_equivalence(&same));
+        assert!(!strong.establishes_equivalence(&other));
+        assert!(!strong.establishes_equivalence(&weak));
+        assert!(!weak.establishes_equivalence(&strong));
+        assert!(
+            !weak.establishes_equivalence(&RealizationIdentity::Weak),
+            "two coarse observations of ambient host userspace are not a claim \
+             that one environment was obtained twice"
+        );
+        assert_eq!(weak, RealizationIdentity::Weak);
+
+        assert_eq!(strong.strength(), RealizationStrength::Strong);
+        assert_eq!(weak.strength(), RealizationStrength::Weak);
+        for strength in [RealizationStrength::Strong, RealizationStrength::Weak] {
+            assert_eq!(
+                RealizationStrength::of_keyword(strength.keyword()),
+                Some(strength)
+            );
+        }
+        assert_eq!(RealizationStrength::of_keyword("probable"), None);
+    }
+
+    /// The boundary is satisfied by two realizations with nothing physical in
+    /// common: one tree at the root, and many independent paths with no root
+    /// tree at all.
+    #[test]
+    fn one_boundary_is_satisfied_by_two_physically_unlike_realizations() {
+        // The one generic reader both are read through. That it compiles for
+        // both is the claim; the assertions only keep it honest.
+        fn projected(realization: &dyn RuntimeRealization) -> Vec<PathBuf> {
+            realization
+                .userspace()
+                .iter()
+                .map(|projection| projection.target().to_path_buf())
+                .collect()
+        }
+
+        let whole = WholeTreeRuntime::exactly("sha256:aaa", "/executor/local/tree");
+        let scattered = ScatteredPathsRuntime::weakly_from(&["/opt/a", "/opt/b", "/opt/c"]);
+
+        assert_eq!(projected(&whole), vec![PathBuf::from("/")]);
+        assert_eq!(
+            projected(&scattered),
+            vec![
+                PathBuf::from("/opt/a"),
+                PathBuf::from("/opt/b"),
+                PathBuf::from("/opt/c")
+            ],
+            "a realization is never required to be one tree at the root"
+        );
+
+        assert_eq!(whole.class(), &name("whole-tree"));
+        assert_eq!(scattered.class(), &name("scattered-paths"));
+        assert_eq!(
+            whole.environment()[0].name().as_str(),
+            "PATH",
+            "a realization may contribute non-secret environment"
+        );
+        assert!(scattered.environment().is_empty());
+        assert_eq!(whole.platform().get(&name("os")), Some(&stated("linux")));
+        assert!(scattered.platform().is_empty());
+        assert_eq!(
+            scattered.provenance().get(&name("host")),
+            Some(&stated("the executor's own"))
+        );
+        assert_eq!(
+            whole.userspace()[0].source(),
+            Path::new("/executor/local/tree")
+        );
+        assert!(
+            UserspaceProjection::new(PathBuf::from("/a"), PathBuf::from("relative")).is_none(),
+            "a projection targets a path inside the realized process, not a fragment"
+        );
+        assert!(format!("{:?}", whole.userspace()[0]).contains("UserspaceProjection"));
+        assert_eq!(whole.environment()[0].value(), &stated("/usr/bin:/bin"));
+        assert!(format!("{:?}", whole.environment()[0]).contains("EnvironmentContribution"));
+    }
+
+    /// Executor-local physical handles explain nothing durable, so the facts a
+    /// result records are identical for two realizations that differ only in
+    /// where this machine happened to put them.
+    #[test]
+    fn executor_local_paths_never_reach_the_durable_facts() {
+        let here = WholeTreeRuntime::exactly("sha256:aaa", "/executor/local/tree");
+        let elsewhere = WholeTreeRuntime::exactly("sha256:aaa", "/var/tmp/another/unpack");
+
+        assert_ne!(here.userspace(), elsewhere.userspace());
+        assert_eq!(
+            RealizationFacts::of(&here),
+            RealizationFacts::of(&elsewhere),
+            "one machine's unpack directory is not semantic state"
+        );
+
+        let facts = RealizationFacts::of(&here);
+        assert_eq!(facts.class(), &name("whole-tree"));
+        assert_eq!(
+            facts.identity(),
+            &RealizationIdentity::Strong(stated("sha256:aaa"))
+        );
+        assert_eq!(
+            facts.platform().get(&name("architecture")),
+            Some(&stated("x86_64"))
+        );
+        assert_eq!(
+            facts.provenance().get(&name("source")),
+            Some(&stated("example.test/base:3"))
+        );
+        assert!(format!("{facts:?}").contains("RealizationFacts"));
+        assert_eq!(facts.clone(), facts);
+    }
+
+    /// Provider facts are a stated set: they carry what the provider said,
+    /// keyed and ordered by the engine so two providers stating the same facts
+    /// encode identically.
+    #[test]
+    fn provider_facts_carry_exactly_what_a_provider_stated() {
+        let empty = ProviderFacts::none();
+        assert!(empty.is_empty());
+        assert_eq!(empty.get(&name("os")), None);
+
+        let facts = ProviderFacts::stating([
+            (name("os"), stated("linux")),
+            (name("architecture"), stated("aarch64")),
+        ]);
+        assert!(!facts.is_empty());
+        assert_eq!(
+            facts,
+            ProviderFacts::stating([
+                (name("architecture"), stated("aarch64")),
+                (name("os"), stated("linux")),
+            ]),
+            "the order a provider happened to state its facts in is not content"
+        );
+        assert!(format!("{facts:?}").contains("ProviderFacts"));
+
+        let refused = refusal("unreachable");
+        assert_eq!(refused.code(), &name("unreachable"));
+        assert!(!refused.provenance().is_empty());
+        assert_eq!(refused.clone(), refused);
+        assert!(format!("{refused:?}").contains("ProviderRefusal"));
+    }
+
+    /// The provider ecosystems GIWRI composes must not become GIWRI
+    /// vocabulary. This scans the crate that owns the executor, the Waking
+    /// lifecycle, and the realization boundary, and asserts that no identifier
+    /// in any of it names one ecosystem's physical model.
+    ///
+    /// Comments and string literals are stripped first, deliberately: the rule
+    /// is about the API a caller programs against, and prose that explains why
+    /// the rule exists must be free to name what it is excluding.
+    #[test]
+    fn provider_ecosystem_vocabulary_stays_out_of_the_generic_executor() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (scanned, occurrences) = excluded_vocabulary(&source);
+
+        assert!(scanned >= 20, "the crate's sources were actually scanned");
+        assert!(
+            occurrences.is_empty(),
+            "a provider ecosystem's physical model reached the generic executor: {occurrences:?}"
+        );
+
+        // The scanner is the load-bearing half of this test, so it is aimed at
+        // a tree that does contain what the rule forbids — nested, mixed with
+        // files that are not Rust. A rule that quietly saw nothing would pass
+        // forever.
+        let elsewhere = tempfile::tempdir().expect("a temporary directory");
+        let nested = elsewhere.path().join("nested");
+        std::fs::create_dir(&nested).expect("a nested directory");
+        std::fs::write(elsewhere.path().join("notes.md"), "an oci image layer")
+            .expect("a file that is not Rust");
+        std::fs::write(
+            nested.join("offender.rs"),
+            "struct OciImage;\n// a comment naming nix changes nothing\n",
+        )
+        .expect("a source file");
+
+        let (scanned, occurrences) = excluded_vocabulary(elsewhere.path());
+        assert_eq!(scanned, 1, "only Rust sources are the API surface");
+        assert_eq!(occurrences.len(), 2, "{occurrences:?}");
+        assert!(occurrences[0].ends_with("offender.rs:1: 'oci'"));
+        assert!(occurrences[1].ends_with("offender.rs:1: 'image'"));
+
+        // And the segmentation itself, stated case by case.
+        assert_eq!(
+            identifier_segments("    fn unpack_root_fs(&self) -> OciImage {"),
+            ["fn", "unpack", "root", "fs", "self", "oci", "image"]
+        );
+        assert!(
+            identifier_segments("//! a rootfs is one shape a realization may take").is_empty(),
+            "prose must stay free to name what the rule excludes"
+        );
+        assert!(
+            identifier_segments("let kind = \"layer\";")
+                .iter()
+                .all(|segment| segment != "layer"),
+            "a string literal is data, not the API a caller programs against"
+        );
+        assert!(
+            identifier_segments("assert!(rendered.contains(r#\"\"class\":\"oci\"\"#));")
+                .iter()
+                .all(|segment| segment != "oci"),
+            "so is a raw string literal"
+        );
+        assert_eq!(
+            identifier_segments("let unterminated = r#\"an oci reference"),
+            ["let", "unterminated"],
+            "a raw string a line does not close swallows the rest of the line"
+        );
+        assert!(
+            identifier_segments("let realization = obtained; // a whole nix closure")
+                .iter()
+                .all(|segment| segment != "nix" && segment != "closure"),
+            "a trailing comment is prose too"
+        );
+    }
+
+    /// Every identifier under `root` that names one provider ecosystem's
+    /// physical model, with the number of Rust sources actually read.
+    fn excluded_vocabulary(root: &Path) -> (usize, Vec<String>) {
+        const EXCLUDED: [&str; 7] = [
+            "rootfs", "oci", "image", "layer", "closure", "nix", "whiteout",
+        ];
+
+        let mut occurrences = Vec::new();
+        let mut scanned = 0_usize;
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory).expect("a readable directory") {
+                let path = entry.expect("a readable directory entry").path();
+                if path.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|extension| extension != "rs") {
+                    continue;
+                }
+                scanned += 1;
+                let text = std::fs::read_to_string(&path).expect("a readable source file");
+                for (number, line) in text.lines().enumerate() {
+                    for segment in identifier_segments(line) {
+                        if EXCLUDED.contains(&segment.as_str()) {
+                            occurrences.push(format!(
+                                "{}:{}: '{segment}'",
+                                path.display(),
+                                number + 1
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        (scanned, occurrences)
+    }
+
+    /// Every word an identifier on `line` is built from, lowercased, with
+    /// comments and string literals removed first.
+    fn identifier_segments(line: &str) -> Vec<String> {
+        // Raw string literals first: their bodies are data like any other
+        // literal, and the ordinary quote scanner below cannot see where they
+        // begin.
+        let mut line = line.to_owned();
+        while let Some(start) = line.find("r#\"") {
+            let Some(end) = line[start + 3..].find("\"#") else {
+                line.truncate(start);
+                break;
+            };
+            line.replace_range(start..start + 3 + end + 2, "\"\"");
+        }
+
+        let mut kept = String::new();
+        let mut quoted = false;
+        let mut escaped = false;
+        let mut previous = '\0';
+        for character in line.chars() {
+            match character {
+                _ if escaped => escaped = false,
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                _ if quoted => {}
+                // Everything after a line comment's opening is prose.
+                '/' if previous == '/' => {
+                    kept.pop();
+                    break;
+                }
+                _ => kept.push(character),
+            }
+            previous = character;
+        }
+
+        let mut segments = Vec::new();
+        let mut current = String::new();
+        for character in kept.chars() {
+            if character.is_alphanumeric() {
+                if character.is_uppercase() && !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+                current.push(character.to_ascii_lowercase());
+            } else if !current.is_empty() {
+                segments.push(std::mem::take(&mut current));
+            }
+        }
+        if !current.is_empty() {
+            segments.push(current);
+        }
+        segments
+    }
+}

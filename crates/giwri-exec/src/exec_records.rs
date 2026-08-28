@@ -57,7 +57,9 @@ use crate::activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome};
 use crate::execution_view::{ExecutionView, leaf_content};
 use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
 use crate::input_conflict::TerminalDisposition;
-use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, timestamp_value,
+};
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
 use giwri_core::{
@@ -455,43 +457,6 @@ impl Waking {
             authorized_at: decode_timestamp(&reader.object("authorized_at")?)?,
         })
     }
-}
-
-/// A wall-clock observation as the timing model states it.
-fn timestamp_value(timestamp: ObservationTimestamp) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![
-        member("clock", CanonicalJson::string(clock_keyword(timestamp))),
-        member(
-            "utc_ms",
-            CanonicalJson::saturating_integer(i128::from(timestamp.utc_ms())),
-        ),
-    ])
-}
-
-fn clock_keyword(timestamp: ObservationTimestamp) -> &'static str {
-    match timestamp.clock() {
-        giwri_core::ClockQuality::Synchronized => "synchronized",
-        giwri_core::ClockQuality::Unsynchronized => "unsynchronized",
-        giwri_core::ClockQuality::Unknown => "unknown",
-    }
-}
-
-/// The clock quality one recorded keyword names.
-fn clock_of(keyword: &str) -> Option<giwri_core::ClockQuality> {
-    match keyword {
-        "synchronized" => Some(giwri_core::ClockQuality::Synchronized),
-        "unsynchronized" => Some(giwri_core::ClockQuality::Unsynchronized),
-        "unknown" => Some(giwri_core::ClockQuality::Unknown),
-        _ => None,
-    }
-}
-
-/// The wall-clock observation one recorded object states.
-fn decode_timestamp(reader: &BodyReader<'_>) -> Result<ObservationTimestamp, RecordDecodeError> {
-    Ok(ObservationTimestamp::new(
-        reader.integral("utc_ms")?,
-        reader.named("clock", clock_of)?,
-    ))
 }
 
 /// How one entry in a persistence-eligible scope differs from the state that
@@ -2943,23 +2908,5 @@ mod tests {
             ceiling,
             "the largest exactly representable count is itself, not a clamp of something else"
         );
-    }
-
-    /// Every clock quality the timing model defines is recordable, and the
-    /// self-reported claim survives into the record.
-    #[test]
-    fn every_clock_quality_is_recorded_as_the_executor_reported_it() {
-        for (quality, keyword) in [
-            (ClockQuality::Synchronized, "synchronized"),
-            (ClockQuality::Unsynchronized, "unsynchronized"),
-            (ClockQuality::Unknown, "unknown"),
-        ] {
-            let stamp = ObservationTimestamp::new(-1_500, quality);
-            assert_eq!(clock_keyword(stamp), keyword);
-            assert_eq!(
-                encoded(timestamp_value(stamp).to_canonical_bytes()),
-                format!(r#"{{"clock":"{keyword}","utc_ms":-1500}}"#)
-            );
-        }
     }
 }

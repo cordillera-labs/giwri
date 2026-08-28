@@ -158,6 +158,38 @@
 //!   nothing there can synthesize a terminal result to make ordinary retry
 //!   policy apply instead.
 
+//! # And underneath all of it: where the executable userspace comes from
+//!
+//! Everything above assumes a process can start — that `python`, a compiler, a
+//! dynamic loader, or an agent CLI is *there*. Nothing above says where any of
+//! it comes from, and
+//! `docs/runtime-environment-and-secret-semantics.md` refuses to let that
+//! happen off the record:
+//!
+//! ```text
+//! pinned Runtime definition        (giwri-definition)
+//!         |
+//! Preserve + Record RuntimeResolution   <- provider authority
+//!         |
+//! provider resolve / fetch / build / realize
+//!         |
+//! Preserve + Record RuntimeResolutionResult
+//!         |
+//! Runtime realization, held by this executor
+//! ```
+//!
+//! - [`runtime_realization`] is the provider-neutral boundary: what a
+//!   realization *is*, at the identity strength the provider can honestly
+//!   supply, described so that no ecosystem's physical model becomes GIWRI
+//!   vocabulary. [`ProviderAuthority`] is the ordering law expressed as a type.
+//! - [`runtime_resolution`] holds the two record families around provider work,
+//!   the two moments they become authoritative, and the executor-local reuse
+//!   that keeps one successful result supporting many Wakings.
+//!
+//! Provider ambiguity is deliberately *not* Waking ambiguity: a resolution with
+//! no result proves no workflow payload ran, so it reaches no replay decision
+//! and the Summon's `ambiguous_retry` policy has no jurisdiction over it.
+
 mod activation;
 mod ambiguous;
 mod capture;
@@ -173,6 +205,8 @@ mod materialization_cache;
 mod projection;
 mod publish;
 mod record_encoding;
+mod runtime_realization;
+mod runtime_resolution;
 mod scheduler;
 mod slot_observation;
 mod terminal;
@@ -186,6 +220,9 @@ mod waking;
 
 #[cfg(test)]
 mod dataflow_fixture;
+
+#[cfg(test)]
+mod runtime_fixture;
 
 pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
@@ -225,6 +262,18 @@ pub use publish::{
 };
 
 pub use record_encoding::RecordDecodeError;
+
+pub use runtime_realization::{
+    EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
+    ProviderRefusal, ProviderText, ProviderTextError, RealizationFacts, RealizationIdentity,
+    RealizationStrength, RuntimeProvider, RuntimeRealization, UserspaceProjection,
+};
+pub use runtime_resolution::{
+    HeldRuntimes, ObtainedRuntime, ProviderOperation, ProviderOperationState,
+    ProviderRecoveryError, ResolutionOutcome, ResolutionRequest, RuntimeAcquisition,
+    RuntimeResolution, RuntimeResolutionError, RuntimeResolutionResult, provider_operations,
+    record_runtime_resolution, record_runtime_resolution_result, resolve_runtime,
+};
 
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
