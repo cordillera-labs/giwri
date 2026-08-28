@@ -35,6 +35,21 @@ A recorded timeout, non-zero exit, contract failure, resource failure, declared 
 
 `ambiguous_retry` therefore does not replace retry eligibility, retry budgets, or retry outcome classes.
 
+### 1.1 Provider ambiguity is a different state and this policy never governs it
+
+Obtaining a Runtime realization is externally observable engine work with its own authority record, so there is a second interruption shape that looks superficially like the one above:
+
+```text
+RuntimeResolution exists
+RuntimeResolutionResult absent
+```
+
+That is an **ambiguous provider operation**, not an ambiguous Waking, and the distinction is mechanical rather than terminological. A Waking is forbidden until a successful `RuntimeResolutionResult` exists, so a resolution with no result *proves* no workflow payload ran. There is nothing for a policy about replaying user code to be about.
+
+> **`ambiguous_retry` governs a Waking with no `WakingResult`. It is never consulted about a RuntimeResolution with no `RuntimeResolutionResult`.**
+
+Each provider adapter instead carries its own replay argument, and must establish it rather than assert it — [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §3.1's fifth ordering law. The OCI provider landed in Milestone 2.2 satisfies that without qualification, and the argument is structural: every write on its path is either content-addressed and verified or a local tree destroyed and rebuilt, so an interrupted resolution may be retried by re-running the identical operation. What such a retry may *not* be assumed to reproduce is the digest: re-resolving a deliberately mutable source may truthfully return a different realization than the interrupted attempt was acquiring, and the Waking that follows records the result it actually used. Replay safety is not digest stability. A provider that cannot make an argument of this kind surfaces its ambiguous resolution for explicit reconciliation — never by borrowing this policy.
+
 ---
 
 ## 2. `ambiguous_retry` is a closed Summon-level policy
@@ -230,7 +245,7 @@ Requirement: recovery does not synthesize `execution_failed`, `timeout`, or anot
 
 - **AR-INV-01:** GIWRI does not infer the semantic external operation performed by an arbitrary shell command.
 - **AR-INV-02:** `ambiguous_retry` is a closed `safe` / `unsafe` policy over the whole Summon/effective execution contract.
-- **AR-INV-03:** `ambiguous_retry` applies only to a recorded Waking lacking an authoritative `WakingResult`.
+- **AR-INV-03:** `ambiguous_retry` applies only to a recorded Waking lacking an authoritative `WakingResult`. A `RuntimeResolution` lacking a `RuntimeResolutionResult` is provider ambiguity governed by the provider adapter's own replay argument, never by this policy.
 - **AR-INV-04:** Known Waking outcomes remain governed by ordinary retry policy.
 - **AR-INV-05:** The default is `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. That authority is the union of the Summon's `effect` bindings and the effect-capable capabilities of the Runtime definition the Summon resolves to.
 - **AR-INV-06:** Explicit `ambiguous_retry` overrides the derived default.

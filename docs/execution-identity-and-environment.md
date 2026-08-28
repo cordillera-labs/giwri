@@ -70,7 +70,17 @@ Copied observations preserve their UUIDs and therefore reconverge idempotently a
 
 Canonical immutable semantic values use deterministic content-derived identities rather than observation UUIDs. Examples include immutable file/tree content, normalized definition revisions, Runtime definitions, collection values where represented canonically, and other immutable semantic values for which equal canonical content is intended to converge.
 
-The Runtime definition is a clean illustration of the split, because the Runtime layer produces one of each. The *definition* — the authored capabilities, non-secret `env`, and secret requirements naming a reusable execution environment — is a canonical immutable value under its own digest domain: two Rituals declaring the same environment converge on one identity, which is what makes a realization obtained for one legitimately usable by the other. The *resolution* of that definition into executable userspace is an independently created durable observation with its own UUIDv7, because it happened at a time, on an executor, and may have produced a different realization than a later resolution of the same definition would.
+The Runtime definition is a clean illustration of the split, because the Runtime layer produces one of each. The *definition* — the authored capabilities, non-secret `env`, secret requirements, and provider `source` naming a reusable execution environment — is a canonical immutable value under its own digest domain: two Rituals declaring the same environment converge on one identity, which is what makes a realization obtained for one legitimately usable by the other. The *resolution* of that definition into executable userspace is an independently created durable observation with its own UUIDv7, because it happened at a time, on an executor, and may have produced a different realization than a later resolution of the same definition would.
+
+#### Realization identity is a third thing, and its strength is recorded rather than assumed
+
+A successful resolution names the userspace it obtained, and that name is neither of the two identities above. It is not the observation's UUIDv7, which identifies the *event*; and it is not the definition's digest, which identifies what was *asked for*. It is provider-native identity for what was actually obtained, and how much it can be trusted to mean is a property of the provider rather than of the engine.
+
+> **The engine records realization strength truthfully and never upgrades it. A weak realization has no exact userspace identity; a strong one does, and only a strong one may support an equivalence claim between two Wakings.**
+
+Both values now exist, which is why the rule needs stating rather than merely reserving. The **weak** bootstrap realization is ambient host userspace: there is no exact identity to record, so each Waking takes a fresh observation and nothing asserts that two temporally separated host environments were the same. The **strong** OCI realization landed in Milestone 2.2 is identified by its exact platform manifest digest, and its construction is the reason the distinction is more than bookkeeping. A multi-platform reference carries two immutable digests — the index's and the platform manifest's — and only the second names a specific userspace. Identifying a realization by the index digest would make two Wakings on different architectures compare equal while having run against entirely different filesystems, which is exactly the silent upgrade the strength rule exists to forbid. The index digest is retained beside the identity as provenance, never as the identity.
+
+An immutable authored source and a stable realization identity are therefore also two claims, not one. Honouring `image@sha256:AAA` means resolving to AAA or failing truthfully; it does not mean the realization identity equals AAA, because AAA may name an index.
 
 A content-derived identity must carry or imply enough version/domain information to interpret and verify it correctly, including as appropriate:
 
@@ -119,6 +129,8 @@ schema/fingerprint version
 ```
 
 The exact fields remain open and should be versioned so later GIWRI releases can refine what counts as comparable without rewriting historical identity.
+
+The pinned Runtime *definition* belongs on that list because it is a property of the run: it is authored, deterministic, and identical for every Waking of the instance. The realization identity deliberately does not, because it is not a run-level fact at all — different Wakings of one graph instance may truthfully have obtained different userspace wherever the pinned definition names a mutable source. It belongs to the per-Waking execution envelope, where the fault locus and later reuse reasoning read it, and hoisting it to run level would either be a lie about instances whose Wakings differed or would fragment every mutable-source instance into its own cohort. Cohorting across realizations is therefore a query over retained per-Waking evidence rather than a field of this fingerprint.
 
 Start time, random/unique graph-instance identity, and other facts whose only purpose is to distinguish independent observations should **not** normally be part of the comparability fingerprint. Including them would make every independent run a unique cohort by construction.
 

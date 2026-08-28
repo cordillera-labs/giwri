@@ -289,6 +289,18 @@ Thus:
 
 Both recover storage space; their preconditions differ.
 
+### 7.3 Runtime-provider caches are engine-private residue, and reclaiming them is this document's question
+
+A Runtime provider holds physical state that is neither GIWRI payload nor GIWRI authority: acquired image blobs, and materialized root filesystems a Waking's sandbox projects. Milestone 2.2's OCI provider keeps that state in a cache **GIWRI owns** rather than in provider-native storage, precisely so its lifecycle is answerable here rather than inside a tool.
+
+Two halves of that lifecycle are settled differently.
+
+**Incomplete residue is provider hygiene, and is already reclaimed.** The composed tooling leaves a partial file behind after an interrupted acquisition and never returns for it. The provider sweeps both blob and root-filesystem residue at startup, opportunistically and without failing for having been unable to, and trusts a cached blob only after re-hashing it against the digest that names it. Nothing about that decision needs a retention policy: the residue is not a copy of anything, and no record references it.
+
+**Reclaiming complete entries is a retention question and remains open.** A verified blob or a materialized root filesystem that no retained `RuntimeResolutionResult` references any more is exactly the shape §7.2 describes, and deciding it inside a provider adapter would put a residency policy in the one place least able to see the history that justifies it. It also touches the local-reuse law in [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §3.1: a provider answering "not available" is correct and safe, but a sweep concurrent with a live Waking that is projecting the tree is not. The deferred entry is "Reclamation of complete provider cache entries" in `DEFERRED.md`.
+
+Until it is settled the residue is inert and bounded by the number of distinct realizations an executor ever obtained. Nothing reads a cache entry that is not named by a digest, and an operator may remove the cache root entirely at any time: a swept cache means only that the next Waking performs a new authoritative resolution, which is already the documented behaviour after any cache loss. A provider cache is therefore never a retention obligation and never satisfies one — it is a `cache` in this document's own residency vocabulary (§1.3), reconstructible from its authored source and holding no evidence.
+
 ---
 
 ## 8. Local payload availability states

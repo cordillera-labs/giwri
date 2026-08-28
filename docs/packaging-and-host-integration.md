@@ -322,5 +322,15 @@ actually stacked into the stripped subprofile. Those are kernel behaviours and
 require loading the profile as root on a clean host.
 
 That validation remains the outstanding half of the `DEFERRED.md` entry
-"GIWRI AppArmor profile for Ubuntu-family hosts", and belongs to the fresh-VM
+"Clean-host validation of the GIWRI AppArmor profile", and belongs to the fresh-VM
 workflow.
+
+Milestone 2.2 did not add to what is unvalidated here. Projecting a Runtime
+realization is more bind mounts and more read-only remounts of the same kind the
+profile already permits — it grants `mount` and `umount` unqualified rather than
+enumerating targets — so no new rule was needed and none was added. A projected
+bind the kernel refuses is reported at the same `bind` and `read-only-remount`
+steps as every other mount in the root-building sequence, and classifies as
+`mount_denied` identically. The separate `runtime-projection` step covers reading
+the realization's own tree rather than mounting anything, so a failure there is a
+realization problem rather than a host-policy one.

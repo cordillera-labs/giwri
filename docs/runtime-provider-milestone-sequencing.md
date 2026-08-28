@@ -31,21 +31,23 @@ M2.1 implements the semantic/control layer:
 
 M2.1 does not require a complete sandboxable userspace provider. It must not claim hermeticity, filesystem/process least authority, or cross-Waking userspace equivalence for its bootstrap realization.
 
-## Milestone 2.2 — OCI hermetic Runtime provider
+## Milestone 2.2 — OCI hermetic Runtime provider — **landed**
 
-M2.2 adds the first strongly identified sandboxable userspace provider using established OCI tooling inside the M2.1 RuntimeResolution authority/result lifecycle.
+M2.2 adds the first strongly identified sandboxable userspace provider using established OCI tooling inside the M2.1 RuntimeResolution authority/result lifecycle. It is complete; what follows describes the delivered milestone, and `docs/roadmap.md` lists the landed scope item by item.
 
 OCI is first because an unpacked/snapshotted OCI root filesystem fits the current Linux namespace + `pivot_root` sandbox with the least new representation machinery.
 
 This is not adoption of container execution semantics. OCI provides userspace packaging/resolution; GIWRI remains authoritative for command execution, inputs/outputs, writable workflow state, environment composition, secrets, network authority, resources, RuntimeResolution history, Waking lifecycle, and provenance.
 
-M2.2 must settle provider-specific recovery for interrupted OCI RuntimeResolution. The initial adapter should be limited to replay-defensible reference resolution, read-only acquisition, provider-native content-addressed caching, and local materialization — never image publication or workflow-authored mutation.
+M2.2 had to settle provider-specific recovery for interrupted OCI RuntimeResolution, and it did, by measurement rather than by the tooling's promise. The adapter is limited to replay-defensible reference resolution, read-only acquisition, content-addressed caching in a cache GIWRI owns, and local materialization — never image publication or workflow-authored mutation. Every write on that path is either content-addressed and verified or a local tree destroyed and rebuilt, so an interrupted resolution is retried by re-running the identical operation: it never consults Summon `ambiguous_retry`, and it never requires explicit provider reconciliation. Replay safety is not digest stability; a retried resolution of a mutable tag may truthfully return a different manifest, which is the same retained variation the next paragraph describes arriving through the retry path.
 
 Every OCI-backed Waking records the exact immutable image realization it used. If the Runtime source is an immutable digest, later resolution must reproduce that identity or fail. If the Runtime source is deliberately mutable, later Wakings may truthfully record different digests after re-resolution. That environmental variation is retained rather than collapsed.
 
-M2.2 is the first milestone that must demonstrate full sandboxed least-authority separation and supply strong realization identity suitable for later exact-reuse reasoning.
+Two immutability claims meet here and are not the same claim. An authored digest may name an **index** rather than a platform manifest, so honouring the authored reference does not mean the realization identity equals the digest the author wrote. The realization identity is the **platform manifest** digest, always: two Wakings that resolved one index on different architectures did not obtain the same userspace, and an equivalence claim over index digests would silently say they did. Platform selection is therefore load-bearing on the identity, the selected platform is recorded on every result, and the resolved index digest is retained as provenance when the reference went through one.
 
-## Milestone 2.3 — Nix Runtime provider and provider-neutrality proof
+M2.2 is the first milestone that demonstrates full sandboxed least-authority separation and supplies strong realization identity suitable for later exact-reuse reasoning. Both are measured rather than asserted: the least-authority specimen runs under real isolation against a real OCI realization, and network conformance measures both halves of the coarse V1 network model with the payload's trust store and name databases coming from projected userspace alone. The kernel-level halves of both specimens skip with a printed reason on a host that refuses unprivileged user namespaces and run on CI, exactly as the sandbox's own kernel criteria do.
+
+## Milestone 2.3 — Nix Runtime provider and provider-neutrality proof — next
 
 M2.3 adds Nix using ordinary Nix tooling to realize an immutable closure/environment through the same RuntimeResolution authority/result lifecycle.
 
@@ -63,7 +65,7 @@ As with OCI, each Waking records the exact successful RuntimeResolutionResult it
 
 M3 exact reuse must account for the actual Runtime realization of the historical Waking and the proposed new execution.
 
-M2.1 establishes the identity, authority, and provenance seam. M2.2 supplies the first strong hermetic realization identity. M2.3 stress-tests that the realization model is not tied to OCI/rootfs representation.
+M2.1 established the identity, authority, and provenance seam. M2.2 supplied the first strong hermetic realization identity. M2.3 stress-tests that the realization model is not tied to OCI/rootfs representation.
 
 Historical reuse reasoning follows:
 
@@ -87,7 +89,7 @@ same semantic inputs
 
 Different exact realizations are not exact-runtime-compatible by default. A future explicit compatibility policy may prove broader equivalence. Unsandboxed/weak host execution remains `reuse=never` unless a deliberately weaker policy is designed.
 
-M3 planning may proceed once M2.2 supplies a strong realization identity, but generic reuse code must not hard-code OCI/rootfs assumptions that make M2.3 second-class.
+M3 planning may now proceed, because M2.2 has supplied a strong realization identity — but generic reuse code must not hard-code OCI/rootfs assumptions that make M2.3 second-class, and M2.3 is the milestone that will catch it if it does.
 
 ## Framing
 
