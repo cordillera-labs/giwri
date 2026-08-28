@@ -1,7 +1,7 @@
 # Runtime environment and secret semantics
 
 **Status:** normative architecture decision; implementation planned for Milestone 2.1  
-**Scope:** named Ritual runtimes, runtime realization, runtime-provider boundaries, non-secret process environment, secret requirements and delivery, provenance, sandbox composition, and the migration of unsandboxed execution into the runtime model  
+**Scope:** named Ritual runtimes, authoritative runtime resolution, runtime realization, runtime-provider boundaries, non-secret process environment, secret requirements and delivery, provenance, sandbox composition, and the migration of unsandboxed execution into the runtime model  
 **Non-goals:** implementing a package manager, container runtime, Nix evaluator, OCI registry client, automatic host-runtime reconstruction, exact-reuse policy, graduated network filtering, remote execution, or a permanent secret-provider ecosystem
 
 GIWRI Milestone 2 proved that a Waking can be authorized durably, given a private execution view, isolated by the kernel, observed, and recorded truthfully. That work exposed a missing layer: a process does not run on filesystem inputs alone. It also needs executable userspace, libraries, support data, an explicit process environment, and sometimes credentials.
@@ -164,6 +164,59 @@ This distinction permits one stable GIWRI execution model over several mature en
 
 A Runtime realization does **not** have to be represented internally as one conventional root filesystem tree. Provider-specific physical representation may differ provided GIWRI can establish the required executable userspace and record the realization truthfully.
 
+### 3.1 Runtime resolution is an authoritative retained operation
+
+Obtaining a Runtime realization is not merely an in-memory lookup. OCI resolution can authenticate to a registry, resolve a mutable tag, fetch content, update provider-native caches, and unpack a root filesystem. Nix can evaluate, substitute, build, populate its store, and report a closure. Those operations can be externally observable even though they are engine infrastructure rather than workflow payload behavior.
+
+GIWRI therefore gives runtime-provider activity its own authority boundary and retained history rather than performing it anonymously before a Waking.
+
+Conceptually:
+
+```text
+pinned Runtime definition
+        |
+        v
+Preserve + Record RuntimeResolution
+        |   authoritative provider-operation identity
+        v
+resolve provider credentials if required
+provider resolve / fetch / build / realize
+        |
+        v
+Preserve + Record RuntimeResolutionResult
+        |
+        +---- failed ------> retained provider failure; no Waking exists
+        |
+        `---- resolved ----> exact Runtime realization identity/provenance
+                                  |
+                                  v
+                              Waking authorization
+```
+
+The V1 semantic record pair is:
+
+- **RuntimeResolution** — one durable historical authorization for provider activity against one exact Runtime definition in an execution context;
+- **RuntimeResolutionResult** — the authoritative known result of that operation, successful or failed. A successful result identifies the exact Runtime realization at the strength the provider can honestly supply and retains non-secret provider provenance.
+
+These are historical observations and therefore follow the existing record-identity law: their durable record identities are independently generated UUIDv7 identities, while their canonical bodies are preserved in the CAS under content digests. A successful realization may additionally have a provider-native/content-derived identity suitable for comparison; that is not the historical identity of the RuntimeResolution observation.
+
+Introducing the pair deliberately widens the closed `RecordKind` vocabulary. Milestone 2.1 must update that vocabulary, its whole-set tests, canonical encodings, and RecordRegistry readers as one versioned architecture change rather than smuggling provider activity into an unrelated record family.
+
+Required ordering laws:
+
+1. provider activity that may be externally observable does not begin before the RuntimeResolution is durable;
+2. engine-private provider credentials, when needed, are resolved only after that authority exists;
+3. no Waking may depend on a Runtime resolution until a successful RuntimeResolutionResult is authoritative;
+4. a failed RuntimeResolutionResult produces no Waking and no fictional WakingResult;
+5. a RuntimeResolution with no RuntimeResolutionResult is an **ambiguous provider operation**, not an ambiguous Waking. It proves no workflow payload may have run;
+6. Summon `ambiguous_retry` does not govern RuntimeResolution replay. Each provider adapter must either establish that repeating its resolution/realization operation is safe under its provider contract or require explicit provider-resolution reconciliation before retry.
+
+Executor-local cache paths, temporary unpack directories, mount points, and similar physical realization handles are not durable Runtime identity. The authoritative result records enough immutable/provider-native identity and provenance to reproduce or explain what userspace was selected without treating one machine's local paths as semantic state.
+
+For the unsandboxed bootstrap realization, RuntimeResolution is a trivial local observation rather than a hermetic build. It still travels through this same authority/result path and records its weak realization class truthfully.
+
+> **Runtime construction is evidence-bearing engine work. A Waking runs only after the engine has authoritatively recorded which Runtime realization it is prepared to give that Waking.**
+
 ---
 
 ## 4. GIWRI consumes runtime providers; it does not reimplement them
@@ -184,7 +237,8 @@ A runtime provider owns the work natural to that ecosystem, including as applica
 GIWRI owns:
 
 - Runtime selection by the Ritual/Summon;
-- exact effective Runtime definition and realization provenance on the Waking;
+- authoritative RuntimeResolution / RuntimeResolutionResult history around provider activity;
+- exact effective Runtime definition and realization provenance available to the Waking;
 - semantic inputs and outputs;
 - private execution-view construction;
 - capabilities and effect authority;
@@ -246,9 +300,10 @@ Milestone 2 exposes an explicit unsandboxed development execution path. Mileston
 
 An unsandboxed Runtime realization means the payload executes against the host userspace without GIWRI's kernel filesystem/process confinement.
 
-It must still pass through ordinary Runtime resolution and Waking recording so that GIWRI can retain truthful facts about:
+It must still pass through ordinary Runtime selection, authoritative RuntimeResolution, and Waking recording so that GIWRI can retain truthful facts about:
 
 - the selected Runtime definition;
+- the RuntimeResolution observation that produced the selected realization;
 - the realization class (`unsandboxed` / host userspace);
 - explicitly constructed non-secret process environment;
 - requested secrets and which declared deliveries were resolved;
@@ -339,7 +394,7 @@ Additional delivery adapters require concrete workflow evidence. Anonymous-memor
 
 The file adapter is only as safe as its placement, so placement is a law rather than an implementation convenience. It differs by realization because the two realizations have genuinely different protections available, and the law states both honestly.
 
-**Sandboxed realizations.** The secret file is delivered under a GIWRI-created sandbox facility path on the sandbox's own private `tmpfs` — the same class of minimal facility as the sandbox's `/proc`, `/dev`, and `/tmp`. It therefore:
+**Sandboxed realizations.** The secret file is delivered under a GIWRI-created sandbox facility path on the sandbox's own private `tmpfs` — the same class of minimal facility as the sandbox's `/proc`, `/dev`, and `/tmp`. Its containing directory is owner-only (`0700`) and the secret file itself is owner read/write only (`0600`). It therefore:
 
 - never touches the host filesystem;
 - dies with the mount namespace, needing no separate deletion step to be correct;
@@ -348,7 +403,7 @@ The file adapter is only as safe as its placement, so placement is a law rather 
 
 Exclusion from harvest is thus structural rather than a filter applied to a path that would otherwise qualify.
 
-**The unsandboxed bootstrap realization.** There is no private namespace, so placement and cleanup are the only protections available. The file is delivered into a tempfile-managed directory created with mode `0600` (owner-only) that lies:
+**The unsandboxed bootstrap realization.** There is no private namespace, so placement and cleanup are the only protections available. The file is delivered into a tempfile-managed directory created with mode `0700` (owner-only traversal and access); each secret file is created mode `0600`. The directory lies:
 
 - outside every declared scope of the graph instance;
 - outside the project root;
@@ -383,15 +438,40 @@ selected ephemeral delivery
 Waking process
 ```
 
-### 8.2 Resolution timing
+Payload-secret resolution is distinct from engine-private provider credentials used by RuntimeResolution. Both are non-workflow authority, but each is resolved only after the durable operation that authorizes its use: Runtime provider credentials after RuntimeResolution authority; payload secrets after Waking authority.
 
-Secret resolution/delivery must occur **after durable Waking authorization and before payload launch**.
+### 8.2 Resolution timing and known non-launch
+
+Payload-secret resolution/delivery must occur **after durable Waking authorization and before payload launch**.
 
 This preserves the existing authority-before-action law: resolving a secret may itself be externally observable or audited by the secret provider, so GIWRI should not perform that access for an execution attempt that has no authoritative Waking identity.
 
-If a required secret cannot be resolved after the Waking is authoritative, the payload never ran. The terminal/ambiguity classification must preserve that truth rather than inventing a payload failure.
+If a required secret cannot be resolved after the Waking is authoritative, the payload never launched. The terminal/ambiguity classification must preserve that truth rather than inventing a payload failure or a sandbox failure.
 
-Concretely: the Waking records a terminal `WakingResult` using the existing never-ran attempt-outcome shape, carrying **one new detail code** — working name `secret_unresolved` — added to the frozen terminal detail-code registry. This is a deliberate, versioned amendment of a closed set, made here rather than left to an implementor, because no existing code tells the truth: `spawn_failed` asserts a spawn was attempted and failed, and no spawn was attempted. The mapping is: no spawn attempted; the engine itself observed the non-launch, so the outcome is known rather than unknown; and the Activation is therefore terminal under **ordinary retry policy**. The `ambiguous_retry` machinery is deliberately *not* invoked — there is no ambiguity to adjudicate, and treating a known non-launch as ambiguous would block replay for a Waking that provably had no external effect.
+The landed execution type `AttemptOutcome::NeverRan(SandboxError)` is too narrow for this once non-sandbox pre-launch work exists. Milestone 2.1 therefore generalizes the execution-level known-non-launch representation above the sandbox layer. Conceptually:
+
+```text
+AttemptOutcome
+    Ended(TerminalOutcome)
+    NeverLaunched(PreLaunchFailure)
+
+PreLaunchFailure
+    Sandbox(SandboxError)
+    SecretUnresolved
+```
+
+Exact Rust naming may follow local conventions, but the semantic layering is frozen: `SandboxError` remains a sandbox vocabulary and is one source of a more general execution-level pre-launch failure; secret resolution does not become a fake sandbox error. Existing rich sandbox diagnostics remain retained through the nested sandbox variant.
+
+The corresponding WakingResult carries **one new detail code** — working name `secret_unresolved` — added deliberately to the frozen terminal detail-code registry. The detail carries no secret-derived terminal evidence. `spawn_failed` remains wrong for this case because it asserts that spawn was attempted; here it was not.
+
+The retry law is:
+
+- **no payload spawn was attempted** — the failure is strictly before launch;
+- **the engine itself observed the non-launch**, so the Waking outcome is known rather than ambiguous;
+- `ambiguous_retry` is therefore **not consulted**;
+- ordinary retry policy decides whether this known failed Waking settles the Activation or permits another Waking. A known Waking result is not automatically a terminal Activation.
+
+This preserves the existing invariant: known Waking outcomes use ordinary retry policy; only a Waking with no authoritative WakingResult enters `ambiguous_retry` recovery.
 
 ### 8.3 Durable provenance
 
@@ -425,28 +505,37 @@ GIWRI cannot guarantee that a process which legitimately receives a secret will 
 
 The authored Runtime name is not sufficient execution provenance.
 
-Every Waking should retain the exact pinned Runtime definition identity and the effective Runtime realization identity/provenance available from the provider.
+Every Waking must be linked authoritatively to the successful RuntimeResolutionResult whose realization it received. That result, rather than a mutable provider name, identifies the pinned Runtime definition, exact realization identity/class at the provider's honest strength, and non-secret provider provenance.
 
 Conceptually:
 
 ```text
-RuntimeDefinitionId
+RuntimeDefinition identity
     -> which declared reusable environment contract was selected?
 
-RuntimeRealizationId / fingerprint
-    -> which concrete executable userspace realization did this Waking receive?
+RuntimeResolutionResult identity
+    -> which authoritative provider operation successfully produced the runtime?
+
+Runtime realization identity / fingerprint
+    -> which concrete executable userspace realization did that result establish?
 ```
+
+The first two are different identity kinds: RuntimeResolutionResult is a historical UUIDv7 observation; a strong Runtime realization identity may be content/provider-derived and participates in later comparison/reuse.
 
 ### 9.1 Record-encoding impact on the Waking body
 
-Retaining those facts extends an **existing frozen record family**. The Waking record body is a canonical shape with pinned byte fixtures, and it gains two things:
+Retaining the resolution link extends an **existing frozen record family**. The Waking record body is a canonical shape with pinned byte fixtures and gains an authoritative reference to the successful RuntimeResolutionResult it depends on. That result in turn names the pinned Runtime definition and the exact realization identity/class.
 
-- the pinned Runtime-**definition** identity selected for this Waking;
-- the Runtime-**realization** identity and realization class, at the strength actually available (§3, §6).
+The encoding consequence must be stated precisely:
 
-The same treatment the schema bumps receive applies here, and is stated rather than discovered: the Waking body's canonical layout changes, its pinned byte fixtures are re-pinned as part of the change, and **every Waking record identity changes across it**. No durable history exists in the wild, so this costs nothing now. It is named because a record-family extension discovered mid-implementation is exactly the kind of unplanned encoding decision the milestone split exists to prevent.
+- the canonical Waking record-body bytes change;
+- the Waking body content digest in the CAS changes accordingly;
+- pinned canonical-byte fixtures are re-pinned;
+- **Waking/RecordId historical observation identity does not become content-derived and does not change its UUIDv7 identity law.**
 
-For strongly reproducible providers, the realization may have a stable content/provider-derived identity. For weak or unsandboxed execution, the record must instead retain a truthful coarse realization class and relevant observed environment/runtime metadata without pretending it is hermetic.
+This is the same observation/content split used throughout `RecordRegistry`: the historical identity answers *which Waking observation is this?* while the body digest answers *which immutable bytes encode that observation?* No durable history exists in the wild, so changing the body encoding is cheap now, but it does not rewrite GIWRI's identity model.
+
+For strongly reproducible providers, the successful RuntimeResolutionResult carries a stable content/provider-derived realization identity. For weak or unsandboxed execution, it instead retains a truthful coarse realization class and relevant observed environment/runtime metadata without pretending it is hermetic.
 
 Runtime realization belongs in the execution-comparability model and future exact-reuse compatibility. A historical result produced under one executable runtime must not be exactly substituted under a materially different runtime merely because semantic graph inputs are equal.
 
@@ -458,10 +547,13 @@ Milestone 2.1 therefore precedes the authoritative exact-reuse work in Milestone
 
 A Nix closure or OCI image does not itself define GIWRI's Waking semantics.
 
-The provider constructs userspace. GIWRI layers its own controls over the result:
+The provider constructs userspace under RuntimeResolution authority. GIWRI layers its own controls over the successful realization:
 
 ```text
 Nix / OCI / future provider
+          |
+          v
+RuntimeResolution -> RuntimeResolutionResult
           |
           v
 Runtime realization
@@ -484,7 +576,7 @@ The existing sandbox statement that a process sees "only its materialized execut
 
 > **A sandboxed Waking sees only its resolved Runtime realization, its declared execution view, GIWRI-created minimal sandbox facilities, and explicitly selected ephemeral injections/effects. It receives no additional ambient host filesystem or process state.**
 
-This document refines that wording; the sandbox implementation document should be updated when Milestone 2.1 lands the first sandboxed Runtime provider.
+This document refines that wording; the sandbox implementation document should be updated when Milestone 2.2 lands the first sandboxed Runtime provider.
 
 The kernel itself remains executor-supplied rather than part of an ordinary userspace Runtime realization. Kernel-sensitive/GPU workloads may require explicit platform compatibility metadata later.
 
@@ -566,7 +658,7 @@ A sandboxed conformance test should eventually demonstrate that each process rec
 
 Runtime providers sharpen rather than replace GIWRI's original build-system analogy.
 
-One layer uses established reproducible-build/package tooling to construct executable userspace. GIWRI's own layer applies content identity, immutable evidence, incremental execution, provenance, and graph causality to the computation itself.
+One layer uses established reproducible-build/package tooling to construct executable userspace. GIWRI's own layer applies content identity, immutable evidence, incremental execution, provenance, and graph causality to the computation itself. RuntimeResolution means the construction step is itself retained as empirical evidence rather than hidden setup.
 
 > **GIWRI treats the runtime the way a build system treats its toolchain, and treats the agent computation graph the way a build system treats its dependency graph—but retains the failures, alternatives, interventions, and histories that ordinary build systems are designed to forget.**
 
@@ -588,30 +680,36 @@ These statements are framing, not additional kernel semantics, but they explain 
 - Capabilities live exclusively on named Runtime definitions. A Summon selects a Runtime and may not narrow or extend its authority; a Summon needing less authority selects a smaller Runtime.
 - `timeout` remains an authored Summon-level key. The per-Summon `[ritual.summon.<x>.runtime]` block is retired, and that retirement is a ritual-domain schema bump under which every normalized-Ritual and elaborated-graph identity changes.
 - The effective `ambiguous_retry` derivation resolves the Summon's Runtime reference first, then derives external-effect authority from any `effect` binding or any effect-capable capability on the resolved Runtime — one derivation, one implementation, with the authored-versus-effective recording rules unchanged.
-- A required-secret pre-launch failure is terminal under ordinary retry policy and is recorded through the never-ran attempt outcome with a dedicated registered detail code; it is not ambiguous and not a synthesized payload failure.
-- An ephemeral secret file lies outside every declared scope and outside the project and engine-private roots, is unreachable by the alias walk, is never a harvest candidate, and has its removal recorded.
 - Runtime definition and Runtime realization are distinct.
+- Runtime provider activity is an empirically retained authoritative operation: a durable RuntimeResolution precedes provider activity, RuntimeResolutionResult records its known result, and only a successful result may support a Waking.
+- RuntimeResolution and RuntimeResolutionResult are historical UUIDv7 record families whose bodies live in the CAS; exact realization identity is separate provider/content identity.
+- A RuntimeResolution with no result is an ambiguous provider operation, never evidence that a workflow payload ran; Summon `ambiguous_retry` does not govern its replay.
 - Runtime providers construct executable userspace; GIWRI does not reimplement provider ecosystems.
-- Nix and OCI/container-image tooling are peer long-term provider targets rather than GIWRI semantics.
+- OCI is the first hermetic provider milestone (M2.2); Nix follows as the provider-neutrality proof (M2.3). They remain peer provider semantics despite that implementation order.
 - Automatic complete host-runtime reconstruction is not required and is initially a non-goal.
-- Unsandboxed host execution becomes a bootstrap Runtime realization rather than a permanent parallel execution model.
+- Unsandboxed host execution becomes a bootstrap Runtime realization rather than a permanent parallel execution model and still passes through RuntimeResolution authority/result recording.
 - Secrets are Runtime requirements delivered ephemerally through engine-private resolution; they are not ordinary graph values.
-- Required secret resolution occurs after Waking authorization and before payload launch.
-- Runtime selection/realization is recorded as part of the effective Waking envelope and future reuse/comparability context.
+- Required payload-secret resolution occurs after Waking authorization and before payload launch.
+- Known non-launch is generalized above `SandboxError`; sandbox failure remains one source of pre-launch failure rather than the execution-level vocabulary itself.
+- A required-secret pre-launch failure records a known-never-launched WakingResult with a dedicated registered detail code; it is not ambiguous. Ordinary retry policy decides whether the Activation settles or another Waking is permitted.
+- An ephemeral secret directory is owner-only `0700`; secret files are `0600`, outside every declared scope and outside project/engine-private roots, unreachable by the alias walk, never harvest candidates, with cleanup recorded.
+- A Waking authoritatively references the successful RuntimeResolutionResult it used. Extending the Waking body changes its canonical bytes/content digest and fixtures, not the UUIDv7 historical observation-identity law.
 - Sandboxed Wakings combine Runtime realization with the execution view rather than receiving arbitrary ambient host state.
 
 ### Open for Milestone 2.1 implementation
 
 - exact authored TOML spelling;
 - exact Runtime-definition identity record shape;
+- exact canonical body fields for RuntimeResolution and RuntimeResolutionResult beyond the semantic obligations above;
 - the provider-neutral Rust trait/API shape;
-- whether Nix or OCI is the first hermetic provider to land;
-- whether the first secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration;
+- whether the first minimal secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration;
 - exact secret-file path conventions within the placement law of §8.0;
 - the final registered spelling of the `secret_unresolved` detail code, which may follow registry naming conventions;
+- exact Rust naming/shape for the generalized `NeverLaunched` / pre-launch-failure type;
 - how provider-supplied default environment and Ritual-authored environment compose;
 - the precise migration/deprecation schedule for `--unsandboxed`;
 - exact runtime/platform metadata retained for unsandboxed execution;
+- provider-specific RuntimeResolution replay/reconciliation rules, which M2.2/M2.3 must settle against each provider's real behavior;
 - provider-specific realization caching and cleanup.
 
 Those are implementation choices constrained by the laws above, not reasons to reopen the Runtime boundary itself.
