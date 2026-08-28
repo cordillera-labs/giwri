@@ -479,33 +479,40 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             }
         };
 
+        let runtime = giwri_definition::effective_runtime(self.graph, name)
+            .expect("every declared Summon resolves to one Runtime");
         let view = Self::view_spec(summon, &resolved_set);
         let plan = ActivationPlan::of_summon(
             activation,
             self.continuation,
             name.clone(),
             summon,
-            self.graph
-                .runtime(name)
-                .expect("every declared Summon resolves to one Runtime"),
+            runtime.definition(),
             resolved_set.id(),
             view,
         );
 
-        let attempt = self.executor.execute(&plan).map_err(|error| match error {
-            ExecutionFailure::Staging(error) => ExecError::new(
-                format!("ritual.summon.{name}"),
-                ExecErrorKind::ExecutionStaging(error.to_string()),
-            ),
-            ExecutionFailure::Authorization(error) => ExecError::new(
-                format!("ritual.summon.{name}"),
-                ExecErrorKind::ExecutionAuthorization(error.to_string()),
-            ),
-            ExecutionFailure::Unobserved { cause, .. } => ExecError::new(
-                format!("ritual.summon.{name}"),
-                ExecErrorKind::ExecutionUnobserved(cause.to_string()),
-            ),
-        })?;
+        let attempt = self
+            .executor
+            .execute(&plan, runtime)
+            .map_err(|error| match error {
+                ExecutionFailure::Staging(error) => ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionStaging(error.to_string()),
+                ),
+                ExecutionFailure::RuntimeUnavailable(error) => ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionRuntimeUnavailable(error.to_string()),
+                ),
+                ExecutionFailure::Authorization(error) => ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionAuthorization(error.to_string()),
+                ),
+                ExecutionFailure::Unobserved { cause, .. } => ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionUnobserved(cause.to_string()),
+                ),
+            })?;
 
         let disposition = attempt.disposition();
         if let Some(ActivationFate::Resolved(resolution)) = attempt.fate() {
@@ -792,7 +799,9 @@ pub fn render_summary(payload: &AwakenPayload) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_store::{Continue, DurabilityObserver, RecordingDurability, RegistryFailPoint};
+    use giwri_store::{
+        Continue, DurabilityObserver, RecordRegistry, RecordingDurability, RegistryFailPoint,
+    };
     use std::fs;
     use std::sync::atomic::{AtomicU32, Ordering};
     use tempfile::TempDir;
@@ -1054,14 +1063,15 @@ mod tests {
             "]\n",
         );
         let path = write_ritual(project.path(), text);
-        // `a` and `b` each cross the registry's finalization barrier three
-        // times (their resolved input set, their Waking, then their terminal
-        // group); `consume` resolves no input set at all, because its inputs
-        // contradict — so the seventh crossing is its own conflict record,
-        // which this observer aborts.
+        // `a` and `b` each cross the registry's finalization barrier five
+        // times (their resolved input set, the bootstrap Runtime's
+        // `RuntimeResolution` and `RuntimeResolutionResult` (R3), their
+        // Waking, then their terminal group); `consume` resolves no input
+        // set at all, because its inputs contradict — so the eleventh
+        // crossing is its own conflict record, which this observer aborts.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            7,
+            11,
         ));
         let error = run_observed(
             project.path(),
@@ -1541,13 +1551,49 @@ mod tests {
         assert_eq!(crate::error_code::code(&error), "input_resolution_failed");
     }
 
+    /// R3: when the bootstrap Runtime's own `RuntimeResolution` cannot be
+    /// made durable, `awaken` reports it distinctly from an authorization
+    /// failure — no Waking is even attempted, because no provider work was
+    /// ever authorized.
+    #[test]
+    fn a_bootstrap_runtime_resolution_failure_is_reported_distinctly() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        // The second crossing is `build`'s own `RuntimeResolution` admission
+        // (the first is its resolved, empty input set).
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            2,
+        ));
+        let error = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "execution_runtime_unavailable"
+        );
+    }
+
     #[test]
     fn an_authorization_failure_stops_the_waking_before_it_ever_runs() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
+        // `build` crosses the finalization barrier four times before its own
+        // Waking's transaction finalizes: its resolved (empty) input set,
+        // then the bootstrap Runtime's `RuntimeResolution` and
+        // `RuntimeResolutionResult` (R3), then the Waking itself — which is
+        // the crossing this observer stops.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            2,
+            4,
         ));
         let error = run_observed(
             project.path(),
@@ -1570,9 +1616,12 @@ mod tests {
     fn an_unobserved_terminal_group_is_distinguished_from_an_authorization_failure() {
         let project = project();
         let path = write_ritual(project.path(), LINEAR);
+        // One crossing further than the authorization-failure case above:
+        // `build`'s Waking (the fourth crossing) finalizes, and its terminal
+        // group (the fifth) is stopped instead.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            3,
+            5,
         ));
         let error = run_observed(
             project.path(),
@@ -1586,6 +1635,121 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(crate::error_code::code(&error), "execution_unobserved");
+    }
+
+    /// This crate links its own compiled copy of `giwri_exec`'s generic
+    /// `Executor` and the `Attempt`/`ExecutionFailure` surface it returns.
+    /// The production code above only ever pattern-matches
+    /// `ExecutionFailure`'s variants and reads `Attempt::disposition()`/
+    /// `fate()`; it never calls the other accessors those types expose. This
+    /// test calls `giwri_exec::Executor` the same direct way `giwri_exec`'s
+    /// own tests do, and exercises the rest of that surface, so this crate's
+    /// separately linked copy of it is exercised too.
+    #[test]
+    fn the_attempt_and_execution_failure_surface_this_crate_never_calls_directly_still_works() {
+        let first_project = project();
+        let path = write_ritual(first_project.path(), LINEAR);
+        let document = fs::read_to_string(&path).unwrap();
+        let ritual = giwri_definition::RitualDocument::parse(&document)
+            .unwrap()
+            .ritual;
+        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let summon_name = Name::new("build").unwrap();
+        let summon = graph.ritual().summons[&summon_name].clone();
+        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+            .expect("the fixture declares this Summon");
+
+        let objects = LocalObjectStore::create(first_project.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry =
+            DurableRecordRegistry::create(first_project.path(), content.clone()).unwrap();
+        let cache = MaterializationCache::under(first_project.path());
+        // The same concrete `Sandbox` wrapper `select_sandbox` hands the
+        // production `Engine`, rather than `Unsandboxed` directly: a
+        // different concrete `Sandbox` type parameter is a distinct
+        // monomorphization of `Executor::execute` with its own separate
+        // coverage, and this test's point is to exercise the copy this
+        // crate's production code and its other tests already share.
+        let sandbox = AnySandbox::None(Unsandboxed::new());
+
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            summon_name.clone(),
+            &summon,
+            runtime.definition(),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(
+                giwri_definition::BindingKind::Create,
+                giwri_definition::ViewPath::new("/dist").unwrap(),
+            )]),
+        );
+        let executor = Executor::new(
+            &content,
+            &registry,
+            &sandbox,
+            &cache,
+            first_project.path().join("work"),
+            ExecutorInstanceId::generate(),
+        );
+        let attempt = executor
+            .execute(&plan, runtime)
+            .expect("the attempt completed");
+
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+        assert!(!attempt.left_activation_unresolved());
+        assert_eq!(attempt.waking().waking().as_uuid().get_version_num(), 7);
+        assert!(registry.lookup(attempt.result().id()).unwrap().is_some());
+        assert_eq!(giwri_exec::observed_slots(&attempt).len(), 1);
+        let _ = giwri_exec::retained_evidence(&attempt);
+
+        // A second attempt, whose own registry transaction (the third
+        // crossing, after the bootstrap Runtime's two admissions) is
+        // interrupted, distinctly from that success.
+        let second_project = project();
+        let second_objects = LocalObjectStore::create(second_project.path()).unwrap();
+        let second_content = Arc::new(ContentStore::new(second_objects));
+        let second_registry = DurableRecordRegistry::observed_by(
+            second_project.path(),
+            second_content.clone(),
+            DurabilityObservation::by(Arc::new(StopAtNthTransaction::new(
+                RegistryFailPoint::BeforeFinalizationBarrier,
+                3,
+            ))),
+        )
+        .unwrap();
+        let second_executor = Executor::new(
+            &second_content,
+            &second_registry,
+            &sandbox,
+            &cache,
+            second_project.path().join("work"),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            summon_name,
+            &summon,
+            runtime.definition(),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(
+                giwri_definition::BindingKind::Create,
+                giwri_definition::ViewPath::new("/dist").unwrap(),
+            )]),
+        );
+        let failure = second_executor
+            .execute(&plan, runtime)
+            .expect_err("the Waking's own transaction was interrupted");
+
+        assert!(matches!(failure, ExecutionFailure::Authorization(_)));
+        assert_eq!(failure.ambiguous_waking(), None);
+        assert!(!failure.may_have_executed());
+        assert!(
+            failure
+                .to_string()
+                .contains("the Waking could not be made authoritative")
+        );
     }
 
     #[test]

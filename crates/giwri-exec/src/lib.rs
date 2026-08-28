@@ -192,6 +192,7 @@
 
 mod activation;
 mod ambiguous;
+mod bootstrap_runtime;
 mod capture;
 mod capture_walk;
 mod exec_records;
@@ -229,6 +230,9 @@ pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
+pub use bootstrap_runtime::{
+    AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
+};
 pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
 pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
 pub use exec_records::{

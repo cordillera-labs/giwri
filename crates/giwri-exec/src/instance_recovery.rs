@@ -801,7 +801,7 @@ mod tests {
                 ExecutorInstanceId::generate(),
             )
             .clocked(ClockQuality::Synchronized)
-            .execute(plan)
+            .execute(plan, crate::runtime_fixture::any_effective_runtime())
         }
 
         /// Runs one attempt with nobody watching.
@@ -884,9 +884,13 @@ mod tests {
         )
     }
 
-    /// The boundary the terminal group's transaction crosses. The Waking's own
-    /// transaction is the first to reach it, so the terminal group is the
-    /// second: stopping there leaves a durable Waking and no result.
+    /// The boundary the terminal group's transaction crosses. Every attempt
+    /// against `Unsandboxed` now performs two authoritative admissions before
+    /// the Waking's own (R3): the bootstrap `RuntimeResolution`, then its
+    /// `RuntimeResolutionResult`. So the fourth crossing is the terminal
+    /// group's: the first is the resolution, the second its result, the third
+    /// the Waking itself, and the fourth the terminal group — stopping there
+    /// leaves a durable Waking and no result.
     const FINALIZATION: DurabilityPoint =
         DurabilityPoint::Registry(RegistryFailPoint::BeforeFinalizationBarrier);
 
@@ -894,7 +898,7 @@ mod tests {
     /// authoritative, which is the one state `ambiguous_retry` governs.
     fn ambiguously(project: &Project, plan: &ActivationPlan) -> WakingId {
         let failure = project
-            .interrupted(plan, FINALIZATION, 2)
+            .interrupted(plan, FINALIZATION, 4)
             .expect_err("the terminal group could not be recorded");
         failure
             .ambiguous_waking()
@@ -1621,7 +1625,14 @@ mod tests {
         let mut completed = 0;
 
         for point in points {
-            for occurrence in 1..=3 {
+            // R3 inserts two authoritative admissions (the bootstrap
+            // `RuntimeResolution` and its `RuntimeResolutionResult`) before
+            // every unsandboxed attempt's Waking, so completion is no longer
+            // reached within the first three crossings of a boundary the
+            // Waking or terminal group also cross; the range is widened so
+            // every one of the four recoverable shapes below is still
+            // actually exercised.
+            for occurrence in 1..=8 {
                 let project = Project::new();
                 let plan = shell("exit 0", "");
                 let case = format!("{point} occurrence {occurrence}");
