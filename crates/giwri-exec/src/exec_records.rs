@@ -1645,7 +1645,7 @@ mod tests {
     use crate::terminal::{DispositionDetail, TerminalClassification};
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
     use giwri_core::{ClockQuality, ExecutionContinuationId, RecordKind, TreeEntry, TreeRecord};
-    use giwri_definition::{RitualDocument, Summon};
+    use giwri_definition::{RitualDocument, RuntimeDefinition, Summon, ValidatedRitual};
     use giwri_sandbox::TerminalOutcome;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
@@ -1813,26 +1813,42 @@ mod tests {
         String::from_utf8(bytes).expect("canonical bytes are UTF-8")
     }
 
-    fn summon(body: &str) -> Summon {
+    fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
-        RitualDocument::parse(&document)
+        let ritual = RitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual
-            .summons
-            .get(&name("build"))
-            .expect("the Summon is declared")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The Summon this fixture declares.
+    fn summon(body: &str) -> Summon {
+        fixture(body).ritual().summons[&name("build")].clone()
+    }
+
+    /// The Runtime that Summon selects, resolved by the same graph rule
+    /// execution uses rather than by a second copy of it.
+    fn runtime_of(body: &str) -> RuntimeDefinition {
+        fixture(body)
+            .runtime(&name("build"))
+            .expect("every declared Summon resolves to one Runtime")
             .clone()
     }
+
+    /// One authored Summon body, read twice: once for the Summon and once
+    /// for the Runtime the same fixture resolves it to.
+    const CEILING: &str = "timeout = \"15m\"\n";
 
     fn planned() -> ActivationPlan {
         ActivationPlan::of_summon(
             ActivationId::generate(),
             ExecutionContinuationId::generate(),
             name("build"),
-            &summon("runtime = { timeout = \"15m\" }\n"),
+            &summon(CEILING),
+            &runtime_of(CEILING),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
         )

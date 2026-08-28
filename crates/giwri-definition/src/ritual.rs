@@ -170,20 +170,25 @@ impl fmt::Display for Capability {
     }
 }
 
-/// The V1 runtime/capability contract. The vocabulary is deliberately minimal
-/// and additive; nothing here is a resource-scheduling declaration yet.
+/// One named reusable execution environment and the ambient authority a
+/// Waking realized from it receives.
+///
+/// A Runtime definition is declared once at Ritual scope and selected by name.
+/// Capabilities live here and nowhere else: a Summon selects a Runtime and may
+/// neither narrow nor extend the authority that Runtime declares, so a reader
+/// can answer "what ambient authority does this process have?" by reading one
+/// named definition. A Summon needing less authority selects a smaller
+/// Runtime. See `docs/runtime-environment-and-secret-semantics.md` §2.1 and §7.
+///
+/// The V1 vocabulary is deliberately minimal and additive. Provider sources and
+/// secret requirements are later Milestone 2.1 slices and are not part of this
+/// surface yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Runtime {
+pub struct RuntimeDefinition {
     pub capabilities: Vec<Capability>,
-    /// The authored wall-clock ceiling one Waking runs under.
-    ///
-    /// The duration grammar is settled in [`AuthoredDuration`] and enforced
-    /// here, at parse time: an executor must never be the layer that decides
-    /// what `"15m"` means.
-    pub timeout: Option<AuthoredDuration>,
 }
 
-impl Runtime {
+impl RuntimeDefinition {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let capabilities = match reader.optional("capabilities") {
@@ -194,18 +199,17 @@ impl Runtime {
                 .collect::<Result<Vec<_>>>()?,
             None => Vec::new(),
         };
-        let timeout = match reader.optional("timeout") {
-            Some(entry) => Some(
-                AuthoredDuration::parse(entry.string()?)
-                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
-            ),
-            None => None,
-        };
         reader.finish()?;
-        Ok(Self {
-            capabilities,
-            timeout,
-        })
+        Ok(Self { capabilities })
+    }
+
+    /// Whether this Runtime grants any authority capable of changing external
+    /// mutable reality.
+    #[must_use]
+    pub fn grants_external_effect(&self) -> bool {
+        self.capabilities
+            .iter()
+            .any(|capability| capability.class() == CapabilityClass::EffectCapable)
     }
 }
 
@@ -561,7 +565,18 @@ pub struct Summon {
     /// or blocked replay, which is unrecoverable once a default is collapsed
     /// into the authored fact.
     pub ambiguous_retry: Option<AmbiguousRetry>,
-    pub runtime: Option<Runtime>,
+    /// The Runtime this Summon selects by name. `None` selects the Ritual's
+    /// `default-runtime`, which graph validation resolves; it is a reference,
+    /// never a restatement of the selected Runtime's authority.
+    pub runtime: Option<Name>,
+    /// The authored wall-clock ceiling one Waking runs under.
+    ///
+    /// One attempt's ceiling is an Activation concern rather than part of the
+    /// reusable environment envelope, so it stays authored on the Summon. The
+    /// duration grammar is settled in [`AuthoredDuration`] and enforced here,
+    /// at parse time: an executor must never be the layer that decides what
+    /// `"15m"` means.
+    pub timeout: Option<AuthoredDuration>,
     pub inputs: Vec<InputEntry>,
     pub bindings: Vec<Binding>,
     pub slots: BTreeMap<Name, SummonSlot>,
@@ -589,9 +604,23 @@ impl Summon {
             None => None,
         };
         let runtime = match reader.optional("runtime") {
-            Some(entry) => Some(Runtime::parse(&entry)?),
+            Some(entry) => Some(entry.name()?),
             None => None,
         };
+        let timeout = match reader.optional("timeout") {
+            Some(entry) => Some(
+                AuthoredDuration::parse(entry.string()?)
+                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
+            ),
+            None => None,
+        };
+        // Claimed and refused rather than left to the unknown-key rejection,
+        // because the interesting authoring mistake is not a typo: it is
+        // declaring authority in a second place. Capabilities live exclusively
+        // on the named Runtime definition a Summon selects.
+        if let Some(entry) = reader.optional("capabilities") {
+            return Err(entry.error(DefinitionErrorKind::CapabilitiesOnSummon));
+        }
 
         let mut inputs = Vec::new();
         if let Some(entry) = reader.optional("input") {
@@ -633,6 +662,7 @@ impl Summon {
             reuse,
             ambiguous_retry,
             runtime,
+            timeout,
             inputs,
             bindings,
             slots,
@@ -641,39 +671,39 @@ impl Summon {
         })
     }
 
-    /// Whether this Summon declares any authority capable of changing external
-    /// mutable reality.
+    /// Whether this Summon, executing under `runtime`, declares any authority
+    /// capable of changing external mutable reality.
     ///
     /// This is the one place effective external-effect authority is derived.
-    /// Two declarations grant it: an `effect` binding, and any capability whose
+    /// Two declarations grant it: an `effect` binding on the Summon, and any
+    /// capability on the **resolved** Runtime definition whose
     /// [`Capability::class`] is [`CapabilityClass::EffectCapable`]. Every other
     /// declared authority stays inside the Waking's private execution view.
+    ///
+    /// Moving capabilities onto the named Runtime moved *where the derivation
+    /// looks*, not *what the derivation is*: the caller resolves the Summon's
+    /// Runtime reference — explicit or Ritual default — before asking, so this
+    /// grew no second branch for the two ways a Runtime can be selected.
     #[must_use]
-    pub fn has_external_effect_authority(&self) -> bool {
+    pub fn has_external_effect_authority(&self, runtime: &RuntimeDefinition) -> bool {
         let effect_binding = self
             .bindings
             .iter()
             .any(|binding| binding.kind == BindingKind::Effect);
-        let effect_capability = self.runtime.as_ref().is_some_and(|runtime| {
-            runtime
-                .capabilities
-                .iter()
-                .any(|capability| capability.class() == CapabilityClass::EffectCapable)
-        });
-        effect_binding || effect_capability
+        effect_binding || runtime.grants_external_effect()
     }
 
-    /// The [`AmbiguousRetry`] policy this Summon actually has.
+    /// The [`AmbiguousRetry`] policy this Summon actually has under `runtime`.
     ///
     /// This is the one place the effective policy is derived: an explicit
     /// declaration wins (AR-INV-06), and otherwise the default follows declared
     /// external authority (AR-INV-05). Private execution is replayable by
     /// construction; external mutation is replayable only by declaration.
     #[must_use]
-    pub fn effective_ambiguous_retry(&self) -> AmbiguousRetry {
+    pub fn effective_ambiguous_retry(&self, runtime: &RuntimeDefinition) -> AmbiguousRetry {
         match self.ambiguous_retry {
             Some(declared) => declared,
-            None if self.has_external_effect_authority() => AmbiguousRetry::Unsafe,
+            None if self.has_external_effect_authority(runtime) => AmbiguousRetry::Unsafe,
             None => AmbiguousRetry::Safe,
         }
     }
@@ -782,6 +812,11 @@ pub struct Ritual {
     pub name: Name,
     /// Declared activation roots. Entry is never inferred from graph shape.
     pub entries: Vec<Name>,
+    /// The Runtime every Summon that selects none resolves to. `None` requires
+    /// every Summon to select one by name.
+    pub default_runtime: Option<Name>,
+    /// The named reusable execution environments this Ritual declares.
+    pub runtimes: BTreeMap<Name, RuntimeDefinition>,
     pub summons: BTreeMap<Name, Summon>,
     pub expansions: BTreeMap<Name, Expansion>,
     pub gathers: BTreeMap<Name, Gather>,
@@ -797,6 +832,22 @@ impl Ritual {
             entries.push(entry.name()?);
         }
 
+        let default_runtime = match reader.optional("default-runtime") {
+            Some(entry) => Some(entry.name()?),
+            None => None,
+        };
+
+        // Runtime names are their own namespace rather than producer names:
+        // a Runtime is an environment a Summon selects, not a node the graph
+        // activates, so it never stands at either end of a derived edge.
+        let mut runtimes = BTreeMap::new();
+        if let Some(entry) = reader.optional("runtime") {
+            for (key, definition) in entry.table()?.entries() {
+                let name = declared_key(key, &definition)?;
+                runtimes.insert(name, RuntimeDefinition::parse(&definition)?);
+            }
+        }
+
         let mut claimed = BTreeSet::new();
         let summons = read_constructs(&mut reader, "summon", &mut claimed, Summon::parse)?;
         let expansions = read_constructs(&mut reader, "expansion", &mut claimed, Expansion::parse)?;
@@ -806,6 +857,8 @@ impl Ritual {
         Ok(Self {
             name,
             entries,
+            default_runtime,
+            runtimes,
             summons,
             expansions,
             gathers,
@@ -869,9 +922,19 @@ mod tests {
         Name::new(value).unwrap()
     }
 
+    /// Wraps an authored `[ritual]` body in a document that declares no
+    /// Runtime of its own, for the tests whose subject *is* the Runtime
+    /// declaration.
+    fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+        let text = format!("giwri_schema = \"0.2.0\"\n[ritual]\n{body}\n");
+        RitualDocument::parse(&text).map(|document| document.ritual)
+    }
+
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.1.0\"\n[ritual]\n{body}\n");
+        let text = format!(
+            "giwri_schema = \"0.2.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+        );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
@@ -893,7 +956,11 @@ mod tests {
         assert_eq!(parsed.command, vec!["true".to_owned()]);
         assert_eq!(parsed.reuse, None);
         assert_eq!(parsed.ambiguous_retry, None);
-        assert_eq!(parsed.runtime, None);
+        assert_eq!(
+            parsed.runtime, None,
+            "an unselected Runtime is the Ritual default, resolved during graph validation"
+        );
+        assert_eq!(parsed.timeout, None);
         assert!(parsed.inputs.is_empty());
         assert!(parsed.bindings.is_empty());
         assert!(parsed.slots.is_empty());
@@ -1043,15 +1110,74 @@ mod tests {
         );
     }
 
+    /// A Runtime is declared once at Ritual scope, named, and selected by
+    /// name. The selection is a reference and nothing more: it never restates,
+    /// narrows, or extends what the definition declares.
     #[test]
-    fn the_runtime_contract_is_minimal_and_closed() {
-        let parsed = summon("runtime = { capabilities = [\"network\"], timeout = \"15m\" }\n")
-            .unwrap()
-            .runtime
-            .unwrap();
-        assert_eq!(parsed.capabilities, vec![Capability::Network]);
+    fn a_ritual_declares_named_runtimes_that_summons_select_by_name() {
+        let parsed = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"offline\"\n",
+            "[ritual.runtime.offline]\n",
+            "[ritual.runtime.agent]\n",
+            "capabilities = [\"network\"]\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+            "runtime = \"agent\"\n"
+        ))
+        .unwrap();
+        assert_eq!(parsed.default_runtime, Some(name("offline")));
         assert_eq!(
-            parsed.timeout,
+            parsed.runtimes[&name("offline")],
+            RuntimeDefinition::default(),
+            "a Runtime declaring nothing grants nothing"
+        );
+        assert_eq!(
+            parsed.runtimes[&name("agent")].capabilities,
+            vec![Capability::Network]
+        );
+        assert_eq!(parsed.summons[&name("only")].runtime, Some(name("agent")));
+
+        // The definition surface is closed, and the reference is a name.
+        let unknown_key = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"local\"\n",
+            "[ritual.runtime.local]\n",
+            "cpu = 4\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n"
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(unknown_key.location(), "ritual.runtime.local.cpu");
+        assert_eq!(
+            unknown_key.kind(),
+            &DefinitionErrorKind::UnknownKey("cpu".to_owned())
+        );
+        assert_eq!(
+            kind_of("runtime = { capabilities = [] }\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "table",
+            },
+            "the retired inline per-Summon runtime table is no longer a value the surface accepts"
+        );
+        assert_eq!(
+            kind_of("runtime = \"a b\"\n"),
+            DefinitionErrorKind::InvalidName(NameError::Whitespace)
+        );
+    }
+
+    /// §2.1: the two members of the retired per-Summon `runtime` table
+    /// separate by nature. `timeout` is one attempt's ceiling and stays on the
+    /// Summon; `capabilities` describe the reusable environment and may be
+    /// declared only on the Runtime.
+    #[test]
+    fn timeout_stays_on_the_summon_and_capabilities_may_not_be_declared_there() {
+        assert_eq!(
+            summon("timeout = \"15m\"\n").unwrap().timeout,
             Some(AuthoredDuration::parse("15m").unwrap()),
             "the authored ceiling is interpreted at parse time, never at execution time"
         );
@@ -1059,34 +1185,30 @@ mod tests {
         // The grammar is enforced here rather than left to an executor, and the
         // rejection is located at the authored key that failed.
         assert_eq!(
-            kind_of("runtime = { timeout = \"15\" }\n"),
+            kind_of("timeout = \"15\"\n"),
             DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::MissingUnit)
         );
         assert_eq!(
-            kind_of("runtime = { timeout = \"15d\" }\n"),
+            kind_of("timeout = \"15d\"\n"),
             DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::UnknownUnit("d".to_owned()))
         );
         assert_eq!(
-            kind_of("runtime = { timeout = \"0s\" }\n"),
+            kind_of("timeout = \"0s\"\n"),
             DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::ZeroCount)
         );
-
         assert_eq!(
-            summon("runtime = {}\n").unwrap().runtime,
-            Some(Runtime::default())
-        );
-
-        assert_eq!(
-            kind_of("runtime = { cpu = 4 }\n"),
-            DefinitionErrorKind::UnknownKey("cpu".to_owned())
-        );
-        assert_eq!(
-            kind_of("runtime = { timeout = 15 }\n"),
+            kind_of("timeout = 15\n"),
             DefinitionErrorKind::UnexpectedType {
                 expected: "a string",
                 found: "integer",
             }
         );
+
+        // Authority has exactly one home, and declaring it in a second place is
+        // refused as that rather than as an anonymous unknown key.
+        let misplaced = summon("capabilities = [\"network\"]\n").err().unwrap();
+        assert_eq!(misplaced.location(), "ritual.summon.only.capabilities");
+        assert_eq!(misplaced.kind(), &DefinitionErrorKind::CapabilitiesOnSummon);
     }
 
     /// The V1 capability set is exactly `{ network }`. A closed vocabulary is
@@ -1095,33 +1217,37 @@ mod tests {
     /// rather than an inert declaration nothing can classify.
     #[test]
     fn the_capability_vocabulary_is_closed_at_exactly_network() {
+        fn runtime(capabilities: &str) -> std::result::Result<Ritual, DefinitionError> {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"env\"\n",
+                    "[ritual.runtime.env]\n",
+                    "capabilities = {}\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                capabilities
+            ))
+        }
+
         assert_eq!(
-            summon("runtime = { capabilities = [\"network\"] }\n")
-                .unwrap()
-                .runtime
-                .unwrap()
-                .capabilities,
+            runtime("[\"network\"]").unwrap().runtimes[&name("env")].capabilities,
             vec![Capability::Network]
         );
         assert!(
-            summon("runtime = { capabilities = [] }\n")
-                .unwrap()
-                .runtime
-                .unwrap()
+            runtime("[]").unwrap().runtimes[&name("env")]
                 .capabilities
                 .is_empty(),
             "an explicitly empty capability list grants nothing"
         );
 
         for spelling in ["clock", "gpu", "Network", "network "] {
-            let rejected = summon(&format!(
-                "runtime = {{ capabilities = [\"{spelling}\"] }}\n"
-            ))
-            .err()
-            .unwrap();
+            let rejected = runtime(&format!("[\"{spelling}\"]")).err().unwrap();
             assert_eq!(
                 (spelling, rejected.location()),
-                (spelling, "ritual.summon.only.runtime.capabilities[0]"),
+                (spelling, "ritual.runtime.env.capabilities[0]"),
                 "the rejection names the entry that failed, not the whole table"
             );
             assert_eq!(
@@ -1138,8 +1264,8 @@ mod tests {
         }
 
         assert_eq!(
-            kind_of("runtime = { capabilities = [\"network\", 1] }\n"),
-            DefinitionErrorKind::UnexpectedType {
+            runtime("[\"network\", 1]").err().unwrap().kind(),
+            &DefinitionErrorKind::UnexpectedType {
                 expected: "a string",
                 found: "integer",
             }
@@ -1204,64 +1330,76 @@ mod tests {
     /// AR-INV-05 and AR-INV-06, over the one function that derives the
     /// effective policy: authority decides the default, and an explicit
     /// declaration wins in both directions.
+    ///
+    /// Moving capabilities onto the Runtime moved where the derivation looks,
+    /// not what it is, so the union it takes is stated here over an already
+    /// resolved definition. That the resolution itself picks the right
+    /// definition — explicit selection or Ritual default — is
+    /// `graph_structural`'s and `elaborated_graph`'s to prove.
     #[test]
     fn the_effective_ambiguous_retry_follows_declared_authority_unless_overridden() {
         let inert = "binding = [{ kind = \"create\", path = \"/dist/\" }]\n";
         let effect_binding = "binding = [{ kind = \"effect\", path = \"/external/registry\" }]\n";
-        let network = "runtime = { capabilities = [\"network\"] }\n";
+        let offline = RuntimeDefinition::default();
+        let networked = RuntimeDefinition {
+            capabilities: vec![Capability::Network],
+        };
 
-        for (body, authority, expected) in [
+        for (body, runtime, authority, expected) in [
             // AR-01: private execution is replayable by construction.
-            ("", false, AmbiguousRetry::Safe),
-            (inert, false, AmbiguousRetry::Safe),
-            (
-                "runtime = { timeout = \"5m\" }\n",
-                false,
-                AmbiguousRetry::Safe,
-            ),
-            (
-                "runtime = { capabilities = [] }\n",
-                false,
-                AmbiguousRetry::Safe,
-            ),
-            // AR-02: any effect-capable authority makes the default unsafe.
-            (effect_binding, true, AmbiguousRetry::Unsafe),
-            (network, true, AmbiguousRetry::Unsafe),
+            ("", &offline, false, AmbiguousRetry::Safe),
+            (inert, &offline, false, AmbiguousRetry::Safe),
+            ("timeout = \"5m\"\n", &offline, false, AmbiguousRetry::Safe),
+            // AR-02: any effect-capable authority makes the default unsafe,
+            // whichever of the two declarations supplies it.
+            (effect_binding, &offline, true, AmbiguousRetry::Unsafe),
+            ("", &networked, true, AmbiguousRetry::Unsafe),
+            (effect_binding, &networked, true, AmbiguousRetry::Unsafe),
         ] {
             let parsed = summon(body).unwrap();
             assert_eq!(
-                (body, parsed.has_external_effect_authority()),
+                (body, parsed.has_external_effect_authority(runtime)),
                 (body, authority)
             );
-            assert_eq!((body, parsed.effective_ambiguous_retry()), (body, expected));
+            assert_eq!(
+                (body, parsed.effective_ambiguous_retry(runtime)),
+                (body, expected)
+            );
         }
 
         // AR-03: an explicit `safe` authorizes replay despite declared effects.
         let overridden_safe =
             summon(&format!("{effect_binding}ambiguous_retry = \"safe\"\n")).unwrap();
-        assert!(overridden_safe.has_external_effect_authority());
+        assert!(overridden_safe.has_external_effect_authority(&offline));
         assert_eq!(
-            overridden_safe.effective_ambiguous_retry(),
+            overridden_safe.effective_ambiguous_retry(&offline),
             AmbiguousRetry::Safe
+        );
+        assert_eq!(
+            summon("ambiguous_retry = \"safe\"\n")
+                .unwrap()
+                .effective_ambiguous_retry(&networked),
+            AmbiguousRetry::Safe,
+            "the override wins over Runtime-granted authority just as it does over a binding"
         );
 
         // AR-04: an explicit `unsafe` is not silently reinterpreted merely
         // because the sandbox would make replay mechanically safe.
         let overridden_unsafe = summon("ambiguous_retry = \"unsafe\"\n").unwrap();
-        assert!(!overridden_unsafe.has_external_effect_authority());
+        assert!(!overridden_unsafe.has_external_effect_authority(&offline));
         assert_eq!(
-            overridden_unsafe.effective_ambiguous_retry(),
+            overridden_unsafe.effective_ambiguous_retry(&offline),
             AmbiguousRetry::Unsafe
         );
 
         // An explicit declaration equal to the derived value still wins by the
         // same rule; only the authored record can tell the two apart.
         assert_eq!(
-            summon(&format!("{network}ambiguous_retry = \"unsafe\"\n"))
-                .unwrap()
-                .effective_ambiguous_retry(),
+            overridden_unsafe.effective_ambiguous_retry(&networked),
             AmbiguousRetry::Unsafe
         );
+        assert!(!offline.grants_external_effect());
+        assert!(networked.grants_external_effect());
     }
 
     #[test]
@@ -1720,7 +1858,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.1.0\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.2.0\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),
@@ -1759,8 +1897,8 @@ mod tests {
         };
 
         for (body, expected) in [
-            ("runtime = 1\n", &table_expected),
-            ("runtime = { capabilities = 1 }\n", &array_expected),
+            ("runtime = 1\n", &string_expected),
+            ("timeout = 1\n", &string_expected),
             ("binding = [1]\n", &table_expected),
             ("input = [1]\n", &table_expected),
             ("slots.a = 1\n", &table_expected),

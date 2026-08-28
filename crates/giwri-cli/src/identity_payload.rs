@@ -41,8 +41,8 @@ mod tests {
     use super::*;
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n",
-        "[ritual]\n",
+        "giwri_schema = \"0.2.0\"\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",
         "[ritual.summon.only]\n",

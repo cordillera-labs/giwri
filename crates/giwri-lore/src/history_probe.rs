@@ -58,8 +58,8 @@ pub(crate) struct Probe {
 impl Probe {
     /// A minimal Ritual root document.
     pub(crate) const BASE: &'static str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
 

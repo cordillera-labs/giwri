@@ -67,6 +67,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
+        DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
         DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
         DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
         DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
@@ -83,6 +84,8 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
 fn graph_code(kind: &GraphErrorKind) -> &'static str {
     match kind {
         GraphErrorKind::DuplicateInputEntry { .. } => "duplicate_input_entry",
+        GraphErrorKind::UndeclaredRuntime(_) => "undeclared_runtime",
+        GraphErrorKind::UnselectedRuntime(_) => "unselected_runtime",
         GraphErrorKind::UndeclaredProducer(_) => "undeclared_producer",
         GraphErrorKind::UndeclaredSlot(_) => "undeclared_slot",
         GraphErrorKind::UndeclaredProjectSlot(_) => "undeclared_project_slot",
@@ -287,6 +290,10 @@ mod tests {
                 "invalid_timeout",
             ),
             (
+                DefinitionErrorKind::CapabilitiesOnSummon,
+                "capabilities_on_summon",
+            ),
+            (
                 DefinitionErrorKind::ProbabilityOutOfRange(1.5),
                 "probability_out_of_range",
             ),
@@ -377,6 +384,14 @@ mod tests {
                     declared_at: String::new(),
                 },
                 "duplicate_input_entry",
+            ),
+            (
+                GraphErrorKind::UndeclaredRuntime(name("agent")),
+                "undeclared_runtime",
+            ),
+            (
+                GraphErrorKind::UnselectedRuntime(name("a")),
+                "unselected_runtime",
             ),
             (
                 GraphErrorKind::UndeclaredProducer(name("a")),
@@ -557,7 +572,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

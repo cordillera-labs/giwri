@@ -178,9 +178,9 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n",
+        "giwri_schema = \"0.2.0\"\n",
         "\n",
-        "[ritual]\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
         "entries = [\"build\", \"lint\"]\n",
         "\n",
@@ -200,14 +200,14 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n",
+        "giwri_schema = \"0.2.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
         "[ritual.summon.lint]\n",
         "command = [\"make\",   \"lint\"]\n",
         "\n",
-        "[ritual]\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "entries = [\n",
         "  \"lint\",   # a declared root set, not a sequence\n",
         "  \"build\",\n",
@@ -353,7 +353,7 @@ mod tests {
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
     ///
-    /// The `giwri_schema` `0.1.0` bump was such a decision, and its shape is
+    /// The `giwri_schema` `0.2.0` bump was such a decision, and its shape is
     /// visible here: the definition text changed (the document declares a new
     /// constant) and the normalized Ritual changed (its row moved the `ritual`
     /// domain version, which is inside the digested bytes), while the overlay
@@ -366,11 +366,11 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:65e1c462ada4efdae50d883c51896100fd4d8380aaed5945627eb1ae00ac84d3"
+            "definition-text:b3:f68741aa20812fe8781b0af8edf40ed43add09e2c03916941c7e677b7fd42c42"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:7731909d648f2ace41edb24efa5e33e2b78430135297563f2cdb309722a3e464"
+            "normalized-definition:b3:2d0036a03fe67aab4a3d4f4b28b766357336562784901bf75ec85a773696220d"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),

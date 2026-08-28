@@ -408,7 +408,7 @@ mod tests {
     }
 
     fn graph(body: &str) -> ValidatedRitual {
-        let document = format!("giwri_schema = \"0.1.0\"\n\n{body}");
+        let document = format!("giwri_schema = \"0.2.0\"\n\n{body}");
         ValidatedRitual::validate(
             RitualDocument::parse(&document)
                 .expect("the document parses")
@@ -505,7 +505,7 @@ mod tests {
     }
 
     const CHAIN: &str = concat!(
-        "[ritual]\nname = \"chain\"\nentries = [\"build\"]\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"chain\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"make\"]\n",
         "slots.out = { path = \"/dist\", kind = \"tree\" }\n\n",
         "[ritual.summon.test]\ncommand = [\"test\"]\n",
@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn a_declared_policy_routes_each_disposition_to_its_own_successors() {
         let routed = concat!(
-            "[ritual]\nname = \"routed\"\nentries = [\"build\"]\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"routed\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"make\"]\n",
             "slots.out = { path = \"/dist\", kind = \"tree\" }\n",
             "policy.resolved = [\"ship\"]\n",
@@ -623,7 +623,7 @@ mod tests {
     #[test]
     fn a_consumer_is_skipped_when_any_one_incoming_dependency_is_not_activated() {
         let joined = concat!(
-            "[ritual]\nname = \"join\"\nentries = [\"left\", \"right\"]\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"join\"\nentries = [\"left\", \"right\"]\n\n",
             "[ritual.summon.left]\ncommand = [\"l\"]\n",
             "slots.out = { path = \"/l\", kind = \"tree\" }\n\n",
             "[ritual.summon.right]\ncommand = [\"r\"]\n",
@@ -659,7 +659,7 @@ mod tests {
     #[test]
     fn entry_selection_decides_which_roots_activate_and_the_rest_propagate_as_skips() {
         let two = concat!(
-            "[ritual]\nname = \"two\"\nentries = [\"alpha\", \"beta\"]\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"two\"\nentries = [\"alpha\", \"beta\"]\n\n",
             "[ritual.summon.alpha]\ncommand = [\"a\"]\n",
             "slots.out = { path = \"/a\", kind = \"tree\" }\n\n",
             "[ritual.summon.beta]\ncommand = [\"b\"]\n",
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn an_expansion_template_is_not_visited() {
         let expanded = concat!(
-            "[ritual]\nname = \"mapped\"\nentries = [\"list\"]\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"mapped\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"ls\"]\n",
             "slots.items = { path = \"/items.json\", kind = \"collection\" }\n\n",
             "[ritual.expansion.each]\ntemplate = \"work\"\n",
@@ -763,7 +763,7 @@ mod tests {
     #[test]
     fn a_wide_fan_out_is_many_sequential_visits_rather_than_a_special_case() {
         let mut body = String::from(
-            "[ritual]\nname = \"wide\"\nentries = [\"root\"]\n\n\
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"wide\"\nentries = [\"root\"]\n\n\
              [ritual.summon.root]\ncommand = [\"r\"]\n\
              slots.out = { path = \"/out\", kind = \"tree\" }\n\n",
         );
@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn a_gather_is_a_producer_this_traversal_cannot_route_through() {
         let gathered = concat!(
-            "[ritual]\nname = \"gathered\"\nentries = [\"list\"]\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"gathered\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"ls\"]\n",
             "slots.items = { path = \"/items.json\", kind = \"collection\" }\n\n",
             "[ritual.expansion.each]\ntemplate = \"work\"\n",

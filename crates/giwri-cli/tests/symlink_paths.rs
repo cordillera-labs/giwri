@@ -11,8 +11,8 @@ mod unix {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
 
@@ -63,7 +63,7 @@ mod unix {
         write_file(
             real_project.path(),
             "giwri.toml",
-            &format!("giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
+            &format!("giwri_schema = \"0.2.0\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
         );
 
         // Status via the real (non-symlinked) path against the symlinked root.

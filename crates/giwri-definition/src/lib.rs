@@ -69,7 +69,7 @@ pub use project::{
 pub use ritual::{
     AccessMode, AmbiguousRetry, Binding, BindingKind, Capability, CapabilityClass, Disposition,
     Expansion, Gather, GatherSlot, InputEntry, InputSource, ItemBinding, OutputPolicy, ReusePolicy,
-    Ritual, Runtime, SlotKind, Summon, SummonSlot,
+    Ritual, RuntimeDefinition, SlotKind, Summon, SummonSlot,
 };
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,

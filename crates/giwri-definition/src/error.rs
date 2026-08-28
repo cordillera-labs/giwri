@@ -40,8 +40,11 @@ pub enum DefinitionErrorKind {
     MissingInputSource,
     MissingSlotPath,
     UnexpectedSlotPath,
-    /// `runtime.timeout` is not an authored duration.
+    /// A Summon's `timeout` is not an authored duration.
     InvalidTimeout(crate::authored_duration::AuthoredDurationError),
+    /// Capabilities were declared on a Summon rather than on the named Runtime
+    /// definition the Summon selects.
+    CapabilitiesOnSummon,
     /// A gather slot name other than the one V0.0.1 defines.
     UndefinedGatherSlot(Name),
     /// The `population` gather slot declares a kind other than `collection`.
@@ -115,6 +118,9 @@ impl fmt::Display for DefinitionErrorKind {
                 "a gather slot is engine-produced and has no filesystem path adapter",
             ),
             Self::InvalidTimeout(error) => write!(f, "{error}"),
+            Self::CapabilitiesOnSummon => f.write_str(
+                "capabilities are declared on the named Runtime a Summon selects, never on the Summon; a Summon that needs less authority selects a smaller Runtime",
+            ),
             Self::UndefinedGatherSlot(name) => write!(
                 f,
                 "gather slot '{name}' is not defined; V0.0.1 defines only the 'population' Gather output, and richer projections require a future giwri_schema version"
@@ -233,7 +239,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.1.0'",
+                "unsupported schema version '0.0.2'; this build accepts '0.2.0'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -340,6 +346,13 @@ mod tests {
                     crate::authored_duration::AuthoredDurationError::ZeroCount,
                 ),
                 "duration must be positive; a ceiling of no time is not a ceiling",
+            ),
+            (
+                DefinitionErrorKind::CapabilitiesOnSummon,
+                concat!(
+                    "capabilities are declared on the named Runtime a Summon selects, never on ",
+                    "the Summon; a Summon that needs less authority selects a smaller Runtime"
+                ),
             ),
             (
                 DefinitionErrorKind::UndefinedGatherSlot(Name::new("extra").unwrap()),

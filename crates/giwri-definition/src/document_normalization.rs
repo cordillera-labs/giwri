@@ -33,11 +33,13 @@
 //! authored-constant bump, by construction.
 //!
 //! Record keys mirror the authored key vocabulary (`ritual_schema`,
-//! `fault_overlay_schema`, `command`, `reuse`, `ambiguous_retry`, `runtime`,
-//! `input`, `binding`,
+//! `fault_overlay_schema`, `default-runtime`, `runtime`, `command`, `reuse`,
+//! `ambiguous_retry`, `timeout`, `input`, `binding`,
 //! `slots`, `policy`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
 //! `derivation`, `rule`), so a record can be read against the surface it came
-//! from.
+//! from. A Summon's `runtime` is the name it selects, not a restatement of what
+//! that Runtime declares: the definition is recorded once, in the Ritual's own
+//! `runtime` table.
 //!
 //! ## Ordering
 //!
@@ -52,7 +54,8 @@
 //! - **Metadata arrays** keep their authored order. The metadata domain is
 //!   unconstrained content preserved faithfully, not interpreted.
 //! - **Every other list is a set**: `entries`, `input`, `binding`, `after`,
-//!   `runtime.capabilities`, `fault_overlay.rule`, and each `policy` class.
+//!   each Runtime definition's `capabilities`, `fault_overlay.rule`, and each
+//!   `policy` class.
 //!   These are ordered by the canonical bytes of each element and
 //!   deduplicated, because a repeated element carries no additional semantic
 //!   content. One rule covers lists of names and lists of records alike.
@@ -63,8 +66,8 @@
 //!
 //! ## Absence
 //!
-//! An omitted `reuse`, `ambiguous_retry`, `runtime`, or `policy` is absent from
-//! the record, so an explicitly authored default and an omitted field have
+//! An omitted `reuse`, `ambiguous_retry`, `runtime`, `timeout`, or `policy` is
+//! absent from the record, so an explicitly authored default and an omitted field have
 //! distinct normalized identities, exactly as the settled contract requires.
 //! For `ambiguous_retry` that distinction carries a further obligation: AR-03
 //! and AR-04 require provenance to record that an explicit declaration
@@ -90,7 +93,8 @@ use crate::document::{DomainSchemas, RitualDocument};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
 use crate::ritual::{
-    Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, Runtime, Summon, SummonSlot,
+    Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, RuntimeDefinition, Summon,
+    SummonSlot,
 };
 use crate::scope::ViewPath;
 use std::fmt;
@@ -177,6 +181,18 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
             CanonicalJson::array(canonical_set(names(&ritual.entries))),
         ),
     ];
+    if let Some(default_runtime) = &ritual.default_runtime {
+        members.push(member(
+            "default-runtime",
+            CanonicalJson::string(default_runtime.as_str()),
+        ));
+    }
+    push_keyed_constructs(
+        &mut members,
+        "runtime",
+        &ritual.runtimes,
+        runtime_definition_record,
+    );
     push_keyed_constructs(&mut members, "summon", &ritual.summons, summon_record);
     push_keyed_constructs(&mut members, "expansion", &ritual.expansions, |expansion| {
         expansion_record(expansion, PathSpelling::Authored)
@@ -323,7 +339,15 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
         ));
     }
     if let Some(runtime) = &summon.runtime {
-        members.push(member("runtime", runtime_record(runtime)));
+        members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
+    }
+    if let Some(timeout) = &summon.timeout {
+        // The rendering is byte-identical to the accepted authored text, so
+        // stating the parsed duration digests exactly what was written.
+        members.push(member(
+            "timeout",
+            CanonicalJson::string(timeout.to_string()),
+        ));
     }
 
     // The normalized record is the authored document's identity, so every path
@@ -354,7 +378,7 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(members)
 }
 
-pub(crate) fn runtime_record(runtime: &Runtime) -> CanonicalJson {
+pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> CanonicalJson {
     let mut members = Vec::new();
     let capabilities = runtime
         .capabilities
@@ -362,14 +386,6 @@ pub(crate) fn runtime_record(runtime: &Runtime) -> CanonicalJson {
         .map(|capability| CanonicalJson::string(capability.keyword()))
         .collect();
     push_unless_empty(&mut members, "capabilities", canonical_set(capabilities));
-    if let Some(timeout) = &runtime.timeout {
-        // The rendering is byte-identical to the accepted authored text, so
-        // stating the parsed duration digests exactly what was written.
-        members.push(member(
-            "timeout",
-            CanonicalJson::string(timeout.to_string()),
-        ));
-    }
     CanonicalJson::object_of_distinct_members(members)
 }
 
@@ -557,8 +573,8 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.1.0\"\n",
-                "[ritual]\n",
+                "giwri_schema = \"0.2.0\"\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
                 "[ritual.summon.only]\n",
@@ -574,8 +590,8 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n",
-        "[ritual]\n",
+        "giwri_schema = \"0.2.0\"\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
         "[ritual.summon.only]\n",
@@ -590,10 +606,15 @@ mod tests {
         assert_eq!(
             ritual_record(MINIMAL),
             concat!(
-                r#"{"entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.1.0","schema":1,"#,
+                r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
+                r#""ritual_schema":"0.2.0","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
-            )
+            ),
+            "a Runtime declaring nothing records an empty definition",
+        );
+        assert!(
+            !ritual_record(MINIMAL).contains(r#""capabilities""#),
+            "an empty capability list is an absent collection like every other"
         );
     }
 
@@ -601,15 +622,17 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n",
-            "[ritual]\n",
+            "giwri_schema = \"0.2.0\"\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
             "entries = [\"first\"]\n",
             "[ritual.summon.first]\n",
             "command = [\"make\", \"build\"]\n",
             "reuse = \"exact\"\n",
             "ambiguous_retry = \"safe\"\n",
-            "runtime = { capabilities = [\"network\"], timeout = \"5m\" }\n",
+            "runtime = \"net\"\n",
+            "timeout = \"5m\"\n",
             "input = [\n",
             "  { from = \"project.capture\", target = \"/config/\", access = \"read\" },\n",
             "  { evidence-from = \"only.workspace\", target = \"/evidence/\", access = \"read\" },\n",
@@ -634,13 +657,14 @@ mod tests {
         assert_eq!(
             ritual_record(text),
             concat!(
-                r#"{"entries":["first"],"#,
+                r#"{"default-runtime":"local","entries":["first"],"#,
                 r#""expansion":{"runs":{"collection":"only.scenarios","#,
                 r#""item":{"access":"read","target":"/scenario.json"},"#,
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.1.0","schema":1,"#,
+                r#""name":"r","ritual_schema":"0.2.0","#,
+                r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""ambiguous_retry":"safe","#,
                 r#""binding":[{"kind":"create","path":"/dist/"}],"#,
@@ -648,9 +672,8 @@ mod tests {
                 r#""input":[{"access":"read","evidence-from":"only.workspace","target":"/evidence/"},"#,
                 r#"{"access":"read","from":"project.capture","target":"/config/"}],"#,
                 r#""policy":{"resolved":["only"],"skipped":[]},"#,
-                r#""reuse":"exact","#,
-                r#""runtime":{"capabilities":["network"],"timeout":"5m"},"#,
-                r#""slots":{"artifacts":{"kind":"tree","path":"/dist/"}}},"#,
+                r#""reuse":"exact","runtime":"net","#,
+                r#""slots":{"artifacts":{"kind":"tree","path":"/dist/"}},"timeout":"5m"},"#,
                 r#""only":{"command":["true"]}}}"#
             )
         );
@@ -660,14 +683,14 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n",
-            "[ritual]\n",
+            "giwri_schema = \"0.2.0\"\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
             "entries = [\"zeta\", \"alpha\", \"zeta\"]\n",
             "[ritual.summon.zeta]\n",
             "command = [\"z\", \"a\", \"z\"]\n",
             "reuse = \"never\"\n",
-            "runtime = { capabilities = [\"network\", \"network\"] }\n",
             "after = [\"alpha\", \"beta\", \"alpha\"]\n",
             "policy.resolved = [\"zeta\", \"alpha\", \"zeta\"]\n",
             "binding = [\n",
@@ -680,7 +703,7 @@ mod tests {
         );
         let record = ritual_record(text);
         assert!(
-            record.starts_with(r#"{"entries":["alpha","zeta"],"#),
+            record.starts_with(r#"{"default-runtime":"local","entries":["alpha","zeta"],"#),
             "{record}"
         );
         assert!(record.contains(r#""after":["alpha","beta"]"#), "{record}");
@@ -729,13 +752,29 @@ mod tests {
             "an omitted policy is absent from the authored document's identity"
         );
 
-        let empty_runtime = ritual_record(&MINIMAL.replace(
+        // A Summon selecting the very Runtime it would have resolved to by
+        // default still records the selection, for the same reason `reuse` and
+        // `ambiguous_retry` do: this record digests what was written.
+        let explicit_selection = ritual_record(&MINIMAL.replace(
             "command = [\"true\"]\n",
-            "command = [\"true\"]\nruntime = {}\n",
+            "command = [\"true\"]\nruntime = \"local\"\n",
         ));
         assert!(
-            empty_runtime.contains(r#""runtime":{}"#),
-            "a declared runtime is recorded even when it declares nothing"
+            explicit_selection.contains(r#""runtime":"local""#),
+            "a Summon's runtime member is the name it selects: {explicit_selection}"
+        );
+        assert!(
+            ritual_record(MINIMAL).contains(r#""only":{"command":["true"]}"#),
+            "and an unselected Runtime is absent rather than resolved here"
+        );
+
+        let timeout = ritual_record(&MINIMAL.replace(
+            "command = [\"true\"]\n",
+            "command = [\"true\"]\ntimeout = \"90s\"\n",
+        ));
+        assert!(
+            timeout.contains(r#""timeout":"90s""#),
+            "the authored ceiling is a plain Summon-level key: {timeout}"
         );
 
         let empty_policy = ritual_record(&MINIMAL.replace(
@@ -759,19 +798,22 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes moved to `0.1.0`, and the overlay domain — which that
+    /// the author writes moved to `0.2.0`, and the overlay domain — which that
     /// row deliberately did not move — still records `0.0.1`, so every stored
     /// `normalized-fault-overlay` digest survives the bump byte for byte. The
     /// Ritual domain, which the row did move, records the new version and
     /// therefore deliberately changes every normalized-Ritual identity.
+    ///
+    /// The overlay bytes below are the byte-identity claim itself: they are the
+    /// same literal this test pinned before the Runtime bump, unedited.
     #[test]
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use crate::document::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.1.0");
+        assert_eq!(SCHEMA_VERSION, "0.2.0");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
-        assert_eq!(schemas.ritual.to_string(), "0.1.0");
+        assert_eq!(schemas.ritual.to_string(), "0.2.0");
 
         let overlay = FaultOverlay {
             root_seed: "b7f2".to_owned(),
@@ -796,7 +838,7 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.1.0""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.2.0""#),
             "while the moved domain carries the new surface version"
         );
     }

@@ -741,7 +741,10 @@ mod tests {
         ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
         WakingId,
     };
-    use giwri_definition::{AmbiguousRetry, BindingKind, Name, RitualDocument, Summon, ViewPath};
+    use giwri_definition::{
+        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon,
+        ValidatedRitual, ViewPath,
+    };
     use giwri_sandbox::{TerminalOutcome, Unsandboxed};
     use giwri_store::{
         CrashProject, DurabilityObservation, DurabilityPoint, FailPoint, InterruptedAt,
@@ -839,29 +842,40 @@ mod tests {
         }
     }
 
-    fn summon(body: &str) -> Summon {
+    fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
-        RitualDocument::parse(&document)
+        let ritual = RitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual
-            .summons
-            .get(&name("build"))
-            .expect("the Summon is declared")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The Summon this fixture declares.
+    fn summon(body: &str) -> Summon {
+        fixture(body).ritual().summons[&name("build")].clone()
+    }
+
+    /// The Runtime that Summon selects, resolved by the same graph rule
+    /// execution uses rather than by a second copy of it.
+    fn runtime_of(body: &str) -> RuntimeDefinition {
+        fixture(body)
+            .runtime(&name("build"))
+            .expect("every declared Summon resolves to one Runtime")
             .clone()
     }
 
     /// A plan running `script` under `/bin/sh` into a `create` scope.
     fn shell(script: &str, extra: &str) -> ActivationPlan {
+        let body = format!("command = [\"/bin/sh\", \"-c\", \"{script}\"]\n{extra}");
         ActivationPlan::of_summon(
             ActivationId::generate(),
             ExecutionContinuationId::generate(),
             name("build"),
-            &summon(&format!(
-                "command = [\"/bin/sh\", \"-c\", \"{script}\"]\n{extra}"
-            )),
+            &summon(&body),
+            &runtime_of(&body),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Create,
@@ -1128,7 +1142,7 @@ mod tests {
     #[test]
     fn ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay() {
         assert_eq!(
-            ambiguity_of("runtime = { capabilities = [\"network\"] }\n"),
+            ambiguity_of("runtime = \"net\"\n"),
             (AmbiguousRetry::Unsafe, false)
         );
     }
@@ -1138,10 +1152,7 @@ mod tests {
     #[test]
     fn ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded() {
         let project = Project::new();
-        let plan = shell(
-            "exit 0",
-            "runtime = { capabilities = [\"network\"] }\nambiguous_retry = \"safe\"\n",
-        );
+        let plan = shell("exit 0", "runtime = \"net\"\nambiguous_retry = \"safe\"\n");
         let waking = ambiguously(&project, &plan);
 
         let state = project.frontier().of(plan.activation()).clone();
@@ -1156,11 +1167,8 @@ mod tests {
 
         // And the successor really does carry it: recording one leaves a
         // durable chain naming the attempt that became ambiguous.
-        let replay = shell(
-            "exit 0",
-            "runtime = { capabilities = [\"network\"] }\nambiguous_retry = \"safe\"\n",
-        )
-        .at(decision.fencing().expect("replay is authorized"));
+        let replay = shell("exit 0", "runtime = \"net\"\nambiguous_retry = \"safe\"\n")
+            .at(decision.fencing().expect("replay is authorized"));
         project.run(&replay).expect("the successor completed");
         let followed = project.with(|open| {
             open.registry()
@@ -1204,7 +1212,7 @@ mod tests {
         let project = Project::new();
         let plan = shell(
             "exit 7",
-            "runtime = { capabilities = [\"network\"] }\nambiguous_retry = \"unsafe\"\n",
+            "runtime = \"net\"\nambiguous_retry = \"unsafe\"\n",
         )
         .authorizing(AttemptAuthority::AnotherPermitted);
         let attempt = project.run(&plan).expect("the attempt completed");
@@ -1234,7 +1242,7 @@ mod tests {
     #[test]
     fn ar_06_a_missing_result_is_never_converted_into_a_known_failure() {
         let project = Project::new();
-        let plan = shell("exit 0", "runtime = { capabilities = [\"network\"] }\n");
+        let plan = shell("exit 0", "runtime = \"net\"\n");
         ambiguously(&project, &plan);
 
         let before = project.frontier();
@@ -1279,17 +1287,18 @@ mod tests {
     #[test]
     fn the_effective_policy_is_the_recorded_one_and_not_a_recomputed_one() {
         let project = Project::new();
-        let effectful = "runtime = { capabilities = [\"network\"] }\n";
+        let effectful = "runtime = \"net\"\n";
         let plan = shell("exit 0", effectful);
         ambiguously(&project, &plan);
 
         // The definition is edited: the same Summon now declares the opposite
         // policy, and the one place effective policy is derived agrees.
-        let edited = summon(&format!(
+        let edited_body = format!(
             "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n{effectful}ambiguous_retry = \"safe\"\n"
-        ));
+        );
+        let edited = summon(&edited_body);
         assert_eq!(
-            edited.effective_ambiguous_retry(),
+            edited.effective_ambiguous_retry(&runtime_of(&edited_body)),
             AmbiguousRetry::Safe,
             "the precondition: the edited definition would authorize replay"
         );

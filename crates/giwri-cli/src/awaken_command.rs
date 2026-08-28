@@ -485,6 +485,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             self.continuation,
             name.clone(),
             summon,
+            self.graph
+                .runtime(name)
+                .expect("every declared Summon resolves to one Runtime"),
             resolved_set.id(),
             view,
         );
@@ -826,8 +829,8 @@ mod tests {
     }
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         // Unsandboxed sets the payload's working directory to the view
         // root but does not remap `/`, so `/dist` here would be the real
         // host root — the command therefore addresses the view through a
@@ -844,8 +847,8 @@ mod tests {
     );
 
     const TWO_ENTRIES: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
     );
@@ -960,8 +963,8 @@ mod tests {
     fn a_downstream_summon_may_read_a_file_kind_slot() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"produce\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"produce\"]\n\n",
             "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
             "slots.report = { path = \"/work/out.txt\", kind = \"file\" }\n",
@@ -989,8 +992,8 @@ mod tests {
     fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
             "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
@@ -1034,8 +1037,8 @@ mod tests {
     fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
             "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
@@ -1126,8 +1129,8 @@ mod tests {
 
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\n",
             "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1338,8 +1341,8 @@ mod tests {
     fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"broken\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"broken\"]\n\n",
             "[ritual.summon.broken]\ncommand = [\"true\"]\n",
             "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
         );
@@ -1376,8 +1379,8 @@ mod tests {
     fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
         let path = write_ritual(project.path(), text);
@@ -1396,8 +1399,8 @@ mod tests {
     fn a_downstream_consumer_of_a_failed_producer_is_skipped_not_attempted() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
             "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n\n",
@@ -1436,8 +1439,8 @@ mod tests {
     fn an_evidence_from_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
             "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
@@ -1457,8 +1460,8 @@ mod tests {
     fn a_project_capture_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
             "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
         );
@@ -1474,8 +1477,8 @@ mod tests {
     fn a_collection_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"list\"]\n\n",
+            "giwri_schema = \"0.2.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"sh\", \"-c\", \"echo '[]' > out/manifest.json\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
             "slots.items = { path = \"/out/manifest.json\", kind = \"collection\" }\n",

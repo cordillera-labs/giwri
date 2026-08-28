@@ -250,7 +250,9 @@ mod tests {
     use giwri_core::{
         ActivationId, ClockQuality, ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
     };
-    use giwri_definition::{BindingKind, Name, RitualDocument, Summon, ViewPath};
+    use giwri_definition::{
+        BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ValidatedRitual, ViewPath,
+    };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
     use std::time::Duration;
 
@@ -260,17 +262,28 @@ mod tests {
 
     /// A real Summon, parsed from a real document, so the effective policy is
     /// derived by the one place that derives it rather than chosen here.
-    fn summon(body: &str) -> Summon {
+    fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
-        RitualDocument::parse(&document)
+        let ritual = RitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual
-            .summons
-            .get(&name("build"))
-            .expect("the Summon is declared")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The Summon this fixture declares.
+    fn summon(body: &str) -> Summon {
+        fixture(body).ritual().summons[&name("build")].clone()
+    }
+
+    /// The Runtime that Summon selects, resolved by the same graph rule
+    /// execution uses rather than by a second copy of it.
+    fn runtime_of(body: &str) -> RuntimeDefinition {
+        fixture(body)
+            .runtime(&name("build"))
+            .expect("every declared Summon resolves to one Runtime")
             .clone()
     }
 
@@ -281,6 +294,7 @@ mod tests {
             ExecutionContinuationId::generate(),
             name("build"),
             &summon(body),
+            &runtime_of(body),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Create,
@@ -349,7 +363,7 @@ mod tests {
     fn unsafe_blocks_automatic_replay_and_says_why() {
         for body in [
             // AR-02: declared network authority and no explicit policy.
-            "runtime = { capabilities = [\"network\"] }\n",
+            "runtime = \"net\"\n",
             // AR-04: no external effects at all, and an explicit declaration
             // that wins over the mechanical default anyway.
             "ambiguous_retry = \"unsafe\"\n",
@@ -380,7 +394,7 @@ mod tests {
     #[test]
     fn an_explicit_declaration_is_what_the_decision_carries() {
         let waking = authorized(
-            "runtime = { capabilities = [\"network\"] }\nambiguous_retry = \"safe\"\n",
+            "runtime = \"net\"\nambiguous_retry = \"safe\"\n",
             AttemptCoordinates::first(),
         );
         let decision = ReplayDecision::of(AmbiguousWaking::of_record(&waking));

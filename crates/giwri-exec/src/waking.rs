@@ -585,7 +585,9 @@ mod tests {
     use giwri_core::{
         ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, RecordId, RecordKind,
     };
-    use giwri_definition::{BindingKind, Name, RitualDocument, Summon, ValidatedRitual, ViewPath};
+    use giwri_definition::{
+        BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ValidatedRitual, ViewPath,
+    };
     use giwri_sandbox::{SandboxError, SandboxHandle, SandboxSpec, Unsandboxed};
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
@@ -759,17 +761,28 @@ mod tests {
         }
     }
 
-    fn summon(body: &str) -> Summon {
+    fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
-        RitualDocument::parse(&document)
+        let ritual = RitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual
-            .summons
-            .get(&name("build"))
-            .expect("the Summon is declared")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The Summon this fixture declares.
+    fn summon(body: &str) -> Summon {
+        fixture(body).ritual().summons[&name("build")].clone()
+    }
+
+    /// The Runtime that Summon selects, resolved by the same graph rule
+    /// execution uses rather than by a second copy of it.
+    fn runtime_of(body: &str) -> RuntimeDefinition {
+        fixture(body)
+            .runtime(&name("build"))
+            .expect("every declared Summon resolves to one Runtime")
             .clone()
     }
 
@@ -781,6 +794,7 @@ mod tests {
             ExecutionContinuationId::generate(),
             name("build"),
             &summon(body),
+            &runtime_of(body),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([
                 BoundScope::fresh(BindingKind::Create, view_path("/dist")),
@@ -933,6 +947,7 @@ mod tests {
             ExecutionContinuationId::generate(),
             name("build"),
             &summon("command = [\"/bin/true\"]\n"),
+            &runtime_of("command = [\"/bin/true\"]\n"),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(BindingKind::Read, view_path("/input"))]),
         );
@@ -995,10 +1010,7 @@ mod tests {
             ),
             // The wall-clock ceiling.
             (
-                shell(
-                    "sleep 30",
-                    &format!("{slot}runtime = {{ timeout = \"1s\" }}\n"),
-                ),
+                shell("sleep 30", &format!("{slot}timeout = \"1s\"\n")),
                 Disposition::ExecutionFailed,
                 Some(DetailCode::Timeout),
             ),
@@ -1379,10 +1391,7 @@ mod tests {
         .clocked(ClockQuality::Synchronized);
         assert_eq!(executor.instance(), instance);
 
-        let plan = shell(
-            "exit 0",
-            "runtime = { capabilities = [\"network\"], timeout = \"2m\" }\n",
-        );
+        let plan = shell("exit 0", "runtime = \"net\"\ntimeout = \"2m\"\n");
         let attempt = executor.execute(&plan).expect("the attempt completed");
         let waking = attempt.waking();
 
@@ -1422,7 +1431,7 @@ mod tests {
     #[test]
     fn the_specification_grants_each_scope_the_authority_its_binding_kind_carries() {
         let engine = engine();
-        let plan = shell("exit 0", "runtime = { capabilities = [\"network\"] }\n");
+        let plan = shell("exit 0", "runtime = \"net\"\n");
         let view = assemble(
             plan.view(),
             &engine.store,
@@ -1491,6 +1500,9 @@ mod tests {
                 self.continuation,
                 summon.clone(),
                 declared,
+                self.graph
+                    .runtime(summon)
+                    .expect("every declared Summon resolves to one Runtime"),
                 RecordId::generate(RecordKind::ResolvedInputSet),
                 ViewSpec::new(scopes),
             );
@@ -1529,8 +1541,8 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.1.0\"\n\n",
-                "[ritual]\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
+                "giwri_schema = \"0.2.0\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\n",
                 "command = [\"/bin/sh\", \"-c\", \"printf hello > dist/report.txt\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
@@ -1626,8 +1638,8 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.1.0\"\n\n",
-                "[ritual]\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
+                "giwri_schema = \"0.2.0\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"exit 4\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
                 "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n\n",
@@ -1694,8 +1706,8 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.1.0\"\n\n",
-                "[ritual]\nname = \"one\"\nentries = [\"build\"]\n\n",
+                "giwri_schema = \"0.2.0\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
             ))

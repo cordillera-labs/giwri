@@ -933,8 +933,8 @@ mod tests {
     use tempfile::TempDir;
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
         "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
@@ -949,8 +949,8 @@ mod tests {
     /// One Summon whose declared contract is only half satisfied: the attempt
     /// writes one declared slot and not the other.
     const PARTIAL_CONTRACT: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"partial\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"partial\"]\n\n",
         "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
         "slots.present = { path = \"/out/present.txt\", kind = \"file\" }\n",
@@ -959,17 +959,17 @@ mod tests {
 
     /// A payload that outlives its authored ceiling.
     const TIMES_OUT: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"slow\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"slow\"]\n\n",
         "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
-        "runtime = { timeout = \"1s\" }\n",
+        "timeout = \"1s\"\n",
     );
 
     /// Two independent contradictions at once: two file values asserted at one
     /// node, and a file asserted inside a tree that holds nothing there.
     const CONTRADICTS: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
         "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
@@ -998,8 +998,8 @@ mod tests {
 
     /// One Summon whose author refuses automatic replay of an unknown outcome.
     const UNSAFE_REPLAY: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
+        "giwri_schema = \"0.2.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
     );
@@ -1010,7 +1010,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.0\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let path = directory.path().join("r.toml");
@@ -1075,11 +1075,13 @@ mod tests {
         let loaded = crate::document_loading::load(ritual).unwrap();
         let name = giwri_definition::Name::new(summon).unwrap();
         let declared = loaded.graph.ritual().summons.get(&name).unwrap();
+        let runtime = loaded.graph.runtime(&name).unwrap();
         let plan = ActivationPlan::of_summon(
             activation,
             ExecutionContinuationId::generate(),
-            name,
+            name.clone(),
             declared,
+            runtime,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new(Vec::new()),
         )

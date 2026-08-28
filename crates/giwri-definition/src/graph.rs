@@ -16,7 +16,7 @@ pub use structural::{
 
 use crate::graph_error::{GraphError, GraphErrorKind};
 use crate::name::Name;
-use crate::ritual::{Disposition, InputSource, Ritual};
+use crate::ritual::{Disposition, InputSource, Ritual, RuntimeDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A Ritual whose references, graph shape, scopes, and input-routing
@@ -59,6 +59,19 @@ impl ValidatedRitual {
     #[must_use]
     pub fn summons(&self) -> &[Name] {
         self.inner.summons()
+    }
+
+    /// Which Runtime definition each declared Summon resolved to, total over
+    /// the declared Summons.
+    #[must_use]
+    pub const fn runtime_selection(&self) -> &BTreeMap<Name, Name> {
+        self.inner.runtime_selection()
+    }
+
+    /// The exact Runtime definition `summon` executes under.
+    #[must_use]
+    pub fn runtime(&self, summon: &Name) -> Option<&RuntimeDefinition> {
+        self.inner.runtime(summon)
     }
 
     #[must_use]
@@ -194,7 +207,9 @@ mod tests {
     }
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
-        let text = format!("giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\n{body}");
+        let text = format!(
+            "giwri_schema = \"0.2.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+        );
         let ritual = RitualDocument::parse(&text)
             .expect("fixture must parse before graph validation")
             .ritual;
