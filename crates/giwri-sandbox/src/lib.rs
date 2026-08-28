@@ -75,6 +75,7 @@
 
 mod boundary;
 mod failure;
+mod installation;
 mod protocol;
 mod spec;
 
@@ -89,6 +90,10 @@ mod unsandboxed;
 
 pub use boundary::{SandboxKind, TerminalOutcome};
 pub use failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
+pub use installation::{
+    HELPER_FILE_NAME, HELPER_PATH_VARIABLE, HelperOrigin, HelperResolutionError, HelperSearch,
+    InstalledHelper, PACKAGED_HELPER_PATH, installed_helper,
+};
 pub use protocol::{
     BUILD_FINGERPRINT, HelperReport, PROTOCOL_VERSION, ProtocolError, decode_report,
     decode_request, encode_report, encode_request,

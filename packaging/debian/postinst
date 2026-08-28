@@ -1,0 +1,61 @@
+#!/bin/sh
+# Load the GIWRI sandbox helper's AppArmor profile, when this host has AppArmor.
+#
+# Every external tool is guarded. A host with no AppArmor at all — a
+# non-Ubuntu-family distribution, a container, a kernel built without it — is a
+# host where GIWRI's sandbox generally works without any profile, so the correct
+# behaviour there is to install quietly and do nothing.
+#
+# This script never fails the installation over the profile. If the profile
+# cannot be loaded, `giwri` still installs and its availability probe will
+# refuse to run Wakings with a diagnosis naming the helper it probed, which is a
+# far better report than a package that would not install.
+set -e
+
+PROFILE_NAME=giwri-sandbox-helper
+PROFILE=/etc/apparmor.d/${PROFILE_NAME}
+
+apparmor_is_enabled() {
+    # The interface AppArmor itself uses. Absent on a kernel without AppArmor,
+    # and "N" when the module is present but disabled at boot.
+    [ -r /sys/module/apparmor/parameters/enabled ] || return 1
+    [ "$(cat /sys/module/apparmor/parameters/enabled)" = "Y" ] || return 1
+    # Policy can only be loaded when securityfs is mounted where the parser
+    # expects it.
+    [ -d /sys/kernel/security/apparmor ] || return 1
+    return 0
+}
+
+load_profile() {
+    [ -f "${PROFILE}" ] || return 0
+    command -v apparmor_parser >/dev/null 2>&1 || return 0
+    apparmor_is_enabled || return 0
+
+    # -r replaces an already-loaded profile rather than failing on it, which is
+    # what makes an upgrade idempotent. -T -W skips a stale read cache and
+    # writes a fresh one, the dh_apparmor idiom.
+    if apparmor_parser -r -T -W "${PROFILE}" >/dev/null 2>&1; then
+        return 0
+    fi
+
+    echo "giwri: the AppArmor profile at ${PROFILE} could not be loaded." >&2
+    echo "giwri: Wakings will be refused until it is, or until" >&2
+    echo "giwri: kernel.apparmor_restrict_unprivileged_userns=0 is set on a" >&2
+    echo "giwri: development or CI host. See" >&2
+    echo "giwri: /usr/share/doc/giwri/packaging-and-host-integration.md" >&2
+    return 0
+}
+
+case "$1" in
+    configure)
+        load_profile
+        ;;
+    abort-upgrade | abort-remove | abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

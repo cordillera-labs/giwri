@@ -66,6 +66,10 @@ impl Sandbox for LinuxNamespaceSandbox {
         SandboxKind::LinuxNamespaces
     }
 
+    fn image(&self) -> Option<&Path> {
+        Some(&self.helper)
+    }
+
     fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
         let request = encode_request(spec, SetupStage::NamespaceCreation)?;
         let mut command = Command::new(&self.helper);

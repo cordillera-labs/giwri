@@ -231,6 +231,22 @@ pub trait Sandbox {
     /// realized and [`SandboxError::Unavailable`] when the host cannot provide
     /// this kind of isolation at all. Neither leaves a process running.
     fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError>;
+
+    /// The installed image this implementation reaches the kernel through,
+    /// when it has one.
+    ///
+    /// [`crate::probe`] names it in every diagnosis it produces. That is not
+    /// decoration: `AppArmor` attaches profiles by executable path, so on the
+    /// host the S11 spike measured, whether a helper is confined at all is a
+    /// property of *which* binary ran. A `userns-denied` report that does not
+    /// say which one was probed cannot distinguish a missing profile from a
+    /// helper resolved out of a build directory no profile could name.
+    ///
+    /// The default is `None`, for an implementation that spawns the payload
+    /// itself and so has no separate image of its own to name.
+    fn image(&self) -> Option<&std::path::Path> {
+        None
+    }
 }
 
 #[cfg(test)]

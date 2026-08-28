@@ -64,6 +64,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology
 - `docs/user-stories.md` — user stories
 - `docs/developer-tooling.md` — `giwri-dev` self-inspection interface
+- `docs/packaging-and-host-integration.md` — install layout, the sandbox helper's AppArmor profile, helper path resolution
 - `docs/lore.md` — lore guide (thematic prose rules)
 
 **Other project-root files:**

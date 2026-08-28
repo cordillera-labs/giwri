@@ -1,0 +1,34 @@
+#!/bin/sh
+# Clean up after the GIWRI package.
+#
+# The profile itself is unloaded in `prerm`, while the conffile still exists for
+# apparmor_parser -R to read. What is left here is the cache entry the parser's
+# -W wrote, which dpkg does not know about because dpkg did not create it: on
+# purge it would otherwise outlive the package.
+set -e
+
+PROFILE_NAME=giwri-sandbox-helper
+
+purge_profile_cache() {
+    # The cache layout is versioned by kernel feature set, so the entry can be
+    # under any subdirectory. Nothing here is fatal: a leftover cache entry is
+    # inert without the profile that produced it.
+    [ -d /var/cache/apparmor ] || return 0
+    find /var/cache/apparmor -maxdepth 2 -name "${PROFILE_NAME}" -type f \
+        -exec rm -f {} + 2>/dev/null || true
+    return 0
+}
+
+case "$1" in
+    purge)
+        purge_profile_cache
+        ;;
+    remove | upgrade | failed-upgrade | abort-install | abort-upgrade | disappear)
+        ;;
+    *)
+        echo "postrm called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

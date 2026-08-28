@@ -44,8 +44,8 @@ use giwri_exec::{
 };
 use giwri_protocol::EventEnvelope;
 use giwri_sandbox::{
-    LinuxNamespaceSandbox, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec,
-    Unsandboxed, probe,
+    HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
+    SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,
 };
 use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
 use serde::{Deserialize, Serialize};
@@ -54,9 +54,24 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
-/// The fixed, non-user-writable path a real sandbox's stage-1 helper is
-/// installed at, per `docs/execution-sandbox-isolation.md`.
-const SANDBOX_HELPER_PATH: &str = "/usr/lib/giwri/giwri-sandbox-helper";
+/// Turns a helper that could not be named into this CLI's located refusal.
+///
+/// A stated-but-wrong `GIWRI_SANDBOX_HELPER` is attributed to that variable
+/// rather than to `--unsandboxed`: the operator's mistake is in the
+/// configuration they wrote, and pointing them at the flag that skips isolation
+/// would answer a question they did not ask.
+fn unresolvable_helper(error: &HelperResolutionError) -> GiwriError {
+    let locus = match error {
+        HelperResolutionError::OverrideRelative(_) | HelperResolutionError::OverrideAbsent(_) => {
+            giwri_sandbox::HELPER_PATH_VARIABLE
+        }
+        HelperResolutionError::NotInstalled(_) => "--unsandboxed",
+    };
+    GiwriError::from(ExecError::new(
+        locus,
+        ExecErrorKind::SandboxUnavailable(format!("{error}. {}", error.guidance())),
+    ))
+}
 
 /// Either kind of sandbox this CLI may select, behind one [`Sandbox`]
 /// implementation.
@@ -94,7 +109,27 @@ fn select_sandbox(unsandboxed: bool, workspace: &Path) -> Result<AnySandbox, Giw
     if unsandboxed {
         return Ok(AnySandbox::None(Unsandboxed::new()));
     }
-    let real = LinuxNamespaceSandbox::at(SANDBOX_HELPER_PATH);
+    // Where the helper is, is `giwri-sandbox`'s own resolution — an override,
+    // the packaged path a profile can attach to, then the build layout — and
+    // not a constant this CLI keeps a second copy of.
+    select_resolved_sandbox(installed_helper(), workspace)
+}
+
+/// [`select_sandbox`]'s default path, taking the helper resolution rather than
+/// performing it.
+///
+/// Split out because the two failures this path can produce are different
+/// facts an operator acts on differently — no helper could be *named*, versus a
+/// named helper the host would not *run* — and only one of them is reachable in
+/// a given environment. Handing the resolution in makes both directly testable
+/// without the test depending on whether a helper binary happens to have been
+/// built beside the test that is asserting about it.
+fn select_resolved_sandbox(
+    resolved: Result<InstalledHelper, HelperResolutionError>,
+    workspace: &Path,
+) -> Result<AnySandbox, GiwriError> {
+    let installed = resolved.map_err(|error| unresolvable_helper(&error))?;
+    let real = LinuxNamespaceSandbox::at(installed.path());
     let availability = probe(&real, workspace.join("sandbox-probe"));
     select_real_sandbox(real, &availability)
 }
@@ -1397,15 +1432,112 @@ mod tests {
         // A representative diagnosis: this environment has no installed
         // sandbox helper, so a real probe reliably reports `Unavailable`.
         let scratch = TempDir::new().unwrap();
+        let packaged = giwri_sandbox::PACKAGED_HELPER_PATH;
         let unavailable = probe(
-            &LinuxNamespaceSandbox::at(SANDBOX_HELPER_PATH),
+            &LinuxNamespaceSandbox::at(packaged),
             scratch.path().to_path_buf(),
         );
         assert!(!unavailable.is_available());
+        assert!(
+            unavailable.to_string().contains(packaged),
+            "the refusal names the helper that was probed: {unavailable}"
+        );
 
         let refused =
-            select_real_sandbox(LinuxNamespaceSandbox::at(SANDBOX_HELPER_PATH), &unavailable)
-                .unwrap_err();
+            select_real_sandbox(LinuxNamespaceSandbox::at(packaged), &unavailable).unwrap_err();
+        assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
+    }
+
+    /// Every way the helper can fail to resolve is a refusal, attributed to
+    /// whichever of the two things the operator got wrong.
+    #[test]
+    fn an_unresolvable_helper_is_refused_and_located_where_the_fault_is() {
+        let stated = unresolvable_helper(&HelperResolutionError::OverrideRelative(
+            "target/debug/giwri-sandbox-helper".into(),
+        ));
+        assert_eq!(crate::error_code::code(&stated), "sandbox_unavailable");
+        let rendered = stated.to_string();
+        assert!(
+            rendered.contains(giwri_sandbox::HELPER_PATH_VARIABLE),
+            "a bad override is located at the variable, not the flag: {rendered}"
+        );
+        assert!(rendered.contains("absolute path"), "{rendered}");
+
+        let absent = unresolvable_helper(&HelperResolutionError::OverrideAbsent(
+            "/nowhere/giwri-sandbox-helper".into(),
+        ));
+        assert!(
+            absent
+                .to_string()
+                .contains(giwri_sandbox::HELPER_PATH_VARIABLE)
+        );
+
+        let uninstalled = unresolvable_helper(&HelperResolutionError::NotInstalled(vec![
+            giwri_sandbox::PACKAGED_HELPER_PATH.into(),
+        ]));
+        let rendered = uninstalled.to_string();
+        assert_eq!(crate::error_code::code(&uninstalled), "sandbox_unavailable");
+        assert!(
+            rendered.contains("--unsandboxed"),
+            "nothing installed is the flag's question, not the variable's: {rendered}"
+        );
+        assert!(rendered.contains(giwri_sandbox::PACKAGED_HELPER_PATH));
+    }
+
+    /// Both ways the default path can refuse, and the one way it does not.
+    /// Neither refusal depends on what happens to be installed: the resolution
+    /// is handed in.
+    #[test]
+    fn the_default_path_refuses_whether_the_helper_cannot_be_named_or_cannot_be_run() {
+        let scratch = TempDir::new().unwrap();
+
+        let unnamed = select_resolved_sandbox(
+            Err(HelperResolutionError::NotInstalled(vec![
+                giwri_sandbox::PACKAGED_HELPER_PATH.into(),
+            ])),
+            scratch.path(),
+        )
+        .expect_err("a helper that cannot be named cannot be probed");
+        assert_eq!(crate::error_code::code(&unnamed), "sandbox_unavailable");
+
+        // A helper that *is* named and is not there: this reaches the real
+        // probe, which is the composition under test. The test environment has
+        // no installed sandbox helper, so the probe reliably refuses.
+        let named = select_resolved_sandbox(
+            Ok(InstalledHelper::new(
+                giwri_sandbox::PACKAGED_HELPER_PATH,
+                giwri_sandbox::HelperOrigin::Packaged,
+            )),
+            scratch.path(),
+        )
+        .expect_err("the named helper is not installed in the test environment");
+        assert_eq!(crate::error_code::code(&named), "sandbox_unavailable");
+        assert!(
+            named
+                .to_string()
+                .contains(giwri_sandbox::PACKAGED_HELPER_PATH),
+            "the refusal names the helper that was probed: {named}"
+        );
+    }
+
+    /// The flag is the only thing that selects an unsandboxed run, and the
+    /// default composes the resolution with the probe rather than assuming a
+    /// path.
+    #[test]
+    fn only_the_flag_selects_an_unsandboxed_run() {
+        let scratch = TempDir::new().unwrap();
+        assert_eq!(
+            select_sandbox(true, scratch.path()).unwrap().kind(),
+            SandboxKind::Unsandboxed
+        );
+
+        // Without the flag, this environment gets a refusal rather than an
+        // unsandboxed run — which is the whole law: unavailability is refusal,
+        // never degradation. It refuses for one of two reasons depending on how
+        // the suite was built, and `select_resolved_sandbox`'s own test covers
+        // both; what matters here is that neither reason produces a sandbox.
+        let refused = select_sandbox(false, scratch.path())
+            .expect_err("no working sandbox is installed in the test environment");
         assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
     }
 

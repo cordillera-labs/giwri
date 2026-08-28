@@ -20,3 +20,8 @@ coverage.json
 
 # rustfmt backup files
 *.rs.bk
+
+# Built Debian packages. cargo-deb writes to target/debian/, and a build is
+# copied here when the target directory is about to be cleaned; the artifact is
+# a build output either way and belongs to a release, not to the tree.
+/packaging/dist/

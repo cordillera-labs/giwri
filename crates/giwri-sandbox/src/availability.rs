@@ -37,7 +37,7 @@ use crate::boundary::{Sandbox, SandboxHandle, TerminalOutcome};
 use crate::failure::{SandboxError, Unavailability, UnavailableReason};
 use crate::spec::SandboxSpec;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -91,28 +91,58 @@ impl fmt::Display for Availability {
 #[must_use]
 pub fn probe(sandbox: &dyn Sandbox, sandbox_root: PathBuf) -> Availability {
     let spec = SandboxSpec::new(sandbox_root, Vec::new(), PROBE_TIMEOUT);
+    let image = sandbox.image();
     match sandbox.launch(&spec).and_then(SandboxHandle::wait) {
         Ok(TerminalOutcome::Exited { code: 0 }) => Availability::Available,
-        Ok(other) => Availability::Unavailable(Unavailability::new(
-            UnavailableReason::ProbeFailed,
-            format!("the probe sandbox {other} rather than completing its setup"),
-        )),
-        Err(SandboxError::Unavailable(unavailability)) => Availability::Unavailable(unavailability),
+        Ok(other) => unavailable(
+            image,
+            Unavailability::new(
+                UnavailableReason::ProbeFailed,
+                format!("the probe sandbox {other} rather than completing its setup"),
+            ),
+        ),
+        Err(SandboxError::Unavailable(unavailability)) => unavailable(image, unavailability),
         // The reported locus is what names the host facility, which is the
         // whole reason every setup step is individually named.
         Err(SandboxError::SetupFailed {
             stage,
             step,
             detail,
-        }) => Availability::Unavailable(Unavailability::new(
-            UnavailableReason::of_step(step),
-            format!("{stage}/{step}: {detail}"),
-        )),
-        Err(other) => Availability::Unavailable(Unavailability::new(
-            UnavailableReason::ProbeFailed,
-            other.to_string(),
-        )),
+        }) => unavailable(
+            image,
+            Unavailability::new(
+                UnavailableReason::of_step(step),
+                format!("{stage}/{step}: {detail}"),
+            ),
+        ),
+        Err(other) => unavailable(
+            image,
+            Unavailability::new(UnavailableReason::ProbeFailed, other.to_string()),
+        ),
     }
+}
+
+/// The diagnosis, attributed to the binary that produced it.
+///
+/// Every unavailability a probe reports names the helper that was probed. The
+/// classification alone is not actionable on an `AppArmor` host: `userns-denied`
+/// against `/usr/lib/giwri/giwri-sandbox-helper` means the profile is missing or
+/// not loaded, while the same classification against a path in a build tree
+/// means no profile could ever have attached, because `AppArmor` names one fixed
+/// path. Only the second half of that sentence tells an operator what to do, and
+/// only the probed path supplies it.
+fn unavailable(image: Option<&Path>, unavailability: Unavailability) -> Availability {
+    let Some(image) = image else {
+        return Availability::Unavailable(unavailability);
+    };
+    Availability::Unavailable(Unavailability::new(
+        unavailability.reason(),
+        format!(
+            "{} (probed helper {})",
+            unavailability.diagnosis(),
+            image.display()
+        ),
+    ))
 }
 
 /// The probe result for this engine process, established once.
@@ -162,14 +192,70 @@ mod tests {
         let unavailability = availability.unavailability().expect("the host refused");
         assert!(!availability.is_available());
         assert_eq!(unavailability.reason(), UnavailableReason::UsernsDenied);
-        assert_eq!(
-            unavailability.diagnosis(),
-            "namespace-creation/uid-map: Operation not permitted (os error 1)"
+        assert!(
+            unavailability
+                .diagnosis()
+                .starts_with("namespace-creation/uid-map: Operation not permitted (os error 1)")
         );
         assert!(
             unavailability
                 .guidance()
                 .contains("apparmor_restrict_unprivileged_userns")
+        );
+    }
+
+    /// The classification alone does not tell an operator whether a profile is
+    /// missing or could never have attached. The probed path does, so every
+    /// diagnosis carries it — including the ones whose own detail names only a
+    /// stage and a step.
+    #[test]
+    fn every_diagnosis_names_the_helper_that_was_probed() {
+        let denied = probed(&HelperReport::SetupFailed {
+            stage: SetupStage::NamespaceCreation,
+            step: SetupStep::UidMap,
+            detail: "Operation not permitted (os error 1)".to_owned(),
+        });
+        let diagnosis = denied.unavailability().unwrap().diagnosis().to_owned();
+        assert!(
+            diagnosis.contains("probed helper "),
+            "the diagnosis attributes itself to a binary: {diagnosis}"
+        );
+        assert!(
+            diagnosis.contains("giwri-sandbox-helper"),
+            "and that binary is the one the sandbox was built around: {diagnosis}"
+        );
+
+        let scratch = tempfile::tempdir().unwrap();
+        let absent = scratch.path().join("absent-helper");
+        let missing = probe(
+            &LinuxNamespaceSandbox::at(&absent),
+            scratch.path().to_path_buf(),
+        );
+        assert!(
+            missing
+                .unavailability()
+                .unwrap()
+                .diagnosis()
+                .contains(&format!("probed helper {}", absent.display())),
+            "a missing helper names the path it was missing from"
+        );
+    }
+
+    /// An implementation with no separate image of its own reports the
+    /// diagnosis unchanged rather than attributing it to a binary that does not
+    /// exist.
+    #[test]
+    fn an_implementation_with_no_image_attributes_nothing() {
+        let scratch = tempfile::tempdir().unwrap();
+        let unsandboxed = Unsandboxed::new();
+        assert_eq!(unsandboxed.image(), None);
+        let availability = probe(&unsandboxed, scratch.path().to_path_buf());
+        assert!(
+            !availability
+                .unavailability()
+                .unwrap()
+                .diagnosis()
+                .contains("probed helper")
         );
     }
 
