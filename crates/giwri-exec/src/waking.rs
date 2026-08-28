@@ -625,7 +625,16 @@ impl fmt::Display for ExecutionFailure {
     }
 }
 
-impl std::error::Error for ExecutionFailure {}
+impl std::error::Error for ExecutionFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Staging(error) => Some(error),
+            Self::RuntimeUnavailable(error) => Some(error),
+            Self::Authorization(error) => Some(error),
+            Self::Unobserved { cause, .. } => Some(cause.as_ref()),
+        }
+    }
+}
 
 /// The harvested evidence of one attempt, for a caller that wants it without
 /// reaching through the record body.
@@ -902,10 +911,7 @@ mod tests {
             .execute(&plan, any_effective_runtime())
             .expect_err("the bootstrap Runtime could not be made authoritative");
 
-        assert!(
-            matches!(failure, ExecutionFailure::RuntimeUnavailable(_)),
-            "an unauthorized attempt is not a workflow outcome: {failure}"
-        );
+        assert!(matches!(failure, ExecutionFailure::RuntimeUnavailable(_)));
         let observed = entries(&timeline);
         assert!(
             !observed.iter().any(|entry| entry.starts_with("launch")),
@@ -923,6 +929,7 @@ mod tests {
                 .to_string()
                 .contains("the bootstrap Runtime could not be durably resolved")
         );
+        assert!(std::error::Error::source(&failure).is_some());
 
         // The same sandbox is reached the moment authorization does finalize,
         // so the assertion above is about the ordering rather than about a
@@ -986,13 +993,13 @@ mod tests {
                 .to_string()
                 .contains("the Waking could not be made authoritative")
         );
+        assert!(std::error::Error::source(&failure).is_some());
         assert_eq!(failure.ambiguous_waking(), None);
         assert!(!failure.may_have_executed());
         assert!(
-            !entries(&timeline)
-                .iter()
-                .any(|entry| entry.starts_with("launch")),
-            "no process was started without a durable Waking"
+            entries(&timeline).is_empty(),
+            "no process was started without a durable Waking: the sandbox records only a \
+             launch, and nothing here reached one"
         );
         assert_eq!(
             registry
@@ -1208,6 +1215,7 @@ mod tests {
         );
         assert!(entries(&timeline).is_empty());
         assert!(failure.to_string().contains("no Waking was authorized"));
+        assert!(std::error::Error::source(&failure).is_some());
     }
 
     /// One per terminal class, through real processes, with the exit status
@@ -1690,6 +1698,119 @@ mod tests {
                 .any(|entry| entry.starts_with("launch:"))
         );
         assert_eq!(waking.as_uuid().get_version_num(), 7);
+    }
+
+    /// The engine's own ambiguity vocabulary is a recorded convenience, not
+    /// the only way to reach [`ExecutionFailure::Unobserved`]. Here nothing
+    /// interrupts a single registry transaction: the payload really spawns,
+    /// really exits `0`, and really leaves its declared slot unreadable — a
+    /// genuine `SlotObservationError::Unreadable`, converted through the
+    /// private `ObservationFailure` seam `finish` returns through, which no
+    /// other test in the workspace drives end to end (every other test
+    /// reaching that conversion constructs `ObservationFailure` directly).
+    /// A permission-denied read is infrastructure the engine could not
+    /// perform, not a workflow outcome, so it is `Unobserved` rather than a
+    /// terminal `WakingResult` inventing either a resolved or a failed slot.
+    #[test]
+    fn a_real_unreadable_slot_after_a_real_process_is_unobserved_not_invented() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::running(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let slot = "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n";
+        let plan = shell(
+            "printf x > dist/report.txt && chmod 000 dist/report.txt",
+            slot,
+        );
+
+        let failure = executor
+            .execute(&plan, any_effective_runtime())
+            .expect_err("the process exited 0 but its declared slot could not be read back");
+
+        assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
+        assert!(failure.may_have_executed());
+        assert!(failure.to_string().contains("may have executed"));
+        let waking = failure
+            .ambiguous_waking()
+            .expect("the process really ran under an authoritative Waking");
+        assert_eq!(waking.as_uuid().get_version_num(), 7);
+
+        assert_eq!(
+            registry.enumerate(Some(RecordKind::Waking)).unwrap().len(),
+            1,
+            "the Waking is authoritative: a process really was spawned under it"
+        );
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .unwrap()
+                .is_empty(),
+            "a permission-denied read invents neither a resolved nor a failed slot"
+        );
+        assert!(
+            entries(&timeline)
+                .iter()
+                .any(|entry| entry.starts_with("launch:")),
+            "the payload really was launched"
+        );
+    }
+
+    /// The sibling of the real slot-observation failure above: the declared
+    /// slot is perfectly readable, but a second, undeclared file the same
+    /// `create` binding also produced is not, so `finish` reaches the
+    /// genuinely different `HarvestEvidenceError` arm of the same private
+    /// `ObservationFailure` conversion instead of the `SlotObservationError`
+    /// one — a real process, through this exact `Executor` instantiation,
+    /// rather than a unit-constructed value.
+    #[test]
+    fn a_real_unreadable_harvest_candidate_after_a_real_process_is_unobserved_not_invented() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::running(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let slot = "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n";
+        let plan = shell(
+            "printf x > dist/report.txt && printf y > dist/other.txt \
+             && chmod 000 dist/other.txt",
+            slot,
+        );
+
+        let failure = executor.execute(&plan, any_effective_runtime()).expect_err(
+            "the declared slot could be read but an undeclared sibling in the same scope \
+             could not be harvested",
+        );
+
+        assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
+        assert!(failure.may_have_executed());
+        assert!(
+            failure.ambiguous_waking().is_some(),
+            "the process really ran under an authoritative Waking"
+        );
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .unwrap()
+                .is_empty(),
+            "a permission-denied read invents no terminal outcome"
+        );
     }
 
     /// Lets the bootstrap Runtime's two admissions and the Waking's own

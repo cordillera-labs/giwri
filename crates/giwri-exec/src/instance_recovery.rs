@@ -905,6 +905,81 @@ mod tests {
             .expect("a Waking was authorized before observation was lost")
     }
 
+    /// A genuine, real-process observation failure through this module's
+    /// own `Executor<Unsandboxed>` instantiation: the payload really exits
+    /// `0` and really leaves an eligible harvest candidate unreadable, so
+    /// `finish` really returns the private `ObservationFailure` conversion
+    /// path that `Executor::execute`'s own closure boxes into
+    /// `ExecutionFailure::Unobserved` — not a registry interruption
+    /// synthesizing the same outcome, which is all `ambiguously` above ever
+    /// drives.
+    #[test]
+    fn a_real_unreadable_harvest_candidate_is_unobserved_not_invented() {
+        let project = Project::new();
+        let plan = shell(
+            "printf x > dist/report.txt && chmod 000 dist/report.txt",
+            "",
+        );
+
+        let failure = project
+            .run(&plan)
+            .expect_err("the harvest candidate could not be read back");
+
+        assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
+        assert!(failure.may_have_executed());
+        let waking = failure
+            .ambiguous_waking()
+            .expect("the process really ran under an authoritative Waking");
+
+        let frontier = project.frontier();
+        let state = frontier.of(plan.activation());
+        assert!(
+            !state.is_terminal(),
+            "a permission-denied read invents no terminal outcome: {state}"
+        );
+        assert_eq!(
+            state
+                .ambiguity()
+                .map(|decision| decision.ambiguous().waking()),
+            Some(waking),
+            "recovery reaches the same ambiguity the executor itself reported"
+        );
+    }
+
+    /// A staging failure through this module's own `Executor<Unsandboxed>`
+    /// instantiation: `shell`'s fixtures only ever declare a `create` scope
+    /// that always assembles, so nothing else here ever reaches
+    /// `Executor::execute`'s staging-failure closure for this exact
+    /// instantiation.
+    #[test]
+    fn a_staging_failure_through_this_instantiation_produces_no_waking() {
+        let project = Project::new();
+        // A `read` scope with no resolved value cannot be assembled.
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon("command = [\"/bin/true\"]\n"),
+            &runtime_of("command = [\"/bin/true\"]\n"),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(
+                BindingKind::Read,
+                ViewPath::new("/input").expect("an absolute view path"),
+            )]),
+        );
+
+        let failure = project.run(&plan).expect_err("the view is unassemblable");
+
+        assert!(matches!(failure, ExecutionFailure::Staging(_)));
+        assert!(!failure.may_have_executed());
+        let frontier = project.frontier();
+        assert_eq!(
+            frontier.of(plan.activation()),
+            &FrontierState::NoAttemptAuthorized,
+            "a staging failure is not a half-created Waking"
+        );
+    }
+
     // ------------------------------------------------------------------
     // The inferred-state table, one test per row.
     // ------------------------------------------------------------------

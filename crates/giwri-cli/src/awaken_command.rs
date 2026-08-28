@@ -1752,6 +1752,250 @@ mod tests {
         );
     }
 
+    /// `giwri-cli` links its own compiled copy of the private
+    /// `ObservationFailure` conversion path `giwri_exec::waking::Executor`
+    /// reports a genuinely unreadable slot through. This drives a real
+    /// process — through this crate's own linked `Executor::execute` — that
+    /// really exits `0` and really leaves its declared slot unreadable, so
+    /// that copy is exercised by an actual failure rather than only by
+    /// pattern-matching `ExecutionFailure`'s already-known variants, which is
+    /// all the production mapping above ever does.
+    #[test]
+    fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
+        let project = project();
+        let document = concat!(
+            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"r\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\n",
+            "command = [\"/bin/sh\", \"-c\", ",
+            "\"printf x > dist/report.txt && chmod 000 dist/report.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
+        );
+        let ritual = giwri_definition::RitualDocument::parse(document)
+            .unwrap()
+            .ritual;
+        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let summon_name = Name::new("build").unwrap();
+        let summon = graph.ritual().summons[&summon_name].clone();
+        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+            .expect("the fixture declares this Summon");
+
+        let objects = LocalObjectStore::create(project.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+        let cache = MaterializationCache::under(project.path());
+        let sandbox = AnySandbox::None(Unsandboxed::new());
+
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            summon_name,
+            &summon,
+            runtime.definition(),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(
+                giwri_definition::BindingKind::Create,
+                giwri_definition::ViewPath::new("/dist").unwrap(),
+            )]),
+        );
+        let executor = Executor::new(
+            &content,
+            &registry,
+            &sandbox,
+            &cache,
+            project.path().join("work"),
+            ExecutorInstanceId::generate(),
+        );
+
+        let failure = executor
+            .execute(&plan, runtime)
+            .expect_err("the process exited 0 but its declared slot could not be read back");
+
+        assert!(
+            matches!(failure, ExecutionFailure::Unobserved { .. }),
+            "a permission-denied slot read is an observation failure: {failure}"
+        );
+        assert!(failure.may_have_executed());
+        assert!(failure.to_string().contains("may have executed"));
+        assert!(
+            failure.ambiguous_waking().is_some(),
+            "the process really ran under an authoritative Waking"
+        );
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .unwrap()
+                .is_empty(),
+            "a permission-denied read invents no terminal outcome"
+        );
+        let source = std::error::Error::source(&failure)
+            .expect("the boxed cause chains to the permission-denied read that caused it");
+        assert!(
+            std::error::Error::source(source).is_some(),
+            "the private ObservationFailure this crate never names chains to the read error too"
+        );
+    }
+
+    /// The sibling of the slot-observation case above: the declared slot is
+    /// perfectly readable, but a second, undeclared file the same `create`
+    /// binding also produced is not, so the failure surfaces during harvest
+    /// rather than during slot observation — a genuinely different arm of
+    /// the same private `ObservationFailure` conversion path, driven the
+    /// same direct way through this crate's own linked `Executor::execute`.
+    #[test]
+    fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved() {
+        let project = project();
+        let document = concat!(
+            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"r\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\n",
+            "command = [\"/bin/sh\", \"-c\", ",
+            "\"printf x > dist/report.txt && printf y > dist/other.txt \
+              && chmod 000 dist/other.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
+        );
+        let ritual = giwri_definition::RitualDocument::parse(document)
+            .unwrap()
+            .ritual;
+        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let summon_name = Name::new("build").unwrap();
+        let summon = graph.ritual().summons[&summon_name].clone();
+        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+            .expect("the fixture declares this Summon");
+
+        let objects = LocalObjectStore::create(project.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+        let cache = MaterializationCache::under(project.path());
+        let sandbox = AnySandbox::None(Unsandboxed::new());
+
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            summon_name,
+            &summon,
+            runtime.definition(),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(
+                giwri_definition::BindingKind::Create,
+                giwri_definition::ViewPath::new("/dist").unwrap(),
+            )]),
+        );
+        let executor = Executor::new(
+            &content,
+            &registry,
+            &sandbox,
+            &cache,
+            project.path().join("work"),
+            ExecutorInstanceId::generate(),
+        );
+
+        let failure = executor.execute(&plan, runtime).expect_err(
+            "the declared slot could be read but an undeclared sibling in the same scope \
+             could not be harvested",
+        );
+
+        assert!(
+            matches!(failure, ExecutionFailure::Unobserved { .. }),
+            "a permission-denied harvest read is an observation failure: {failure}"
+        );
+        assert!(failure.may_have_executed());
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::WakingResult))
+                .unwrap()
+                .is_empty(),
+            "a permission-denied read invents no terminal outcome"
+        );
+        let source = std::error::Error::source(&failure)
+            .expect("the boxed cause chains to the permission-denied read that caused it");
+        assert!(
+            std::error::Error::source(source).is_some(),
+            "the private ObservationFailure this crate never names chains to the read error too"
+        );
+    }
+
+    /// The third arm of the same private `ObservationFailure` conversion
+    /// path: the process really runs and every observation of it succeeds,
+    /// but the terminal group's own registry transaction cannot be made
+    /// durable, so the boxed cause this crate's linked `Executor::execute`
+    /// hands back is an `ExecutionRecordError` rather than a filesystem one.
+    #[test]
+    fn a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved() {
+        let project = project();
+        let document = concat!(
+            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"r\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\n",
+            "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n",
+        );
+        let ritual = giwri_definition::RitualDocument::parse(document)
+            .unwrap()
+            .ritual;
+        let graph = giwri_definition::ValidatedRitual::validate(ritual).unwrap();
+        let summon_name = Name::new("build").unwrap();
+        let summon = graph.ritual().summons[&summon_name].clone();
+        let runtime = giwri_definition::effective_runtime(&graph, &summon_name)
+            .expect("the fixture declares this Summon");
+
+        let objects = LocalObjectStore::create(project.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        // The bootstrap Runtime's two admissions and the Waking's own
+        // transaction are the first three crossings; the terminal group's is
+        // the fourth, which this observer stops.
+        let registry = DurableRecordRegistry::observed_by(
+            project.path(),
+            content.clone(),
+            DurabilityObservation::by(Arc::new(StopAtNthTransaction::new(
+                RegistryFailPoint::BeforeFinalizationBarrier,
+                4,
+            ))),
+        )
+        .unwrap();
+        let cache = MaterializationCache::under(project.path());
+        let sandbox = AnySandbox::None(Unsandboxed::new());
+
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            summon_name,
+            &summon,
+            runtime.definition(),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new(Vec::new()),
+        );
+        let executor = Executor::new(
+            &content,
+            &registry,
+            &sandbox,
+            &cache,
+            project.path().join("work"),
+            ExecutorInstanceId::generate(),
+        );
+
+        let failure = executor
+            .execute(&plan, runtime)
+            .expect_err("the terminal group's own transaction was interrupted");
+
+        assert!(
+            matches!(failure, ExecutionFailure::Unobserved { .. }),
+            "an unrecordable terminal group is an observation failure: {failure}"
+        );
+        assert!(failure.may_have_executed());
+        let source = std::error::Error::source(&failure)
+            .expect("the boxed cause chains to the storage failure that caused it");
+        assert!(
+            std::error::Error::source(source).is_some(),
+            "the private ObservationFailure this crate never names chains to the storage \
+             failure too"
+        );
+    }
+
     #[test]
     fn select_real_sandbox_chooses_by_availability_alone() {
         let selected = select_real_sandbox(
