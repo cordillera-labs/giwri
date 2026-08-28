@@ -43,6 +43,20 @@ oci-client = { version = "0.17", default-features = false, features = [
     "rustls-tls",
 ] }
 ocirender = "0.2.2"
+# Test-only, and only in `giwri-sandbox`'s dev-dependencies. The M2.2 §10
+# network conformance specimen needs a TLS endpoint and a certificate authority
+# it can bake into a fixture realization's own trust store, and it must reach
+# neither the internet nor this host's trust state to get them. `rustls` and
+# `rustls-native-certs` are already in the graph beneath `oci-client`;
+# `rcgen` adds the authority, and rides the same `aws-lc-rs` provider `rustls`
+# already selected rather than pulling a second cryptographic backend in.
+rcgen = { version = "0.14", default-features = false, features = [
+    "crypto",
+    "pem",
+    "aws_lc_rs",
+] }
+rustls = "0.23"
+rustls-native-certs = "0.8"
 # GIWRI owns its provider blob cache, so GIWRI verifies it: a cached blob is
 # trusted only after being re-hashed against the digest that names it
 # (the spike §6.2 proved a corrupted entry must be caught rather than used).

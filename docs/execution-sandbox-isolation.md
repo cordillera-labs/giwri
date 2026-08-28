@@ -41,7 +41,7 @@ Behaviour 1 is stated as absence rather than refusal deliberately. A denied requ
 
 Three of the ten hold with a caveat that this document states rather than rounds off:
 
-- **The network grant is coarse (5).** Denial is exact: an empty network namespace in which even loopback is unreachable and the failure is an immediate `ENETUNREACH` rather than a timeout. A grant, however, keeps the engine's own network namespace, which is all-or-nothing and does **not** meet "only to the extent declared". The graduated grant is deferred with its candidate mechanisms in `DEFERRED.md`.
+- **The network grant is coarse (5).** Denial is exact: an empty network namespace in which even loopback is unreachable and the failure is an immediate `ENETUNREACH` rather than a timeout. A grant, however, keeps the engine's own network namespace, which is all-or-nothing and does **not** meet "only to the extent declared". The graduated grant is deferred with its candidate mechanisms in `DEFERRED.md`. The exact model, and where a granted Waking's DNS and TLS facilities come from, is "The network model, and where DNS and TLS come from" below.
 - **Only the wall-clock ceiling is populated (7).** The sandbox specification carries per-Waking `setrlimit` ceilings — CPU, address space, file size, descriptors, processes, core — and the helper applies every one it is given. The executor currently gives it none, so in the product path the timeout is the only ceiling actually in force. The seam is real and the gap is one call site, not a redesign.
 - **Infrastructure failure is classified precisely and recorded coarsely (9).** The boundary distinguishes unavailability, refusal, per-step setup failure, and spawn failure, and every setup step is individually named. The `WakingResult` flattens all of them to one detail code with the boundary's rendered message as prose. A reader can see *that* the process never ran and read why; it cannot branch on the reason structurally.
 
@@ -193,6 +193,75 @@ rest of `/` and no write access, because the helper writes it before
 `chroot` is not an alternative to `pivot_root`: it leaves the old root reachable through any retained descriptor, whereas `pivot_root` followed by a detaching unmount removes it from the mount namespace entirely.
 
 The engine monitors the sandbox via the ordinary Waking lifecycle: wait for the helper's report, harvest outputs from writable mounts, record `WakingResult`. If the engine exits first, `PDEATHSIG` collapses the whole namespace.
+
+### The network model, and where DNS and TLS come from
+
+Frozen behaviour 5 is two mechanisms with nothing in between, and this is the
+whole of what V1 implements.
+
+| Authority | Mechanism | What the payload observes |
+| --- | --- | --- |
+| Denied — no `network` capability | Stage 1 adds `CLONE_NEWNET` | An empty network namespace: `lo` exists, it is **down**, and every connection — loopback included — fails immediately with `ENETUNREACH` rather than hanging |
+| Granted — the `network` capability | Stage 1 omits `CLONE_NEWNET` | The engine's own network namespace, entire: the same interfaces, the same routes, the same reachability the engine has |
+
+There is no third state, no per-destination filter, and no partial grant. A
+granted Waking is as reachable as the engine that launched it, which is coarse,
+does **not** meet "only to the extent declared", and is recorded as coarse
+wherever the effective envelope is reported. `DEFERRED.md` carries the graduated
+grant and its candidate mechanisms.
+
+Two consequences follow that are easy to state wrongly, so they are stated here.
+
+**Denial is not a firewall; it is the absence of a network.** Nothing is
+consulted, nothing is refused, and no policy is evaluated. The payload has no
+usable interface, so there is nothing for a policy to be about. This is the same
+shape as behaviour 1: absence rather than refusal, so a payload cannot probe
+authority through the shape of its own failures.
+
+**A grant carries no configuration with it.** Reachability is a namespace; DNS
+and TLS are userspace, and GIWRI supplies neither.
+
+> **GIWRI never copies host resolver configuration, host name databases, or host
+> trust state into a sandbox. `/etc/resolv.conf`, `/etc/hosts`,
+> `/etc/nsswitch.conf`, and `/etc/ssl` inside a sandbox are whatever the
+> resolved Runtime realization projected there, or they do not exist.**
+
+That is a direct consequence of how the root is built rather than a rule applied
+on top of it. The private root is a `tmpfs`; the only things mounted into it are
+the realization's projected userspace, the declared scopes, and GIWRI's own
+`/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among the facilities
+GIWRI reserves, so there is no path by which GIWRI could supply one. A Waking
+that needs to resolve names or validate certificates gets those facilities from
+provider-supplied userspace — which is exactly the M2.2 law that the OCI
+provider supplies executable userspace and GIWRI supplies authority.
+
+The practical reading for an author: a Runtime whose image ships no CA bundle
+will fail TLS verification inside the sandbox even with `network` granted, and
+that is correct behaviour rather than a sandbox defect. The fix is a realization
+that carries its own trust store, not an engine that lends the payload the
+host's.
+
+**How this is measured.** `crates/giwri-sandbox/tests/network_conformance.rs`
+holds the specimen, hermetically and on the loopback interface. A throwaway
+certificate authority is minted in the test process, signs a leaf for a name
+under RFC 6761's reserved `.test`, and is baked into a fixture realization's own
+`/etc/ssl/certs`; the same realization ships the `/etc/nsswitch.conf`,
+`/etc/hosts`, and `/etc/resolv.conf` that a name lookup reads. The payload —
+built by the same `cargo test`, not a checked-in artifact — resolves the name
+through `getaddrinfo(3)`, connects, loads the operating-system trust store the
+way any TLS client does, and completes a verified exchange. With `network`
+granted it succeeds and reports exactly one trust anchor; without it the
+endpoint is unreachable and the interface list is `lo` alone. That the same
+authority is rejected by *this host's* trust store is asserted unconditionally,
+so a passing granted case cannot be explained by ambient trust.
+
+Name resolution in that specimen goes through the realization's hosts database
+rather than over a wire, and the file says so rather than implying otherwise.
+The claim it measures is that every input to a payload's name resolution comes
+from the projected userspace; a resolver of GIWRI's own could not strengthen it,
+because `resolv.conf` names a server only on port 53, which an unprivileged test
+process cannot bind. A specimen that resolves over a socket it owns waits on the
+graduated network grant.
 
 ### Availability is established by launching, and unavailability is refusal
 

@@ -25,5 +25,15 @@ nix = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 
+# `tests/network_conformance.rs` only. The specimen stands up a real TLS
+# endpoint on the loopback interface, signs its certificate with a throwaway
+# authority, and bakes that authority into a fixture Runtime realization's own
+# `/etc/ssl/certs` — which is how it proves that provider-supplied userspace,
+# rather than anything ambient on this host, is what a sandboxed payload
+# validates against. None of this reaches the shipped crate.
+rcgen = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+
 [lints]
 workspace = true
