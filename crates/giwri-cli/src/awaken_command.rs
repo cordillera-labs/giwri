@@ -174,6 +174,15 @@ pub struct AwakenVisit {
     pub summon: String,
     pub disposition: String,
     pub attempted: bool,
+    /// The live reason a known-never-launched attempt gave, rendered for the
+    /// operator. An annotation, not a recorded fact: the durable `WakingResult`
+    /// carries the registered detail code, and this carries the prose the
+    /// engine still held when the attempt was decided — a refused sandbox
+    /// specification, an unstartable image, an undeliverable secret — which
+    /// would otherwise be invisible until someone re-derived it. Absent for
+    /// every attempt whose payload actually ran.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub diagnostic: Option<String>,
 }
 
 fn disposition_keyword(disposition: Disposition) -> &'static str {
@@ -195,7 +204,12 @@ pub struct AwakenPayload {
     pub visits: Vec<AwakenVisit>,
 }
 
-fn payload(entries: &[String], sandbox: SandboxKind, traversal: &Traversal) -> AwakenPayload {
+fn payload(
+    entries: &[String],
+    sandbox: SandboxKind,
+    traversal: &Traversal,
+    diagnostics: &BTreeMap<Name, String>,
+) -> AwakenPayload {
     AwakenPayload {
         entries: entries.to_vec(),
         sandbox: sandbox.keyword().to_owned(),
@@ -206,6 +220,7 @@ fn payload(entries: &[String], sandbox: SandboxKind, traversal: &Traversal) -> A
                 summon: visit.summon().as_str().to_owned(),
                 disposition: disposition_keyword(visit.disposition()).to_owned(),
                 attempted: visit.attempted(),
+                diagnostic: diagnostics.get(visit.summon()).cloned(),
             })
             .collect(),
     }
@@ -240,7 +255,12 @@ fn summary_line(payload: &AwakenPayload) -> String {
             .visits
             .iter()
             .filter(|visit| visit.attempted && visit.disposition != "resolved")
-            .map(|visit| format!("{} ({})", visit.summon, visit.disposition))
+            .map(|visit| match &visit.diagnostic {
+                Some(diagnostic) => {
+                    format!("{} ({}: {diagnostic})", visit.summon, visit.disposition)
+                }
+                None => format!("{} ({})", visit.summon, visit.disposition),
+            })
             .collect();
         format!(
             "awakened: {resolved}/{attempted} summon(s) resolved; not resolved: {}",
@@ -297,6 +317,9 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     content: &'engine ContentStore<LocalObjectStore>,
     registry: &'engine DurableRecordRegistry,
     events: Option<&'ev mut dyn Write>,
+    /// The live never-launched reason per Summon, kept for the operator
+    /// report. See [`AwakenVisit::diagnostic`] — annotation, never authority.
+    diagnostics: BTreeMap<Name, String>,
 }
 
 impl<S: Sandbox> Engine<'_, '_, S> {
@@ -530,6 +553,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
         let disposition = attempt.disposition();
         let waking = attempt.waking().waking();
+        if let giwri_exec::AttemptOutcome::NeverLaunched(failure) = attempt.result().outcome() {
+            // The durable record keeps the registered detail code; the prose
+            // reason is live-only, and this is its last chance to reach the
+            // operator instead of evaporating with this value.
+            self.diagnostics.insert(name.clone(), failure.to_string());
+        }
         if let Some(ActivationFate::Resolved(resolution)) = attempt.fate() {
             self.resolutions.insert(name.clone(), resolution.clone());
         }
@@ -854,13 +883,14 @@ fn run_observed(
         content: content.as_ref(),
         registry: &registry,
         events: events_out,
+        diagnostics: BTreeMap::new(),
     };
 
     let traversal =
         traverse(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
 
     let entries: Vec<String> = entry.to_vec();
-    let rendered_payload = payload(&entries, sandbox_kind, &traversal);
+    let rendered_payload = payload(&entries, sandbox_kind, &traversal, &engine.diagnostics);
     let sound = is_sound(&rendered_payload);
     // The completed path, stated rather than implied. Every early return above
     // removes the same directory through the same guard.
@@ -1010,6 +1040,28 @@ mod tests {
             .expect("the attempt itself is authorized and its known outcome is reported");
         assert!(!sound, "{payload:?}");
         assert_eq!(payload.visits[0].disposition, "execution_failed");
+
+        // The registered detail code is all the durable record keeps; the
+        // live reason must reach the operator instead of evaporating.
+        let diagnostic = payload.visits[0]
+            .diagnostic
+            .as_deref()
+            .expect("a known never-launched attempt explains itself");
+        assert!(
+            diagnostic.contains("could not be delivered"),
+            "the diagnostic carries the live prose reason: {diagnostic}"
+        );
+        assert!(
+            render_summary(&payload).contains(diagnostic),
+            "and the human summary repeats it beside the disposition"
+        );
+        assert!(
+            payload
+                .visits
+                .iter()
+                .all(|visit| visit.disposition != "resolved" || visit.diagnostic.is_none()),
+            "an attempt whose payload ran carries no diagnostic"
+        );
     }
 
     /// `--secret` must be `<reference>=<VARIABLE>`, and a malformed selection
