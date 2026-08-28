@@ -18,10 +18,41 @@ use crate::runtime_realization::{
     EnvironmentContribution, ProviderAuthority, ProviderFacts, ProviderRefusal, ProviderText,
     RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
 };
-use giwri_definition::Name;
+use giwri_definition::{
+    EffectiveRuntime, Name, RitualDocument, ValidatedRitual, effective_runtime,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// A minimal graph whose one Summon, `only`, resolves to one Runtime, kept
+/// alive for the lifetime of the test binary.
+///
+/// Many call sites across this crate's test modules need *some*
+/// [`EffectiveRuntime`] to hand `giwri_exec::waking::Executor::execute` and
+/// do not care which pinned definition it names — R3 only requires that an
+/// unsandboxed Waking resolves *a* bootstrap Runtime before it launches, not
+/// that every fixture thread its own graph through to prove it. Tests that
+/// do care what the definition says build their own graph instead.
+fn shared_graph() -> &'static ValidatedRitual {
+    static GRAPH: OnceLock<ValidatedRitual> = OnceLock::new();
+    GRAPH.get_or_init(|| {
+        let document = "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\n\
+             default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+             [ritual.summon.only]\ncommand = [\"make\"]\n";
+        let ritual = RitualDocument::parse(document)
+            .expect("the fixture parses")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture validates")
+    })
+}
+
+/// The Runtime any fixture Waking may be resolved under, when the test's own
+/// point is elsewhere.
+pub(crate) fn any_effective_runtime() -> EffectiveRuntime<'static> {
+    effective_runtime(shared_graph(), &name("only")).expect("the fixture declares this Summon")
+}
 
 /// A canonical name, for a fixture that has no reason to handle a refusal.
 pub(crate) fn name(text: &str) -> Name {

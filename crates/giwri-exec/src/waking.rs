@@ -57,6 +57,7 @@
 //! the effective ceiling all already are.
 
 use crate::activation::{ActivationPlan, plan_reuse};
+use crate::bootstrap_runtime::BootstrapProvider;
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeSummary, EvidenceRetention,
     ExecutionRecordError, HarvestEvidenceError, HarvestedValue, Waking, WakingResult,
@@ -66,6 +67,7 @@ use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::input_conflict::TerminalDisposition;
 use crate::materialization_cache::MaterializationCache;
 use crate::process_environment::EffectiveEnvironment;
+use crate::runtime_resolution::{ResolutionRequest, RuntimeResolutionError, resolve_runtime};
 use crate::slot_observation::{SlotObservation, SlotObservationError, observe_slots};
 use crate::terminal::{AttemptOutcome, TerminalClassification, classify};
 use crate::view_assembly::{AssemblyError, assemble};
@@ -73,7 +75,7 @@ use giwri_core::{
     ClockQuality, ExecutorInstanceId, ObservationDuration, ObservationTimestamp, RecordKind,
     WakingId,
 };
-use giwri_definition::Disposition;
+use giwri_definition::{Disposition, EffectiveRuntime};
 use giwri_sandbox::{
     NetworkAuthority, Sandbox, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
     TerminalOutcome, Writability,
@@ -202,15 +204,30 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
     /// Runs one attempt at `plan`, in the frozen order.
     ///
+    /// `runtime` is the exact pinned Runtime definition this Summon resolved
+    /// to (R0/R1). When this executor's sandbox is
+    /// [`SandboxKind::Unsandboxed`], every attempt obtains a fresh weak
+    /// bootstrap Runtime realization (R3) before its Waking is authorized —
+    /// see [`crate::bootstrap_runtime`] — and the operation is recorded
+    /// durably whether or not the attempt beyond it ever runs. A sandboxed
+    /// executor does not yet consult `runtime` at all: sandboxed provider
+    /// realization is a later milestone, and this parameter exists now so a
+    /// caller need not be revised twice.
+    ///
     /// # Errors
     ///
-    /// Returns [`ExecutionFailure::Staging`] or
-    /// [`ExecutionFailure::Authorization`] when the attempt was never
+    /// Returns [`ExecutionFailure::RuntimeUnavailable`] when the bootstrap
+    /// Runtime could not be durably resolved, [`ExecutionFailure::Staging`]
+    /// or [`ExecutionFailure::Authorization`] when the attempt was never
     /// authorized and no Waking exists, and [`ExecutionFailure::Unobserved`]
     /// when a Waking was authorized and the engine could not observe what
     /// became of it — a state left ambiguous on purpose rather than resolved
     /// by invention.
-    pub fn execute(&self, plan: &ActivationPlan) -> Result<Attempt, ExecutionFailure> {
+    pub fn execute(
+        &self,
+        plan: &ActivationPlan,
+        runtime: EffectiveRuntime<'_>,
+    ) -> Result<Attempt, ExecutionFailure> {
         // Reuse planning, before anything is staged: a cache decision must
         // never be reached after a view has been built for it to invalidate.
         let reuse = plan_reuse(plan.reuse());
@@ -219,6 +236,29 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let view_root = attempt_root.join("view");
         let view = assemble(plan.view(), self.content, self.cache, &view_root)
             .map_err(|error| ExecutionFailure::Staging(Box::new(error)))?;
+
+        // R3: an unsandboxed Waking's launch flows through the bootstrap
+        // Runtime realization boundary — a durable, authorized, honestly
+        // weak RuntimeResolution/RuntimeResolutionResult, obtained fresh for
+        // every attempt (§6) and admitted before this Waking is — rather
+        // than starting a process against ambient host state with no
+        // retained authority for having done so. R6 links the Waking body
+        // to this result and refuses authorization without one; this seam
+        // only obtains and records it.
+        if self.sandbox.kind() == SandboxKind::Unsandboxed {
+            let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
+            if let Err(error) = resolve_runtime(
+                self.content,
+                self.registry,
+                &BootstrapProvider::new(),
+                &request,
+                self.clock,
+            ) {
+                drop(view.discard());
+                drop(std::fs::remove_dir_all(&attempt_root));
+                return Err(ExecutionFailure::RuntimeUnavailable(Box::new(error)));
+            }
+        }
 
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
         let envelope = EnvelopeSummary::of_view(
@@ -520,6 +560,10 @@ pub enum ExecutionFailure {
     /// this is an infrastructure/staging failure rather than a declared input
     /// the workflow did not provide.
     Staging(Box<AssemblyError>),
+    /// The bootstrap Runtime this unsandboxed attempt would run under could
+    /// not be durably resolved (R3). No Waking exists: this is checked
+    /// before authorization, exactly as a staging failure is.
+    RuntimeUnavailable(Box<RuntimeResolutionError>),
     /// The Waking could not be made authoritative. No process was started,
     /// because nothing authorized one.
     Authorization(Box<ExecutionRecordError>),
@@ -542,7 +586,7 @@ impl ExecutionFailure {
     #[must_use]
     pub const fn ambiguous_waking(&self) -> Option<WakingId> {
         match self {
-            Self::Staging(_) | Self::Authorization(_) => None,
+            Self::Staging(_) | Self::RuntimeUnavailable(_) | Self::Authorization(_) => None,
             Self::Unobserved { waking, .. } => Some(*waking),
         }
     }
@@ -562,6 +606,11 @@ impl fmt::Display for ExecutionFailure {
                 f,
                 "the private execution view could not be staged, so no Waking was authorized: \
                  {error}"
+            ),
+            Self::RuntimeUnavailable(error) => write!(
+                f,
+                "the bootstrap Runtime could not be durably resolved, so no Waking was \
+                 authorized: {error}"
             ),
             Self::Authorization(error) => write!(
                 f,
@@ -596,6 +645,7 @@ mod tests {
     use super::*;
     use crate::activation::{AttemptCoordinates, DEFAULT_CEILING};
     use crate::materialization_cache::CopyMechanism;
+    use crate::runtime_fixture::any_effective_runtime;
     use crate::scheduler::{ActivationDecider, traverse};
     use crate::terminal::{AttemptAuthority, DetailCode, DispositionDetail};
     use crate::view_assembly::{BoundScope, ViewSpec};
@@ -827,8 +877,9 @@ mod tests {
     }
 
     /// **The load-bearing invariant.** The registry cannot finalize the
-    /// Waking, and the sandbox — which records every launch it is asked for —
-    /// was never reached.
+    /// bootstrap `RuntimeResolution` a fresh unsandboxed attempt now obtains
+    /// first (R3), so no Waking follows it either, and the sandbox — which
+    /// records every launch it is asked for — was never reached.
     #[test]
     fn no_user_process_is_started_when_the_waking_cannot_be_made_authoritative() {
         let engine = engine();
@@ -848,11 +899,11 @@ mod tests {
 
         let plan = shell("printf ran > /dev/null", "");
         let failure = executor
-            .execute(&plan)
-            .expect_err("the Waking could not be made authoritative");
+            .execute(&plan, any_effective_runtime())
+            .expect_err("the bootstrap Runtime could not be made authoritative");
 
         assert!(
-            matches!(failure, ExecutionFailure::Authorization(_)),
+            matches!(failure, ExecutionFailure::RuntimeUnavailable(_)),
             "an unauthorized attempt is not a workflow outcome: {failure}"
         );
         let observed = entries(&timeline);
@@ -867,7 +918,11 @@ mod tests {
         );
         assert!(!failure.may_have_executed());
         assert!(registry.is_empty(), "and nothing became authoritative");
-        assert!(!failure.to_string().is_empty());
+        assert!(
+            failure
+                .to_string()
+                .contains("the bootstrap Runtime could not be durably resolved")
+        );
 
         // The same sandbox is reached the moment authorization does finalize,
         // so the assertion above is about the ordering rather than about a
@@ -881,12 +936,77 @@ mod tests {
             engine.workspace().join("second"),
             ExecutorInstanceId::generate(),
         );
-        reached.execute(&plan).expect("the attempt completed");
+        reached
+            .execute(&plan, any_effective_runtime())
+            .expect("the attempt completed");
         assert!(
             entries(&timeline)
                 .iter()
                 .any(|entry| entry.starts_with("launch:")),
             "the same sandbox is reached the moment authorization finalizes"
+        );
+    }
+
+    /// The bootstrap Runtime's two admissions finalize durably, and the
+    /// Waking's own transaction — the third crossing — is the one that is
+    /// interrupted: `ExecutionFailure::Authorization` distinctly from R3's
+    /// `RuntimeUnavailable`, with no process ever reached.
+    #[test]
+    fn a_waking_that_cannot_be_made_authoritative_is_distinguished_from_a_runtime_failure() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(
+            giwri_store::InterruptedAt::arrival(
+                giwri_store::DurabilityPoint::Registry(
+                    RegistryFailPoint::BeforeFinalizationBarrier,
+                ),
+                3,
+            ),
+        )));
+        let sandbox = Watched::refusing(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let failure = executor
+            .execute(
+                &shell("printf ran > /dev/null", ""),
+                any_effective_runtime(),
+            )
+            .expect_err("the Waking's own transaction was interrupted");
+
+        assert!(matches!(failure, ExecutionFailure::Authorization(_)));
+        assert!(
+            failure
+                .to_string()
+                .contains("the Waking could not be made authoritative")
+        );
+        assert_eq!(failure.ambiguous_waking(), None);
+        assert!(!failure.may_have_executed());
+        assert!(
+            !entries(&timeline)
+                .iter()
+                .any(|entry| entry.starts_with("launch")),
+            "no process was started without a durable Waking"
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RuntimeResolution))
+                .unwrap()
+                .len(),
+            1,
+            "the bootstrap Runtime's two admissions became durable before the interruption"
+        );
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::Waking))
+                .unwrap()
+                .is_empty()
         );
     }
 
@@ -910,7 +1030,7 @@ mod tests {
         );
 
         executor
-            .execute(&shell("exit 0", ""))
+            .execute(&shell("exit 0", ""), any_effective_runtime())
             .expect("the attempt completed");
 
         let observed = entries(&timeline);
@@ -938,6 +1058,114 @@ mod tests {
         assert_eq!(
             registry.enumerate(Some(RecordKind::Waking)).unwrap().len(),
             1
+        );
+    }
+
+    /// R3: an unsandboxed attempt obtains a durable, weak bootstrap
+    /// `RuntimeResolution`/`RuntimeResolutionResult` before its Waking, and a
+    /// second, independent attempt performs its own fresh operation rather
+    /// than reusing the first — §6's "no reuse across Wakings" law, observed
+    /// through the executor rather than through the provider directly.
+    #[test]
+    fn an_unsandboxed_waking_resolves_a_fresh_weak_bootstrap_runtime_before_authorization() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::running(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("the attempt completed");
+
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RuntimeResolution))
+                .unwrap()
+                .len(),
+            1,
+            "one authoritative RuntimeResolution precedes the one Waking"
+        );
+        let results = registry
+            .enumerate(Some(RecordKind::RuntimeResolutionResult))
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        let bytes = engine.store.load(&results[0].digest()).unwrap();
+        let result = crate::runtime_resolution::RuntimeResolutionResult::decode(&bytes)
+            .expect("a body it wrote");
+        let realization = result
+            .realization()
+            .expect("the bootstrap provider never refuses");
+        assert_eq!(
+            realization.identity().strength(),
+            crate::runtime_realization::RealizationStrength::Weak,
+            "the bootstrap realization never claims a comparable identity"
+        );
+        assert!(
+            !realization.provenance().is_empty(),
+            "coarse non-secret provenance is still stated"
+        );
+
+        // A second, independent attempt (a fresh Activation, as every call to
+        // `shell` mints) performs its own operation: the first's weak
+        // realization is never treated as available for another Waking.
+        executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("the second attempt completed");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RuntimeResolution))
+                .unwrap()
+                .len(),
+            2,
+            "the second attempt performed its own authoritative operation rather than reusing \
+             the first's weak realization"
+        );
+        assert_eq!(
+            registry.enumerate(Some(RecordKind::Waking)).unwrap().len(),
+            2
+        );
+    }
+
+    /// The bootstrap Runtime resolution seam is gated strictly on
+    /// [`SandboxKind::Unsandboxed`]: an executor whose sandbox claims
+    /// kernel-enforced isolation never performs — or falls back to — the
+    /// bootstrap path merely because that sandbox happens to refuse the
+    /// launch. Sandbox unavailability stays a refusal recorded upstream of
+    /// this executor (see `giwri_sandbox::probe`); it is never silently
+    /// downgraded into an unsandboxed attempt here.
+    #[test]
+    fn a_sandboxed_attempt_never_performs_bootstrap_runtime_resolution() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::claiming_isolation(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let attempt = executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("a refused launch is still a known, recorded outcome");
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::RuntimeResolution))
+                .unwrap()
+                .is_empty(),
+            "a sandboxed request never routes through the bootstrap provider"
         );
     }
 
@@ -970,7 +1198,7 @@ mod tests {
         );
 
         let failure = executor
-            .execute(&plan)
+            .execute(&plan, any_effective_runtime())
             .expect_err("the view is unassemblable");
         assert!(matches!(failure, ExecutionFailure::Staging(_)));
         assert!(!failure.may_have_executed());
@@ -1042,7 +1270,9 @@ mod tests {
 
         for (plan, disposition, code) in cases {
             let ran = format!("{:?}", plan.command());
-            let attempt = executor.execute(&plan).expect("the attempt completed");
+            let attempt = executor
+                .execute(&plan, any_effective_runtime())
+                .expect("the attempt completed");
             assert_eq!(attempt.disposition(), disposition, "for {ran}");
             assert_eq!(
                 attempt
@@ -1090,10 +1320,13 @@ mod tests {
         // The process succeeds, writes one slot, and writes the other as
         // something the collection adapter refuses.
         let partial = executor
-            .execute(&shell(
-                "printf done > dist/report.txt; printf 'not json' > dist/items.json",
-                slots,
-            ))
+            .execute(
+                &shell(
+                    "printf done > dist/report.txt; printf 'not json' > dist/items.json",
+                    slots,
+                ),
+                any_effective_runtime(),
+            )
             .expect("the attempt completed");
 
         assert_eq!(partial.disposition(), Disposition::ContractFailed);
@@ -1126,10 +1359,13 @@ mod tests {
         // And the same graph with both slots satisfied resolves, so the
         // assertion above is about the contract rather than about the run.
         let whole = executor
-            .execute(&shell(
-                "printf done > dist/report.txt; printf '[1,2]' > dist/items.json",
-                slots,
-            ))
+            .execute(
+                &shell(
+                    "printf done > dist/report.txt; printf '[1,2]' > dist/items.json",
+                    slots,
+                ),
+                any_effective_runtime(),
+            )
             .expect("the attempt completed");
         assert_eq!(whole.disposition(), Disposition::Resolved);
         let resolution = whole
@@ -1199,7 +1435,9 @@ mod tests {
             ]),
         );
 
-        let attempt = executor.execute(&plan).expect("the attempt completed");
+        let attempt = executor
+            .execute(&plan, any_effective_runtime())
+            .expect("the attempt completed");
         assert_eq!(attempt.disposition(), Disposition::Resolved);
 
         let report = observed_slots(&attempt)
@@ -1238,7 +1476,9 @@ mod tests {
         );
 
         let plan = shell("exit 1", "").authorizing(AttemptAuthority::AnotherPermitted);
-        let first = executor.execute(&plan).expect("the attempt completed");
+        let first = executor
+            .execute(&plan, any_effective_runtime())
+            .expect("the attempt completed");
 
         assert_eq!(first.disposition(), Disposition::ExecutionFailed);
         assert!(first.left_activation_unresolved());
@@ -1262,7 +1502,9 @@ mod tests {
         let retry = shell("exit 1", "")
             .at(AttemptCoordinates::after(1, first.waking().waking()))
             .authorizing(AttemptAuthority::Final);
-        let second = executor.execute(&retry).expect("the retry completed");
+        let second = executor
+            .execute(&retry, any_effective_runtime())
+            .expect("the retry completed");
 
         assert!(!second.left_activation_unresolved());
         assert!(matches!(second.fate(), Some(ActivationFate::Terminal(_))));
@@ -1302,7 +1544,9 @@ mod tests {
             "printf keep > dist/report.txt; printf junk > dist/tmp/scratch.bin",
             "",
         );
-        let attempt = executor.execute(&plan).expect("the attempt completed");
+        let attempt = executor
+            .execute(&plan, any_effective_runtime())
+            .expect("the attempt completed");
 
         assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
         assert!(
@@ -1354,7 +1598,7 @@ mod tests {
         )
         .retaining(EvidenceRetention::OnlyWhenResolved);
         let discarded = frugal
-            .execute(&shell(script, ""))
+            .execute(&shell(script, ""), any_effective_runtime())
             .expect("the attempt completed");
         assert_eq!(discarded.disposition(), Disposition::ExecutionFailed);
         assert!(
@@ -1372,7 +1616,7 @@ mod tests {
         )
         .retaining(EvidenceRetention::Always);
         let kept = keeping
-            .execute(&shell(script, ""))
+            .execute(&shell(script, ""), any_effective_runtime())
             .expect("the attempt completed");
         assert_eq!(kept.disposition(), Disposition::ExecutionFailed);
         assert!(
@@ -1397,8 +1641,9 @@ mod tests {
     fn a_waking_the_engine_cannot_observe_is_left_ambiguous_rather_than_failed() {
         let engine = engine();
         let timeline: Timeline = Arc::default();
-        // The Waking's own transaction finalizes; the terminal group's is
-        // stopped, so a Waking exists and no result ever will.
+        // The bootstrap Runtime's two admissions and the Waking's own
+        // transaction finalize; the terminal group's is stopped, so a Waking
+        // exists and no result ever will.
         let observer = Arc::new(StopSecond {
             seen: Mutex::new(0),
         });
@@ -1415,7 +1660,7 @@ mod tests {
 
         let plan = shell("exit 0", "");
         let failure = executor
-            .execute(&plan)
+            .execute(&plan, any_effective_runtime())
             .expect_err("the terminal group could not be recorded");
 
         let waking = failure
@@ -1447,7 +1692,11 @@ mod tests {
         assert_eq!(waking.as_uuid().get_version_num(), 7);
     }
 
-    /// Lets the Waking's transaction through and stops the next one.
+    /// Lets the bootstrap Runtime's two admissions and the Waking's own
+    /// transaction through (R3 now performs three registry transactions
+    /// before a Waking exists: the `RuntimeResolution`, its
+    /// `RuntimeResolutionResult`, and the Waking itself) and stops the next
+    /// one — the terminal group's.
     #[derive(Debug)]
     struct StopSecond {
         seen: Mutex<u32>,
@@ -1460,7 +1709,7 @@ mod tests {
             }
             let mut seen = self.seen.lock().expect("the count is not poisoned");
             *seen += 1;
-            if *seen >= 2 {
+            if *seen >= 4 {
                 return Continue::Abort;
             }
             Continue::Proceed
@@ -1489,7 +1738,9 @@ mod tests {
         assert_eq!(executor.instance(), instance);
 
         let plan = shell("exit 0", "runtime = \"net\"\ntimeout = \"2m\"\n");
-        let attempt = executor.execute(&plan).expect("the attempt completed");
+        let attempt = executor
+            .execute(&plan, any_effective_runtime())
+            .expect("the attempt completed");
         let waking = attempt.waking();
 
         assert_eq!(waking.activation(), plan.activation());
@@ -1653,9 +1904,11 @@ mod tests {
                 RecordId::generate(RecordKind::ResolvedInputSet),
                 ViewSpec::new(scopes),
             );
+            let runtime = giwri_definition::effective_runtime(self.graph, summon)
+                .expect("every declared Summon resolves to one Runtime");
             let attempt = self
                 .executor
-                .execute(&plan)
+                .execute(&plan, runtime)
                 .map_err(|failure| failure.to_string())?;
             let disposition = attempt.disposition();
             self.attempts.push(attempt);

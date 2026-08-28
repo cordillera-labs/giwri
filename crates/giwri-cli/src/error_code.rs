@@ -173,6 +173,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
         ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
+        ExecErrorKind::ExecutionRuntimeUnavailable(_) => "execution_runtime_unavailable",
         ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
         ExecErrorKind::ExecutionUnobserved(_) => "execution_unobserved",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
@@ -854,6 +855,10 @@ mod tests {
             (
                 ExecErrorKind::ExecutionStaging(String::new()),
                 "execution_staging_failed",
+            ),
+            (
+                ExecErrorKind::ExecutionRuntimeUnavailable(String::new()),
+                "execution_runtime_unavailable",
             ),
             (
                 ExecErrorKind::ExecutionAuthorization(String::new()),

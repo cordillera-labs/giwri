@@ -45,6 +45,9 @@ pub enum ExecErrorKind {
     InputConflicted(String),
     /// The private execution view could not be staged.
     ExecutionStaging(String),
+    /// The bootstrap Runtime an unsandboxed attempt would run under (R3)
+    /// could not be durably resolved.
+    ExecutionRuntimeUnavailable(String),
     /// A Waking could not be made authoritative.
     ExecutionAuthorization(String),
     /// An authorized Waking's outcome could not be observed.
@@ -159,6 +162,7 @@ impl fmt::Display for ExecErrorKind {
             // and this module adds nothing beyond `ExecError`'s own
             // location prefix, so one rendering serves all of them.
             Self::ExecutionStaging(message)
+            | Self::ExecutionRuntimeUnavailable(message)
             | Self::ExecutionAuthorization(message)
             | Self::ExecutionUnobserved(message)
             | Self::CaptureObservation(message)
@@ -313,6 +317,10 @@ mod tests {
                 "the declared inputs contradict: bad",
             ),
             (ExecErrorKind::ExecutionStaging("bad".to_owned()), "bad"),
+            (
+                ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
+                "bad",
+            ),
             (
                 ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
                 "bad",
