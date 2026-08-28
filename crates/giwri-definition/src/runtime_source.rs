@@ -135,7 +135,19 @@ impl fmt::Display for OciTag {
 pub struct OciDigest(String);
 
 impl OciDigest {
-    fn parse(text: &str) -> Result<Self, OciReferenceError> {
+    /// Parses `text` as `sha256:` followed by 64 lowercase hex digits.
+    ///
+    /// Public because a digest is not only something an author writes: a
+    /// provider resolving a reference is handed digests by the registry it
+    /// spoke to, and every one of them has to pass through the same acceptance
+    /// this module already defines. A second, provider-local spelling of the
+    /// rule would be a way for the two to disagree.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OciReferenceError::MalformedDigest`] when `text` names any
+    /// other algorithm, or is not exactly 64 lowercase hex digits.
+    pub fn parse(text: &str) -> Result<Self, OciReferenceError> {
         let Some(hex) = text.strip_prefix("sha256:") else {
             return Err(OciReferenceError::MalformedDigest);
         };
@@ -245,6 +257,27 @@ impl OciReference {
             Some(_) => OciImmutability::Immutable,
             None => OciImmutability::Mutable,
         }
+    }
+}
+
+/// The reference as it was authored: `repository[:tag][@digest]`.
+///
+/// Round-trips through [`OciReference::parse`], which is what makes it usable
+/// both as the `source` a resolution records verbatim and as the text a
+/// provider hands its own reference parser. Reassembling it rather than
+/// retaining the authored string keeps one representation authoritative: a
+/// reference that printed as something it would not parse back to would be a
+/// second, disagreeing spelling of the same declaration.
+impl fmt::Display for OciReference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.repository)?;
+        if let Some(tag) = &self.tag {
+            write!(f, ":{tag}")?;
+        }
+        if let Some(digest) = &self.digest {
+            write!(f, "@{digest}")?;
+        }
+        Ok(())
     }
 }
 
@@ -441,6 +474,29 @@ mod tests {
         ] {
             assert!(!error.to_string().is_empty());
             assert!(!format!("{error:?}").is_empty());
+        }
+    }
+
+    /// Every accepted spelling prints back to itself, which is what lets one
+    /// representation serve both the recorded `source` and the text handed to
+    /// a provider's own parser.
+    #[test]
+    fn every_accepted_reference_prints_back_to_what_it_parsed_from() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        for authored in [
+            "example.test/base".to_owned(),
+            "example.test/base:v1".to_owned(),
+            "localhost:5000/base:v2".to_owned(),
+            format!("example.test/base@{digest}"),
+            format!("example.test/base:v1@{digest}"),
+        ] {
+            let reference = OciReference::parse(&authored).expect("the fixture parses");
+            assert_eq!(reference.to_string(), authored);
+            assert_eq!(
+                OciReference::parse(&reference.to_string()),
+                Ok(reference),
+                "printing and parsing are one representation, not two"
+            );
         }
     }
 

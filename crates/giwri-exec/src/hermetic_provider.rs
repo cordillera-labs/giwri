@@ -1,113 +1,220 @@
-//! Where a Waking's `RuntimeProvider` comes from, when the pinned Runtime
-//! definition names an ecosystem the bootstrap provider cannot honestly claim
-//! to be.
+//! Where a Waking's `RuntimeProvider` comes from, and the OCI adapter itself.
 //!
-//! `agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md` O1 lands the
-//! authored grammar and the identity for a Runtime's declared `source`, and
-//! this module lands the other half: the provider-neutral executor still
-//! needs *a* [`crate::runtime_realization::RuntimeProvider`] for every Waking,
-//! and something has to decide which one without teaching the generic
-//! executor a provider ecosystem's own name.
+//! `agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md` O1 landed the
+//! authored grammar for a Runtime's declared `source` and the routing below;
+//! O2 replaces what that routing pointed at. Where the adapter used to refuse
+//! truthfully because nothing had chosen the tooling yet, it now resolves,
+//! acquires, verifies, and materializes through
+//! [`crate::hermetic_resolution`].
 //!
-//! # This is the one file allowed to know "OCI"
+//! # This is the one region allowed to know "OCI"
 //!
 //! `crate::runtime_realization`'s architecture test scans this crate's own
 //! sources for identifiers naming one provider ecosystem's physical model —
-//! `oci`, `image`, `layer`, `manifest`, `registry`, and friends — and refuses
-//! to let any of them reach the generic executor or Waking lifecycle. This
-//! module is the test's one deliberate exemption: selecting *which* provider
-//! answers a declared `source` is inherently ecosystem-aware, and confining
-//! that awareness to one narrow file is the whole of what the exemption
-//! costs. [`select_provider`] is `pub(crate)` and returns the provider-neutral
-//! [`SelectedProvider`]; nothing about "OCI" crosses back out of this module's
-//! own return types, whose names — `SelectedProvider`, `SelectedRealization`
-//! — say nothing about which ecosystem answered.
+//! `oci`, `image`, `layer`, `manifest`, `rootfs`, and friends — and refuses to
+//! let any of them reach the generic executor or Waking lifecycle. This module
+//! and the four beside it — the resolution path, the cache it owns, the
+//! registry its tests run against, and those tests — are the scan's deliberate
+//! exemption, held in one explicit allowlist that is itself checked: selecting
+//! *which* provider answers a declared `source`,
+//! and then speaking that ecosystem's protocol, is inherently ecosystem-aware,
+//! and confining that awareness is the whole of what the exemption costs.
+//! [`select_provider`] returns the provider-neutral [`SelectedProvider`], and
+//! nothing about OCI crosses back out — neither `SelectedProvider` nor
+//! [`SelectedRealization`] says which ecosystem answered.
 //!
-//! # A truthful skeleton, not a stub that pretends
+//! # Synchronous over an async client, with one runtime
 //!
-//! [`OciRuntimeProvider::realize`] always refuses, with the distinct code
-//! [`OCI_PROVIDER_UNIMPLEMENTED`]. A concurrent O0 spike is choosing the real
-//! OCI tooling this adapter will compose; O2 replaces this whole function.
-//! Refusing honestly here — rather than launching against host userspace, or
-//! fabricating a fake success — is what keeps R2's zero-Waking law true for an
-//! OCI-sourced Runtime today: `resolve_runtime` records the refusal as a
-//! durable `RuntimeResolutionResult` and no Waking follows it, exactly as any
-//! other provider refusal.
+//! [`RuntimeProvider::realize`] is synchronous and `oci-client` is async, so
+//! the adapter drives the async work with `block_on`. The runtime is a
+//! process-wide [`OnceLock`] rather than one built per call: the spike named
+//! this as a real constraint to state rather than discover
+//! (`agent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md` §8.1), because a
+//! runtime per `realize` would spawn a thread pool for every Waking.
+//!
+//! # Credentials are unreachable from anything durable
+//!
+//! Registry authentication is a per-call value `oci-client` takes and this
+//! adapter owns. It never becomes process environment, a file, a command
+//! argument, or a member of any type the resolution path returns — and
+//! `RealizationFacts::of` reads only class, identity, platform, and
+//! provenance, all of which are built here from resolved digests and tool
+//! versions. So a registry credential cannot reach a durable record or a
+//! payload surface by construction rather than by care. O2 authenticates
+//! anonymously; O6 supplies the engine-private store, and the only line that
+//! changes is the `RegistryAuth` construction. Reading an ambient host
+//! credential file — `~/.docker/config.json`, by way of `docker_credential` —
+//! is forbidden, and no such dependency exists in this workspace.
 
 use crate::bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
+use crate::hermetic_blob_cache::BlobCache;
+use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, realize};
 use crate::runtime_realization::{
-    EnvironmentContribution, ProviderAuthority, ProviderFacts, ProviderRefusal, ProviderText,
-    RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
+    EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
+    ProviderRefusal, ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization,
+    UserspaceProjection,
 };
-use giwri_definition::{Name, RuntimeDefinition, RuntimeSource};
+use giwri_definition::{Name, OciDigest, OciReference, RuntimeDefinition, RuntimeSource};
+use oci_client::Client;
+use oci_client::client::{ClientConfig, ClientProtocol};
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
-/// The refusal code every O1 resolution states.
-///
-/// A stable, distinct code — never `bootstrap`'s vocabulary, and never a
-/// generic "unavailable" — so a caller reading a failed
-/// `RuntimeResolutionResult` can tell "this Runtime named a provider that
-/// exists but is not wired up yet" apart from every other provider failure
-/// mode.
-pub(crate) const OCI_PROVIDER_UNIMPLEMENTED: &str = "oci_provider_unimplemented";
+/// The provider's own name for what it realizes.
+const REALIZATION_CLASS: &str = "oci-rootfs";
 
-/// The realization the OCI adapter will hand back once O2 lands real
-/// resolution.
-///
-/// Uninhabited today: O1's `realize` never returns `Ok`, so nothing ever
-/// constructs one. The type states that structurally — every method is
-/// unreachable by construction — rather than by a convention someone has to
-/// remember.
-#[derive(Debug)]
-pub(crate) enum OciRealization {}
+/// The tooling this adapter composes, recorded on every successful result so a
+/// realization can be explained by the versions that produced it.
+const DISTRIBUTION_TOOL: &str = "oci-client 0.17";
+const APPLICATION_TOOL: &str = "ocirender 0.2.2";
 
-impl RuntimeRealization for OciRealization {
-    fn class(&self) -> &Name {
-        match *self {}
-    }
-
-    fn identity(&self) -> &RealizationIdentity {
-        match *self {}
-    }
-
-    fn userspace(&self) -> &[UserspaceProjection] {
-        match *self {}
-    }
-
-    fn environment(&self) -> &[EnvironmentContribution] {
-        match *self {}
-    }
-
-    fn platform(&self) -> &ProviderFacts {
-        match *self {}
-    }
-
-    fn provenance(&self) -> &ProviderFacts {
-        match *self {}
-    }
+/// The one runtime every OCI provider operation in this process is driven on.
+fn shared_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| tokio::runtime::Runtime::new().expect("a tokio runtime for provider work"))
 }
 
-/// The OCI Runtime provider. Every `realize` call truthfully refuses: O0's
-/// tooling spike is still choosing what performs real resolution, and this
-/// adapter must not fabricate success in the meantime.
-#[derive(Debug)]
-pub(crate) struct OciRuntimeProvider {
-    provider: Name,
+/// One executable userspace obtained from a registry, held on this executor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OciRealization {
+    class: Name,
+    identity: RealizationIdentity,
+    userspace: Vec<UserspaceProjection>,
+    environment: Vec<EnvironmentContribution>,
+    platform: ProviderFacts,
+    provenance: ProviderFacts,
+    /// What [`OciRuntimeProvider::available`] asks the cache about. Not
+    /// durable identity — the identity above already carries this digest —
+    /// but the key the local tree is named by.
+    held: OciDigest,
 }
 
-impl OciRuntimeProvider {
-    #[must_use]
-    pub(crate) fn new() -> Self {
+impl OciRealization {
+    /// What `obtained` realizes, described in the vocabulary a durable result
+    /// records.
+    ///
+    /// The identity is the platform **manifest** digest and never the index
+    /// digest: two Wakings that resolved one index on different architectures
+    /// did not obtain the same userspace, and an identity that equated them
+    /// would be the engine upgrading a claim the provider never made.
+    fn of(source: &OciReference, obtained: ResolvedUserspace) -> Self {
+        let mut provenance = vec![
+            ("source", source.to_string()),
+            ("config-digest", obtained.config.to_string()),
+            ("layer-count", obtained.layers.to_string()),
+            ("distribution-tool", DISTRIBUTION_TOOL.to_owned()),
+            ("application-tool", APPLICATION_TOOL.to_owned()),
+        ];
+        if let Some(index) = &obtained.index {
+            // Retained, and deliberately here rather than in the identity:
+            // provenance is never consulted for equivalence.
+            provenance.push(("resolved-index-digest", index.to_string()));
+        }
+
         Self {
-            provider: Name::new("oci").expect("'oci' is a canonical provider name"),
+            class: canonical(REALIZATION_CLASS),
+            identity: RealizationIdentity::Strong(stated_text(obtained.manifest.as_str())),
+            // Executor-local, and unreachable from `RealizationFacts`: the
+            // whole tree, at the root the realized process sees.
+            userspace: vec![
+                UserspaceProjection::new(obtained.root, PathBuf::from("/"))
+                    .expect("the process root is an absolute path"),
+            ],
+            // O2 contributes no environment. Admitting the image's own
+            // non-secret defaults is O4's narrow metadata policy, and
+            // adopting them here would be deciding that question early.
+            environment: Vec::new(),
+            platform: facts(&[
+                ("os", obtained.operating_system),
+                ("architecture", obtained.architecture),
+            ]),
+            provenance: facts(&provenance),
+            held: obtained.manifest,
         }
     }
 }
 
-impl Default for OciRuntimeProvider {
-    fn default() -> Self {
-        Self::new()
+impl RuntimeRealization for OciRealization {
+    fn class(&self) -> &Name {
+        &self.class
+    }
+
+    fn identity(&self) -> &RealizationIdentity {
+        &self.identity
+    }
+
+    fn userspace(&self) -> &[UserspaceProjection] {
+        &self.userspace
+    }
+
+    fn environment(&self) -> &[EnvironmentContribution] {
+        &self.environment
+    }
+
+    fn platform(&self) -> &ProviderFacts {
+        &self.platform
+    }
+
+    fn provenance(&self) -> &ProviderFacts {
+        &self.provenance
+    }
+}
+
+/// The OCI Runtime provider: an authored reference in, an exact immutable
+/// realization out, or a refusal that explains itself.
+pub(crate) struct OciRuntimeProvider {
+    provider: Name,
+    cache: BlobCache,
+    client: Client,
+}
+
+impl OciRuntimeProvider {
+    /// The provider caching beneath `cache_root` and speaking to registries
+    /// over TLS.
+    pub(crate) fn under(cache_root: PathBuf) -> Self {
+        Self::speaking(cache_root, ClientProtocol::Https)
+    }
+
+    /// The provider speaking `protocol`.
+    ///
+    /// The protocol is stated rather than assumed so the hermetic local
+    /// registry the tests run against — plain HTTP on the loopback interface —
+    /// is reached by the *real* client, over the real distribution protocol,
+    /// rather than by a mock of this adapter.
+    /// The provider caching beneath `cache_root` and speaking plain HTTP,
+    /// which is how the tests reach the hermetic loopback registry.
+    #[cfg(test)]
+    pub(crate) fn plainly_under(cache_root: PathBuf) -> Self {
+        Self::speaking(cache_root, ClientProtocol::Http)
+    }
+
+    fn speaking(cache_root: PathBuf, protocol: ClientProtocol) -> Self {
+        Self {
+            provider: canonical("oci"),
+            cache: BlobCache::open(cache_root),
+            // Infallible: no proxy and no extra certificates are configured,
+            // which are the only settings whose construction can fail.
+            client: Client::new(ClientConfig {
+                protocol,
+                ..ClientConfig::default()
+            }),
+        }
+    }
+}
+
+impl fmt::Debug for OciRuntimeProvider {
+    /// Written out because `oci_client::Client` states nothing about itself,
+    /// and a provider that could not be printed would make every value
+    /// carrying one unprintable.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OciRuntimeProvider")
+            .field("provider", &self.provider)
+            .field("cache", &self.cache)
+            .finish_non_exhaustive()
     }
 }
 
@@ -122,33 +229,104 @@ impl RuntimeProvider for OciRuntimeProvider {
         &self,
         authority: &ProviderAuthority<'_>,
     ) -> Result<Self::Realization, ProviderRefusal> {
-        // The pinned definition is read exactly as every provider is handed
-        // it, even though O1 has nothing further to do with it: R2's ordering
-        // guarantee — a provider cannot be asked for anything without a
-        // durable authority — is exercised here exactly as by any other
-        // provider.
-        let _ = authority.runtime().definition();
-        Err(ProviderRefusal::new(
-            Name::new(OCI_PROVIDER_UNIMPLEMENTED).expect("a canonical refusal code"),
-            ProviderFacts::stating([(
-                Name::new("provider").expect("a canonical fact name"),
-                ProviderText::new("oci").expect("a statable provenance value"),
-            )]),
-        ))
+        // The pinned definition, read from the authority rather than from an
+        // author-facing name whose meaning may since have moved. Reaching this
+        // line at all required that authority, which required the durable
+        // `RuntimeResolution`: no registry or tool call can precede it.
+        let source = match &authority.runtime().definition().source {
+            Some(RuntimeSource::Oci(source)) => source.reference().clone(),
+            // Routing never sends a sourceless Runtime here, so this is
+            // totality rather than an expected path — and refusing is the
+            // honest answer, since a provider that invented a reference would
+            // be realizing something nobody authored.
+            None => {
+                return Err(refusal(
+                    SOURCELESS,
+                    &[("detail", "the pinned Runtime declares no source".to_owned())],
+                ));
+            }
+        };
+
+        realize(shared_runtime(), &self.client, &self.cache, &source)
+            .map(|obtained| OciRealization::of(&source, obtained))
+            .map_err(|unrealized| refused(&source, &unrealized))
     }
 
     fn available(&self, realization: &Self::Realization) -> bool {
-        match *realization {}
+        // The whole of the local-reuse question: is the tree this realization
+        // names still here. A `false` answer sends the next Waking through a
+        // new authoritative operation constrained by the pinned definition —
+        // which is exactly how a mutable tag may truthfully resolve to
+        // something else, and an immutable one must refuse.
+        self.cache.materialized(&realization.held)
     }
+}
+
+/// The durable refusal one unrealized reference becomes.
+fn refused(source: &OciReference, unrealized: &Unrealized) -> ProviderRefusal {
+    refusal(
+        unrealized.code(),
+        &[
+            ("source", source.to_string()),
+            ("detail", unrealized.detail().to_owned()),
+        ],
+    )
+}
+
+fn refusal(code: &str, provenance: &[(&str, String)]) -> ProviderRefusal {
+    let mut stated: Vec<(&str, String)> = vec![("provider", "oci".to_owned())];
+    stated.extend_from_slice(provenance);
+    ProviderRefusal::new(canonical(code), facts(&stated))
+}
+
+/// The facts `stated`, keyed by name.
+fn facts(stated: &[(&str, String)]) -> ProviderFacts {
+    ProviderFacts::stating(
+        stated
+            .iter()
+            .map(|(fact, value)| (canonical(fact), stated_text(value))),
+    )
+}
+
+/// A name this module wrote itself, which is therefore canonical.
+fn canonical(name: &str) -> Name {
+    Name::new(name).expect("this module states only canonical names")
+}
+
+/// `value` as something a durable record can carry.
+///
+/// Total on purpose. Digests, references, and platform names are already
+/// bounded and printable, but the *detail* of a refusal is whatever the
+/// composed tooling said — and a multi-line transport error must become a
+/// readable fact rather than either a lost one or an unbounded one. So control
+/// characters become spaces, length is bounded, and a value that said nothing
+/// at all says so.
+fn stated_text(value: &str) -> ProviderText {
+    let flattened: String = value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(PROVIDER_TEXT_LIMIT)
+        .collect();
+    let trimmed = flattened.trim();
+    ProviderText::new(if trimmed.is_empty() {
+        "(unstated)"
+    } else {
+        trimmed
+    })
+    .expect("a flattened, bounded, non-empty value is statable")
 }
 
 /// Either provider the executor may route a Waking's provider work through.
 ///
 /// [`select_provider`] is the one place that reads a Runtime definition's
 /// declared source to decide which; every other generic executor path only
-/// ever needs to know it obtained *a* [`RuntimeProvider`], never which one —
-/// this type's own name says nothing about OCI, and neither does
-/// [`SelectedRealization`].
+/// ever needs to know it obtained *a* [`RuntimeProvider`], never which one.
 #[derive(Debug)]
 pub(crate) enum SelectedProvider<H: HostObservation = AmbientHost> {
     Bootstrap(BootstrapProvider<H>),
@@ -156,46 +334,53 @@ pub(crate) enum SelectedProvider<H: HostObservation = AmbientHost> {
 }
 
 /// The realization either provider in [`SelectedProvider`] hands back.
-///
-/// One variant today, deliberately: O1's OCI adapter never succeeds, so
-/// there is no live `OciRealization` value for a second variant to ever
-/// carry, and adding one now would be an uninhabited arm every method here
-/// would have to prove unreachable rather than simply not writing. O2 adds
-/// the variant the moment it has something real to put in it.
 #[derive(Debug)]
 pub(crate) enum SelectedRealization {
     Bootstrap(BootstrapRealization),
+    Oci(OciRealization),
 }
 
 impl RuntimeRealization for SelectedRealization {
     fn class(&self) -> &Name {
-        let Self::Bootstrap(realization) = self;
-        realization.class()
+        match self {
+            Self::Bootstrap(realization) => realization.class(),
+            Self::Oci(realization) => realization.class(),
+        }
     }
 
     fn identity(&self) -> &RealizationIdentity {
-        let Self::Bootstrap(realization) = self;
-        realization.identity()
+        match self {
+            Self::Bootstrap(realization) => realization.identity(),
+            Self::Oci(realization) => realization.identity(),
+        }
     }
 
     fn userspace(&self) -> &[UserspaceProjection] {
-        let Self::Bootstrap(realization) = self;
-        realization.userspace()
+        match self {
+            Self::Bootstrap(realization) => realization.userspace(),
+            Self::Oci(realization) => realization.userspace(),
+        }
     }
 
     fn environment(&self) -> &[EnvironmentContribution] {
-        let Self::Bootstrap(realization) = self;
-        realization.environment()
+        match self {
+            Self::Bootstrap(realization) => realization.environment(),
+            Self::Oci(realization) => realization.environment(),
+        }
     }
 
     fn platform(&self) -> &ProviderFacts {
-        let Self::Bootstrap(realization) = self;
-        realization.platform()
+        match self {
+            Self::Bootstrap(realization) => realization.platform(),
+            Self::Oci(realization) => realization.platform(),
+        }
     }
 
     fn provenance(&self) -> &ProviderFacts {
-        let Self::Bootstrap(realization) = self;
-        realization.provenance()
+        match self {
+            Self::Bootstrap(realization) => realization.provenance(),
+            Self::Oci(realization) => realization.provenance(),
+        }
     }
 }
 
@@ -217,50 +402,48 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
             Self::Bootstrap(provider) => provider
                 .realize(authority)
                 .map(SelectedRealization::Bootstrap),
-            // Matched on the provider's own result, rather than
-            // `.map(...)`, so the `Ok` arm — which O1's always-refusing
-            // adapter can never reach — is inline rather than a separate
-            // closure a coverage tool would flag as an uncalled function.
-            // The uninhabited `OciRealization` proves it unreachable by
-            // construction, not by convention.
-            Self::Oci(provider) => match provider.realize(authority) {
-                Ok(never) => match never {},
-                Err(refusal) => Err(refusal),
-            },
+            Self::Oci(provider) => provider.realize(authority).map(SelectedRealization::Oci),
         }
     }
 
     fn available(&self, realization: &Self::Realization) -> bool {
-        let SelectedRealization::Bootstrap(realization) = realization;
-        match self {
-            Self::Bootstrap(provider) => provider.available(realization),
-            // The OCI adapter never hands back a `SelectedRealization`
-            // (above), so it is never asked whether one is still available.
-            // `false` is the honest total answer rather than an unreachable
-            // panic: "not available" never violates anything this method
-            // promises.
-            Self::Oci(_) => false,
+        // A provider is only ever asked about a realization it produced
+        // itself, and answering `false` about any other is the honest total
+        // answer: "not available" never violates anything this method
+        // promises, and it sends the caller through a new authoritative
+        // operation rather than into a mismatched tree.
+        match (self, realization) {
+            (Self::Bootstrap(provider), SelectedRealization::Bootstrap(realization)) => {
+                provider.available(realization)
+            }
+            (Self::Oci(provider), SelectedRealization::Oci(realization)) => {
+                provider.available(realization)
+            }
+            _ => false,
         }
     }
 }
 
 /// Chooses the provider `definition` must be realized through: the bootstrap
-/// provider when it declares no source, the OCI adapter when it names one.
+/// provider when it declares no source, the OCI adapter when it names one,
+/// caching beneath `cache_root`.
 ///
 /// This is the one place generic executor routing touches a provider
-/// ecosystem's name, and it touches only the tag `RuntimeSource` carries,
-/// never that ecosystem's physical vocabulary — nothing here mentions a
-/// layer, an image, a manifest, or a registry.
-#[must_use]
-pub(crate) fn select_provider(definition: &RuntimeDefinition) -> SelectedProvider {
+/// ecosystem's name, and it touches only the tag `RuntimeSource` carries.
+pub(crate) fn select_provider(
+    definition: &RuntimeDefinition,
+    cache_root: &std::path::Path,
+) -> SelectedProvider {
     match &definition.source {
         None => SelectedProvider::Bootstrap(BootstrapProvider::new()),
-        Some(RuntimeSource::Oci(_)) => SelectedProvider::Oci(OciRuntimeProvider::new()),
+        Some(RuntimeSource::Oci(_)) => {
+            SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.to_path_buf()))
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::runtime_fixture::name as fixture_name;
     use crate::runtime_realization::RealizationStrength;
@@ -271,14 +454,14 @@ mod tests {
     use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
     use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 
-    fn graph(text: &str) -> ValidatedRitual {
+    pub(crate) fn graph(text: &str) -> ValidatedRitual {
         let document = RitualDocument::parse(text)
             .expect("the fixture parses")
             .ritual;
         ValidatedRitual::validate(document).expect("the fixture validates")
     }
 
-    fn bootstrap_graph() -> ValidatedRitual {
+    pub(crate) fn bootstrap_graph() -> ValidatedRitual {
         graph(
             "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
@@ -286,16 +469,17 @@ mod tests {
         )
     }
 
-    fn oci_graph() -> ValidatedRitual {
-        graph(
+    pub(crate) fn sourced_graph(source: &str) -> ValidatedRitual {
+        graph(&format!(
             "giwri_schema = \"0.2.3\"\n[ritual]\n\
-             runtime.local = { source = { oci = \"example.test/base:v1\" } }\n\
+             runtime.local = {{ source = {{ oci = \"{source}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
-             [ritual.summon.only]\ncommand = [\"make\"]\n",
-        )
+             [ritual.summon.only]\ncommand = [\"make\"]\n"
+        ))
     }
 
-    fn authority<'g, V: RuntimeProvider>(
+    /// The durable authority a provider cannot be asked for anything without.
+    pub(crate) fn authority<'g, V: RuntimeProvider>(
         provider: &V,
         graph: &'g ValidatedRitual,
     ) -> ProviderAuthority<'g> {
@@ -317,23 +501,19 @@ mod tests {
         authority
     }
 
-    /// `Default` and `new` build the same provider.
-    #[test]
-    fn the_oci_provider_default_matches_new() {
-        assert_eq!(
-            OciRuntimeProvider::default().provider(),
-            OciRuntimeProvider::new().provider()
-        );
+    fn temporary_root() -> tempfile::TempDir {
+        tempfile::tempdir().expect("a temporary directory")
     }
 
     /// A Runtime with no declared source routes to the bootstrap provider.
     #[test]
     fn a_runtime_with_no_source_selects_the_bootstrap_provider() {
+        let root = temporary_root();
         let graph = bootstrap_graph();
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition);
+        let provider = select_provider(definition, root.path());
         assert!(matches!(provider, SelectedProvider::Bootstrap(_)));
         assert_eq!(provider.provider(), &fixture_name("bootstrap"));
 
@@ -342,33 +522,43 @@ mod tests {
             .expect("bootstrap never refuses");
         assert!(matches!(realization, SelectedRealization::Bootstrap(_)));
         assert_eq!(realization.identity().strength(), RealizationStrength::Weak);
-        assert!(
-            realization.userspace().is_empty(),
-            "the bootstrap realization projects no userspace of its own"
-        );
+        assert!(realization.userspace().is_empty());
+        assert!(realization.environment().is_empty());
+        assert!(realization.platform().is_empty());
+        assert!(!realization.provenance().is_empty());
+        assert!(!realization.class().as_str().is_empty());
         assert!(
             !provider.available(&realization),
             "bootstrap is never reused"
         );
     }
 
-    /// A Runtime declaring an OCI source routes to the OCI adapter, which
-    /// truthfully refuses today rather than silently falling back to the
-    /// host.
+    /// A Runtime declaring an OCI source routes to the OCI adapter.
     #[test]
-    fn a_runtime_with_an_oci_source_selects_the_oci_provider_and_it_refuses() {
-        let graph = oci_graph();
+    fn a_runtime_with_an_oci_source_selects_the_oci_provider() {
+        let root = temporary_root();
+        let graph = sourced_graph("example.test/base:v1");
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition);
+        let provider = select_provider(definition, root.path());
         assert!(matches!(provider, SelectedProvider::Oci(_)));
         assert_eq!(provider.provider(), &fixture_name("oci"));
+        assert!(format!("{provider:?}").contains("OciRuntimeProvider"));
+    }
+
+    /// Routing never sends a sourceless Runtime to the OCI adapter, so the
+    /// adapter refuses rather than inventing a reference nobody authored.
+    #[test]
+    fn the_oci_adapter_refuses_a_runtime_that_declares_no_source() {
+        let root = temporary_root();
+        let graph = bootstrap_graph();
+        let provider = OciRuntimeProvider::under(root.path().to_path_buf());
 
         let refusal = provider
             .realize(&authority(&provider, &graph))
-            .expect_err("O1's adapter is a truthful skeleton");
-        assert_eq!(refusal.code(), &fixture_name(OCI_PROVIDER_UNIMPLEMENTED));
+            .expect_err("there is nothing to realize");
+        assert_eq!(refusal.code(), &fixture_name(SOURCELESS));
         assert_eq!(
             refusal
                 .provenance()
@@ -378,27 +568,52 @@ mod tests {
         );
     }
 
-    /// The OCI provider is never handed a realization it produced itself —
-    /// it never produces one — so `available` answers `false` for it
-    /// unconditionally, even asked about a Bootstrap realization no real
-    /// caller would ever offer it.
+    /// A provider is never asked about a realization it did not produce, and
+    /// answering `false` is the honest total answer when one is offered.
     #[test]
-    fn available_is_total_across_mismatched_branches() {
+    fn availability_is_total_across_mismatched_branches() {
+        let root = temporary_root();
         let graph = bootstrap_graph();
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let bootstrap_provider = select_provider(definition);
-        let bootstrap_realization = bootstrap_provider
-            .realize(&authority(&bootstrap_provider, &graph))
+        let bootstrap = select_provider(definition, root.path());
+        let realization = bootstrap
+            .realize(&authority(&bootstrap, &graph))
             .expect("bootstrap never refuses");
 
-        let oci_graph = oci_graph();
-        let oci_definition = oci_graph
-            .runtime(&fixture_name("only"))
-            .expect("declared Summon");
-        let oci_provider = select_provider(oci_definition);
+        let sourced = sourced_graph("example.test/base:v1");
+        let oci = select_provider(
+            sourced
+                .runtime(&fixture_name("only"))
+                .expect("declared Summon"),
+            root.path(),
+        );
+        assert!(!oci.available(&realization));
+    }
 
-        assert!(!oci_provider.available(&bootstrap_realization));
+    /// Whatever the composed tooling said becomes a readable, bounded fact —
+    /// never a lost one, and never an unbounded one.
+    #[test]
+    fn any_provider_detail_becomes_a_statable_fact() {
+        assert_eq!(stated_text("plain").as_str(), "plain");
+        assert_eq!(
+            stated_text("two\nlines\tand a tab").as_str(),
+            "two lines and a tab",
+            "a multi-line transport error is flattened, not discarded"
+        );
+        assert_eq!(
+            stated_text(&"x".repeat(PROVIDER_TEXT_LIMIT + 100))
+                .as_str()
+                .chars()
+                .count(),
+            PROVIDER_TEXT_LIMIT
+        );
+        assert_eq!(
+            stated_text("").as_str(),
+            "(unstated)",
+            "a value that said nothing says so, rather than failing to be recorded"
+        );
+        assert_eq!(stated_text("  \n ").as_str(), "(unstated)");
     }
 }

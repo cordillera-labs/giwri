@@ -319,7 +319,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // refusal here must stop before a Waking exists rather than after an
         // execution view has been built for one that will not happen.
         let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
-        let provider = select_provider(runtime.definition());
+        let provider = select_provider(
+            runtime.definition(),
+            &self.cache.engine_root().join("runtime"),
+        );
         let obtained =
             resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
                 .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;

@@ -220,9 +220,22 @@ mod view_assembly;
 // mechanism on Linux and a vocabulary everywhere. Gating by target keeps a
 // non-Linux build compiling everything that is not a running process.
 #[cfg(target_os = "linux")]
+mod hermetic_blob_cache;
+#[cfg(target_os = "linux")]
 mod hermetic_provider;
 #[cfg(target_os = "linux")]
+mod hermetic_resolution;
+#[cfg(target_os = "linux")]
 mod waking;
+
+// The hermetic local registry the OCI provider's tests run against, and the
+// O2 laws measured through it. Both speak one provider ecosystem's protocol
+// deliberately, and both are named in `runtime_realization`'s exemption
+// allowlist for that reason.
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_conformance;
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_registry_fixture;
 
 #[cfg(test)]
 mod dataflow_fixture;

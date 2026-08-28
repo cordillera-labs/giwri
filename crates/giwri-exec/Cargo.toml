@@ -25,8 +25,27 @@ giwri-sandbox = { path = "../giwri-sandbox" }
 # are GIWRI's; only the unique-name-and-remove mechanism is borrowed.
 tempfile.workspace = true
 
+# The OCI provider adapter, and nothing else in this crate, composes these.
+# They are gated with the adapter module itself (`lib.rs` admits
+# `hermetic_provider` only on Linux), so a non-Linux build pays for neither the
+# registry client nor the layer-application engine.
+[target.'cfg(target_os = "linux")'.dependencies]
+oci-client.workspace = true
+ocirender.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
+
+# The hermetic local registry fixture builds real image documents and real
+# layer tarballs, so the OCI provider's tests exercise the actual `oci-client`
+# and `ocirender` code paths rather than a mock of GIWRI's own adapter. Both
+# are already in the dependency graph the adapter pulls in, so neither adds a
+# crate; neither is reachable from a non-test build.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+serde_json.workspace = true
+tar.workspace = true
 
 [lints]
 workspace = true

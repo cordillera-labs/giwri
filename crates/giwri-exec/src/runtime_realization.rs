@@ -840,13 +840,14 @@ mod tests {
         // silently stopped applying — a rename, a moved file — would make the
         // assertion above fail loudly rather than the exemption quietly
         // widening.
-        let adapter = source.join("hermetic_provider.rs");
-        let adapter_text = std::fs::read_to_string(&adapter)
-            .expect("the exempted provider adapter module exists in this crate's own sources");
-        assert!(
-            adapter_text.contains("oci"),
-            "the exemption is only interesting if the exempted file uses what it exempts"
-        );
+        for adapter in PROVIDER_ADAPTER_FILES {
+            let adapter_text = std::fs::read_to_string(source.join(adapter))
+                .expect("every exempted provider adapter module exists in this crate's sources");
+            assert!(
+                adapter_text.contains("oci"),
+                "the exemption is only interesting if {adapter} uses what it exempts"
+            );
+        }
 
         // The scanner is the load-bearing half of this test, so it is aimed at
         // a tree that does contain what the rule forbids — nested, mixed with
@@ -906,9 +907,22 @@ mod tests {
     /// Provider adapter modules whose whole point is to speak one ecosystem's
     /// vocabulary. `crate::hermetic_provider` is the one place this crate
     /// selects among providers by name — see that module's own doc comment —
-    /// so it is exempt from this scan by design rather than by oversight, and
-    /// this constant is the one place that exemption is stated.
-    const PROVIDER_ADAPTER_FILES: [&str; 1] = ["hermetic_provider.rs"];
+    /// and the four modules beside it are the adapter's own interior: the
+    /// resolution path, the cache it owns, the registry its tests run
+    /// against, and those tests. All are exempt from this scan by design
+    /// rather than by oversight, and this constant is the one place that
+    /// exemption is stated.
+    ///
+    /// Every name here is checked below to genuinely contain the vocabulary it
+    /// exempts, so an exemption that silently stopped applying — a rename, a
+    /// moved file — fails this test loudly rather than widening quietly.
+    const PROVIDER_ADAPTER_FILES: [&str; 5] = [
+        "hermetic_blob_cache.rs",
+        "hermetic_conformance.rs",
+        "hermetic_provider.rs",
+        "hermetic_registry_fixture.rs",
+        "hermetic_resolution.rs",
+    ];
 
     /// Every identifier under `root` that names one provider ecosystem's
     /// physical model, with the number of Rust sources actually read.
