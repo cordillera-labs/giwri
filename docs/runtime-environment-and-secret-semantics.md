@@ -211,6 +211,16 @@ Required ordering laws:
 5. a RuntimeResolution with no RuntimeResolutionResult is an **ambiguous provider operation**, not an ambiguous Waking. It proves no workflow payload may have run;
 6. Summon `ambiguous_retry` does not govern RuntimeResolution replay. Each provider adapter must either establish that repeating its resolution/realization operation is safe under its provider contract or require explicit provider-resolution reconciliation before retry.
 
+#### Resolution cardinality and reuse
+
+A successful RuntimeResolutionResult is reusable evidence, not a per-Waking ceremony. Provider setup exists to be skipped:
+
+- **Within one graph instance and executor context, every Waking whose Summon resolves to the same pinned Runtime definition links the same successful RuntimeResolutionResult** — across fan-out siblings, across retries of one Activation, and across later recurrences through the graph. Retries in particular must link the result their Activation's first Waking used, parallel to how a retry reuses its recorded resolved input set.
+- **A fresh RuntimeResolution is recorded only when reuse is impossible**: no successful result yet exists for that pinned definition in this instance and executor context; the recorded realization can no longer be materialized locally (provider cache eviction is a physical event, and the re-resolution is a new honest observation); or a different executor resumes the instance and must obtain its own local realization. In every such case involving a strong provider, the new resolution must target the **exact realization identity already pinned by the instance's first successful result** — never re-follow a mutable provider reference mid-instance, which could silently change the userspace a resumed instance executes under.
+- **Concurrent duplicate resolutions of one pinned definition are valid convergent observations, not an error.** No lock prevents two Activations, or two sibling continuations, from each recording a resolution; they converge on the same realization identity, and the duplicate history is truthful rather than noisy.
+
+This is what keeps the history lean: resolutions occur per (graph instance, pinned definition, executor context) plus honest re-resolutions after physical loss, not per Waking.
+
 Executor-local cache paths, temporary unpack directories, mount points, and similar physical realization handles are not durable Runtime identity. The authoritative result records enough immutable/provider-native identity and provenance to reproduce or explain what userspace was selected without treating one machine's local paths as semantic state.
 
 For the unsandboxed bootstrap realization, RuntimeResolution is a trivial local observation rather than a hermetic build. It still travels through this same authority/result path and records its weak realization class truthfully.
