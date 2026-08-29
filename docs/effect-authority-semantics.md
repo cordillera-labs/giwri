@@ -226,6 +226,8 @@ This document intentionally freezes semantics before changing implementation. Th
 - conversion of generic effect bindings into sandbox `ScopeGrant`s or writable scope grants;
 - `GIWRI_SCOPE_*` derivation for generic effects, if any path reaches it;
 - `ambiguous_retry` derivation from Summon effect bindings;
-- fixtures/examples whose only external authority is represented by a path-shaped effect binding.
+- fixtures/examples whose only external authority is represented by a path-shaped effect binding, including the two `effect` bindings in `crates/giwri-definition/src/worked_example.rs`.
+
+The authored successor to the retired key — Summon-level `capture` and `publish` as a third authoring dimension, carried by the same `0.3.0` revision — is proposed in `agent-plans/2026-08-29-boundary-summons-plan.md` and recorded in `DEFERRED.md`; the removal above lands with it rather than as a bare deletion.
 
 That implementation work must preserve the existing Runtime `network` capability behavior and the Capture/Publish filesystem boundary while advancing the authored Ritual surface to `0.3.0`.

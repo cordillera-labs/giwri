@@ -29,7 +29,7 @@ These ten behaviours must hold regardless of mechanism. They are not new require
 | # | Behaviour | V1 state |
 | --- | --- | --- |
 | 1 | Engine-private `.giwri`, CAS, and registry state are **invisible** to the Waking. Enforcement is absence from the view, not refusal of a request to reach it. | Enforced |
-| 2 | Process-visible filesystem scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write. Waking external-effect authority is a separate dimension and may add only the typed process surface its adapter defines. | Filesystem half enforced; legacy generic-effect `ScopeGrant` plumbing pending removal |
+| 2 | Process-visible filesystem scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write. Waking external-effect authority is a separate dimension and may add only the typed process surface its adapter defines. | Filesystem half enforced; legacy generic-effect `ScopeGrant` plumbing pending removal. This row was corrected on 2026-08-29 on the evidence of `effect-authority-semantics.md` §1 and §5: the earlier "declared `effect` paths as declared" clause described a scope V1 never materialized. |
 | 3 | Sibling Wakings cannot observe, signal, or interfere with each other. | Enforced |
 | 4 | No ambient host filesystem access beyond the declared private view. | Enforced |
 | 5 | Network is denied absent declared authority, and reachable when granted. | Deny half enforced exactly; the grant is coarse — see below |
