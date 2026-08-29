@@ -6,7 +6,7 @@ The shapes below were validated by a naive-author reconstruction exercise: indep
 
 ## Two authored files
 
-- **`giwri.toml`** — tracked project configuration at the project root. Single authority for Capture boundaries. Never contains Ritual definitions.
+- **`giwri.toml`** — tracked project configuration at the project root. Single authority for the **maximum project Capture boundary**. Ritual Capture Summons may refine that grant but never widen or bypass it. Never contains Ritual definitions.
 - **Ritual root documents** — one physical TOML document per Ritual, conventionally named `<name>.ritual.toml`, containing the three independently normalized semantic domains. The filename is not semantic identity.
 
 ## Authoring style is not identity
@@ -46,6 +46,8 @@ default_bloodline = "bloodline:0198f2c4-…" # optional: the continuation it mai
 Capture patterns use the **binding path-scope algebra** — a named node and everything beneath it, refined by the narrower scope — not a glob pattern language. A gitignore-style trailing slash is accepted and is *insignificant*: `src` and `src/` are the same entry, because whether a node is a file or a directory is a fact about captured project state rather than about how the entry was punctuated. `.giwri/` and `.git/` are never listed: the engine excludes them regardless of configuration, and listing them would imply they are configurable.
 
 Capture is **preservation-first**. Omitting `[capture]`, or declaring it without `include`, captures the whole mutable project root except the engine-reserved paths. An explicit `include = []` is an intentionally empty Capture, distinct from omission. `exclude` entries refine whichever effective boundary applies. A narrowing that is valid but has no effect — an `exclude` against an explicitly empty capture, one that refines no `include`, or one that swallows an `include` whole — is a loud warning, not a rejection.
+
+The project `[capture]` block is an **authority grant**, not merely a default selection for `project.capture`. Under the accepted `0.3.0` boundary-Summon architecture, an explicit Capture Summon may select a later/narrower observation inside this envelope and may add further exclusions, but it may not import a path the project grant excluded or otherwise widen the grant. The same path-scope grammar applies; Capture Summons do not introduce glob semantics. See [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
 
 **`[ritual.<alias>]` binds a document to the history it consumes.** A Grimoire is portable historical identity that floats across projects; a project *consumes* one and never owns it, so the binding is ordinary tracked configuration rather than a history-authority record. `grimoire` is required and `default_bloodline` optional: a project may consume a Grimoire for inspection without maintaining a continuation through it. Both are `RecordId` spellings — a record family, a colon, and a UUID — and one whose family is not `grimoire` or `bloodline` respectively is a located error rather than an unchecked string. The alias and any Bloodline name are display affordances carrying no identity. One document is bound at most once; two aliases claiming one `path` would make every path-addressed command ambiguous, and the parser refuses it. See [`definition-revision-store.md`](definition-revision-store.md).
 
@@ -88,7 +90,7 @@ Underneath, the domains still version separately: the `[ritual]` surface, the `[
 | `0.2.2` | `0.2.2` | `0.0.1` | `0.1.0` |
 | `0.2.3` | `0.2.3` | `0.0.1` | `0.1.0` |
 
-**Accepted next breaking Ritual-surface correction (2026-08-29):** `effect` leaves the filesystem binding vocabulary entirely. The currently implemented parser remains `0.2.3`; when the implementation catches up, this breaking pre-1.0 Ritual-domain change advances the authored surface to reserved `giwri_schema = "0.3.0"`. The row is not added to the published mapping table above until that parser/normalizer implementation lands, because the table records released build behavior rather than architecture intent. No backward-compatibility decoder or migration shim is required before 1.0.
+**Accepted next breaking Ritual-surface correction (2026-08-29):** `effect` leaves the filesystem binding vocabulary entirely and first-class engine-side Capture/Publish Summons join the Ritual surface under [`boundary-summon-semantics.md`](boundary-summon-semantics.md). The currently implemented parser remains `0.2.3`; when implementation catches up, reserved `giwri_schema = "0.3.0"` moves only the Ritual domain. `project.capture` remains the instance-admission Capture rather than becoming a hidden Summon; explicit Capture Summons may occur later but only refine the project `[capture]` grant; the initial Publish surface is safe/create-only with no `mode` key and no output slots; uncertain partial publication terminalizes as `publish_ambiguous`. The row is not added to the published mapping table above until that parser/normalizer implementation lands, because the table records released build behavior rather than architecture intent. No backward-compatibility decoder or migration shim is required before 1.0.
 
 The later rows are the property stated rather than asserted. `0.1.0` moves the `[ritual]` surface (`ambiguous_retry`, the closed capability vocabulary) and the `giwri.toml` surface, and deliberately leaves `fault_overlay` at `0.0.1` because nothing in the overlay surface changed. `0.2.0` moves only the `[ritual]` surface — named Runtime definitions, the retired per-Summon `runtime` table, and `timeout` as a Summon-level key — and leaves both other domains exactly where they were. `0.2.1` moves only the `[ritual]` surface again — Runtime-authored non-secret `env` (Milestone 2.1 R4) — and is a backward-compatible addition, hence a patch bump rather than a minor one. Every normalized-Ritual identity that declares `env` therefore changes across this row; a Ritual that omits `env` is byte-identical, because an omitted table is absent from the record exactly like every other omitted collection. `0.2.2` moves only the `[ritual]` surface once more — Runtime secret requirements (Milestone 2.1 R5) — and is likewise a backward-compatible addition and therefore a patch bump. It carries names only: which engine-private credential the environment requires and through which delivery adapter it reaches the payload, never a credential itself. `0.2.3` moves only the `[ritual]` surface once more — an optional `source` on a named Runtime (Milestone 2.2 O1), naming the OCI reference a hermetic provider realizes the Runtime from — and is again a backward-compatible addition and therefore a patch bump. A Runtime that omits `source` keeps meaning today's bootstrap/host realization, byte-identical to before this row. Every normalized fault-overlay record has stayed byte-identical across all five bumps, which is what domain isolation is for.
 
@@ -118,6 +120,8 @@ entries = ["fetch-sources"]
 - The selected entry set is recorded in the effective configuration snapshot, never in the definition: same definition revision, different selections are different instance configurations.
 - Why an entry was chosen — the external precondition — stays outside GIWRI, per semantic opacity. Alternative entries whose branches converge on a shared tail are reserved for the later OR-join/conditional-control work; V1 fan-in is an AND-join, so an unactivated alternative branch skips shared consumers.
 
+The accepted `0.3.0` boundary-Summon surface does not make Capture special at entry selection: a command Summon or an explicit Capture Summon may be an entry if it otherwise satisfies the root rule. `project.capture` itself is not an authored entry; it is established once during GraphInstance admission before selected entries become eligible.
+
 ## Runtimes
 
 A **Runtime** names the reusable execution environment and ambient authority from which a Waking is realized. Runtimes are declared once, at Ritual scope, and selected by name:
@@ -126,7 +130,7 @@ A **Runtime** names the reusable execution environment and ambient authority fro
 [ritual]
 name = "ci-pipeline"
 entries = ["fetch-sources"]
-default-runtime = "offline"          # optional; the Runtime an unselecting Summon resolves to
+default-runtime = "offline"          # optional; the Runtime an unselecting command Summon resolves to
 
 [ritual.runtime.offline]             # a Runtime declaring nothing grants nothing
 
@@ -134,20 +138,24 @@ default-runtime = "offline"          # optional; the Runtime an unselecting Summ
 capabilities = ["network"]
 secrets = [{ ref = "agent-api", env = "AGENT_API_KEY" }]
 
-[ritual.runtime.publish]
+[ritual.runtime.publish-api]
 capabilities = ["network"]
 secrets = [{ ref = "github", file = "github-token" }]
 ```
 
 - **`[ritual.runtime.<name>]`** — one named Runtime definition. The V1 definition surface is `capabilities`, `env`, `secrets`, and `source`. `capabilities` is a **closed** set whose V1 membership is exactly `network`; an unknown capability string is a located validation error naming the accepted set rather than an inert declaration, because the `ambiguous_retry` default is derived from what the declared capabilities are classified as, and an open string list could not be classified without guessing what the process would do — exactly what AR-INV-01 forbids. `Capability` says what authority was granted, never what was done with it; widening the set is a `giwri_schema` change. **[Settled 2026-08-28]** `env` — a table of string keys to string values — is the Runtime's authored non-secret process environment (Milestone 2.1 R4): execution-relevant machinery configuration such as `RUST_LOG`, distinct from the workflow's semantic dataflow, and distinct from a provider's own default environment contribution, which `env` overrides on a name collision. It is a set-like keyed map like every other authored map here: authored key order is not identity, and an omitted or empty `env` are one contract. `env` participates in Runtime-definition identity exactly as `capabilities` does, because it is equally non-secret and equally execution-relevant; a secret **value** may never appear here. **[Settled 2026-08-28]** `secrets` — a list of `{ ref = "<name>", env = "<VARIABLE>" }` or `{ ref = "<name>", file = "<file-name>" }` entries — is the Runtime's declared secret requirements (Milestone 2.1 R5). Each entry names the engine-private credential the environment requires and exactly one of the two V1 delivery adapters: `env` delivers the resolved value as that process-environment variable, and `file` delivers it as an ephemeral file of that name inside a directory **GIWRI** owns. `memfd`/file-descriptor passing is a deliberately deferred third adapter and is not part of this surface. The file adapter names one path component and never a path: placement is a law (`docs/runtime-environment-and-secret-semantics.md` §8.0) — owner-only `0700` directory, `0600` file, outside every declared scope and outside the project and engine-private roots, unreachable by the alias walk and never a harvest candidate — and an authored absolute path would let a document defeat it, so a separator, `.`, or `..` is a located validation error. A Runtime requires each secret once and delivers at most one secret to each destination; a repeated `ref`, or two entries sharing an `env` variable or a `file` name, is a located validation error, because which credential landed where would otherwise depend on authored order. `secrets` participates in Runtime-definition identity exactly as `capabilities` and `env` do: which credential a Runtime requires, and the form it arrives in, is part of the environment contract, and a realization obtained for a Runtime that receives no credential must never be reused for one that receives a publishing token. The whole of an entry is two names, so a secret **value** has no key to occupy anywhere on this surface — an authored `value` key is refused as an unknown key on a closed surface. **[Settled 2026-08-28]** A `file` entry's *path* is likewise not authorable, and the payload is told it at launch instead: Milestone 2.1 R6 delivers a companion non-secret environment variable `GIWRI_SECRET_FILE_<REFERENCE>` — the entry's own `ref`, upper-cased, with every character that cannot appear in a variable name replaced by `_` — whose value is the absolute path the file was placed at. It is engine-supplied rather than authored, it cannot collide with an authored `env` name without that name already beginning `GIWRI_SECRET_FILE_`, and it carries a path rather than a credential, which is why it belongs to the composed non-secret environment the Waking body explains. **[Settled 2026-08-28]** `source` — an optional tagged table naming the provider a hermetic Runtime realization comes from (Milestone 2.2 O1) — is the fourth and, for now, last member of the surface. V1 admits exactly one tag, `source = { oci = "<reference>" }`, where the reference follows the ordinary `registry/repository[:tag][@sha256:<digest>]` grammar; a malformed reference is a located validation error at `source.oci` rather than an inert string. A digest-qualified reference is **immutable** — every valid resolution of it must agree — while a tag (including the implicit `latest` a reference with neither tag nor digest names) is **mutable** and different Wakings of one graph instance may truthfully resolve it to different realizations over time; the parsed `OciReference` states which case applies rather than leaving a reader to infer it from presence of `@`. A Runtime with no `source` keeps meaning exactly what it means today — the unsandboxed bootstrap/host realization — so this addition changes no existing Runtime's behavior. `source` participates in Runtime-definition identity exactly as `capabilities`, `env`, and `secrets` do: two Runtimes differing only in declared source, or in which of a repository's tag or digest they name, are two environment contracts, and a realization obtained for one must never be reused for the other. The tagged-table shape is deliberate: it is a closed surface today (an authored key other than `oci` is refused as unknown), but its outer table is where a future provider's own tag — Nix's, at Milestone 2.3 — joins without displacing this one. Declaring an OCI source does not itself obtain a realization, and the two halves landed in separate slices: Milestone 2.2 O1 landed the authored grammar, the identity, and an executor that truthfully routes an OCI-sourced Runtime to a distinct provider adapter rather than silently falling back to the host, and O2 landed the real resolution behind it. As of Milestone 2.2 a declared source is therefore resolved, verified, materialized, and projected for real; what this surface contributes is the authored half — which reference, and whether the author pinned it immutably.
-- **`default-runtime`** — optional, and names a declared Runtime. A dangling default is a validation error located at the key that wrote it, whether or not any Summon falls back to it.
-- **Every executable Summon resolves to exactly one Runtime definition**, directly or by Ritual default. There is no implicit third source: a Summon that selects none in a Ritual that declares no `default-runtime` is a validation error, exactly as an activation root is declared rather than inferred. Runtime names are author-facing references; elaboration resolves them so every Summon in the elaborated graph carries an explicit effective Runtime reference, and the graph pins the definitions themselves.
-- **A Summon selects a Runtime; it never narrows or extends that Runtime's authority.** There is no per-Summon capability list, no narrowing qualifier, and no extension qualifier. The least-authority idiom is therefore declaring *more* Runtimes, not qualifying one Runtime per call site: a Summon that needs less authority selects a smaller Runtime. Declaring `capabilities` on a Summon is a located validation error saying so, rather than an anonymous unknown key.
-- A Runtime no Summon selects is not an error. Declaring more environments than one traversal needs is the idiom, not a dead declaration.
+- **`default-runtime`** — optional, and names a declared Runtime. A dangling default is a validation error located at the key that wrote it, whether or not any command Summon falls back to it.
+- **Every command Summon resolves to exactly one Runtime definition**, directly or by Ritual default. Boundary Capture/Publish Summons do not select a Runtime because no payload process exists. There is no implicit third Runtime source: a command Summon that selects none in a Ritual that declares no `default-runtime` is a validation error, exactly as an activation root is declared rather than inferred. Runtime names are author-facing references; elaboration resolves them so every command Summon in the elaborated graph carries an explicit effective Runtime reference, and the graph pins the definitions themselves.
+- **A command Summon selects a Runtime; it never narrows or extends that Runtime's authority.** There is no per-Summon capability list, no narrowing qualifier, and no extension qualifier. The least-authority idiom is therefore declaring *more* Runtimes, not qualifying one Runtime per call site: a Summon that needs less authority selects a smaller Runtime. Declaring `capabilities` on a Summon is a located validation error saying so, rather than an anonymous unknown key.
+- A Runtime no command Summon selects is not an error. Declaring more environments than one traversal needs is the idiom, not a dead declaration.
 
 See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) for the Runtime layer's full semantics, including the Runtime-realization and provider boundaries this authored surface deliberately says nothing about.
 
 ## Summons
+
+The implemented `0.2.3` surface has command Summons. The accepted `0.3.0` surface introduces Capture and Publish boundary Summons as two additional mutually exclusive kinds under [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
+
+### Command Summon (`0.2.3` and later)
 
 ```toml
 [ritual.summon.build]
@@ -182,13 +190,34 @@ At the scope-algebra level, an equal-scope `read` plus `edit` pair reduces to on
 
 Path spelling is layered, like every other authored-versus-elaborated difference: the **normalized** document record digests the path exactly as authored, because that record is the authored document's identity, while the **elaborated** graph states the node with any trailing slash dropped. Two documents differing only in a trailing slash therefore have different normalized identities and byte-identical elaborated graphs.
 
+### Boundary Summons (accepted for `0.3.0`, implementation pending)
+
+Boundary Summons execute in the engine with no Waking and are distinguished from command Summons by exactly one of the mutually exclusive keys `capture` or `publish`.
+
+```toml
+[ritual.summon.observe]
+capture = { source = "incoming/" }
+slots.snapshot = { kind = "tree" }
+
+[ritual.summon.release]
+publish = { from = "build.artifacts", destination = "dist/" }
+policy.publish_ambiguous = ["notify"]
+```
+
+- **Capture Summon** — a fresh later observation of mutable project state. `source` is project-root-relative and the effective observation must refine the project `[capture]` grant. The same path-scope include/exclude vocabulary may narrow it further; globs are not introduced. It declares exactly one file/tree slot, may be an entry or a later node, and has no Runtime, filesystem bindings, timeout, `ambiguous_retry`, or reuse substitution.
+- **Publish Summon** — applies one upstream immutable file/tree value to a project-root-relative destination through the engine. The initial `0.3.0` surface is safe/create-only and therefore has **no authored `mode` key**. It has no slots/value outputs, but may route ordinary control successors. An established pre-mutation collision is `execution_failed`; uncertain partial mutation is `publish_ambiguous` and may route diagnosis/notification/review but may not automatically route another Publish as recovery.
+- `.giwri`, `.git`, CAS/registry state, and other engine-reserved paths are invalid Capture/Publish sources or destinations. Execution-time containment must be race-resistant against mutable aliases/symlinks.
+- Future merge/force Publish is additive. Destructive modes perform their own preservation Capture internally before mutation rather than requiring an authored Capture predecessor.
+
+The `0.2.3` parser does not yet accept either boundary key. This section records the accepted next surface rather than pretending implementation has landed.
+
 ### How a payload addresses its scopes
 
 **[Settled 2026-08-29]** Declared **filesystem** view paths are addressed **relative to the payload's initial working directory**, and that convention is portable across realizations: inside a kernel sandbox the initial working directory is the namespace root, where each materialized filesystem scope sits at exactly its view path, and under the unsandboxed bootstrap it is the assembled view root, where each materialized filesystem scope sits at the same relative position. A command spelled `in/hello.sh` therefore means the same thing everywhere. An authored *absolute* spelling such as `/in/hello.sh` is only correct inside the sandbox — under the bootstrap it names the host's own root — so relative spelling is the convention, not merely an option.
 
 A payload that changes directory loses that anchor, and real tools do. So the engine additionally tells every payload, per materialized filesystem scope, the absolute path that scope has **in the payload's own world**, through a companion variable in the ordinary composed environment: `GIWRI_SCOPE_<PATH>`, the view path upper-cased with every character that cannot appear in a variable name replaced by `_` and enclosing slashes contributing nothing — `/work/` becomes `GIWRI_SCOPE_WORK`, `/results/report.json` becomes `GIWRI_SCOPE_RESULTS_REPORT_JSON`. This is the same convention that names `GIWRI_SECRET_FILE_<REFERENCE>` for a file-delivered secret, and the variable is recorded on the Waking body as engine-supplied (`scope_path`) so nobody later mistakes it for authored environment. Two declared paths that would mangle to one variable name are a known non-launch naming both paths, never an arbitrary winner. Commands intended to survive a working-directory change — or to be portable to tools that manage their own — should prefer `"$GIWRI_SCOPE_WORK"` over either spelling of the raw path.
 
-An `effect` declaration is not a materialized filesystem scope merely because its V1 authored spelling is path-shaped. Its spelling must not be used as proof that a `GIWRI_SCOPE_*` address or a process-visible object exists. A concrete effect adapter that exposes a process surface must define how that surface is addressed as part of that adapter's own contract.
+The legacy pre-alpha `effect` binding is not a materialized filesystem scope and acquires no `GIWRI_SCOPE_*` address merely because its old spelling was path-shaped. It is retired at the `0.3.0` correction rather than promoted into a process-visible filesystem object.
 
 ## Slots
 
@@ -257,6 +286,8 @@ There is no authored edge list. The declared edge set of the elaborated graph is
 
 Each edge fact is stated exactly once, by the side that owns it: consumers own value flow; producers own activation routing. Multiple slots flowing between one producer/consumer pair are multiple input entries under one derived edge relation.
 
+For Publish boundary Summons, `from` is the operation's single immutable source and does not create a slot on Publish. Publish can still derive outgoing **order-only** control edges from its terminal policy; it is a dataflow sink, not necessarily a control-flow leaf.
+
 ## Output policy
 
 ```toml
@@ -269,9 +300,11 @@ policy.abandoned        = ["audit-log"]
 policy.skipped          = ["audit-log"]
 ```
 
-Policy maps the closed disposition vocabulary to sets of **successor Summon names** (not edge identifiers). Omitted entirely, the settled default applies: all derived successors activate on `resolved`, none otherwise. An explicitly empty class activates nothing. Envelope predicates remain reserved and are not authorable in V1.
+Policy maps the closed disposition vocabulary available to that Summon kind to sets of **successor Summon names** (not edge identifiers). Omitted entirely, the settled default applies: all derived successors activate on `resolved`, none otherwise. An explicitly empty class activates nothing. Envelope predicates remain reserved and are not authorable in V1.
 
-For a value-carrying Summon edge, policy routing and the consumer's input source must be statically compatible. An ordinary `from` binding may be routed only on `resolved`; an `evidence-from` binding may be routed only on `execution_failed` or `contract_failed`. If the effective policy never activates an input-derived edge at all, or activates it on any disposition that cannot supply its declared source class, the Ritual is rejected during static graph validation rather than left to dead-end at runtime. Order-only edges have no value-source availability requirement.
+For command Summons the implemented vocabulary remains the current Waking/Activation vocabulary. The accepted `0.3.0` Publish boundary kind additionally admits `publish_ambiguous`, scoped only to a Publish Activation. `publish_ambiguous` can route order-only diagnosis/notification/review control, but never a value and never an automatic second Publish as retry/recovery. This widening does not silently alter the independent frozen GatherPopulation schema-1 encoding; expansion-template eligibility for boundary Summons must be settled before that record family changes.
+
+For a value-carrying command-Summon edge, policy routing and the consumer's input source must be statically compatible. An ordinary `from` binding may be routed only on `resolved`; an `evidence-from` binding may be routed only on `execution_failed` or `contract_failed`. If the effective policy never activates an input-derived edge at all, or activates it on any disposition that cannot supply its declared source class, the Ritual is rejected during static graph validation rather than left to dead-end at runtime. Order-only edges have no value-source availability requirement.
 
 ## Fan-in
 
@@ -291,7 +324,7 @@ input = [
 ]
 ```
 
-The V1 source classes have a closed disposition-availability rule for Summon-produced inputs:
+The V1 source classes have a closed disposition-availability rule for command-Summon-produced inputs:
 
 | input source | producer dispositions that may activate the edge |
 | --- | --- |
@@ -320,9 +353,11 @@ input = [
 ]
 ```
 
-`project` is reserved and cannot name a Summon. A Summon with no inputs receives an empty view plus its own bindings.
+`project` is reserved and cannot name a Summon. The engine establishes `project.capture` by performing the project Capture exactly once during **GraphInstance admission, before any selected entry Activation becomes eligible**. It is never a lazy first-reference Capture and never a hidden Summon terminal-disposition source. If the admission Capture cannot be completed and recorded, graph execution does not begin. A Summon with no inputs receives an empty view plus its own bindings.
 
 A slot value never silently carries undeclared project context. "The whole current project plus this node's outputs" therefore requires **explicit composition**: a downstream Activation may bind `project.capture` together with producer slot values into one declared execution view and may explicitly expose that composed view as a new tree slot; alternatively, Merge Publish composes its preserved operands according to its settled semantics. Merely assembling inputs for an Activation does not by itself create a new semantic project-state value. Project-state ancestry belongs to Capture states and explicitly recorded composed descendants, not to arbitrary Activation views.
+
+An explicit Capture Summon is different: it deliberately observes mutable project state later at its own causal position, under a refinement of the project Capture grant, and exposes that fresh observation through its declared file/tree slot.
 
 ## Expansion sites and gathers
 
@@ -349,6 +384,8 @@ slots.population = { kind = "collection" }
 - A Gather demonstrates why slot identity is more general than `(snapshot, path)`: `scenario-results.population` is an engine-produced canonical semantic value and therefore needs no filesystem `path` adapter.
 - Gather has no Summon-style acceptance or output-branching policy. A downstream ordinary Summon consumes the projected population and may perform arbitrary acceptance, selection, scoring, reconciliation, failure classification, or branching logic through the normal Summon result/output-policy machinery.
 - GIWRI may ship predefined reusable Summons or authoring sugar for common population decisions—require all resolved, require any resolved, use successful results while separately routing failures, require a resolved fraction/count—but these are composition conveniences over ordinary Gather outputs, not privileged Gather modes. Arbitrary rules such as “select top-k if at least 80% resolved” remain standard authored Summon logic.
+
+Whether boundary Capture/Publish Summons may serve as expansion templates is **not settled by the 0.3.0 acceptance**. That decision is a schema gate because `publish_ambiguous` is not present in the frozen GatherPopulation schema-1 disposition encoding. Implementation must either prohibit boundary Summons as expansion templates and leave that encoding unchanged, or evolve the population schema explicitly before allowing them.
 
 > **Expansion defines who exists. Gather declares which facts about that population become data. Summons decide what those facts mean.**
 
@@ -389,6 +426,8 @@ input = [
 - A **composed slot** — a future derived-output adapter that deterministically composes an input base plus the Summon's writable overlays, with substitution recomposing cached overlays onto the current base — would give narrow envelopes and one-hop threading together. It remains reserved below rather than part of V1.
 
 ## Worked example
+
+The worked example below remains an implemented `0.2.3` command-Summon example. The `0.3.0` implementation must regenerate it with the accepted boundary-Summon surface rather than pretending the current parser already accepts that syntax.
 
 ```toml
 giwri_schema = "0.2.3"
@@ -537,9 +576,10 @@ tags      = ["ci", "demo"]
 - richer Gather projection authoring syntax beyond the `0.0.1` single `member-slot` projection, including multiple projected member slots, selected disposition/count facts, and selected retained evidence;
 - JSONL acceptance as a producer convenience for collection slots;
 - the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
-- consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot.
+- consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot;
+- boundary-Summon expansion-template eligibility, which must be settled together with the independent GatherPopulation encoding consequence rather than implicitly.
 
-Everything open is additive at the semantic level; because the authored `0.2.3` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
+Everything open is additive at the semantic level except the already-accepted pre-1.0 `0.3.0` correction described above. Because the implemented authored `0.2.3` surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
 
 ## Explicitly rejected
 
