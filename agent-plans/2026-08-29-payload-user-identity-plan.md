@@ -1,85 +1,208 @@
-# Plan: payload user identity — non-root by default, root by declaration
+# Plan: payload user identity — portable non-root by default, visible root by declaration
 
 **Date:** 2026-08-29
 **Status:** Not Started
-**Scope:** Give the sandboxed payload an authored user identity on the named Runtime definition, a closed three-tier vocabulary: `user = "unprivileged"` (the default — a fixed, host-independent non-root inner identity, gaining no namespace capabilities at exec, grantable under any invoker including root), `user = "invoker"` (the invoking uid mirrored to itself — host-identity parity with the bootstrap realization), or `user = "root"` (today's behavior — in-namespace uid 0, holding the namespace's capabilities). The declaration is ambient authority and therefore lives exclusively on the Runtime, joins the Runtime-definition identity, and does not widen external-effect authority.
-**Consumes:** the landed M2.1/M2.2 Runtime surface (`giwri_schema = "0.2.3"`, capabilities-on-Runtime law, `EffectiveRuntime` identity with the exhaustive-destructure gate), the v2 helper protocol and its unknown-line refusal property, the kernel conformance suites, and the finding recorded in the composite agent run: the helper maps `0 <uid> 1` unconditionally, so every payload is in-namespace root, tools' "am I root?" checks fire (Claude Code refuses `--dangerously-skip-permissions` without `IS_SANDBOX=1`), and a root payload re-gains full namespace capabilities at exec.
-**Unblocks:** agent payloads that pass tool root-checks naturally; least-authority payloads that hold no namespace capabilities; future image/rootfs-assembly workflows that need true uid-0 semantics by declaration rather than by accident.
-**Does not implement:** multi-uid maps (`newuidmap`/subuid ranges), setuid transitions between mapped users, per-Summon user overrides, any change to the unsandboxed bootstrap's actual identity (it is the invoker and stays the invoker), or Claude-/codex-specific accommodations beyond what the mapping itself makes unnecessary.
+**Scope:** Give sandboxed payloads an authored user identity on the named Runtime definition with a closed two-value vocabulary: `user = "unprivileged"` (the default — a portable fixed non-root inner identity for sandboxed execution) or `user = "root"` (an explicit payload-visible uid/gid 0 identity). Sandbox-construction privilege is a separate engine mechanism and must not leak into payload authority. Ordinary payloads in both modes must begin execution with no effective namespace capabilities; `root` means visible root identity, not namespace-administrator authority. The declaration lives exclusively on the Runtime, joins Runtime-definition identity, and does not widen external-effect authority.
+**Consumes:** the landed M2.1/M2.2 Runtime surface (`giwri_schema = "0.2.3"`, capabilities-on-Runtime law, `EffectiveRuntime` identity with the exhaustive-destructure gate), the v2 helper protocol and build-fingerprint refusal property, the two-stage sandbox helper, the kernel conformance suites, and the observed composite-agent finding that the helper currently maps `0 <uid> 1` unconditionally so every payload sees uid 0 and may regain namespace capabilities at exec.
+**Unblocks:** agent payloads that pass ordinary tool root-checks without product-specific escape hatches; a portable least-authority payload identity whose numeric uid/gid do not vary with the host account database; explicit compatibility with software that genuinely requires `geteuid() == 0` without silently granting namespace-administrator authority.
+**Does not implement:** an `"invoker"` identity tier; multi-uid maps (`newuidmap`/subuid ranges); supplementary-group mirroring; arbitrary authored numeric uid/gid values; setuid transitions among several mapped payload users; per-Summon user overrides; payload namespace-administrator capabilities; privileged rootfs/image assembly; any change to the unsandboxed path's actual host identity; or Claude-/codex-specific accommodations beyond removing the accidental-root condition that made them necessary.
 
 ## 1. Why
 
-The helper writes `uid_map = "0 <invoking-uid> 1"` for every sandbox, so every payload is uid 0 inside its user namespace. That was never a declared authority — it is an implementation convenience of the setup phase (mounts, `pivot_root`) leaking into the payload's world. Three costs, all observed live in the composite agent run:
+The helper currently writes `uid_map = "0 <invoking-uid> 1"` before re-executing itself as the process that constructs the sandbox. That mapping is useful to the **construction mechanism**: stage 2 must retain the user-namespace capabilities needed for mounts, Runtime projection, `pivot_root`, and the rest of root construction. It was never intended to define the **payload's identity**.
 
-1. a root payload's `exec` re-gains the full capability set over its namespaces, which nothing declared;
-2. tools with "refuse as root" safety checks (Claude Code's `--dangerously-skip-permissions`) fire inside the sandbox, requiring out-of-band overrides (`IS_SANDBOX=1`);
-3. files the payload creates in its scopes are owned by in-namespace root, which harvests as the invoking uid but reads as uid 0 inside — surprising to multi-step payloads.
+The current implementation nevertheless lets the construction identity leak through to the user command. That has three observed costs:
 
-Meanwhile in-namespace root is genuinely the product for a real workload family — rootfs/image assembly (arbitrary chown, ownership-faithful archives, mknod), in-sandbox mounts, privileged ports on an owned netns — so it must remain available **by declaration**.
+1. tools whose safety policy treats uid 0 specially see every sandboxed payload as root;
+2. an exec of uid 0 may regain namespace capabilities that the Runtime never declared;
+3. the payload-visible identity is an implementation accident rather than part of the execution contract.
 
-## 2. The authored surface
+The correction is therefore not "change the stage-1 uid map." Construction and payload identity are different jobs:
 
-```toml
-[ritual.runtime.imagebuilder]
-user = "root"          # closed set: "unprivileged" | "invoker" | "root"; omitted -> "unprivileged"
+```text
+engine / helper construction identity
+    uid 0 in construction user namespace
+    setup capabilities needed to build the sandbox
+            |
+            v
+complete private root + Runtime projection + scopes + facilities
+            |
+            v
+payload identity transition
+    unprivileged -> fixed non-root uid/gid
+    root         -> visible uid/gid 0
+    effective namespace capabilities -> zero in both ordinary modes
+            |
+            v
+exec payload
 ```
 
-- **Home:** the Runtime definition, exclusively. Payload identity is ambient authority in exactly the sense the capabilities-on-Runtime law froze: a reader answers "what may this process do?" from one named definition, and a Summon selecting less authority selects a smaller Runtime. It is not a per-attempt concern the way `timeout` is.
-- **Vocabulary:** the closed set `"unprivileged"` / `"invoker"` / `"root"`, named by the *authority tier* rather than by a mapping. `"unprivileged"` is a fixed non-root inner identity the engine chooses — one constant inner uid/gid (the implementation names the constant once; `1000` is the working choice), identical on every host, whose `exec` clears namespace capabilities. `"invoker"` mirrors the invoking uid/gid to themselves — the payload's `geteuid()` is the operator's own uid, matching exactly what the bootstrap realization runs as, for workflows that need host-identity parity across realizations. `"root"` is today's in-namespace uid 0. Unknown values are located errors.
-- **Why `"unprivileged"` is the default:** it is the least-authority tier *and* the most reproducible one — the payload's identity is a constant of the system rather than an accident of the host's account table — and it is the only non-root tier grantable under every invoker.
-- **Schema:** backward-compatible authored addition → `giwri_schema` 0.2.3 → 0.2.4, one append-only `SCHEMA_TABLE` row moving only the Ritual domain, per the R4/R5/O1 precedent. **The default flips behavior deliberately:** an existing document that never authored `user` ran root before this change and runs unprivileged after it. That semantic movement rides the same schema bump that admits the key — the bump *is* the deliberate act — and the refusal of prior schema versions keeps the two regimes from ever being confused in one document.
-- **Identity:** `user` is execution-relevant and non-secret → it joins `runtime_definition_record` and the deliberate exhaustive destructure in `runtime_definition_identity`. Two Runtimes differing only in `user` are two environment contracts; a resolution or realization obtained for one is never silently reused for the other.
-- **Derivation non-impact:** `user` does not feed `ambiguous_retry`. In-namespace root confers no authority over the host network namespace (its owner is the init userns), so root-ness widens no external effect beyond what `network` already declares. State this in the doc reconciliation so it is a settled non-decision rather than an omission.
+That separation is load-bearing. The existing two-stage re-exec depends on stage 2 retaining setup capabilities; mapping stage 1 directly to a nonzero inner uid and otherwise keeping the sequence unchanged would cause those capabilities to disappear at re-exec and make stage-2 mount/pivot setup fail.
 
-## 3. Realization semantics
+### Why there is no `"invoker"` tier
 
-- **Kernel sandbox:** the helper maps per the declaration — `"unprivileged"` writes `<constant> <invoker-uid> 1`, `"invoker"` writes `<invoker-uid> <invoker-uid> 1`, `"root"` writes `0 <invoker-uid> 1`. An unprivileged user namespace may map any *inner* uid so long as the single *outer* uid is its own, so all three are writable without host privilege. Setup (mounts, projections, `pivot_root`, Landlock, facility construction) is unchanged in every mode: the namespace-creating process holds the namespace capabilities regardless of its mapped uid.
-- **Helper protocol:** one new `user` request line. Stays **v2** by the O3 rule: transport, header, and escaping are unchanged; a request that omits the line is byte-identical to what v2 sends today; an older helper handed the new line refuses loudly at `protocol-decode` before any namespace exists. The build-fingerprint note in `packaging-and-host-integration.md` gains the same reminder it gained for `runtime` lines.
-- **Bootstrap realization:** the bootstrap cannot change identity at all — the payload is the invoking user, full stop — so each tier resolves by whether the invoker already satisfies it. `"invoker"` always runs: it *is* the invoker. `"unprivileged"` names an authority tier, not an exact uid, so a **non-root** invoker satisfies it truthfully (non-root, and the bootstrap grants no capabilities to clear) — the record keeps the authored tier while the realization's weakness is already recorded — but a **root** invoker does not, and is refused. `"root"` is always a refusal: running a root-declaring Runtime as an unprivileged invoker would make the recorded envelope a fiction, exactly the lie the Unsandboxed-refuses-projections precedent exists to prevent. Every refusal is a known non-launch surfacing through the existing pre-launch vocabulary, visible in the awaken diagnostic.
-- **Recorded envelope:** the Waking's envelope summary states the effective user, so `why waking` can render it beside sandbox kind and network authority.
-- **A root invoker:** when the invoking euid is 0, sandboxed `"invoker"` cannot be granted and is a **refusal**, not an equivalence. Its mapping would converge with `"root"` (`0 0 1`), the no-capabilities-at-exec guarantee inverts (a uid-0 exec re-gains the namespace capability set), and the in-namespace root would map back to *real* root — three separate ways the record `user = "invoker"` would be a fiction. The refusal's diagnostic names the honest exits, and the default makes the common CI-container case a non-event: `"unprivileged"` maps `<constant> 0 1` under a root invoker and delivers exactly what it promises — this totality is precisely why the third tier exists.
+A user namespace already provides the useful part of "run as the invoker" without exposing host-specific numeric identity to the computation. A sandboxed fixed inner uid can map through the namespace to the invoking outer uid, so host-side ownership and permission checks on bound writable scopes still resolve through the invoker while the process observes one portable inner identity.
+
+An explicit `"invoker"` tier would therefore add host-dependent execution semantics without a demonstrated workload need:
+
+- uid 501 and uid 1000 would become different payload-visible environments for otherwise equivalent execution;
+- the actual uid/gid would have to become another fault/reuse provenance dimension;
+- it would still not reproduce the invoker's complete credential set because supplementary groups and other host credentials are not mirrored;
+- root invocation would collapse `"invoker"` into visible root and require another exceptional rule.
+
+If a concrete future workflow genuinely requires host numeric uid parity, add it from evidence rather than reserving it now.
+
+### Why `"root"` does not mean "privileged payload"
+
+Visible uid 0 is a real compatibility property: software may select paths, ownership behavior, or refusal policy based on `geteuid()`. It is not the same thing as authorizing the payload to administer its namespaces.
+
+The packaged Ubuntu path already makes this distinction explicit: the helper receives the capability grant needed to construct the sandbox, while arbitrary payloads transition into the `giwri_payload` AppArmor profile whose purpose is to strip that grant. The portable contract should match that architecture rather than make privilege depend on host policy.
+
+Therefore V1 `user = "root"` means:
+
+> **The payload observes uid/gid 0, but ordinary payload execution starts with no effective namespace capabilities.**
+
+Future workflows that need mounts, multi-owner rootfs construction, ownership-faithful archives, `mknod`, or other namespace-/host-privileged behavior require a separate authority design. They are not smuggled into this identity key.
+
+## 2. Authored surface
+
+```toml
+[ritual.runtime.agent]
+user = "unprivileged"   # optional; this is the default
+
+[ritual.runtime.root-compatible]
+user = "root"
+```
+
+- **Home:** the Runtime definition, exclusively. Payload identity changes the reusable execution environment the process observes and may change filesystem/permission behavior. A Summon that needs a different identity selects another Runtime rather than narrowing or extending one at the call site.
+- **Vocabulary:** closed set `"unprivileged" | "root"`. Unknown values are located validation errors.
+- **`"unprivileged"` semantics:** for sandboxed execution, one engine-defined fixed non-root uid/gid pair (working candidate `1000:1000`, named once in code), independent of the host's uid/gid numbering. The namespace mapping must still make writes to host-backed writable scopes belong to the invoking outer identity. The payload begins with zero effective namespace capabilities.
+- **`"root"` semantics:** sandboxed payload-visible uid/gid `0:0`, also beginning with zero effective namespace capabilities. It is an identity compatibility mode, not a capability grant.
+- **Default:** omission means `"unprivileged"`.
+- **Schema:** authored addition moves `giwri_schema` `0.2.3 -> 0.2.4`, with one append-only `SCHEMA_TABLE` row moving only the Ritual domain. The default deliberately changes the behavior of new-schema documents that omit the key: sandboxed payloads become non-root by default. Prior schema versions keep their own meaning and are never silently reinterpreted as `0.2.4`.
+- **Identity:** `user` is execution-relevant and non-secret, so it joins `runtime_definition_record` and the exhaustive destructure in `runtime_definition_identity`. Omission and explicit `user = "unprivileged"` are one normalized Runtime contract.
+- **External-effect derivation:** `user` does not join `ambiguous_retry`. Neither visible uid tier grants host-network or host-effect authority; those remain declared by existing Runtime capabilities/effect bindings.
+
+## 3. Realization and provenance semantics
+
+### 3.1 Construction identity is not payload identity
+
+The construction helper may remain uid 0 with setup capabilities in the construction user namespace for as long as root construction requires them. The implementation must introduce a later payload-identity boundary rather than changing the map that stage 2 relies on and hoping setup still works.
+
+The preferred candidate to measure is a later helper/launcher stage after the private root has been constructed and pivoted, using a nested payload user namespace or another safe-Rust mechanism that can provide the requested inner identity while preserving the outer invoking ownership mapping. The plan deliberately does **not** freeze that mechanism before U1 measures it.
+
+Any accepted mechanism must preserve all of the following:
+
+1. stage 2 retains the capability set required for root construction until construction is complete;
+2. an `"unprivileged"` payload observes the fixed inner uid/gid;
+3. files written through writable host-backed scopes remain owned by the invoking outer uid/gid, not by an unrelated host account;
+4. secret files/facilities remain readable only by the payload identity they are delivered to;
+5. ordinary payload exec starts with `CapEff = 0` in both identity modes on a generic supported Linux host, not only when AppArmor happens to deny capability use;
+6. the packaged AppArmor path continues to strip the helper's construction grant from arbitrary payload code;
+7. stage/report/output-routing semantics remain truthful and do not require reintroducing `unsafe`, `fork`, or `pre_exec`.
+
+### 3.2 Unsandboxed execution
+
+The unsandboxed path cannot synthesize a portable inner identity; it executes as the invoking host user.
+
+V1 therefore treats authored user identity as a grantability condition on that path rather than pretending the host process was transformed:
+
+- `user = "unprivileged"` may run unsandboxed only when the invoking effective uid is nonzero. The actual payload-visible uid/gid are the host values and the realization remains weak; no cross-Waking identity equivalence is claimed.
+- `user = "unprivileged"` under a root invoker is refused before payload launch.
+- `user = "root"` is refused on the unsandboxed path even under a root invoker. Host root has materially broader authority than sandbox-visible uid 0 with no effective namespace capabilities, so treating the two as one Runtime envelope would be false.
+
+These are known pre-launch refusals, not ambiguous Wakings.
+
+### 3.3 Recorded envelope
+
+The authored tier alone is not enough provenance. The Waking execution envelope records the payload identity actually presented:
+
+```text
+requested_user = unprivileged | root
+effective_uid  = <numeric uid visible to payload>
+effective_gid  = <numeric gid visible to payload>
+```
+
+For sandboxed execution these are deterministic under the selected tier (`<fixed>:<fixed>` or `0:0`). For the weak unsandboxed `unprivileged` case they truthfully record the host-visible numeric identity without upgrading it into a strong realization claim.
+
+The effective payload identity participates in the canonical Waking execution envelope used by later fault-locus/reuse reasoning because it is process-visible and can affect permission behavior. `why waking` renders the requested tier and effective uid/gid beside the sandbox and Runtime provenance.
+
+The implementation should not retain usernames or unrelated account-database data merely to explain the numeric process identity.
+
+### 3.4 Helper protocol
+
+The selected identity must cross the existing helper boundary explicitly. A new request field and, if the measured mechanism requires it, a new internal helper stage may remain under protocol v2 provided transport/header/escaping semantics are unchanged. The existing build fingerprint makes a pre-change packaged helper incompatible and fail-closed even when the integer protocol version remains 2.
+
+An older helper must never ignore an identity field and run the payload under the old accidental-root semantics.
 
 ## 4. Implementation sequence
 
-### U1 — authored surface and identity
+### U1 — mechanism spike: separate construction from payload identity
 
-- [ ] Write failing tests first: `user` parses on `[ritual.runtime.<name>]` with the closed three-tier set; unknown values are located errors; omission means `"unprivileged"`; the key is refused on a Summon (the capabilities-on-Summon precedent); prior-schema (`0.2.3`) documents are refused.
-- [ ] Write failing identity tests: definitions differing only in `user` differ in identity, pairwise across all three tiers; authored `user = "unprivileged"` and omission are one contract (mirror the empty-vs-omitted `env` precedent — decide and pin whether the normalized record keeps an explicit restatement, following the `ambiguous_retry` authored-restatement precedent).
+- [ ] **Write failing kernel tests first** around the behavior this milestone actually needs: today a sandboxed payload observes uid 0; the target `"unprivileged"` specimen must observe the fixed non-root uid/gid, write successfully to a declared writable scope whose host-side owner remains the invoking uid/gid, read its delivered secret file, and report `CapEff: 0000000000000000`; the target `"root"` specimen must observe `0:0` while likewise reporting zero effective capabilities.
+- [ ] Add a setup-regression specimen proving the helper still completes Runtime projection, tmpfs/facility creation, `/proc`, `pivot_root`, and Landlock before the payload identity boundary; this must fail if stage-2 setup capabilities are accidentally lost at re-exec.
+- [ ] Measure the preferred mechanism: keep the existing construction user namespace for stages 1/2, then introduce the payload identity transition after root construction (candidate: a same-binary launcher stage and nested payload user namespace). Verify that it can map the fixed inner identity back through construction uid 0 to the invoking outer uid without subuid ranges.
+- [ ] Measure how the launcher preserves the existing private report channel, payload stdout/stderr routing, timeout supervision, PID-namespace init/reaping, and `unsafe_code = "forbid"`. Do not accept a mechanism that moves secrets back into argv, requires `pre_exec`, or makes setup failures indistinguishable from user-code failure.
+- [ ] Measure a portable capability-zero mechanism for visible-root exec on a non-AppArmor host as well as the packaged AppArmor path. Candidate mechanisms may include securebits/capability clearing through safe Rust APIs; AppArmor denial alone is not sufficient evidence because it is host policy rather than the cross-host payload contract.
+- [ ] Exercise root-invoker/container cases explicitly. Mapping or nested-userns restrictions that the kernel refuses (including capability requirements around maps involving parent uid 0) must become truthful sandbox unavailability/refusal, not a claimed universal mapping law.
+- [ ] Record the measured mechanism and rejected alternatives in `agent-plans/2026-08-29-payload-user-identity-spike-report.md`. Update this plan's implementation details to the measured mechanism before beginning U2. If no mechanism satisfies the invariants without broadening the security model, stop rather than freezing the authored surface around an unimplementable promise.
+- [ ] Run the slice quality gate.
+
+### U2 — authored surface, schema, and Runtime identity
+
+- [ ] Write failing parser/validation tests first: `user` parses only on `[ritual.runtime.<name>]`; accepted values are exactly `"unprivileged"` and `"root"`; omission means `"unprivileged"`; unknown values are located errors; the key is refused on a Summon; prior-schema (`0.2.3`) documents are refused under the ordinary schema-version law.
+- [ ] Write failing identity tests: definitions differing only in `user` differ in Runtime-definition identity; omission and explicit `user = "unprivileged"` normalize to one contract.
 - [ ] Write failing schema-table/fixture tests for `0.2.4` with byte-identical unmoved domains.
-- [ ] Implement the key, the bump, the identity inclusion (through the exhaustive destructure), and regenerate fixtures.
-- [ ] Reconcile `docs/authored-surface-schema.md` (the key, the closed pair, the default, the Runtime-home rationale) and note the `ambiguous_retry` non-impact where the derivation is documented.
+- [ ] Implement the key, schema bump, normalization/default, Runtime-definition identity inclusion through the exhaustive destructure, and regenerate canonical fixtures.
+- [ ] Reconcile `docs/authored-surface-schema.md` with the two-value vocabulary, default, Runtime-home rationale, and explicit statement that `root` is visible identity rather than namespace-admin authority.
 - [ ] Run the slice quality gate.
 
-### U2 — helper protocol and mapping
+### U3 — helper protocol and payload-identity transition
 
-- [ ] Write failing protocol round-trip tests: the `user` line encodes/decodes; a request without it is byte-identical to today's encoding; a malformed value is refused; the decode refusal for an unknown line is re-asserted as the compatibility story.
-- [ ] Write failing spec-construction tests: the effective user travels from the Runtime definition into `SandboxSpec` and into the encoded request.
-- [ ] Implement the spec member, the protocol line, the named inner-identity constant, and the helper's conditional `uid_map`/`gid_map` writes (`<constant> uid 1` / `uid uid 1` / `0 uid 1`), keeping the setup sequence otherwise identical.
-- [ ] Extend `kernel_isolation.rs` (skip-convention): under `"unprivileged"` the payload observes `id -u` = the constant and cannot mount; under `"invoker"` it observes the invoking uid and cannot mount; under `"root"` it observes uid 0 and can mount a tmpfs in its own namespace. All assert scope reads/writes are unaffected.
+- [ ] Write failing protocol round-trip tests first for the measured design: the requested payload user encodes/decodes; malformed/unknown values refuse; pre-change helpers cannot silently accept a request carrying the new field; any new helper-stage value round-trips and unknown stage values refuse.
+- [ ] Write failing `SandboxSpec` construction tests proving the effective Runtime's user tier reaches the sandbox request without provider-specific branches.
+- [ ] Implement the measured U1 mechanism while keeping construction identity private to the helper. Name the fixed sandboxed uid/gid constants once; do not derive them from the host account database.
+- [ ] Extend `kernel_isolation.rs` under the existing skip convention: default/unprivileged reports the fixed uid/gid and zero capabilities; root reports `0:0` and zero capabilities; both retain scope access, secret access, timeout/reaping behavior, network semantics, and Runtime projection behavior.
+- [ ] Add a host-side ownership assertion proving an unprivileged sandbox write to a writable bound scope is still owned by the invoking outer uid/gid.
 - [ ] Run the slice quality gate.
 
-### U3 — executor wiring, bootstrap refusal, and envelope
+### U4 — executor wiring, unsandboxed refusal, and Waking envelope
 
-- [ ] Write failing tests: the executor threads the selected Runtime's `user` into the spec on the sandboxed path; the bootstrap path refuses `user = "root"` always and `user = "unprivileged"` under a root invoker, as known non-launches whose diagnostics name the declaration, and runs `"invoker"` (and non-root `"unprivileged"`) unchanged; a root-invoked sandboxed `"invoker"` is the same class of known non-launch (the euid-0 checks are unit-testable through the same seam that decides the mapping; live behavior asserted where a root test environment exists, skip-convention otherwise); the envelope summary and `why waking` render the effective user tier.
-- [ ] Implement the wiring, the refusal, and the rendering.
-- [ ] Re-pin Waking canonical fixtures if the envelope member moves body bytes; assert the UUIDv7 identity law alongside, per precedent.
+- [ ] Write failing executor tests first: sandboxed execution threads the selected Runtime user into `SandboxSpec`; unsandboxed `unprivileged` succeeds only for non-root invokers and records the actual host-visible uid/gid; unsandboxed `unprivileged` under root refuses before launch; unsandboxed `root` always refuses; all refusals are known pre-launch outcomes with diagnostics naming the authored declaration and the honest remedy.
+- [ ] Write failing provenance/fault-envelope tests: requested tier plus effective uid/gid are retained and rendered; changing effective numeric identity changes the canonical Waking execution envelope/fault locus where that representation is derived; unrelated observation UUIDs still do not perturb it.
+- [ ] Implement wiring, pre-launch grantability checks, durable envelope fields, and `why waking` rendering.
+- [ ] Re-pin Waking canonical fixtures if the new envelope members move body bytes; assert the UUIDv7 observation-identity law alongside, per precedent.
 - [ ] Run the slice quality gate.
 
-### U4 — conformance, examples, and documentation
+### U5 — conformance, examples, and documentation
 
-- [ ] Extend the least-authority conformance suite: an `"unprivileged"` payload inside a projected rootfs reports the constant uid and holds no effective capabilities (`/proc/self/status` CapEff zero); an `"invoker"` payload reports the invoking uid, likewise capability-free; a `"root"` payload reports uid 0. Skip-convention on restricted hosts.
-- [ ] Update the shipped examples and the agent-loop recipe: the claude/codex Rituals drop `IS_SANDBOX=1` where `"invoker"` suffices, and the examples' READMEs state the default.
-- [ ] Reconcile `docs/execution-sandbox-isolation.md` (mapping table, capability consequences at exec, protocol note), `docs/runtime-environment-and-secret-semantics.md` (§ authority envelope), and `docs/packaging-and-host-integration.md` (fingerprint reminder).
+- [ ] Extend the least-authority conformance suite: a default sandboxed payload inside a projected Runtime reports the fixed non-root uid/gid and `CapEff` zero; a root-declared payload reports `0:0` and `CapEff` zero; neither can perform a namespace-admin operation merely because of its user tier. Use the established skip convention on hosts that refuse user namespaces.
+- [ ] Add a packaged-policy specimen or CI assertion proving the AppArmor helper still inherits its construction grant while arbitrary payload execution enters the stripped payload profile; the identity feature must not turn the packaged helper into a userns-restriction bypass.
+- [ ] Update shipped examples and the agent-loop recipe so ordinary agent Runtimes rely on the default `"unprivileged"` identity and drop `IS_SANDBOX=1` where it existed only to bypass accidental-root checks.
+- [ ] Reconcile `docs/execution-sandbox-isolation.md` (construction identity vs payload identity, mapping/launcher mechanism, zero-capability contract, protocol/stage note), `docs/runtime-environment-and-secret-semantics.md` (Runtime user field and effective Waking envelope), `docs/fault-injection-semantics-and-conformance.md` (effective payload uid/gid in the envelope), `docs/execution-identity-and-environment.md` (payload-visible numeric identity as Waking provenance, not executor identity), and `docs/packaging-and-host-integration.md` (helper fingerprint/stage and AppArmor consequences).
 - [ ] Run the full validation gate: `scripts/architecture-check.sh` and `.test.sh`, `cargo fmt --all --check`, pedantic Clippy with warnings denied, the complete workspace test suite, and `scripts/coverage.sh`.
 
-## 5. Non-goals
+## 5. Non-goals and future boundary
 
-- No uid *ranges* or multi-user maps: single-entry maps only, so no `newuidmap`/subuid dependency and no setuid transitions inside the namespace. A workload needing several distinct uids is future work with its own design.
-- No authored choice of the `"unprivileged"` inner uid: the constant is the engine's, named once, and an authored numeric uid would be a fourth tier with its own design questions.
-- No per-Summon override: the capabilities-home law holds; a Summon selects a Runtime.
-- No change to what the bootstrap *is*: it stays the invoking user, and only gains the refusal.
-- No secret or network semantics change; `user` deliberately does not join the `ambiguous_retry` derivation.
+- **No `"invoker"` tier.** Add host numeric identity parity only after a concrete workload proves the fixed mapped identity insufficient.
+- **No uid/gid ranges or arbitrary ownership model.** One portable payload identity is enough for this milestone. Multi-user rootfs/image construction needs subordinate-ID/range design and is separate work.
+- **No namespace-administrator payload mode.** `user = "root"` means visible root identity with zero effective namespace capabilities. Mounts, `mknod`, arbitrary `chown`, ownership-faithful image assembly, and similar privileged workload semantics require a separate explicit authority feature.
+- **No per-Summon override.** A Summon selects a Runtime; it does not narrow or extend the Runtime's user identity.
+- **No supplementary-group mirroring.** The portable sandbox identity is intentionally not a reconstruction of the host account credential set.
+- **No change to unsandboxed host identity.** The engine may only accept/refuse whether that existing identity truthfully satisfies the authored tier.
+- **No secret/network policy change.** The identity field changes who the payload sees itself as, not which external effects it may perform.
 
 ## 6. Completion boundary
 
-Complete when a Ritual authoring nothing runs its sandboxed payloads under the constant unprivileged identity with no namespace capabilities — on any invoker, root included — a Ritual declaring `user = "invoker"` mirrors the invoking identity, a Ritual declaring `user = "root"` runs as in-namespace root exactly as today, every ungrantable combination refuses truthfully, the effective user is recorded and inspectable, and the composite agent run works without `IS_SANDBOX=1`.
+Complete when all of the following are true:
+
+- a Ritual authoring no `user` runs sandboxed payloads under one fixed non-root inner uid/gid rather than accidental uid 0;
+- that portable inner identity maps writes on host-backed writable scopes back to the invoking outer uid/gid;
+- default payloads and `user = "root"` payloads both begin ordinary execution with zero effective namespace capabilities;
+- `user = "root"` exposes uid/gid `0:0` only by explicit declaration and makes no namespace-admin claim;
+- construction-stage uid 0/capabilities remain engine-private mechanism and still suffice for every existing sandbox setup operation;
+- ungrantable unsandboxed combinations refuse before launch rather than approximating the requested identity;
+- the Waking records and explains requested user tier plus effective payload uid/gid;
+- the effective identity participates in execution-envelope/fault-locus reasoning where it can affect behavior;
+- the packaged AppArmor path remains non-transitive and strips arbitrary payload code of the helper's construction grant; and
+- the composite agent workflow no longer needs `IS_SANDBOX=1` merely because GIWRI made every payload look like root.
