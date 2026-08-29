@@ -76,6 +76,8 @@ This does **not** weaken durability within the semantics of one build. Preserve-
 
 `1.0.0` establishes the first project-wide compatibility boundary. Before that release, the priority is correcting and freezing the semantics that are intended to survive into 1.0 rather than accumulating migration machinery for superseded development layouts.
 
+This section is a project-wide policy summarized here because this plan is the first to depend on it. U2 states it normatively in `docs/persistence-schema-freeze-requirements.md` and reconciles the documents that currently promise otherwise; once landed, the `docs/` statement is authoritative and this section is only its summary. Explicit narrower promises already made — the one-way M1 definition-history import in `giwri-lore` is the existing example — remain in force exactly as stated.
+
 ## 3. Realization and provenance semantics
 
 ### 3.1 Construction identity is not payload identity
@@ -128,7 +130,7 @@ For sandboxed V1 execution these are the fixed constants. For unsandboxed execut
 
 These fields are Waking provenance, not executor identity and not Runtime-definition identity. They participate in the canonical effective Waking envelope used by fault-locus and later exact-reuse reasoning where process-visible execution properties are compared. Usernames, account names, supplementary groups, and unrelated account-database data are not retained merely to explain the numeric process identity.
 
-Adding these fields changes the current canonical Waking body and therefore its canonical bytes and content digest. Under the pre-1.0 compatibility policy, U4 updates the current representation and re-pins the current fixtures; it does **not** add a backward decoder for superseded development-era Waking layouts. Existing pre-1.0 stores may be incompatible with the resulting binary and may require recreation. Whether an internal record-layout marker is also advanced follows the current record-encoding convention, but no migration or cross-version readability promise is created by this milestone.
+Adding these fields changes the current canonical Waking body and therefore its canonical bytes and content digest. Under the pre-1.0 compatibility policy, U4 updates the current representation and re-pins the current fixtures; it does **not** add a backward decoder for superseded development-era Waking layouts. Existing pre-1.0 stores may be incompatible with the resulting binary and may require recreation. `CANONICAL_RECORD_SCHEMA` stays at `1`: advancing it without a decoder for the prior layout would buy nothing, and the convention through R6 has been that pre-change bodies are refused by the required-member decode, not by a schema check. No migration or cross-version readability promise is created by this milestone.
 
 ### 3.4 Provider independence
 
@@ -174,6 +176,7 @@ This slice exists because the current normative sandbox document explicitly free
 - [ ] Reconcile `docs/packaging-and-host-integration.md`: update the helper-stage/AppArmor explanation so construction capability remains non-transitive and arbitrary payload execution does not inherit the helper grant.
 - [ ] Reconcile the OCI runtime documentation with the explicit law that OCI `Config.User` remains non-adopted and does not choose GIWRI payload identity.
 - [ ] Reconcile `docs/persistence-schema-freeze-requirements.md` with the pre-1.0 compatibility boundary: durability within one build remains strict, but cross-version authored/persistence/internal-representation compatibility is not promised until `1.0.0`; migration/versioned backward decoding becomes an obligation only once that compatibility boundary is declared or a narrower promise is made explicitly.
+- [ ] Reconcile `docs/decentralized-project-state.md` §"Schema evolution is part of long-term durability", which currently requires that "a new replica must be able to ingest old objects" for every persisted envelope including execution observations. Scope that obligation to histories produced at or after the `1.0.0` boundary; keep its semantic-identity law ("physical representation may evolve, historical meaning must not") intact for the versions it does cover. This is a genuine contradiction with §2.4, not cleanup.
 - [ ] Update this plan from any normative consequences discovered during reconciliation before implementation begins. If the documents reveal a semantic contradiction U1 did not expose, resolve the contradiction rather than treating documentation as cleanup.
 - [ ] Run the architecture/documentation checks for the corrected contract. This slice is deliberately docs-only, so its red-first obligation is discharged by U1's spike report and its gate is `scripts/architecture-check.sh` rather than a failing test; no implementation code changes here.
 
@@ -194,7 +197,6 @@ This slice exists because the current normative sandbox document explicitly free
 - [ ] Implement durable `effective_uid` / `effective_gid` Waking-envelope fields and thread the sandbox/unsandboxed observations into them without adding an authored Runtime field.
 - [ ] Update `why waking` to render the effective payload uid/gid beside sandbox kind and Runtime realization provenance.
 - [ ] Re-pin the current canonical Waking fixtures for the new body shape. Do not add backward decoders, legacy representations, or migration fixtures for superseded pre-1.0 development layouts; old development stores may be refused under §2.4.
-- [ ] If the implementation advances an internal canonical-record layout marker, update the current fixtures and documentation consistently; no backward compatibility obligation follows before `1.0.0`.
 - [ ] Assert the UUIDv7 observation-identity law alongside the re-pinned body fixtures, per precedent.
 - [ ] Run the slice quality gate.
 
