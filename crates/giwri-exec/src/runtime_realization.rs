@@ -56,8 +56,8 @@
 //! [`RealizationFacts::of`] is the one place a live realization becomes the
 //! facts a result records, and it consults the class, the identity, the
 //! platform requirements, and the provenance — never
-//! [`RuntimeRealization::userspace`]. That is §3.1's rule about physical
-//! handles made structural rather than remembered:
+//! [`RuntimeRealization::userspace`] or its live environment contribution. That
+//! is §3.1's rule about physical handles made structural rather than remembered:
 //!
 //! > Executor-local cache paths, temporary unpack directories, mount points,
 //! > and similar physical realization handles are not durable Runtime identity.
@@ -345,31 +345,83 @@ impl UserspaceProjection {
     }
 }
 
+/// Exact live text contributed to a payload environment by a Runtime provider.
+///
+/// Unlike [`ProviderText`], this is **not durable provider prose** and therefore
+/// has no history-oriented length or control-character normalization. Its job
+/// is to preserve the execution value exactly until the process-launch boundary
+/// decides whether the host can represent it. [`RealizationFacts::of`] has no
+/// access to this type, so arbitrary live values cannot accidentally become
+/// permanent provider provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentText(String);
+
+impl EnvironmentText {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<ProviderText> for EnvironmentText {
+    fn from(value: ProviderText) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<String> for EnvironmentText {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for EnvironmentText {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl PartialEq<ProviderText> for EnvironmentText {
+    fn eq(&self, other: &ProviderText) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl PartialEq<EnvironmentText> for ProviderText {
+    fn eq(&self, other: &EnvironmentText) -> bool {
+        self.0 == other.0
+    }
+}
+
 /// One non-secret environment variable the realization contributes.
 ///
-/// The realization states what its own userspace needs; composing that with
-/// authored Ritual environment, and deciding what a payload finally receives,
-/// belongs to the process-environment layer rather than to this boundary.
+/// The realization states the exact live name/value its own userspace needs;
+/// composing that with authored Ritual environment, and deciding what a
+/// payload finally receives, belongs to the process-environment layer rather
+/// than to durable provider-fact encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvironmentContribution {
-    name: ProviderText,
-    value: ProviderText,
+    name: EnvironmentText,
+    value: EnvironmentText,
 }
 
 impl EnvironmentContribution {
-    /// The contribution of `value` under `name`.
+    /// The exact contribution of `value` under `name`.
     #[must_use]
-    pub const fn new(name: ProviderText, value: ProviderText) -> Self {
-        Self { name, value }
+    pub fn new(name: impl Into<EnvironmentText>, value: impl Into<EnvironmentText>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
     }
 
     #[must_use]
-    pub const fn name(&self) -> &ProviderText {
+    pub const fn name(&self) -> &EnvironmentText {
         &self.name
     }
 
     #[must_use]
-    pub const fn value(&self) -> &ProviderText {
+    pub const fn value(&self) -> &EnvironmentText {
         &self.value
     }
 }
@@ -391,7 +443,7 @@ pub trait RuntimeRealization {
     /// them. A realization that needs no projection supplies none.
     fn userspace(&self) -> &[UserspaceProjection];
 
-    /// The non-secret environment this realization contributes.
+    /// The exact, non-secret environment this realization contributes.
     fn environment(&self) -> &[EnvironmentContribution];
 
     /// What this realization requires of the executor's platform.
@@ -405,9 +457,9 @@ pub trait RuntimeRealization {
 /// realization.
 ///
 /// [`Self::of`] is the only way to build one from a live realization, and it
-/// is deliberately unable to reach [`RuntimeRealization::userspace`]. An
-/// executor-local path therefore has no route into durable history, however
-/// convenient one might later seem.
+/// is deliberately unable to reach [`RuntimeRealization::userspace`] or
+/// [`RuntimeRealization::environment`]. Executor-local paths and arbitrary
+/// process-environment values therefore have no route into durable history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealizationFacts {
     class: Name,
@@ -652,6 +704,25 @@ mod tests {
         let statable = stated("linux");
         assert_eq!(statable.to_string(), "linux");
         assert_eq!(statable.clone(), statable);
+    }
+
+    /// Live environment text is execution data rather than durable provider
+    /// prose: values beyond the provenance limit and values containing control
+    /// characters remain exact rather than being truncated or normalized.
+    #[test]
+    fn live_environment_contributions_preserve_exact_values() {
+        let long = "x".repeat(PROVIDER_TEXT_LIMIT + 17);
+        let multiline = "first\nsecond";
+        let long_value = EnvironmentContribution::new("LONG_VALUE", long.clone());
+        let multiline_value = EnvironmentContribution::new("MULTILINE", multiline);
+        assert_eq!(long_value.name().as_str(), "LONG_VALUE");
+        assert_eq!(long_value.value().as_str(), long);
+        assert_eq!(multiline_value.value().as_str(), multiline);
+        assert_eq!(
+            EnvironmentContribution::new(stated("PATH"), stated("/usr/bin:/bin")).value(),
+            &stated("/usr/bin:/bin"),
+            "existing provider fixtures retain their exact spelling too"
+        );
     }
 
     /// The engine never upgrades a provider's honest weakness into an
