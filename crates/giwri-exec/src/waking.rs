@@ -139,6 +139,43 @@ pub fn scope_grant(scope: &ResolvedScope) -> ScopeGrant {
     )
 }
 
+/// The per-scope companion variables this attempt's payload is told —
+/// [`crate::process_environment::scope_path_variable`] per declared scope,
+/// valued with the absolute path that scope has in the payload's own world —
+/// or the ambiguity that makes them untellable.
+///
+/// Two authored view paths that mangle to one variable name would leave the
+/// payload's anchor for one of them silently pointing at the other, so the
+/// collision is a refusal naming both paths rather than an arbitrary winner.
+fn scope_path_variables(
+    view: &ExecutionView,
+    sandboxed: bool,
+) -> Result<Vec<(String, String)>, giwri_sandbox::SandboxError> {
+    let mut named: std::collections::BTreeMap<String, &ResolvedScope> =
+        std::collections::BTreeMap::new();
+    let mut variables = Vec::new();
+    for scope in view.scopes() {
+        let variable =
+            crate::process_environment::scope_path_variable(&scope.view_path().to_authored());
+        if let Some(earlier) = named.insert(variable, scope) {
+            return Err(giwri_sandbox::SandboxError::Refused(format!(
+                "scopes '{}' and '{}' would share one companion variable '{}'; rename one so \
+                 each scope keeps its own anchor",
+                earlier.view_path(),
+                scope.view_path(),
+                crate::process_environment::scope_path_variable(&scope.view_path().to_authored()),
+            )));
+        }
+        let effective = if sandboxed {
+            scope.view_path().to_authored()
+        } else {
+            scope.host_path().display().to_string()
+        };
+        variables.push((scope.view_path().to_authored(), effective));
+    }
+    Ok(variables)
+}
+
 /// Every region of the resolved realization's userspace, as the sandbox
 /// projects it.
 ///
@@ -494,12 +531,27 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             Ok(delivered) => delivered,
             Err(failure) => return AttemptedOutcome::undelivered(&failure),
         };
-        let environment = environment.telling_secret_paths(
-            delivered
-                .paths()
-                .iter()
-                .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
-        );
+        let scope_paths = match scope_path_variables(view, true) {
+            Ok(scope_paths) => scope_paths,
+            Err(refusal) => {
+                return AttemptedOutcome {
+                    outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
+                    secrets: delivered.provenance().clone(),
+                };
+            }
+        };
+        let environment = environment
+            .telling_scope_paths(
+                scope_paths
+                    .iter()
+                    .map(|(view_path, effective)| (view_path.as_str(), effective.clone())),
+            )
+            .telling_secret_paths(
+                delivered
+                    .paths()
+                    .iter()
+                    .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
+            );
         AttemptedOutcome {
             outcome: self.run(
                 view,
@@ -551,12 +603,29 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             }
         };
 
-        let environment = environment.telling_secret_paths(
-            delivered
-                .files()
-                .iter()
-                .map(|(reference, path)| (reference.as_str(), path.display().to_string())),
-        );
+        let scope_paths = match scope_path_variables(view, false) {
+            Ok(scope_paths) => scope_paths,
+            Err(refusal) => {
+                let cleanup =
+                    placement.map_or(CleanupOutcome::Removed, EphemeralSecretDirectory::discard);
+                return AttemptedOutcome {
+                    outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
+                    secrets: delivered.provenance().clone().with_cleanup(cleanup),
+                };
+            }
+        };
+        let environment = environment
+            .telling_scope_paths(
+                scope_paths
+                    .iter()
+                    .map(|(view_path, effective)| (view_path.as_str(), effective.clone())),
+            )
+            .telling_secret_paths(
+                delivered
+                    .files()
+                    .iter()
+                    .map(|(reference, path)| (reference.as_str(), path.display().to_string())),
+            );
         let secrets = SandboxSecretDelivery::none().telling(
             delivered
                 .process_environment_contribution()
@@ -2002,8 +2071,10 @@ mod tests {
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
             "command = [\"/bin/sh\", \"-c\", ",
-            "\"printf '%s|%s' $GREETING $CARGO_PKG_NAME > dist/report.txt\"]\n",
+            "\"printf '%s|%s' $GREETING $CARGO_PKG_NAME > dist/report.txt; ",
+            "cd / && printf anchored > \\\"$GIWRI_SCOPE_DIST/anchor.txt\\\"\"]\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
+            "slots.anchor = { path = \"/dist/anchor.txt\", kind = \"file\" }\n",
         );
         let ritual = RitualDocument::parse(document)
             .expect("the document parses")
@@ -2049,6 +2120,123 @@ mod tests {
             "nothing ambient -- not even a variable this test process itself carries -- \
              crossed into the payload"
         );
+
+        // The scope anchor survives a payload that changed directory: the
+        // companion variable names the scope's absolute location in the
+        // payload's own world, under this realization the assembled host path.
+        let anchor = observed_slots(&attempt)
+            .iter()
+            .find(|observation| observation.slot() == &name("anchor"))
+            .expect("the anchor slot was observed");
+        let value = anchor.candidate().expect("the slot is satisfied").value();
+        assert_eq!(engine.store.load(&value).unwrap(), b"anchored");
+    }
+
+    /// Under a kernel-sandboxed realization the same companion variables name
+    /// the view paths themselves: one authored command is portable across
+    /// realizations because its anchors move with the world it runs in.
+    #[test]
+    fn sandboxed_scope_anchors_are_the_view_paths_themselves() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::claiming_isolation(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let plan = shell(
+            "true",
+            "slots.out = { path = \"/dist\", kind = \"tree\" }\n",
+        );
+        let attempt = executor
+            .execute(&plan, any_effective_runtime())
+            .expect("the refusal is a recorded attempt");
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+
+        let told = sandbox.last();
+        let environment = told.environment();
+        assert_eq!(
+            environment["GIWRI_SCOPE_DIST"], "/dist",
+            "inside the namespace the scope is exactly its authored view path"
+        );
+        assert_eq!(
+            environment["GIWRI_SCOPE_DIST_TMP"], "/dist/tmp",
+            "and a nested scratch scope is anchored the same way"
+        );
+    }
+
+    /// Two authored paths that mangle to one companion variable would leave
+    /// one scope's anchor silently pointing at the other, so the attempt is a
+    /// known non-launch naming both paths — under either realization.
+    #[test]
+    fn colliding_scope_anchors_are_a_known_non_launch_naming_both_paths() {
+        for sandboxed in [false, true] {
+            let engine = engine();
+            let registry = MemoryRecordRegistry::new();
+            let timeline: Timeline = Arc::default();
+            let sandbox = if sandboxed {
+                Watched::claiming_isolation(&timeline)
+            } else {
+                Watched::running(&timeline)
+            };
+            let executor = Executor::new(
+                &engine.store,
+                &registry,
+                &sandbox,
+                &engine.cache,
+                engine.workspace(),
+                ExecutorInstanceId::generate(),
+            );
+
+            let graph = fixture(
+                "command = [\"/bin/sh\", \"-c\", \"true\"]\n\
+                 binding = [\n\
+                   { kind = \"create\", path = \"/a-b\" },\n\
+                   { kind = \"create\", path = \"/a_b\" },\n\
+                 ]\n",
+            );
+            let summon = graph.ritual().summons[&name("build")].clone();
+            let runtime = graph
+                .runtime(&name("build"))
+                .expect("the Summon resolves to the declared Runtime")
+                .clone();
+            let plan = ActivationPlan::of_summon(
+                ActivationId::generate(),
+                ExecutionContinuationId::generate(),
+                name("build"),
+                &summon,
+                &runtime,
+                RecordId::generate(RecordKind::ResolvedInputSet),
+                ViewSpec::new([
+                    BoundScope::fresh(BindingKind::Create, view_path("/a-b")),
+                    BoundScope::fresh(BindingKind::Create, view_path("/a_b")),
+                ]),
+            );
+
+            let attempt = executor
+                .execute(&plan, any_effective_runtime())
+                .expect("the refusal is a recorded attempt");
+            assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+            // A debug-rendered discriminant rather than `matches!`: the
+            // macro's untaken arm is an untaken branch this always-matching
+            // fixture could never cover, and the rendering carries the same
+            // fact.
+            let rendered = format!("{:?}", attempt.result().outcome());
+            assert!(
+                rendered.starts_with("NeverLaunched(Sandbox(Refused("),
+                "a colliding anchor is a refusal: {rendered}"
+            );
+            assert!(
+                rendered.contains("/a-b") && rendered.contains("/a_b"),
+                "the refusal names both colliding paths: {rendered}"
+            );
+        }
     }
 
     /// A retryable failure records its terminal attempt fact and nothing else,
