@@ -284,6 +284,36 @@ generally permit unprivileged user namespaces and need neither remedy; check
 
 ## Building the package
 
+### Linux libc and Rust target policy
+
+Supported GIWRI Linux packages use Rust's ordinary GNU targets and **glibc**.
+This is a deliberate conservative compatibility choice, not merely the current
+Cargo default. For the architectures GIWRI packages, the intended target shape
+is therefore the corresponding `*-unknown-linux-gnu` target, for example
+`x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`.
+
+GIWRI does not reject musl in principle, but musl is **not a supported packaging
+target by default** and static-libc packaging is not itself sufficient reason to
+adopt it. Moving a supported package away from glibc requires a concrete
+deployment or operational benefit and GIWRI-specific evidence that the change is
+acceptable. At minimum that evidence must cover:
+
+- performance on representative GIWRI work such as CAS/hash/copy paths, tree
+  traversal and materialization, Capture/Publish, and OCI realization;
+- sandbox/helper behavior, process and credential semantics, Landlock and host
+  integration;
+- DNS/TLS and other libc-adjacent runtime behavior used by the engine/provider
+  stack; and
+- packaging/install conformance on the supported hosts.
+
+Until such evidence establishes a reason to change, the boring battle-tested GNU
+/glibc target is the supported Linux packaging baseline. Experimental musl builds
+may exist for measurement, but they do not acquire support status or redefine the
+packaging contract merely because they compile.
+
+Packaging automation should name the GNU target explicitly rather than rely
+forever on whatever native target a runner happens to use.
+
 ```sh
 cargo build --release --workspace
 cargo deb -p giwri-cli --no-build
