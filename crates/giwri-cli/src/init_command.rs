@@ -1,15 +1,16 @@
 //! `giwri init`: establish a project root explicitly, with a starter
 //! configuration that documents itself.
 //!
-//! The substrates a project is made of already come into being implicitly —
-//! the engine substrate on the first `awaken`/`capture`, the definition
-//! history on the first `ritual track` — and this command changes none of
-//! that. What has no other origin is `giwri.toml`: `capture` requires one and
-//! nothing writes one, so a new project's first contact with the
-//! configuration surface would otherwise be an error message. `init` writes a
-//! starter whose commented sections describe the surface in place, and
-//! refuses to touch a configuration that already exists — it initializes,
-//! it never reinitializes.
+//! The `giwri.toml` this command writes is the marker every project-state
+//! command requires: nothing operates on — or founds a substrate beneath — a
+//! directory that was never established as a project, so a mistyped path is
+//! a refusal naming this command rather than a stray engine root. Within an
+//! initialized project the substrates still come into being on their own
+//! first use: the engine substrate on the first `awaken`/`capture`, the
+//! definition history on the first `ritual track`. `init` writes a starter
+//! whose commented sections describe the surface in place, and refuses to
+//! touch a configuration that already exists — it initializes, it never
+//! reinitializes.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_definition::SCHEMA_VERSION;
@@ -75,9 +76,9 @@ name = "{name}"
 
 # --- What happens next ------------------------------------------------------
 # giwri validate <ritual.toml>   parse and graph-validate a Ritual document
-# giwri awaken <ritual.toml>     execute its declared entries (the engine
-#                                substrate under .giwri/ is created on first
-#                                use; no further initialization exists)
+# giwri awaken <ritual.toml>     execute its declared entries (within an
+#                                initialized project the engine substrate
+#                                under .giwri/ is created on first use)
 # giwri capture                  preserve this project root as an observation
 # giwri ritual track <path>      establish a document's definition history
 # giwri why ...                  ask the recorded history why a fact holds

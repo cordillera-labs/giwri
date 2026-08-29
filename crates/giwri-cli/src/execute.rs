@@ -160,7 +160,10 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 let _ = writeln!(err, "--json and --events cannot both be given");
                 return ExitCode::from(EXIT_USAGE);
             }
-            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            let project_root = match resolved_project(&cli, out, err) {
+                Ok(root) => root,
+                Err(reported) => return reported,
+            };
             return report_awaken(
                 cli.json,
                 &project_root,
@@ -179,19 +182,12 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             return report_rendered(rendered, cli.json, out, err);
         }
         Command::Capture => {
-            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
-            let rendered = crate::capture_command::run(cli.json, &project_root);
+            let rendered = crate::project_resolution::resolve_project(cli.project.as_deref())
+                .and_then(|root| crate::capture_command::run(cli.json, &root));
             return report_rendered(rendered, cli.json, out, err);
         }
         Command::Publish { tree_digest, to } => {
-            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
-            return match crate::publish_command::run(cli.json, &project_root, tree_digest, to) {
-                Ok((rendered, sound)) => {
-                    let _ = writeln!(out, "{rendered}");
-                    ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
-                }
-                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
-            };
+            return dispatch_publish(&cli, tree_digest, to, out, err);
         }
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
@@ -204,7 +200,10 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         // either is resolved.
         Command::Why { file, question } => match question.target() {
             WhyTarget::Recorded(recorded, id) => {
-                let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+                let project_root = match resolved_project(&cli, out, err) {
+                    Ok(root) => root,
+                    Err(reported) => return reported,
+                };
                 return report_recorded_why(cli.json, &project_root, recorded, id, out, err);
             }
             WhyTarget::Static(question) => (file, DocumentCommand::Why(question)),
@@ -391,6 +390,39 @@ fn report_error(
 /// `warnings` rides along only in the machine envelope; the human report has
 /// already had them printed to stderr, so that they are visible even when the
 /// command that follows goes on to fail.
+/// Resolves the project and publishes `tree_digest` to `to`, reporting as
+/// every command reports.
+fn dispatch_publish(
+    cli: &Cli,
+    tree_digest: &str,
+    to: &Path,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let project_root = match resolved_project(cli, out, err) {
+        Ok(root) => root,
+        Err(reported) => return reported,
+    };
+    match crate::publish_command::run(cli.json, &project_root, tree_digest, to) {
+        Ok((rendered, sound)) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+/// The initialized project root this invocation operates on, or the exit
+/// code its refusal was already reported as.
+fn resolved_project(
+    cli: &Cli,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<PathBuf, ExitCode> {
+    crate::project_resolution::resolve_project(cli.project.as_deref())
+        .map_err(|error| report_error(&error, cli.json, Vec::new(), out, err))
+}
+
 /// Reports a project command whose success is one rendered line: the
 /// rendering on stdout and success, or the located error as every command
 /// reports one.
@@ -1200,6 +1232,53 @@ mod tests {
         );
     }
 
+    /// Every project-state command requires an initialized root: an explicit
+    /// `--project` naming a directory with no `giwri.toml` is one refusal,
+    /// spelled identically across the commands that resolve a project.
+    #[test]
+    fn project_commands_refuse_an_uninitialized_explicit_root() {
+        let bare = tempfile::TempDir::new().unwrap();
+        let root = bare.path().to_str().unwrap().to_owned();
+        let ritual = bare.path().join("r.toml");
+        std::fs::write(&ritual, "").unwrap();
+        let ritual = ritual.to_str().unwrap().to_owned();
+        let waking = "01a04a1b-7343-71c2-8e05-21e9e50ed142";
+        let commands: [&[&str]; 3] = [
+            &["giwri", "--json", "--project", &root, "awaken", &ritual],
+            &[
+                "giwri",
+                "--json",
+                "--project",
+                &root,
+                "why",
+                "waking",
+                waking,
+            ],
+            &[
+                "giwri",
+                "--json",
+                "--project",
+                &root,
+                "publish",
+                "b3:00",
+                "--to",
+                "/tmp/x",
+            ],
+        ];
+        for args in commands {
+            let (stdout, _, status) = run_args_with_status(args);
+            let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(
+                value["error"]["code"], "project_not_initialized",
+                "{args:?}: {stdout}"
+            );
+            assert_eq!(
+                format!("{status:?}"),
+                format!("{:?}", ExitCode::from(EXIT_FAILURE))
+            );
+        }
+    }
+
     #[test]
     fn init_writes_a_starter_and_reports_it_and_refuses_a_second_time() {
         let project = tempfile::TempDir::new().unwrap();
@@ -1248,7 +1327,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_reports_a_machine_error_envelope_when_the_project_configuration_is_unreadable() {
+    fn capture_reports_a_machine_error_envelope_when_the_project_is_not_initialized() {
         let project = tempfile::TempDir::new().unwrap();
         let (stdout, stderr, status) = run_args_with_status(&[
             "giwri",
@@ -1259,7 +1338,7 @@ mod tests {
         ]);
         assert!(stderr.is_empty());
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(value["error"]["code"], "unreadable_file");
+        assert_eq!(value["error"]["code"], "project_not_initialized");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))

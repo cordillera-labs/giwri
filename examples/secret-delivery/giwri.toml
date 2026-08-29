@@ -1,0 +1,4 @@
+giwri_schema = "0.2.3"
+
+[project]
+name = "secret-delivery"

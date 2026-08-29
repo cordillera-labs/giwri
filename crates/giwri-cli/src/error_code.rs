@@ -160,6 +160,8 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::InvalidProvenanceNote(_) => "invalid_provenance_note",
         CliErrorKind::ProjectAlreadyInitialized => "project_already_initialized",
         CliErrorKind::UnwritableProjectConfiguration(_) => "unwritable_project_configuration",
+        CliErrorKind::ProjectNotInitialized => "project_not_initialized",
+        CliErrorKind::NoEnclosingProject => "no_enclosing_project",
     }
 }
 
@@ -716,6 +718,11 @@ mod tests {
                 CliErrorKind::UnwritableProjectConfiguration(String::new()),
                 "unwritable_project_configuration",
             ),
+            (
+                CliErrorKind::ProjectNotInitialized,
+                "project_not_initialized",
+            ),
+            (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));

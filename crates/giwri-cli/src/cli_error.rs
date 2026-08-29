@@ -60,6 +60,13 @@ pub enum CliErrorKind {
     ProjectAlreadyInitialized,
     /// `init`: the starter configuration could not be written.
     UnwritableProjectConfiguration(String),
+    /// `--project`: the named directory exists but holds no `giwri.toml`.
+    /// An explicit root is verified, never reinterpreted; nothing operates on
+    /// a project that was never established.
+    ProjectNotInitialized,
+    /// No `--project` was given and no ancestor of the working directory is
+    /// an initialized project root.
+    NoEnclosingProject,
 }
 
 impl fmt::Display for CliErrorKind {
@@ -115,6 +122,14 @@ impl fmt::Display for CliErrorKind {
                     "the starter configuration could not be written: {message}"
                 )
             }
+            Self::ProjectNotInitialized => f.write_str(
+                "this directory is not an initialized project root (no giwri.toml); \
+                 establish one with `giwri init`",
+            ),
+            Self::NoEnclosingProject => f.write_str(
+                "no initialized project here or in any enclosing directory; \
+                 establish one with `giwri init`, or name one with --project",
+            ),
         }
     }
 }
@@ -368,6 +383,18 @@ mod tests {
             (
                 CliErrorKind::UnwritableProjectConfiguration("denied".to_owned()),
                 "the starter configuration could not be written: denied".to_owned(),
+            ),
+            (
+                CliErrorKind::ProjectNotInitialized,
+                "this directory is not an initialized project root (no giwri.toml); \
+                 establish one with `giwri init`"
+                    .to_owned(),
+            ),
+            (
+                CliErrorKind::NoEnclosingProject,
+                "no initialized project here or in any enclosing directory; \
+                 establish one with `giwri init`, or name one with --project"
+                    .to_owned(),
             ),
         ];
         for (kind, message) in cases {

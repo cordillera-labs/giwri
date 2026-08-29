@@ -311,6 +311,21 @@ mod tests {
                 ritual.display()
             );
             assert!(outcome.is_ok(), "{description}");
+            // Each example ships as an initialized project, and its marker
+            // must stay a configuration the current schema accepts.
+            let configuration = ritual.with_file_name("giwri.toml");
+            let text = fs::read_to_string(&configuration);
+            let shipped = format!(
+                "{} ships with its example: {text:?}",
+                configuration.display()
+            );
+            assert!(text.is_ok(), "{shipped}");
+            let parsed = giwri_definition::ProjectConfig::parse(text.as_deref().expect(&shipped));
+            let described = format!(
+                "{} must parse at the current schema: {parsed:?}",
+                configuration.display()
+            );
+            assert!(parsed.is_ok(), "{described}");
             loaded += 1;
         }
         assert!(

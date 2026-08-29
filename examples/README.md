@@ -24,10 +24,13 @@ afterward. They are ordered: each assumes you have run the previous one.
   realization is cached under the project's engine root afterward, and later
   runs reuse it without touching the registry.
 
-Run every example from inside its own directory. The engine substrate is
-rooted under the project directory — `--project` defaults to the current
-directory — so each example accumulates its own durable history in a local
-`.giwri/` you can inspect, and delete, independently.
+Each example directory is its own initialized project: it ships the
+`giwri.toml` that marks a project root (your own projects get one from
+`giwri init`). Run the commands from inside an example — or any directory
+beneath it — and the nearest initialized root is resolved upward, the way
+version control finds its repository. Each example accumulates its own
+durable history in a local `.giwri/` you can inspect, and delete,
+independently.
 
 ## Asking about what happened
 
