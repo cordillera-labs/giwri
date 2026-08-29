@@ -15,8 +15,8 @@
 //! able to say it.
 
 use crate::runtime_realization::{
-    EnvironmentContribution, ProviderAuthority, ProviderFacts, ProviderRefusal, ProviderText,
-    RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
+    EnvironmentContribution, EnvironmentText, ProviderAuthority, ProviderFacts, ProviderRefusal,
+    ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
 };
 use giwri_definition::{
     EffectiveRuntime, Name, RitualDocument, ValidatedRitual, effective_runtime,
@@ -75,6 +75,16 @@ pub(crate) fn name(text: &str) -> Name {
 /// A provider string, for a fixture that has no reason to handle a refusal.
 pub(crate) fn text(value: &str) -> ProviderText {
     ProviderText::new(value).expect("a statable fixture value")
+}
+
+/// Exercise the reverse equality implementation as well as the ordinary
+/// live-text-to-provider-text direction used by realization fixtures.
+#[test]
+fn provider_and_live_environment_text_compare_symmetrically() {
+    let provider = text("PATH");
+    let live = EnvironmentText::from("PATH");
+    assert_eq!(live, provider);
+    assert_eq!(provider, live);
 }
 
 /// A realization whose executable userspace is one tree projected at the
