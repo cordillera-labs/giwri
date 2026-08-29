@@ -5,7 +5,7 @@
 **Scope:** Correct the sandbox so construction-time namespace root never becomes payload identity. Every V1 sandboxed payload executes as one engine-defined fixed non-root uid/gid, independent of the invoking host account numbering, and begins ordinary execution with no effective namespace capabilities. This is a sandbox execution invariant, not an authored Runtime choice: V1 adds no `user` key and no authored schema bump. Unsandboxed/bootstrap execution remains the invoking host identity and remains weak provenance. Root-visible payloads, arbitrary uid/gid selection, subordinate-id ranges, multi-owner rootfs construction, and namespace-administrator payload authority are deferred until a concrete workload requires them.
 **Consumes:** the landed M2.1/M2.2 Runtime and Waking surfaces (`giwri_schema = "0.2.3"` remains unchanged), the v2 helper protocol and build-fingerprint refusal property, the two-stage sandbox helper, the current AppArmor packaging boundary, the kernel conformance suites, and the observed composite-agent finding that the helper currently maps `0 <uid> 1` for construction and then accidentally lets the payload inherit visible uid 0 and potentially regain namespace capabilities at exec.
 **Unblocks:** ordinary agent payloads that pass root checks without product-specific escape hatches; a reproducible sandbox-visible uid/gid across executors; a least-authority payload boundary distinct from GIWRI's setup authority; and later identity/privilege work from a clean non-root baseline rather than accidental namespace root.
-**Does not implement:** any authored `user` field; a `"root"` or `"invoker"` tier; an authored-schema-version change; multi-uid maps (`newuidmap`/subuid ranges); supplementary-group mirroring; arbitrary numeric uid/gid values; setuid transitions among several mapped payload users; per-Summon identity overrides; payload namespace-administrator capabilities; privileged rootfs/image assembly; or any change to the unsandboxed path's actual host identity.
+**Does not implement:** any authored `user` field; a `"root"` or `"invoker"` tier; an authored-schema-version change; backward compatibility or migration machinery for pre-1.0 persisted records, authored surfaces, helper protocols, or engine-private state; multi-uid maps (`newuidmap`/subuid ranges); supplementary-group mirroring; arbitrary numeric uid/gid values; setuid transitions among several mapped payload users; per-Summon identity overrides; payload namespace-administrator capabilities; privileged rootfs/image assembly; or any change to the unsandboxed path's actual host identity.
 
 ## 1. Why
 
@@ -52,9 +52,9 @@ The invariant is:
 
 > **Every sandboxed V1 payload observes one fixed engine-defined non-root uid/gid and begins ordinary payload execution with no effective namespace capabilities. Sandbox-construction uid 0 and its setup capabilities are engine-private mechanism, never payload authority.**
 
-The working uid/gid candidate is `1000:1000`, named once in code. U1 must measure the mechanism before that physical choice is frozen; the semantic requirement is a stable nonzero pair, not specifically the decimal value 1000.
+The working uid/gid candidate is `1000:1000`, named once in code. U1 must measure the mechanism before that physical choice is frozen. Once U1 selects a pair, U2 freezes that **exact numeric uid/gid** in the normative V1 sandbox contract: the numbers are process-visible and changing them later is an execution-semantic change, not an implementation refactor.
 
-This change does **not** bump the authored `giwri_schema`. The authored Runtime definition is unchanged, so Runtime-definition identity is unchanged. A later durable Waking-body change may separately require a canonical record-layout version decision; authored schema and canonical record schema are different version axes and must not be conflated.
+This change does **not** bump the authored `giwri_schema`. The authored Runtime definition is unchanged, so Runtime-definition identity is unchanged.
 
 ### 2.2 Why root is deferred
 
@@ -67,6 +67,14 @@ Root support therefore returns only when a concrete workload establishes what it
 A user namespace already provides the useful part of "run as the invoker" for host-backed scopes without exposing host-specific numeric identity to the computation. The portable inner uid can map through the namespace to the invoking outer identity, so writes can still be owned by the invoking host account while `geteuid()` stays stable inside the sandbox.
 
 An `invoker` tier would add host-dependent execution semantics, require actual uid/gid to become an authored-mode provenance dimension, still fail to reproduce supplementary groups or the complete host credential set, and has no demonstrated workload need.
+
+### 2.4 Pre-1.0 compatibility boundary
+
+GIWRI is pre-alpha and has not declared a public persistence or authored-surface compatibility contract. Until `1.0.0`, development versions may change authored schemas, canonical record layouts, persisted history representations, engine-private on-disk state, helper protocols, and other internal representations incompatibly. A pre-1.0 binary may refuse data produced by another pre-1.0 binary; backward decoders and migrations are not required unless a narrower compatibility promise is made explicitly.
+
+This does **not** weaken durability within the semantics of one build. Preserve-before-Record, crash consistency, immutable historical facts, canonical encoding, and the rest of GIWRI's durability laws still hold exactly for the version that produced the records. It means only that a later pre-1.0 binary is not obliged to interpret an earlier development representation.
+
+`1.0.0` establishes the first project-wide compatibility boundary. Before that release, the priority is correcting and freezing the semantics that are intended to survive into 1.0 rather than accumulating migration machinery for superseded development layouts.
 
 ## 3. Realization and provenance semantics
 
@@ -120,9 +128,7 @@ For sandboxed V1 execution these are the fixed constants. For unsandboxed execut
 
 These fields are Waking provenance, not executor identity and not Runtime-definition identity. They participate in the canonical effective Waking envelope used by fault-locus and later exact-reuse reasoning where process-visible execution properties are compared. Usernames, account names, supplementary groups, and unrelated account-database data are not retained merely to explain the numeric process identity.
 
-Adding these fields changes the canonical Waking body. Before implementation, U4 must explicitly settle canonical-record compatibility: whether this requires a new canonical record layout schema with backward decoding, or another versioned representation that preserves readability of already-authoritative schema-1 Wakings. Older sandboxed Wakings may be reconstructable as the old frozen `0:0` contract; older unsandboxed Wakings did not retain uid/gid and must not be assigned invented historical values.
-
-This is a **correction of precedent, not a continuation of it.** M2.1 R6 added the required members `runtime_resolution_result` and `environment` to the Waking body while leaving `CANONICAL_RECORD_SCHEMA` at `1` and shipping no backward-decoding fixture, so every pre-R6 Waking body became undecodable under `BodyReader::of_record` without any recorded decision that this was acceptable. That was an oversight: a Waking is a durable historical observation, and the facts it must carry — which Runtime realization it ran through, which environment it ran under, and now which identity it ran as — are exactly the facts a reader of an old observation needs. The rule this plan establishes, and which governs every later required Waking-body member, is that a required member added to a frozen record layout either bumps the layout version with a decoder for the prior layout, or is accompanied by a recorded decision that no authoritative body of the prior layout exists. U4 owes the legacy fixture R6 never produced.
+Adding these fields changes the current canonical Waking body and therefore its canonical bytes and content digest. Under the pre-1.0 compatibility policy, U4 updates the current representation and re-pins the current fixtures; it does **not** add a backward decoder for superseded development-era Waking layouts. Existing pre-1.0 stores may be incompatible with the resulting binary and may require recreation. Whether an internal record-layout marker is also advanced follows the current record-encoding convention, but no migration or cross-version readability promise is created by this milestone.
 
 ### 3.4 Provider independence
 
@@ -138,9 +144,9 @@ The mechanism spike must also test at least one real projected userspace whose a
 
 ### 3.5 Helper protocol
 
-If the measured mechanism requires a new helper request field or helper stage, it may remain protocol v2 only when transport, header, and escaping semantics are unchanged. The existing build fingerprint must continue to make a pre-change packaged helper fail closed.
+If the measured mechanism requires a new helper request field or helper stage, it may remain protocol v2 only when transport, header, and escaping semantics are unchanged. The existing build fingerprint must continue to make a pre-change packaged helper fail closed within the running build's own engine/helper pairing.
 
-No compatibility path may silently execute with the old accidental-root payload semantics.
+No compatibility path within one build may silently execute with the old accidental-root payload semantics. Cross-version helper compatibility remains outside the pre-1.0 promise: mismatched development binaries may refuse each other.
 
 ## 4. Implementation sequence
 
@@ -154,25 +160,26 @@ No compatibility path may silently execute with the old accidental-root payload 
 - [ ] Measure how the mechanism preserves the existing report channel, stdout/stderr routing, timeout supervision, orphan reaping, process-group/namespace termination, and `unsafe_code = "forbid"`.
 - [ ] Exercise root-invoked and containerized hosts explicitly. Mapping restrictions involving parent uid 0 or constrained user namespaces must produce truthful sandbox unavailability/refusal rather than a claimed universal mapping law.
 - [ ] Exercise the actual agent Runtime/workflow that exposed accidental root, plus a synthetic projected userspace whose `/etc/passwd`, home ownership, and owner-only files do not happen to match the fixed uid. Record whether `getpwuid`, HOME expectations, executable/read access, and ordinary tool startup remain usable without adopting provider-specific user metadata.
-- [ ] Record the measured mechanism, userspace compatibility observations, kernel observations, AppArmor observations, and rejected alternatives in `agent-plans/2026-08-29-payload-user-identity-spike-report.md`. Update this plan's mechanism-specific text before beginning U2. If no mechanism satisfies the invariants without broadening the security model, stop rather than weakening the execution claim.
+- [ ] Record the measured mechanism, selected numeric uid/gid, userspace compatibility observations, kernel observations, AppArmor observations, and rejected alternatives in `agent-plans/2026-08-29-payload-user-identity-spike-report.md`. Update this plan's mechanism-specific text before beginning U2. If no mechanism satisfies the invariants without broadening the security model, stop rather than weakening the execution claim.
 - [ ] Run the slice quality gate.
 
 ### U2 — normative contract correction
 
 This slice exists because the current normative sandbox document explicitly freezes payload uid 0. Once U1 demonstrates a viable replacement mechanism, the repository's authoritative contract must be corrected **before** implementation proceeds against it.
 
-- [ ] Reconcile `docs/execution-sandbox-isolation.md` first: replace the frozen "payload runs as uid 0" statement with the measured fixed-portable-non-root contract; distinguish construction uid 0/capabilities from payload identity; state the zero-effective-capabilities-at-payload-start boundary; preserve the measured two-stage construction mechanism except where U1 proves a later identity transition is required.
+- [ ] Reconcile `docs/execution-sandbox-isolation.md` first: replace the frozen "payload runs as uid 0" statement with the measured fixed-portable-non-root contract; freeze the exact numeric uid/gid selected by U1 as V1 process-visible behavior; distinguish construction uid 0/capabilities from payload identity; state the zero-effective-capabilities-at-payload-start boundary; preserve the measured two-stage construction mechanism except where U1 proves a later identity transition is required.
 - [ ] Reconcile `docs/runtime-environment-and-secret-semantics.md`: state that V1 sandboxed payload identity is a fixed engine invariant, not a Runtime-authored field; keep unsandboxed/bootstrap identity weak and host-dependent; preserve secret-delivery ownership semantics under the corrected payload identity.
 - [ ] Reconcile `docs/fault-injection-semantics-and-conformance.md`: include effective payload uid/gid in the effective Waking envelope because the values are process-visible and can affect permission behavior.
 - [ ] Reconcile `docs/execution-identity-and-environment.md`: classify payload-visible numeric uid/gid as Waking execution provenance, distinct from executor identity and from the coarse executor profile.
 - [ ] Reconcile `docs/packaging-and-host-integration.md`: update the helper-stage/AppArmor explanation so construction capability remains non-transitive and arbitrary payload execution does not inherit the helper grant.
 - [ ] Reconcile the OCI runtime documentation with the explicit law that OCI `Config.User` remains non-adopted and does not choose GIWRI payload identity.
+- [ ] Reconcile `docs/persistence-schema-freeze-requirements.md` with the pre-1.0 compatibility boundary: durability within one build remains strict, but cross-version authored/persistence/internal-representation compatibility is not promised until `1.0.0`; migration/versioned backward decoding becomes an obligation only once that compatibility boundary is declared or a narrower promise is made explicitly.
 - [ ] Update this plan from any normative consequences discovered during reconciliation before implementation begins. If the documents reveal a semantic contradiction U1 did not expose, resolve the contradiction rather than treating documentation as cleanup.
 - [ ] Run the architecture/documentation checks for the corrected contract. This slice is deliberately docs-only, so its red-first obligation is discharged by U1's spike report and its gate is `scripts/architecture-check.sh` rather than a failing test; no implementation code changes here.
 
 ### U3 — sandbox protocol and payload-identity transition
 
-- [ ] Write failing protocol/spec tests first for the measured design: any new request/stage fields round-trip; malformed or unknown values refuse; a pre-change helper cannot silently accept a request whose semantics it does not implement.
+- [ ] Write failing protocol/spec tests first for the measured design: any new request/stage fields round-trip; malformed or unknown values refuse; the current engine/helper pair cannot silently disagree about the identity semantics it implements.
 - [ ] Implement the measured U1 mechanism while keeping construction identity private to the helper. Name the fixed sandbox uid/gid constants once; do not derive them from the host account database.
 - [ ] Extend `kernel_isolation.rs` under the existing skip convention: payload reports the fixed uid/gid and zero effective capabilities while retaining scope access, secret access, timeout/reaping behavior, network semantics, Runtime projection, and working-directory behavior.
 - [ ] Add the host-side ownership assertion as a permanent regression test.
@@ -181,15 +188,14 @@ This slice exists because the current normative sandbox document explicitly free
 - [ ] Add a packaged-policy specimen or CI assertion proving the AppArmor helper still inherits its construction grant while arbitrary payload execution enters the stripped payload profile; this feature must not turn the packaged helper into a userns-restriction bypass.
 - [ ] Run the slice quality gate.
 
-### U4 — Waking record compatibility, provenance, and executor integration
+### U4 — Waking provenance and executor integration
 
-- [ ] Before adding fields, settle the canonical-record version consequence. `giwri_schema` remains `0.2.3`, but adding required members to the canonical Waking body cannot silently reuse schema 1 if doing so makes older schema-1 bodies undecodable. Choose and document the versioned compatibility rule explicitly, recording it as the correction of the R6 precedent described in §3.3, and state it in `docs/persistence-schema-freeze-requirements.md` so it binds later Waking-body changes.
-- [ ] Write the failing decode test first: a body in the prior layout (both the pre-R6 shape lacking `runtime_resolution_result`/`environment`, and the R6 shape lacking `effective_uid`/`effective_gid`) decodes under the new rule rather than being refused as `UnsupportedSchema`, with each absent fact surfaced as historically unknown.
-- [ ] Add backward-decoding fixtures for pre-change Waking bodies. Preserve the old sandboxed `0:0` fact only where the prior frozen sandbox contract makes it reconstructable; represent pre-change unsandboxed uid/gid as historically unknown rather than inventing values that were never recorded.
 - [ ] Write failing executor/provenance tests: new sandboxed Wakings record the fixed effective uid/gid; new unsandboxed Wakings record the invoking host uid/gid; changing an effective numeric identity changes the canonical effective execution envelope/fault locus where that representation is derived; unrelated observation UUIDs do not perturb it.
 - [ ] Implement durable `effective_uid` / `effective_gid` Waking-envelope fields and thread the sandbox/unsandboxed observations into them without adding an authored Runtime field.
-- [ ] Update `why waking` to render known effective payload uid/gid and to render historical unknown identity truthfully for legacy observations where it cannot be reconstructed.
-- [ ] Re-pin Waking canonical fixtures under the chosen record-layout version and assert the UUIDv7 observation-identity law alongside, per precedent.
+- [ ] Update `why waking` to render the effective payload uid/gid beside sandbox kind and Runtime realization provenance.
+- [ ] Re-pin the current canonical Waking fixtures for the new body shape. Do not add backward decoders, legacy representations, or migration fixtures for superseded pre-1.0 development layouts; old development stores may be refused under §2.4.
+- [ ] If the implementation advances an internal canonical-record layout marker, update the current fixtures and documentation consistently; no backward compatibility obligation follows before `1.0.0`.
+- [ ] Assert the UUIDv7 observation-identity law alongside the re-pinned body fixtures, per precedent.
 - [ ] Run the slice quality gate.
 
 ### U5 — conformance, examples, and final reconciliation
@@ -209,6 +215,7 @@ This slice exists because the current normative sandbox document explicitly free
 - **No supplementary-group mirroring.** The portable sandbox identity is intentionally not a reconstruction of the host account credential set.
 - **No change to unsandboxed host identity.** Unsandboxed execution remains the invoking user and weak realization.
 - **No new denial of nested user namespaces.** `CapEff = 0` is the payload-start boundary; stronger syscall/capability hardening is separate sandbox policy.
+- **No pre-1.0 backward compatibility machinery.** Authored schemas, canonical record bodies, persisted history representations, engine-private state, and helper protocols may change incompatibly until the `1.0.0` compatibility boundary.
 - **No secret/network policy change.** The identity correction changes who the payload sees itself as, not which external effects are authorized.
 
 ## 6. Completion boundary
@@ -216,7 +223,7 @@ This slice exists because the current normative sandbox document explicitly free
 Complete when all of the following are true:
 
 - every sandboxed V1 payload observes one fixed non-root inner uid/gid rather than accidental uid 0;
-- the normative sandbox contract explicitly distinguishes construction-root mechanism from fixed non-root payload identity;
+- the normative sandbox contract explicitly distinguishes construction-root mechanism from fixed non-root payload identity and freezes the exact numeric V1 uid/gid selected by U1;
 - no authored schema or Runtime-definition field was added to express the single supported sandbox identity;
 - that portable inner identity maps writes on host-backed writable scopes back to the invoking outer uid/gid;
 - the payload begins ordinary execution with zero effective namespace capabilities on the generic supported Linux path, not merely because of AppArmor;
@@ -225,7 +232,7 @@ Complete when all of the following are true:
 - OCI `Config.User` remains non-semantic to GIWRI payload identity;
 - representative projected userspaces remain usable under the fixed identity, with any discovered generic facility requirements made explicit rather than provider-specific;
 - unsandboxed execution remains the invoking host identity and new Wakings record it truthfully;
-- the canonical Waking record-layout compatibility decision preserves readability of existing authoritative observations and never invents unknown legacy unsandboxed uid/gid;
+- the pre-1.0 compatibility policy is explicit: same-build durability remains strict, cross-version development representations may be refused, and `1.0.0` is the first project-wide stability boundary;
 - new Wakings record and explain effective payload uid/gid;
 - effective uid/gid participate in execution-envelope/fault-locus reasoning where they can affect behavior;
 - the packaged AppArmor path remains non-transitive and strips arbitrary payload code of the helper's construction grant; and
