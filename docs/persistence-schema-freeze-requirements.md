@@ -19,7 +19,8 @@ The following are established constraints rather than storage-format questions:
 - **content identity establishes equality/correspondence, never historical provenance by itself; provenance requires an authoritative provenance fact;**
 - causal, structural, lineage, fan-out, and retry relationships are represented explicitly rather than encoded into observation IDs;
 - content digests are BLAKE3 under per-identity-class domain separation; structured canonical values encode as RFC 8785 canonical JSON, raw byte payloads and exact authored definition text digest as raw bytes, and directory state uses versioned Merkle tree records;
-- terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
+- the generic Activation terminal-disposition vocabulary is `resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `publish_ambiguous` / `abandoned` / `skipped` with a registered typed detail layer; `publish_ambiguous` is legal only for a Publish boundary Activation whose destination may have been partially mutated without a complete confirmed outcome; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
+- **the independent frozen `GatherPopulation` schema-1 encoding still carries exactly its existing six-member disposition vocabulary and does not acquire `publish_ambiguous` by implication; boundary-Summon expansion-template eligibility must be settled before that content-identity encoding can change;**
 - gather reuse envelopes are projection-defined, with a minimal default projection of resolved member values plus declared mapped keys;
 - gather persists a semantic `GatherPopulation` canonical value and a UUIDv7-identified provenance manifest as one authoritative manifest→population association; the manifest references the population, and the population is byte-for-byte reproducible from the manifest plus the authoritative record closure it references;
 - **immutable state is shared; mutable execution state is private; external authority is explicit; filesystem mutation crosses through Capture/Publish rather than Waking bindings;**
@@ -28,7 +29,7 @@ The following are established constraints rather than storage-format questions:
 - `RecordRegistry` establishes authoritative `RecordId -> ContentDigest<canonical-record-body>` admission and is not a second canonical byte store;
 - directory binding scope recurses by definition; `edit`, `create`, and `scratch` have distinct origin/lifecycle semantics;
 - **data flows through the graph by immutable value reference, never by mutable pathname or “latest result”;**
-- before reuse planning/execution, every causally reached Activation either obtains a reconstructable immutable resolved input set or terminalizes with a reconstructable pre-Waking input-conflict fact;
+- before reuse planning/execution, every causally reached command Activation either obtains a reconstructable immutable resolved input set or terminalizes with a reconstructable pre-Waking input-conflict fact;
 - overlapping immutable input projections compose only when they describe one coherent execution view; coherent overlap performs no merge and contradictory overlap yields `input_conflicted`;
 - retries preserve the resolved input set; revenant Activations resolve inputs anew; an input-conflicted Activation has no Waking to retry;
 - `WakingResult`, `ActivationResolution`, and pre-Waking input-conflict facts are separate semantic roles;
@@ -36,11 +37,13 @@ The following are established constraints rather than storage-format questions:
 - a recorded Waking without a `WakingResult` is potentially executed and must never be treated as definitely never-started;
 - `WakingResult` is the terminal physical-attempt fact and absorbs process outcome, validation, classification, retained evidence, and harvested output references needed for ordinary recovery;
 - referenced immutable content becomes durable before authoritative records are allowed to reference it; unreachable objects left by interrupted insertion do not imply recorded semantic results;
-- when one terminal Waking determines the final semantic fate of the Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition record atomically in one local RecordRegistry transaction; retryable results may leave the Activation unresolved;
+- when one terminal Waking determines the final semantic fate of a command Activation, the `WakingResult` and corresponding `ActivationResolution` or terminal disposition record atomically in one local RecordRegistry transaction; retryable results may leave the Activation unresolved;
 - a pre-Waking input conflict instead records its conflict fact and `input_conflicted` terminal disposition atomically without creating a `WakingResult`;
+- **Capture and Publish boundary Activations create no Waking; their authoritative Capture/Publish record and corresponding Activation resolution/disposition must retain the same preserve-before-record and atomic semantic-fate properties appropriate to the operation;**
 - crash consistency is local ordering, while independently resumed sibling continuations are preserved and reconciled later rather than prevented with distributed locking;
 - `ambiguous_retry` governs only a recorded Waking with no authoritative `WakingResult`; known Waking outcomes continue to use ordinary retry policy;
-- `ambiguous_retry` is a closed Summon-level `safe` / `unsafe` policy, defaulting to `safe` when no Waking external-effect authority is granted and `unsafe` when any is granted; today that authority is the effect-capable capability set of the resolved Runtime, with future typed effect interfaces joining the same set; an explicit declaration overrides the default;
+- `ambiguous_retry` is a closed command-Summon-level `safe` / `unsafe` policy, defaulting to `safe` when no Waking external-effect authority is granted and `unsafe` when any is granted; today that authority is the effect-capable capability set of the resolved Runtime, with future typed effect interfaces joining the same set; an explicit declaration overrides the default;
+- `publish_ambiguous` is a separate Publish-transition outcome and never participates in Waking `ambiguous_retry`;
 - GIWRI records what external authority arbitrary shell code was granted but does not infer a closed external-operation taxonomy or per-operation idempotency from process internals;
 - exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
 - divergent branch state never merges implicitly;
@@ -48,15 +51,16 @@ The following are established constraints rather than storage-format questions:
 - V1 multi-predecessor fan-in is an AND-join over ordinary declared bindings; compatible overlapping immutable projections may assert the same execution-view state, but fan-in never recursively merges divergent immutable tree values;
 - **Preserve** makes immutable semantic values durably available under their content identities;
 - **Record** establishes authoritative immutable historical facts/references;
-- **Capture** imports mutable filesystem state by preserving its content and recording the observation; standalone Capture exists conceptually outside Ritual execution;
+- **Capture** imports mutable filesystem state by preserving its content and recording the observation; GraphInstance admission performs exactly one project Capture under the project `[capture]` grant before entry Activations become eligible and pins it as `project.capture`; explicit Capture boundary Summons may make later observations but only by refining that grant; standalone Capture also exists outside Ritual execution;
 - **Promotion / Advance** explicitly selects an immutable project state as the next accepted anchor of a named maintained project-state lineage;
 - historical existence is not lineage membership; successful execution is not Promotion;
 - most recorded experimental states may remain unnamed forever while retaining ancestry to their nearest promoted anchor(s);
 - named project-state lineages are represented by immutable selection/lifecycle history, not one last-writer-wins mutable head pointer;
 - concurrent Promotions preserve divergent lineage heads until explicit reconciliation;
-- **Publish** applies selected immutable state to an external mutable filesystem as an engine-side external transition; it is not Waking effect authority. Promotion does not imply Publish and Publish does not imply Promotion;
-- merge Publish captures the current destination, computes/records a merge result, and only then mutates the destination;
-- force Publish bypasses reconciliation but not preservation: GIWRI-controlled displaced state must become recoverable immutable content before being made unreachable;
+- **Publish** applies selected immutable state to an external mutable filesystem as an engine-side external transition; it is not Waking effect authority. The initial boundary-Summon surface is safe/create-only, has no value slots, may route control outcomes, and uses `publish_ambiguous` when complete destination state cannot be established after mutation may have begun. Promotion does not imply Publish and Publish does not imply Promotion;
+- merge Publish captures the current destination **as an internal preservation step of the Publish transition**, computes/records a merge result, and only then mutates the destination;
+- force Publish likewise owns its preservation Capture internally: it bypasses reconciliation but not preservation, and GIWRI-controlled displaced state must become recoverable immutable content before being made unreachable;
+- safe/create-only Publish does not perform a ceremonial destination pre-Capture because it never overwrites or deletes existing state; a collision established before mutation is `execution_failed` and leaves that destination unchanged;
 - the mutable project root is a working projection, not authoritative GIWRI state;
 - **Interment/Resurrection** for project state apply to maintained named project-state lineages, not arbitrary immutable project snapshots;
 - an unnamed branch with no continuation into an active named lineage may be derived as extinct/fossil history without an Interment event;
@@ -70,7 +74,7 @@ The following are established constraints rather than storage-format questions:
 - nothing in authoritative logical history is fully erased merely because physical payload is reclaimed;
 - each causal visit to a declared expansion site creates a distinct runtime expansion instance with authoritative finite membership before mapped children become eligible;
 - mapped occurrence identity is distinct from content equality, optional mapped key, and ordinal position; duplicate values are valid while declared mapped keys must be unique within an expansion membership;
-- each mapped occurrence creates an ordinary current Activation whose retry/revenance/reuse behavior follows the ordinary Activation/Waking model, including partial fan-out exact substitution and possible pre-Waking `input_conflicted` terminality;
+- each mapped occurrence creates an ordinary current Activation whose retry/revenance/reuse behavior follows the ordinary Activation/Waking model when the template is a command Summon, including partial fan-out exact substitution and possible pre-Waking `input_conflicted` terminality;
 - nested declared expansion composes recursively through ordinary expansion and Activation machinery rather than introducing a nested-specific runtime model;
 - V1 gather is a population barrier over authoritative membership and terminal member dispositions; terminality is factual while acceptability is ordinary workflow computation;
 - built-in population conveniences must be reproducible from Gather-exposed semantic values by an ordinary Summon rather than depending on hidden scheduler meaning;
@@ -82,6 +86,7 @@ Normative sources include:
 - [`control-execution-semantics.md`](control-execution-semantics.md)
 - [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
 - [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md)
+- [`boundary-summon-semantics.md`](boundary-summon-semantics.md)
 - [`project-state-lineage-and-selection.md`](project-state-lineage-and-selection.md)
 - [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md)
 - [`definition-bundling-and-continuation-semantics.md`](definition-bundling-and-continuation-semantics.md)
@@ -214,11 +219,13 @@ The expected shape is sparse named anchors over a much larger immutable ancestry
 
 ## 9. Activation dataflow records
 
-For every Activation that resolves successfully, the schema must reconstruct the exact immutable semantic inputs, causal predecessor resolution/output slots, logical target/binding/access semantics, mapped/structured bindings, prior-evidence visibility, effective semantic execution envelope, whether resolution came from Waking(s) or substitution, final exposed outputs, and substitution source where applicable.
+For every command Activation that resolves successfully, the schema must reconstruct the exact immutable semantic inputs, causal predecessor resolution/output slots, logical target/binding/access semantics, mapped/structured bindings, prior-evidence visibility, effective semantic execution envelope, whether resolution came from Waking(s) or substitution, final exposed outputs, and substitution source where applicable.
 
-For every Activation whose input assembly conflicts, the schema must instead reconstruct the exact incoming immutable facts that were considered: source references and source classes, target paths/scopes, access semantics, exact immutable values, and a deterministic conflict witness sufficient to explain why no coherent execution view existed. This conflict record is not a fake successful `ResolvedInputSet`.
+For every command Activation whose input assembly conflicts, the schema must instead reconstruct the exact incoming immutable facts that were considered: source references and source classes, target paths/scopes, access semantics, exact immutable values, and a deterministic conflict witness sufficient to explain why no coherent execution view existed. This conflict record is not a fake successful `ResolvedInputSet`.
 
 A retry points to the same immutable resolved input set as its Activation. A new/revenant Activation resolves inputs anew. An input-conflicted Activation has no Waking to retry.
+
+Boundary Activations have their own simpler immutable/dataflow envelopes under [`boundary-summon-semantics.md`](boundary-summon-semantics.md): Capture records its effective authorized source/refinement and resulting immutable slot; Publish records its exact immutable source, destination, attempt/progress, and terminal outcome, with no Waking execution envelope.
 
 ## 10. Preservation, recording, and result lifecycle — crash behavior settled
 
@@ -226,7 +233,7 @@ The behavioral lifecycle is now frozen around a minimal ordinary-record model ra
 
 > **Record authority before action; Preserve content before Record references.**
 
-The first durable schema must preserve these boundaries:
+For command Activations, the first durable schema must preserve these boundaries:
 
 - input assembly happens before reuse planning and may terminalize an Activation as `input_conflicted` without creating a Waking;
 - a pre-Waking input conflict atomically records durable conflict evidence plus the `input_conflicted` terminal disposition, and all referenced immutable content must satisfy the local durability contract first;
@@ -241,11 +248,21 @@ The first durable schema must preserve these boundaries:
 - unreachable immutable objects left by interrupted insertion are non-authoritative and reclaimable;
 - when a terminal Waking directly determines the final semantic fate of the Activation, its `WakingResult` and corresponding `ActivationResolution` or terminal disposition record atomically in one local RecordRegistry transaction;
 - a retryable `WakingResult` may record while the Activation remains unresolved;
-- an incomplete Waking follows the effective `ambiguous_retry` contract: private/no-effect execution defaults to replayable, while any declared external-effect authority defaults to non-replayable unless the workflow author explicitly declares `safe`;
+- an incomplete Waking follows the effective `ambiguous_retry` contract: private/no-effect execution defaults to replayable, while any declared Waking external-effect authority defaults to non-replayable unless the workflow author explicitly declares `safe`;
 - lifecycle state is reconstructed from the existence/absence of input-conflict, `Waking`, `WakingResult`, `ActivationResolution`, and terminal-disposition facts rather than a separate queued/running/retrying transition log;
 - independent sibling continuations are not prevented with distributed locking; their divergent observations remain valid history for later reconciliation.
 
-The core inferred states are therefore:
+For boundary operations:
+
+- GraphInstance admission Capture must become authoritative before selected entry Activations become eligible; if it cannot be completed and recorded, graph execution does not begin;
+- an explicit Capture Activation has no Waking and resolves only after its `CaptureRecord` and immutable output are durably authoritative;
+- a Publish Activation has no Waking and resolves/disposes only with its authoritative `PublishAttempt` evidence;
+- an established safe-Publish collision before mutation is `execution_failed`;
+- if external mutation may have occurred but complete intended destination state cannot be established, the terminal disposition is `publish_ambiguous`, not a generic execution failure and not Waking `ambiguous_retry`;
+- `publish_ambiguous` is terminal with no automatic replay or cleanup; any later diagnosis/Capture/human intervention is separately caused and recorded;
+- future destructive Publish modes preserve and record displaced destination state internally before destructive mutation may begin.
+
+The core inferred command states remain:
 
 ```text
 Activation exists, no Waking, no terminal disposition
@@ -267,9 +284,11 @@ terminal disposition exists without ActivationResolution
     -> Activation terminal without a semantic result value
 ```
 
+Boundary Activations use the same final two semantic roles but derive them from Capture/Publish records rather than Wakings.
+
 The concrete database table/record decomposition may still choose to co-locate fields where convenient, but it must not introduce extra lifecycle semantics or require a fine-grained event log to recover these states.
 
-Crash-injection conformance is part of durable implementation readiness: implementations must interrupt the engine around input-conflict Record, Waking Record, process spawn/execution, CAS insertion, `WakingResult` Record, Activation terminal Record, and downstream eligibility and prove no authoritative success is inferred from stray bytes or missing records, no user process is deliberately spawned without a durable Waking, referenced content precedes semantic authority, and downstream work never consumes a partially Recorded result.
+Crash-injection conformance is part of durable implementation readiness: implementations must interrupt the engine around input-conflict Record, Waking Record, process spawn/execution, CAS insertion, `WakingResult` Record, Activation terminal Record, admission/explicit Capture, Publish mutation/progress recording, and downstream eligibility and prove no authoritative success is inferred from stray bytes or missing records, no user process is deliberately spawned without a durable Waking, referenced content precedes semantic authority, boundary mutation uncertainty becomes `publish_ambiguous`, and downstream work never consumes a partially Recorded result.
 
 The complete local durability semantics are frozen in [`crash-and-power-loss-durability-contract.md`](crash-and-power-loss-durability-contract.md).
 
@@ -277,36 +296,61 @@ The complete local durability semantics are frozen in [`crash-and-power-loss-dur
 
 Capture is an observable mutable-to-immutable boundary operation that inherently preserves the observed content and records the Capture observation.
 
-The persisted model must record captured immutable tree/content, portable external source/root/scope evidence, reason/origin where useful, actor/timestamp evidence, project ancestry relationship, and distinct Capture observation identity even when several Captures point to identical content.
+The persisted model must record captured immutable tree/content, portable external source/root/scope evidence, effective project-grant refinement where applicable, reason/origin where useful, actor/timestamp/executor evidence, causal role, project ancestry relationship, and distinct Capture observation identity even when several Captures point to identical content.
 
-Standalone Capture must not require fake GraphInstance/Activation/Waking identities.
+The same Capture record family may serve distinct causal roles without conflating them:
 
-## 12. Publish and preservation-first effect records
+- **GraphInstance admission Capture** — exactly one per instance, completed before entry Activations become eligible and pinned as `project.capture`;
+- **explicit Capture boundary Summon** — caused by its Activation, may occur at any causal point, and exposes one immutable file/tree slot;
+- **internal preservation Capture for future destructive Publish** — causally associated with the `PublishAttempt`, preserves displaced destination state, and is not an authored graph node;
+- **standalone Capture** — direct operation with no fake GraphInstance/Activation/Waking identity.
 
-Publish is an explicit immutable-to-external-mutable effect.
+Equal observed content may converge by content identity while each Capture observation remains independently identified.
 
-The schema must represent immutable source state/value, external destination/scope, semantic mode, expected/common base where required, captured destination pre-state, merge result identity, Publish/effect-attempt identity, outcome including ambiguity, actor/origin/executor evidence, verification of managed destination projection, and linkage to preserved displaced state.
+## 12. Publish and preservation-first transition records
+
+Publish is an explicit immutable-to-external-mutable **engine-side transition**, not Waking effect authority.
+
+The schema must represent, as applicable:
+
+- immutable source state/value;
+- external destination/scope and executor locality;
+- semantic mode;
+- expected/common base where required by a future merge mode;
+- captured destination pre-state for modes that can displace existing state;
+- merge result identity where applicable;
+- independent `PublishAttempt` identity;
+- the causing boundary Activation for graph-authored Publish;
+- outcome including `resolved`, established `execution_failed`, or `publish_ambiguous`;
+- established progress facts sufficient to explain an ambiguous partial Publish without pretending the complete destination is known;
+- actor/origin/executor evidence;
+- verification of managed destination projection where practical;
+- linkage to preserved displaced state for destructive modes.
+
+Safe/create-only Publish does not require destination pre-state Capture merely because Capture exists: it creates absent paths and refuses an established collision before overwriting/deleting existing state. Future merge/force Publish owns its preservation Capture internally; the graph author does not satisfy preservation-first by remembering to place a Capture predecessor.
 
 Promotion/Advance identity is not a Publish record. A state may be Promoted without Publish or Published without Promotion.
 
-## 13. External-effect ambiguity and `ambiguous_retry` — behavior settled
+## 13. Waking external-effect ambiguity and `ambiguous_retry` — behavior settled
 
 GIWRI cannot guarantee generic exactly-once behavior for arbitrary shell code that has authority over external mutable reality.
 
 The behavioral contract is deliberately small:
 
-- a recorded Waking with no authoritative `WakingResult` is the ambiguous state;
+- a recorded Waking with no authoritative `WakingResult` is the ambiguous Waking state;
 - known terminal `WakingResult`s use ordinary retry policy and are outside `ambiguous_retry`;
-- `ambiguous_retry` is a closed Summon-level policy with exactly `safe` and `unsafe`;
-- no declared external-effect authority defaults the effective value to `safe`;
+- `ambiguous_retry` is a closed command-Summon-level policy with exactly `safe` and `unsafe`;
+- no Waking external-effect authority defaults the effective value to `safe`;
 - any declared authority capable of changing external mutable reality defaults the effective value to `unsafe`;
 - an explicit declaration overrides the default;
 - `safe` means GIWRI may abandon/fence the incomplete Waking and create another Waking under ordinary recovery/retry limits;
 - `unsafe` means GIWRI must not automatically replay the Summon merely by assuming that the prior process did not execute.
 
-The first durable schema therefore needs to preserve or reconstruct the effective external-effect authority and effective `ambiguous_retry` value that governed the Waking, plus enough provenance to explain a later automatic replay or refusal to replay. It does **not** require a generic external-operation identity, per-operation idempotency classification, deduplication-key model, or compensation protocol for arbitrary shell commands.
+The first durable schema therefore needs to preserve or reconstruct the effective Waking external-effect authority and effective `ambiguous_retry` value that governed the Waking, plus enough provenance to explain a later automatic replay or refusal to replay. It does **not** require a generic external-operation identity, per-operation idempotency classification, deduplication-key model, or compensation protocol for arbitrary shell commands.
 
-GIWRI records what authority it granted; it does not pretend to know what arbitrary code did with that authority. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+`publish_ambiguous` is intentionally outside this mechanism. It is a Publish boundary-Activation outcome with a `PublishAttempt`, not a missing `WakingResult`, and it is never converted into `ambiguous_retry` merely because both involve uncertainty.
+
+GIWRI records what authority it granted; it does not pretend to know what arbitrary code did with that authority. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md) and [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
 
 ## 14. Archive/Hydrate abstraction must be reservable without making remote storage V1
 
@@ -320,6 +364,8 @@ An Embalm operation must prove required qualifying remote copies before local ev
 
 The fan-out control semantics and V1 `GatherPopulation` encoding are settled. [`gather-population-record-encoding.md`](gather-population-record-encoding.md) freezes the canonical member shape, terminal-disposition vocabulary, slot-map key sets, whole-member canonical ordering, digest domains, typed detail registry, and workspace encoder ownership.
 
+**Boundary-Summon reconciliation:** `publish_ambiguous` widens the generic Activation disposition vocabulary but does not silently widen `GatherPopulation` schema 1. That independent canonical encoding still has exactly `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, and `skipped`. Before a Capture or Publish Summon may be used as an expansion template, architecture/implementation must either (a) prohibit boundary Summons as expansion templates and leave schema 1 unchanged, or (b) explicitly version/evolve the population encoding so the new terminal class can be represented. No seventh class may be smuggled into schema 1.
+
 The first schema must represent at least:
 
 - stable authored expansion-site identity;
@@ -331,7 +377,7 @@ The first schema must represent at least:
 - optional mapped key, with uniqueness validated within the recorded expansion membership when keying is declared;
 - source ordinal only when a future explicit order-sensitive schema version deliberately makes order semantic; V1 ordinary population identity excludes incidental source ordinal, and workflows that require order can carry it in the mapped semantic item;
 - the occurrence-to-current-Activation relation;
-- current mapped Activations independently resolved by ordinary exact-reuse/substitution policy when their inputs are coherent, including partial fan-out reuse;
+- current mapped command Activations independently resolved by ordinary exact-reuse/substitution policy when their inputs are coherent, including partial fan-out reuse;
 - a new expansion instance, new occurrence identities, and new mapped Activations on recurrence/revenance even if the same immutable collection value is consumed again;
 - recursive causal ancestry for nested declared expansions without a nested-specific identity or scheduler model;
 - a raw factual terminal-population representation over the exact authoritative membership, including members with and without `ActivationResolution`s;
@@ -342,16 +388,17 @@ The first schema must represent at least:
 - a representation from which supplied population helpers can be reproduced by an ordinary Summon without hidden scheduler facts;
 - explicit downstream reconciliation/aggregation/selection rather than implicit merging of divergent member state.
 
-V1 Gather's primitive barrier closes when every authoritative member reaches a terminal disposition. Whether that completed population is acceptable for a particular continuation is ordinary downstream computation: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic is expressed through Gather projections and ordinary Summons rather than Gather policy.
+V1 Gather's primitive barrier closes when every authoritative member reaches a terminal disposition representable under the population schema that governs that expansion. Whether that completed population is acceptable for a particular continuation is ordinary downstream computation: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic is expressed through Gather projections and ordinary Summons rather than Gather policy.
 
 Canonical encodings and digest domains follow the settled contract in requirement 6, and record/type names come from the canonical semantics documents (`ExpansionInstance`, `MappedOccurrence`, `ActivationResolution`, and companions) rather than being invented at persistence time.
 
 ### Terminal-disposition vocabulary and transition encoding
 
-Terminal disposition is a **closed top-level enum with a typed detail layer**:
+For **GatherPopulation schema 1**, terminal disposition is a closed top-level enum with a typed detail layer:
 
-- The frozen top-level vocabulary is exactly the classes named by the canonical control semantics: `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, `skipped`.
-- Every non-`resolved` disposition carries a structured detail record with a registered detail code and typed terminal-detail evidence where applicable. Process outcome, contract-validation facts, input-conflict summary/witness references, and structured abandonment/skip reasons belong to this detail layer. Declared-slot candidate evidence is a separate exhaustive semantic map and must not be redundantly copied into terminal detail merely because it informed classification.
+- The frozen population vocabulary is exactly `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, `skipped`.
+- `publish_ambiguous` is a generic boundary-Activation disposition but is **not representable in GatherPopulation schema 1**. That is a deliberate schema boundary, not an omission to patch locally.
+- Every non-`resolved` population disposition carries a structured detail record with a registered detail code and typed terminal-detail evidence where applicable. Process outcome, contract-validation facts, input-conflict summary/witness references, and structured abandonment/skip reasons belong to this detail layer. Declared-slot candidate evidence is a separate exhaustive semantic map and must not be redundantly copied into terminal detail merely because it informed classification.
 - `input_conflicted` is explicitly pre-Waking: its durable detail references the authoritative input-conflict fact rather than a `WakingResult`.
 - Detail codes are registered, not free text; the registry is versioned with the schema.
 
@@ -387,7 +434,7 @@ A future order-sensitive population mode is deliberately deferred; it is not a m
 
 Declared edges persist as one record kind: producer, consumer, and an optional value binding (producer output slot, consumer target path, access mode). No separate "order-only" edge class exists; edge class must not appear as a durable discriminator.
 
-Edge activation is a producer-side declared output policy. The durable policy record maps the closed terminal-disposition classes, including `input_conflicted`, to activated outgoing edge sets, with a default of activate-all-on-`resolved`. The record shape must **reserve** deterministic predicates over a declared typed result envelope (evaluated only against recorded resolution values), without implementing a predicate language in V1.
+Edge activation is a producer-side declared output policy. The durable policy record maps the **terminal-disposition classes legal for that producer kind** to activated outgoing edge sets, with a default of activate-all-on-`resolved`. Command Summons retain the ordinary Waking-derived vocabulary; Publish boundary Summons additionally admit `publish_ambiguous` for order-only control routing. The record shape must **reserve** deterministic predicates over a declared typed result envelope (evaluated only against recorded resolution values), without implementing a predicate language in V1.
 
 V1 multi-predecessor fan-in is an AND-join. Each incoming binding preserves source resolution/evidence reference, target path/scope, access semantics, and exact immutable value. Input resolution applies the ordinary execution-view materialization algebra:
 
@@ -402,6 +449,8 @@ A coherent overlap creates no new semantic value and is not a merge. A tree valu
 When coherence succeeds, the ordinary durable `ResolvedInputSet` records the assembled bindings. When it fails, the Activation instead records a durable input-conflict fact and `input_conflicted` terminal disposition before any Waking exists. The conflict fact must preserve the participating sources/source classes, targets, access modes, exact immutable values, and a deterministic overlap witness. It must be sufficient to explain the conflict without pretending a valid `ResolvedInputSet` existed.
 
 An `input_conflicted` policy may activate ordinary recovery control. Because the conflicted Activation has no `ActivationResolution` or triggering Waking, an edge routed on `input_conflicted` cannot obtain a `from` or `evidence-from` value from that producer; a recovery node binds the divergent operands explicitly from their original producers. The static graph validator should reject producer/disposition/value-source combinations that are guaranteed to be unsatisfiable.
+
+A Publish boundary Summon has no slots and therefore no outgoing value binding. It may still activate order-only successors from its terminal policy, including `publish_ambiguous` diagnosis/notification/review; automatic Publish-to-Publish replay from that disposition is forbidden by the boundary semantics.
 
 ## 17. RitualRevision records — historical identity and CAS body identity settled
 
@@ -439,13 +488,13 @@ The Preserve-before-Record ordering applies to the canonical record body and eve
 
 The following remain intentionally open without preventing implementation of the skeleton:
 
-- exact Ritual TOML/DSL syntax;
-- exact CLI spelling for Capture, Promotion/Advance, Publish, Interment/Resurrection, merge, force, history authoring, or inspection;
+- exact standalone CLI spelling for Capture, Promotion/Advance, Publish, Interment/Resurrection, merge, force, history authoring, or inspection; the `0.3.0` Ritual Capture/Publish boundary-Summon semantics themselves are frozen in [`boundary-summon-semantics.md`](boundary-summon-semantics.md);
 - exact naming rules for named project-state lineages;
 - exact user-facing terms/rendering for extinct/fossil clades;
 - exact CLI selectors/options for Embalm/Exhume;
 - exact retention-policy language and storage-provider configuration;
 - exact mapped-expansion/gather surface syntax;
+- boundary-Summon expansion-template eligibility and, if allowed, the required explicit GatherPopulation schema evolution;
 - exact physical table/record decomposition and canonical encoding of the frozen input-conflict facts;
 - physical RecordRegistry database layout and secondary indexes;
 - GUI workflow/project-history/phylogeny editing;
@@ -482,24 +531,29 @@ The first durable implementation should be treated as proven only when conforman
 9. nearest named anchor ancestry remains reconstructable for unnamed failed/parallel descendants;
 10. concurrent Interment and Promotion create explicit lifecycle ambiguity rather than last-writer-wins;
 11. Interment cannot erase project-state ancestry or cancel independent retention obligations;
-12. old versioned identities remain interpretable/verifiable;
+12. old versioned identities remain interpretable/verifiable under the compatibility policy governing the version that promises them;
 13. arbitrary project/source states branch/merge without depending on external Git history;
-14. every Activation's exact immutable input routing is reconstructable, including either its coherent `ResolvedInputSet` or the exact conflict evidence that terminalized it as `input_conflicted`;
+14. every command Activation's exact immutable input routing is reconstructable, including either its coherent `ResolvedInputSet` or the exact conflict evidence that terminalized it as `input_conflicted`;
 15. retry cannot silently consume a newly recorded branch state and an input-conflicted Activation cannot be mistaken for retryable physical execution;
 16. exact substitution remains distinct from content deduplication and produces a current ActivationResolution;
 17. Capture can record external/manual state without a GraphInstance;
-18. Promotion and Publish remain separate authoritative events;
-19. merge Publish preserves/captures the destination and records the merge result before external mutation;
-20. force Publish cannot make GIWRI-displaced state unrecoverable;
-21. an ambiguous Waking follows the effective `ambiguous_retry` contract, including safe-by-default private execution and unsafe-by-default external-effect authority, without inventing a generic per-operation idempotency model;
-22. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
-23. workflow Wakings cannot obtain selection/lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
-24. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership Record, terminal members without values including `input_conflicted` members, reproduction of population helpers from projected semantic facts, nested declared expansion using the same generic machinery, convergence of content-identical populations observed at distinct sites/visits, one-way manifest→population association with derived reverse lookup, byte-identical population reconstruction from manifest plus referenced authoritative record closure, and exclusion of timestamps/runtime observation IDs from ordinary population identity;
-25. crash injection across input-conflict Record, Waking authorization, process execution, content Preserve, result Record, Activation terminal Record, and downstream eligibility reconstructs only states justified by recorded facts, never infers success from stray CAS bytes, and never blindly retries a potentially effectful incomplete Waking;
-26. every newly authoritative record references only CAS values whose required Preserve durability boundary was already satisfied;
-27. explicitly atomic RecordRegistry record groups recover all-or-nothing, including Grimoire plus initial Root and the terminal record groups required by execution semantics;
-28. multi-predecessor fan-in accepts coherent overlapping projections, terminalizes contradictory projections as `input_conflicted` before Waking, and never turns divergent tree values into a recursively merged tree without explicit workflow computation;
-29. an `input_conflicted` recovery path can route control without inventing an output/evidence value from the conflicted Activation, while the original divergent operands remain explicitly bindable from their actual producers.
+18. GraphInstance admission Capture occurs exactly once before entry Activations become eligible and pins `project.capture` independently of first consumer/scheduler order;
+19. explicit Capture boundary Activations may occur later, remain inside the project Capture grant, and retain distinct Capture observation identity even for equal content;
+20. Promotion and Publish remain separate authoritative events;
+21. safe Publish creates-or-refuses without ceremonial destination pre-Capture and an established collision before mutation leaves the destination unchanged;
+22. a Publish whose external mutation may be partial/uncertain records `publish_ambiguous`, retains established progress, and is not automatically replayed;
+23. merge Publish preserves/captures the destination internally and records the merge result before external mutation;
+24. force Publish cannot make GIWRI-displaced state unrecoverable and owns its preservation Capture inside the Publish transition;
+25. an ambiguous Waking follows the effective `ambiguous_retry` contract, including safe-by-default private execution and unsafe-by-default Waking external-effect authority, without inventing a generic per-operation idempotency model or conflating it with `publish_ambiguous`;
+26. the local object/materialization interfaces do not require logical content to be permanently tied to one physical store/path;
+27. workflow Wakings cannot obtain selection/lifecycle/storage-admin authority by invoking GIWRI from inside the sandbox;
+28. mapped expansion/collection/gather conformance covers duplicate content, unique keyed selection and reorder, recurrence through an expansion site, retry inside a map, partial per-member reuse, zero-cardinality, interruption around membership Record, terminal members without values including `input_conflicted` members, reproduction of population helpers from projected semantic facts, nested declared expansion using the same generic machinery, convergence of content-identical populations observed at distinct sites/visits, one-way manifest→population association with derived reverse lookup, byte-identical population reconstruction from manifest plus referenced authoritative record closure, and exclusion of timestamps/runtime observation IDs from ordinary population identity;
+29. GatherPopulation schema 1 still refuses any seventh disposition, and boundary-Summon expansion-template eligibility cannot bypass its explicit schema-evolution gate;
+30. crash injection across input-conflict Record, Waking authorization, process execution, content Preserve, result Record, admission/explicit Capture, Publish mutation/progress, Activation terminal Record, and downstream eligibility reconstructs only states justified by recorded facts, never infers success from stray CAS bytes, never blindly retries a potentially effectful incomplete Waking, and uses `publish_ambiguous` when external destination completion cannot be established;
+31. every newly authoritative record references only CAS values whose required Preserve durability boundary was already satisfied;
+32. explicitly atomic RecordRegistry record groups recover all-or-nothing, including Grimoire plus initial Root and the terminal record groups required by command and boundary execution semantics;
+33. multi-predecessor fan-in accepts coherent overlapping projections, terminalizes contradictory projections as `input_conflicted` before Waking, and never turns divergent tree values into a recursively merged tree without explicit workflow computation;
+34. an `input_conflicted` recovery path can route control without inventing an output/evidence value from the conflicted Activation, while the original divergent operands remain explicitly bindable from their actual producers.
 
 Remote/tiered-storage conformance can arrive later, but before that feature ships it must additionally prove the cases in [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md). Shared-machine mode likewise remains deferred until the portable/local substrate is conforming.
 
