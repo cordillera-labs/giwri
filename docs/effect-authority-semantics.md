@@ -57,7 +57,7 @@ immutable retained state
 mutable host filesystem
 ```
 
-Capture and Publish are engine-side authority-bearing transitions with their own observations, attempts, failure/ambiguity rules, and provenance. Publish can be caused by workflow control, but it does not grant the arbitrary Waking payload a writable alias to its destination.
+Capture and Publish are engine-side authority-bearing transitions with their own observations, attempts, failure/ambiguity rules, and provenance. Their graph-facing semantics are owned by [`boundary-summon-semantics.md`](boundary-summon-semantics.md): `project.capture` is established once during GraphInstance admission, later explicit Capture Summons are distinct observations inside the project Capture grant, and Publish is an engine-side dataflow sink with its own terminal outcomes. Publish can be caused by workflow control, but it does not grant the arbitrary Waking payload a writable alias to its destination.
 
 > **Persistent filesystem mutation leaves a Waking through immutable state and Publish, not through a host bind mount.**
 
@@ -149,7 +149,7 @@ Today, the first branch is determined entirely from the resolved Runtime's effec
 
 The engine does not infer which concrete external operation arbitrary shell code performed. `network` may have been unused, may have sent a harmless request, or may have caused durable state elsewhere. The grant is enough to make the unknown-outcome case conservative.
 
-This is separate from engine-side Publish or RuntimeResolution ambiguity. Those operations have their own attempt/result records and replay rules. A Publish after a completed Waking does not retroactively make that Waking effectful.
+This is separate from engine-side Publish or RuntimeResolution ambiguity. Those operations have their own attempt/result records and replay rules. In particular, `publish_ambiguous` is a Publish boundary-Activation outcome, not a Waking ambiguity class. A Publish after a completed Waking does not retroactively make that Waking effectful.
 
 ---
 
@@ -195,7 +195,7 @@ Network authority already has its own surface:
 capabilities = ["network"]
 ```
 
-No generic replacement `effect = [...]` syntax is introduced by this decision. New authority syntax appears with a concrete typed capability/interface, not before.
+No generic replacement `effect = [...]` syntax is introduced by this decision. New Waking-authority syntax appears with a concrete typed capability/interface, not before. The separate filesystem-boundary surface is Capture/Publish under [`boundary-summon-semantics.md`](boundary-summon-semantics.md), not a generic effect escape hatch.
 
 Because removal of an accepted key value is breaking while the major version is zero, implementation of this decision advances the Ritual authored surface to `0.3.0`. Existing pre-alpha `0.2.3` documents are not promised automatic migration; development stores/fixtures may be regenerated under the repository's accepted pre-1.0 compatibility policy.
 
@@ -212,7 +212,7 @@ The architecture is satisfied when:
 - future device/socket/channel authority is typed by semantic interface rather than generic path spelling;
 - `ambiguous_retry` derives from effective Waking effect authority, currently the resolved Runtime's effect-capable capabilities;
 - Publish and RuntimeResolution retain their own ambiguity/provenance semantics rather than being folded into Waking effect authority;
-- inspection can explain both the filesystem view and external-effect authority as separate dimensions of the effective Waking envelope.
+- inspection can explain the private filesystem view, Waking external-effect authority, and engine-side boundary transitions as separate dimensions.
 
 ---
 
@@ -228,6 +228,6 @@ This document intentionally freezes semantics before changing implementation. Th
 - `ambiguous_retry` derivation from Summon effect bindings;
 - fixtures/examples whose only external authority is represented by a path-shaped effect binding, including the two `effect` bindings in `crates/giwri-definition/src/worked_example.rs`.
 
-The authored successor to the retired key — Summon-level `capture` and `publish` as a third authoring dimension, carried by the same `0.3.0` revision — is proposed in `agent-plans/2026-08-29-boundary-summons-plan.md` and recorded in `DEFERRED.md`; the removal above lands with it rather than as a bare deletion.
+The filesystem-boundary successor to the retired key — engine-side Capture and Publish Summons as a third authoring dimension, carried by the same `0.3.0` revision — is frozen in [`boundary-summon-semantics.md`](boundary-summon-semantics.md), planned in `agent-plans/2026-08-29-boundary-summons-plan.md`, and recorded in `DEFERRED.md`. `project.capture` remains an instance-admission Capture rather than a hidden Summon, while later explicit Capture Summons are distinct causal observations.
 
 That implementation work must preserve the existing Runtime `network` capability behavior and the Capture/Publish filesystem boundary while advancing the authored Ritual surface to `0.3.0`.
