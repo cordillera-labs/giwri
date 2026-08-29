@@ -24,6 +24,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/execution-identity-and-environment.md` — run identity, environment cohorts, UUIDv7 law
 - `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety, ambiguous Waking policy
 - `docs/execution-sandbox-isolation.md` — kernel-level Waking isolation: namespaces, Landlock, seccomp, composition strategy
+- `docs/waking-host-filesystem-boundary.md` — ordinary Wakings receive engine-constructed private views; Capture/Publish are the normal mutable-filesystem crossings; effect authority does not imply a raw host-path bind
 - `docs/fault-injection-semantics-and-conformance.md` — fault families, injection, conformance
 - `docs/authored-surface-schema.md` — V1 authored workflow surface
 
