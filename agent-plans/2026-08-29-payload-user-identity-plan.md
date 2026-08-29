@@ -36,6 +36,7 @@ user = "root"          # closed pair: "invoker" | "root"; omitted -> "invoker"
 - **Helper protocol:** one new `user` request line. Stays **v2** by the O3 rule: transport, header, and escaping are unchanged; a request that omits the line is byte-identical to what v2 sends today; an older helper handed the new line refuses loudly at `protocol-decode` before any namespace exists. The build-fingerprint note in `packaging-and-host-integration.md` gains the same reminder it gained for `runtime` lines.
 - **Bootstrap realization:** `user = "root"` is a **refusal**, not an approximation. The bootstrap cannot change identity at all — the payload is the invoking user, full stop — and running a root-declaring Runtime as the invoker would make the recorded envelope a fiction, exactly the lie the Unsandboxed-refuses-projections precedent exists to prevent. `user = "invoker"` (and omission) under bootstrap is truthful and runs. The refusal is a known non-launch surfacing through the existing pre-launch vocabulary, visible in the awaken diagnostic.
 - **Recorded envelope:** the Waking's envelope summary states the effective user, so `why waking` can render it beside sandbox kind and network authority.
+- **A root invoker:** when the invoking euid is 0, `"invoker"` cannot be granted and is a **refusal**, not an equivalence. The two mappings would converge (`0 0 1`), the no-capabilities-at-exec guarantee inverts (a uid-0 exec re-gains the namespace capability set), and the in-namespace root would map back to *real* root — three separate ways the record `user = "invoker"` would be a fiction. The refusal's diagnostic names the two honest exits: declare `user = "root"` (which a root invoker receives exactly as recorded), or invoke as an unprivileged user. This matters in practice because CI containers routinely run as uid 0. A future widening may let a root invoker deliver a genuinely unprivileged payload by mapping a fixed non-root inner uid (`1000 0 1`), but that changes `"invoker"` from "your identity, mirrored" into "an identity the engine chose" and deserves its own vocabulary decision; it is recorded here as future work, not smuggled in as a special case.
 
 ## 4. Implementation sequence
 
@@ -58,7 +59,7 @@ user = "root"          # closed pair: "invoker" | "root"; omitted -> "invoker"
 
 ### U3 — executor wiring, bootstrap refusal, and envelope
 
-- [ ] Write failing tests: the executor threads the selected Runtime's `user` into the spec on the sandboxed path; the bootstrap path refuses `user = "root"` as a known non-launch whose diagnostic names the declaration, and runs `"invoker"` unchanged; the envelope summary and `why waking` render the effective user.
+- [ ] Write failing tests: the executor threads the selected Runtime's `user` into the spec on the sandboxed path; the bootstrap path refuses `user = "root"` as a known non-launch whose diagnostic names the declaration, and runs `"invoker"` unchanged; a root-invoked sandboxed `"invoker"` is the same class of known non-launch, its diagnostic naming both honest exits (the euid-0 check is unit-testable through the same seam that decides the mapping; the live behavior is asserted where a root test environment exists, skip-convention otherwise); the envelope summary and `why waking` render the effective user.
 - [ ] Implement the wiring, the refusal, and the rendering.
 - [ ] Re-pin Waking canonical fixtures if the envelope member moves body bytes; assert the UUIDv7 identity law alongside, per precedent.
 - [ ] Run the slice quality gate.
@@ -73,6 +74,7 @@ user = "root"          # closed pair: "invoker" | "root"; omitted -> "invoker"
 ## 5. Non-goals
 
 - No uid *ranges* or multi-user maps: single-entry maps only, so no `newuidmap`/subuid dependency and no setuid transitions inside the namespace. A workload needing several distinct uids is future work with its own design.
+- No engine-chosen unprivileged identity for a root invoker (the `1000 0 1` widening above): a root invoker declares `user = "root"` or invokes unprivileged.
 - No per-Summon override: the capabilities-home law holds; a Summon selects a Runtime.
 - No change to what the bootstrap *is*: it stays the invoking user, and only gains the refusal.
 - No secret or network semantics change; `user` deliberately does not join the `ambiguous_retry` derivation.
