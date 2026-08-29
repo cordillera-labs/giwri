@@ -99,6 +99,8 @@ one or more declared external effects/capabilities
 
 That authority is declared in two places, and the derivation reads both. Capabilities live **exclusively** on the named Runtime definition a Summon selects; `effect` bindings live on the Summon. Elaboration resolves the Summon's Runtime reference first, so every executable Summon has an exact pinned Runtime definition before any authority is derived, and the derivation then takes the union of any `effect` binding on the Summon and any capability on the **resolved** Runtime definition whose class is effect-capable.
 
+A V1 `effect` binding is an **authority declaration**, not a filesystem delivery mechanism. Its path-shaped spelling does not imply that the payload receives a raw host path, that the sandbox bind-mounts an external object, or even that a filesystem node exists at that spelling. Concrete process-visible effect facilities require their own adapter/mechanism contract. The authoritative filesystem boundary is [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md).
+
 Moving capabilities onto the Runtime moved *where the derivation looks*, not *what the derivation is*. It remains one derivation with one implementation; no caller recomputes effective authority for itself. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §7.1.
 
 The workflow author may explicitly override the default on the Summon.
