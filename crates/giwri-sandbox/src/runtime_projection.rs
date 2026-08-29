@@ -222,8 +222,9 @@ fn expand(
         let Some(name) = file_name.to_str().map(str::to_owned) else {
             return Err(ProjectionFailure {
                 path: entry.path(),
-                detail: "entry name is not valid UTF-8 and cannot cross the sandbox request boundary"
-                    .to_owned(),
+                detail:
+                    "entry name is not valid UTF-8 and cannot cross the sandbox request boundary"
+                        .to_owned(),
             });
         };
         if reserved.contains(&name) {

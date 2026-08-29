@@ -148,9 +148,7 @@ impl OciRealization {
             environment: obtained
                 .environment
                 .iter()
-                .map(|(name, value)| {
-                    EnvironmentContribution::new(name.clone(), value.clone())
-                })
+                .map(|(name, value)| EnvironmentContribution::new(name.clone(), value.clone()))
                 .collect(),
             platform: facts(&[
                 ("os", obtained.operating_system),
