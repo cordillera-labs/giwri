@@ -4,6 +4,8 @@
 
 Treat the current repository as authoritative for GIWRI architecture and implementation. Before changing architecture, persistence semantics, workflow-definition history, execution semantics, or terminology, read the current relevant repository documents first and reconcile changes against them rather than re-deriving the model from prior chat context.
 
+Before proposing architecture changes motivated primarily by scale, read `FUTURE_SCALING_CONCERNS.md`. Treat its current approaches as deliberate present-scale choices unless their stated trigger conditions have actually appeared; preserve the listed semantic invariants when following or revising a migration path.
+
 Keep implementation, tests, and documentation consistent. Preserve the repository quality gate: 100% line and function coverage, plus the documented region threshold in `scripts/coverage.sh`. The region gate is currently 99% only because of a confirmed LLVM coverage-instrumentation artifact; do not lower it further or use that exception to excuse genuinely uncovered code, and restore 100% regions when the toolchain artifact is resolved.
 
 ## Authoritative documents
@@ -69,6 +71,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 
 **Other project-root files:**
 - `DEFERRED.md` — explicitly deferred work with context and prerequisites
+- `FUTURE_SCALING_CONCERNS.md` — deliberate current-scale tradeoffs, measurable migration triggers, and invariant-preserving migration paths; consult before scale-driven redesign
 - `agent-plans/` — dated implementation plans (see Planning section below)
 
 ## Planning
