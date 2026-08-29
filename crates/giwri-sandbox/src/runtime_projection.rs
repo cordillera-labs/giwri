@@ -115,8 +115,9 @@ impl ProjectedEntry {
 /// A realization's userspace could not be read, and so could not be projected.
 ///
 /// This is a setup failure rather than a refusal: the specification was
-/// realizable and the tree it named turned out not to be readable, which is a
-/// fact about this executor's disk at this moment.
+/// realizable and the tree it named turned out not to be readable or not to be
+/// representable across the current UTF-8 sandbox request boundary, which is a
+/// fact about this executor's local realization at this moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectionFailure {
     path: PathBuf,
@@ -167,7 +168,8 @@ fn failure(path: &Path, error: &std::io::Error) -> ProjectionFailure {
 /// # Errors
 ///
 /// Returns [`ProjectionFailure`] naming the realization-local path when a
-/// projected tree cannot be listed or one of its entries cannot be inspected.
+/// projected tree cannot be listed, one of its entries cannot be inspected, or
+/// an entry name cannot be represented by the current request protocol.
 pub fn projected_entries(spec: &SandboxSpec) -> Result<Vec<ProjectedEntry>, ProjectionFailure> {
     let reserved = reserved_names(spec);
     let mut entries = Vec::new();
@@ -216,11 +218,13 @@ fn expand(
         .map_err(|error| failure(source, &error))?;
     let mut names = Vec::new();
     for entry in listing {
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            // A name that cannot be spelled cannot cross the request boundary,
-            // and a base userspace is not the place to start inventing an
-            // escaping for one.
-            continue;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str().map(str::to_owned) else {
+            return Err(ProjectionFailure {
+                path: entry.path(),
+                detail: "entry name is not valid UTF-8 and cannot cross the sandbox request boundary"
+                    .to_owned(),
+            });
         };
         if reserved.contains(&name) {
             continue;
@@ -499,19 +503,22 @@ mod tests {
         assert!(failure.detail().contains("denied"), "{failure}");
     }
 
-    /// A name that cannot be spelled cannot cross the request boundary, so it
-    /// is left out rather than made up.
+    /// A base userspace is all-or-nothing. If the current request protocol
+    /// cannot represent one top-level entry, silently dropping it would launch
+    /// a filesystem different from the realization the Waking records.
     #[test]
-    fn an_unnameable_entry_is_left_out_rather_than_guessed_at() {
+    fn an_unrepresentable_entry_fails_the_whole_projection() {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt as _;
 
         let held = tempfile::tempdir().unwrap();
         fs::create_dir(held.path().join("bin")).unwrap();
-        fs::create_dir(held.path().join(OsString::from_vec(b"\xffbad".to_vec()))).unwrap();
-        assert_eq!(
-            targets(&projected_entries(&spec(held.path())).unwrap()),
-            ["/bin"]
-        );
+        let unrepresentable = held.path().join(OsString::from_vec(b"\xffbad".to_vec()));
+        fs::create_dir(&unrepresentable).unwrap();
+
+        let failure = projected_entries(&spec(held.path()))
+            .expect_err("a partial userspace must never be launched");
+        assert_eq!(failure.path(), unrepresentable);
+        assert!(failure.detail().contains("not valid UTF-8"), "{failure}");
     }
 }
