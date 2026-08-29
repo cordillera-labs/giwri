@@ -518,7 +518,9 @@ impl ProviderRefusal {
 /// This is the ordering law expressed as a type. A provider cannot be asked
 /// for anything without one, and one cannot be built without a [`Finalized`] —
 /// which only [`giwri_store::RecordTransaction::finalize`] returns, and only
-/// after the admission it made is durable. So *provider activity that may be
+/// after the admission it made is durable. The constructor additionally checks
+/// that the exact `RuntimeResolution` identity it will authorize is among that
+/// transaction's durable admissions. So *provider activity that may be
 /// externally observable does not begin before the `RuntimeResolution` is
 /// durable* is not a rule someone must remember to follow, but a value nobody
 /// can otherwise obtain. Outside this crate it cannot be constructed at all.
@@ -535,21 +537,22 @@ pub struct ProviderAuthority<'graph> {
 impl<'graph> ProviderAuthority<'graph> {
     /// The authority `admitted` grants for `resolution` over `runtime`.
     ///
-    /// That `admitted` names `resolution` is the registry's own contract
-    /// rather than a condition checked here: `finalize` "exposes every
-    /// admission this transaction made — never a subset", so a caller holding
-    /// the `Finalized` of a transaction that admitted `resolution` holds proof
-    /// of exactly that. What carries the coupling is the argument type — the
-    /// `Finalized` is otherwise unused, and is required for that reason alone.
-    pub(crate) const fn granted(
-        _admitted: &Finalized,
+    /// The token is not sufficient merely because *something* finalized. The
+    /// exact `resolution` must appear among the admissions that token proves
+    /// durable; otherwise no authority value is returned to the caller.
+    pub(crate) fn granted(
+        admitted: &Finalized,
         resolution: RecordId,
         runtime: EffectiveRuntime<'graph>,
-    ) -> Self {
-        Self {
-            resolution,
-            runtime,
-        }
+    ) -> Option<Self> {
+        admitted
+            .admitted()
+            .iter()
+            .any(|record| record.id() == resolution)
+            .then_some(Self {
+                resolution,
+                runtime,
+            })
     }
 
     /// The durable operation this provider work belongs to.
