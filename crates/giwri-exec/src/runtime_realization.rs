@@ -539,20 +539,24 @@ impl<'graph> ProviderAuthority<'graph> {
     ///
     /// The token is not sufficient merely because *something* finalized. The
     /// exact `resolution` must appear among the admissions that token proves
-    /// durable; otherwise no authority value is returned to the caller.
+    /// durable. A mismatch is an internal invariant violation and cannot yield
+    /// a provider authority value.
     pub(crate) fn granted(
         admitted: &Finalized,
         resolution: RecordId,
         runtime: EffectiveRuntime<'graph>,
-    ) -> Option<Self> {
-        admitted
-            .admitted()
-            .iter()
-            .any(|record| record.id() == resolution)
-            .then_some(Self {
-                resolution,
-                runtime,
-            })
+    ) -> Self {
+        assert!(
+            admitted
+                .admitted()
+                .iter()
+                .any(|record| record.id() == resolution),
+            "ProviderAuthority requires the exact RuntimeResolution admission"
+        );
+        Self {
+            resolution,
+            runtime,
+        }
     }
 
     /// The durable operation this provider work belongs to.
