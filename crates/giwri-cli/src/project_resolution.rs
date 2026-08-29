@@ -71,7 +71,7 @@ pub fn resolve_project(explicit: Option<&Path>) -> Result<PathBuf, GiwriError> {
 }
 
 /// The nearest initialized root at or above `start`.
-fn nearest_root(start: &Path) -> Option<PathBuf> {
+pub(crate) fn nearest_root(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|candidate| candidate.join(PROJECT_MARKER).is_file())

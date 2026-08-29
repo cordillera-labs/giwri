@@ -326,6 +326,23 @@ mod tests {
                 configuration.display()
             );
             assert!(parsed.is_ok(), "{described}");
+            // The examples sit inside this repository, and the repository
+            // itself may one day be an initialized giwri project. Each
+            // example must still resolve to ITSELF from anywhere within it —
+            // its own marker shadows every enclosing root — or a run inside
+            // an example would silently operate on the repository's project.
+            let example = configuration.parent().expect("the example directory");
+            assert_eq!(
+                crate::project_resolution::nearest_root(example).as_deref(),
+                Some(example),
+                "the example is its own nearest initialized root"
+            );
+            assert_eq!(
+                crate::project_resolution::nearest_root(&example.join("anywhere").join("below"))
+                    .as_deref(),
+                Some(example),
+                "and it shadows every enclosing project from any depth within it"
+            );
             loaded += 1;
         }
         assert!(
