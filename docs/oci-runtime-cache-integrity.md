@@ -4,6 +4,8 @@
 
 Normative for the M2.2 OCI Runtime provider.
 
+This document **supersedes the cache-verification sentence in §4.2 of `runtime-environment-and-secret-semantics.md`** that described both acquired blobs and materialized root filesystems as being re-hashed against the digest that names them. That sentence conflated two different objects. An OCI blob digest directly hashes that blob's bytes; a platform-manifest digest identifies the manifest and the userspace it selects, but is not a hash of the extracted root filesystem byte-for-byte. The two cache classes therefore cannot truthfully use the same verification rule.
+
 ## Purpose
 
 The OCI provider retains two different classes of local derived state beneath the engine-private Runtime cache:
@@ -21,15 +23,15 @@ This is required because the blob itself is provider input to later materializat
 
 ## Published materialized root filesystems
 
-A materialized root filesystem is **engine-private derived cache state**. GIWRI constructs it completely in a staging directory and atomically renames that directory into its published cache location only after materialization succeeds.
+A materialized root filesystem is **engine-private derived cache state**. GIWRI constructs it completely in a staging directory from verified provider inputs and atomically renames that directory into its published cache location only after materialization succeeds.
 
 After publication, GIWRI treats that tree as immutable. GIWRI does not mutate a published Runtime root filesystem in place. Workflow processes see it through read-only Runtime projections and receive no alias to the engine-private cache location.
 
-For V1, local reuse therefore asks whether the previously published tree is still present as a published tree. It does **not** recursively hash the extracted filesystem before every Waking.
+For V1, local reuse therefore asks whether the previously published tree is still present as a published tree. It does **not** recursively hash the extracted filesystem before every Waking, and it does not pretend that the platform-manifest digest is a byte digest of the extracted tree.
 
 The trust boundary is explicit:
 
-> **Arbitrary out-of-band mutation or corruption of GIWRI's engine-private Runtime cache is outside the V1 execution-integrity threat model, just as arbitrary out-of-band corruption of other engine-private authoritative storage is outside the process-isolation contract. GIWRI must not itself create mutable aliases to that state.**
+> **Arbitrary out-of-band mutation or corruption of GIWRI's engine-private Runtime cache is outside the V1 Runtime-cache integrity model. GIWRI itself must not create a mutable alias by which a workflow Waking can alter a published realization.**
 
 If the published tree is absent or no longer has the structural shape of a published realization, the provider treats the realization as unavailable and performs a new authoritative `RuntimeResolution` rather than silently substituting host userspace.
 
