@@ -19,6 +19,17 @@ the persistence obligations are
 already decided, precisely enough that two independent implementations produce
 byte-identical records and therefore the same content identity.
 
+**Boundary-Summon reconciliation (2026-08-29).**
+[`boundary-summon-semantics.md`](boundary-summon-semantics.md) adds the generic
+Activation terminal outcome `publish_ambiguous` for Publish boundary Summons.
+That does **not** alter this schema-1 encoding. This document's six-value
+`disposition` vocabulary remains byte-for-byte frozen. Before a Capture or
+Publish boundary Summon may be used as an expansion template, implementation
+must either prohibit that use or deliberately introduce a new population
+layout/digest context capable of representing every terminal outcome of that
+template. No seventh disposition may be inserted into schema 1 under the
+existing digest domain.
+
 ## Marking convention
 
 Every decision below is marked:
@@ -164,7 +175,7 @@ without re-canonicalization ambiguity.
 
 #### `disposition`
 
-**[Derived]** Exactly one of the frozen closed vocabulary:
+**[Derived]** Exactly one of the frozen schema-1 vocabulary:
 
 ```text
 resolved
@@ -175,15 +186,17 @@ abandoned
 skipped
 ```
 
-This is the vocabulary named by `control-execution-semantics.md` and
-`persistence-schema-freeze-requirements.md` §15, spelled exactly as the
-authored `policy` classes spell it in
-[`authored-surface-schema.md`](authored-surface-schema.md). No seventh class may
-be introduced by this encoding.
+This is the population vocabulary frozen on 2026-08-25 and spelled exactly as
+the corresponding command-Summon policy classes. No seventh class may be
+introduced by this encoding. In particular, the later generic boundary outcome
+`publish_ambiguous` is **not** silently legal here; representing it requires a
+new population layout/digest context if boundary Publish templates are ever
+allowed.
 
 **[Derived]** `pending` cannot appear. `pending` is the absence of a
 disposition record, never a disposition value, and a Gather closes only when
-every authoritative member is terminal.
+every authoritative member is terminal under the population schema governing
+that expansion.
 
 **[Derived]** The member carries the terminal class only. The wall-clock
 timestamp at which the authoritative disposition record was observed stays in
@@ -231,7 +244,7 @@ contract cannot be satisfied: assembled bindings present conflicting overlaps
 or divergent immutable values that require explicit workflow reconciliation
 ([`roadmap.md`](roadmap.md) Milestone 2 fan-in,
 [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
-readiness criterion 25 — conflicts are rejected before Waking, never merged).
+readiness criteria — conflicts are rejected before Waking, never merged).
 It is the dedicated top-level `input_conflicted` class, not
 `contract_failed`: the conflict is discovered while constructing the
 Activation input view, before any Waking exists and therefore before any
@@ -458,7 +471,7 @@ the same posture the `giwri_schema` discussion takes for authored surfaces:
   v2 record can never collide into one identity and a stored v1 digest string
   remains parseable and verifiable forever;
 - the v1 encoder is retained, not edited. Old records remain interpretable and
-  re-verifiable, per readiness criterion 11;
+  re-verifiable, per readiness criteria in the persistence freeze;
 - the `schema` member inside the new layout's bytes is `2`. It is redundant with
   the domain token by construction and is retained anyway, so a record is
   self-describing when read without its digest;
@@ -476,6 +489,11 @@ changing the digest rendering are all layout changes in this sense. Adding a
 **detail code** to the registered `disposition_detail` registry is not, provided
 the envelope is unchanged; the registry is versioned with the schema and a
 record naming an unregistered code is malformed under the layout that reads it.
+
+The later `publish_ambiguous` decision is therefore exactly the kind of change
+this section anticipated: it is a generic Activation-vocabulary widening, but
+it may enter Gather population content only through an explicit new population
+layout if boundary Publish templates are allowed. Schema 1 stays immutable.
 
 ## Worked example
 
@@ -575,8 +593,7 @@ of it. The implementation must reproduce both exactly.
 
 Freezing this encoding adds four fixtures to the mapped-expansion/gather
 conformance set already required by
-[`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md)
-readiness criterion 23:
+[`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md):
 
 1. both worked examples above reproduce byte-for-byte and digest-for-digest;
 2. two populations differing only in observation facts — timestamps, runtime
@@ -590,6 +607,13 @@ readiness criterion 23:
    `input_conflicted`, its registered conflict detail, and `null` in every
    `resolution` and `evidence` slot; reconstruction requires no `Waking` or
    `WakingResult` because neither exists for this pre-Waking terminal state.
+
+The boundary-Summon architecture adds a fifth guard **without changing the v1
+fixture bytes**:
+
+5. schema 1 rejects `publish_ambiguous`; a test that later permits Publish as an
+   expansion template must first select a deliberately versioned population
+   layout capable of encoding it rather than modifying this encoder in place.
 
 ## What this freeze does not decide
 
@@ -617,10 +641,14 @@ concerns should be read into the encoding:
 - **No physical storage decisions.** Table decomposition, residency, and
   archive behaviour are governed by requirements 5 and 14 and by
   [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
-- **No authored surface change.** The Gather surface —
+- **No authored Gather surface change.** The Gather surface —
   `expansion`, `member-slot`, and a single `slots.population` collection output
   — is unchanged. Richer projection syntax remains a future `giwri_schema`
   version.
+- **No decision that boundary Summons are legal expansion templates.** That is
+  intentionally deferred because allowing a Publish template would require
+  every terminal Publish outcome, including `publish_ambiguous`, to be
+  representable by the population encoding.
 
 ## Settled decisions (formerly "Open before freeze")
 
