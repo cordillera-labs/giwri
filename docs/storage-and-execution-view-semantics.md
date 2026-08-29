@@ -519,7 +519,7 @@ The ordinary user/project root is not a CAS materialization and not authoritativ
 - preserving an output or recording its result never implicitly publishes it.
 - materializing an input never implicitly publishes it.
 
-The complete rules, including standalone Capture, immutable-value graph routing, `--merge`, `--force`, destination preservation, and Publish effect provenance, are normative in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
+The complete rules, including standalone Capture, immutable-value graph routing, `--merge`, `--force`, destination preservation, and Publish effect provenance, are normative in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md). What a tree may say about an entry's access state, and how Capture and Publish translate that to and from a real filesystem without letting any operating system's vocabulary into identity, is normative in [`portable-tree-and-effect-semantics.md`](portable-tree-and-effect-semantics.md).
 
 ---
 

@@ -497,6 +497,8 @@ If required paths collide, the operation fails without mutating conflicting stat
 
 This is appropriate for new experiment reports, summaries, generated artifacts, and other outputs intended to coexist with existing project content.
 
+Every Publish mode renders tree entries into host state through the operating-system codec of [`portable-tree-and-effect-semantics.md`](portable-tree-and-effect-semantics.md): a tree carries intent flags only, an entry the destination filesystem cannot represent is a refusal naming it, and a mode that writes over existing destination state adjusts only the access bits the tree's flags govern, preserving a narrower host-declared mode unchanged.
+
 ### 13.2 Merge Publish
 
 Merge Publish reconciles a selected immutable target with current mutable destination changes rather than discarding either side.
