@@ -537,7 +537,7 @@ GIWRI hashes what the workflow can name and records what it can observe. It does
 
 Reuse policy distinguishes exact substitution, evidence reuse, and never-reuse execution. Arbitrary shell actions should begin conservatively with `reuse = never` unless a stronger contract is deliberately declared.
 
-Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. That authority is the union of the Summon's `effect` bindings and the effect-capable capabilities of the Runtime it resolves to. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no Waking external-effect authority is granted and `unsafe` when any is granted. Today that authority is the effect-capable capability set of the resolved Runtime; future typed Waking-effect interfaces join the same set. Filesystem bindings do not participate. See [`effect-authority-semantics.md`](effect-authority-semantics.md) and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ### Runtime, environment, and secrets
 

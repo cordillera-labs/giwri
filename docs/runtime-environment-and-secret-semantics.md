@@ -430,7 +430,7 @@ The frozen `0.1.0` surface derives a Summon's effective `ambiguous_retry` policy
 Restated:
 
 1. Elaboration resolves the Summon's Runtime reference first — default or explicit — so every executable Summon has an exact pinned Runtime definition before any authority is derived.
-2. External-effect authority is then derived from the union of two declarations: any `effect` binding on the Summon, and any capability on the **resolved** Runtime definition whose class is effect-capable.
+2. Waking external-effect authority is then derived from the effect-capable capabilities of the **resolved** Runtime definition. Future typed Waking-effect interfaces join that same effective-authority set when they exist; filesystem bindings do not.
 3. The effective policy follows unchanged: an explicit authored `ambiguous_retry` on the Summon wins; otherwise the default is `unsafe` when external-effect authority is present and `safe` when it is not.
 
 This remains **one derivation with one implementation**. The Runtime reference is resolved before the derivation runs; the derivation itself does not grow a second branch, and no caller may recompute effective authority for itself.
@@ -774,7 +774,7 @@ These statements are framing, not additional kernel semantics, but they explain 
 - Every executable Summon resolves to one pinned Runtime definition, directly or by Ritual default.
 - Capabilities live exclusively on named Runtime definitions. A Summon selects a Runtime and may not narrow or extend its authority; a Summon needing less authority selects a smaller Runtime.
 - `timeout` remains an authored Summon-level key. The per-Summon `[ritual.summon.<x>.runtime]` block is retired, and that retirement is a ritual-domain schema bump under which every normalized-Ritual and elaborated-graph identity changes.
-- The effective `ambiguous_retry` derivation resolves the Summon's Runtime reference first, then derives external-effect authority from any `effect` binding or any effect-capable capability on the resolved Runtime — one derivation, one implementation, with the authored-versus-effective recording rules unchanged.
+- The effective `ambiguous_retry` derivation resolves the Summon's Runtime reference first, then derives Waking external-effect authority from the resolved Runtime's effect-capable capabilities; future typed Waking-effect interfaces join that same set — one derivation, one implementation, with the authored-versus-effective recording rules unchanged.
 - Runtime definition and Runtime realization are distinct.
 - A GraphInstance pins the selected Runtime definition, not one universal physical realization for all Wakings.
 - Runtime provider activity is an empirically retained authoritative operation: a durable RuntimeResolution precedes provider activity and RuntimeResolutionResult records its known result.
