@@ -2,7 +2,7 @@
 
 **Status:** normative architecture, 2026-08-29.  
 **Scope:** the boundary between a Waking's process-visible filesystem and mutable host filesystem state; the role of Materialize, Capture, Publish, Runtime projection, and effect authority at that boundary  
-**Non-goals:** changing the current binding syntax; defining a future direct-host-filesystem capability; changing Capture or Publish codecs; defining non-filesystem effects such as network or hardware access
+**Non-goals:** defining the full future typed effect-interface vocabulary; defining a future direct-host-filesystem capability; changing Capture or Publish codecs
 
 The architecture law is:
 
@@ -52,7 +52,7 @@ Those objects may physically be implemented by copies, reflinks, bind mounts of 
 
 > **A process-visible pathname is not authority to whatever happens to exist at that pathname on the host.**
 
-The current execution-view implementation already follows this rule. `read` and `edit` are materialized from immutable values, `create` and `scratch` are fresh, and the current `effect` origin materializes no external host object into the view. OCI Runtime extraction likewise produces an executor-local userspace realization that is projected into the sandbox rather than exposing the host root.
+The settled execution-view model follows this rule: `read` and `edit` are materialized from immutable values and `create` and `scratch` are fresh. The pre-alpha implementation still contains a legacy `Effect`/`Origin::External` filesystem-plumbing case; [`effect-authority-semantics.md`](effect-authority-semantics.md) retires that case rather than granting it new meaning. OCI Runtime extraction likewise produces an executor-local userspace realization that is projected into the sandbox rather than exposing the host root.
 
 ---
 
@@ -60,7 +60,7 @@ The current execution-view implementation already follows this rule. `read` and 
 
 Raw mutable filesystem state should normally enter GIWRI through **Capture**, before it becomes graph dataflow. Capture observes selected mutable state and turns it into an immutable GIWRI value plus authoritative observation.
 
-Mutable filesystem state should normally be changed by GIWRI through **Publish**, after an immutable value has been selected for an explicit external transition. Publish is an engine-side effect with its own attempt/history semantics; it is not a Waking receiving a writable alias to the destination.
+Mutable filesystem state should normally be changed by GIWRI through **Publish**, after an immutable value has been selected for an explicit external transition. Publish is an engine-side external transition with its own attempt/history semantics; it is not Waking effect authority and it is not a Waking receiving a writable alias to the destination.
 
 This yields the default rule:
 
@@ -70,28 +70,17 @@ Safe Publish and future `--merge` / `--force` Publish remain on the engine side 
 
 ---
 
-## 3. Effect authority is not raw-path authority
+## 3. Waking effects are outside the filesystem binding algebra
 
-An effect means that execution is authorized to cause or request some change outside its immutable dataflow. It does **not** follow that the payload must receive a host filesystem path backing that effect.
+Waking external-effect authority is modeled separately from the private filesystem view. The owning semantics are [`effect-authority-semantics.md`](effect-authority-semantics.md).
 
-Effects should be exposed through the narrowest interface that preserves their actual semantics. Depending on the effect, that may be:
+The filesystem binding vocabulary is exactly `read`, `edit`, `create`, and `scratch`. Effects such as network access, selected hardware/device interaction, sockets, service/process channels, or future IPC adapters may be realized by Linux through namespaces, file descriptors, device nodes, or path-addressed sockets, but those mechanisms do not turn them into filesystem scopes.
 
-- network authority;
-- an explicit credential or capability;
-- a dedicated device/facility;
-- an engine-mediated operation such as Publish;
-- a future typed service/adapter boundary;
-- another explicitly modeled effect interface.
+> **A pathname used by an effect adapter is not a host-filesystem binding. A file descriptor used by an effect adapter is not filesystem state.**
 
-The existing path-shaped `effect` vocabulary must therefore not be read as a promise that GIWRI will bind an arbitrary host path into the sandbox. In V1 it does not: execution-view assembly treats the effect origin as external and materializes no host object there.
+A concrete effect adapter may deliberately add a selected process-visible facility to the private root or descriptor table. That adapter must define the authority and delivery mechanism explicitly. Generic Waking effect authority never implies a raw host path, arbitrary bind mount, harvestable filesystem scope, or `GIWRI_SCOPE_*` address.
 
-The path-shaped V1 declaration is an **effect-authority label** carried by the current authored algebra. It does not, by itself, promise any process-visible filesystem node at that spelling. An `effect` binding alone may therefore correspond to no object in the private root. If a concrete effect mechanism later exposes a socket, device, directory, proxy, or other process-visible facility, that mechanism must define and authorize the facility explicitly; the existence of the path-shaped declaration is not enough.
-
-Where older documents describe `effect` as "external mutable reality" or refer to "declared effect paths", the controlling interpretation is now:
-
-> **The declaration identifies external effect authority. Its path-shaped spelling is not a raw host path, not an implicit sandbox bind, and not a guarantee that a process-visible object exists there.**
-
-Those documents should be reconciled to this wording when next edited in their domain.
+Persistent external filesystem mutation is different again: Capture imports mutable host state and Publish exports selected immutable state. Publish remains engine-side and does not retroactively make the Waking that produced its source value effectful.
 
 ---
 
@@ -136,8 +125,8 @@ The architecture is satisfied when all of the following remain true:
 - `read` / `edit` inputs come from immutable values rather than live mutable paths;
 - `create` / `scratch` begin in private engine-created state;
 - Runtime userspace is projected into the private root rather than granting ambient host access;
-- an `effect` declaration alone cannot cause an arbitrary external host path to be mounted into the Waking;
-- an `effect` declaration alone does not guarantee that a filesystem object exists at its path-shaped spelling;
+- Waking external-effect authority is not represented as a filesystem binding or raw host-path grant;
+- a concrete typed effect adapter may expose only the process surface its own authority contract specifies;
 - Capture is the ordinary mutable-filesystem-to-immutable transition;
 - Publish is the ordinary immutable-to-mutable transition and remains engine-side;
 - a future direct-host-filesystem feature cannot land without an explicit authority, provenance, sandbox, and retry/ambiguity design.

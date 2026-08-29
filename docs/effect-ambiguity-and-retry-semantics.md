@@ -10,7 +10,7 @@ The central boundary is:
 
 > **GIWRI knows what external authority it granted to a Waking. It does not know what arbitrary code did with that authority.**
 
-A Summon may execute an arbitrary shell command. Its declared effects and capabilities may therefore be broad access policies such as network access or authority to interact with effect-causing hardware. GIWRI does not inspect the process deeply enough to determine that it performed one specific semantic operation such as `create-cloud-resource`, `send-message`, `charge-card`, or `write-device-state`.
+A Summon may execute an arbitrary shell command. Its effective Waking effect authority may therefore be broad, such as Runtime-granted network access or a future typed hardware/device/service interface. GIWRI does not inspect the process deeply enough to determine that it performed one specific semantic operation such as `create-cloud-resource`, `send-message`, `charge-card`, or `write-device-state`.
 
 Consequently, V1 does not require a closed external-operation vocabulary, per-operation runtime identity, or engine inference of idempotency from program behavior.
 
@@ -87,21 +87,19 @@ The engine must preserve enough evidence to explain which Waking became ambiguou
 
 ## 3. Defaults follow declared external authority
 
-The default is derived from whether the effective execution contract declares authority capable of changing external mutable reality.
+The default is derived from whether the effective Waking contract grants authority capable of causing externally observable change outside GIWRI's private dataflow state.
 
 ```text
-no declared external-effect authority
+no Waking external-effect authority
     -> ambiguous_retry = safe
 
-one or more declared external effects/capabilities
+one or more Waking external-effect authorities
     -> ambiguous_retry = unsafe
 ```
 
-That authority is declared in two places, and the derivation reads both. Capabilities live **exclusively** on the named Runtime definition a Summon selects; `effect` bindings live on the Summon. Elaboration resolves the Summon's Runtime reference first, so every executable Summon has an exact pinned Runtime definition before any authority is derived, and the derivation then takes the union of any `effect` binding on the Summon and any capability on the **resolved** Runtime definition whose class is effect-capable.
+The authority model is defined by [`effect-authority-semantics.md`](effect-authority-semantics.md). In the currently implemented vocabulary, capabilities live exclusively on the named Runtime definition a Summon selects, and `network` is effect-capable. Elaboration resolves the Runtime first, so the default is derived from the effect-capable capabilities of that exact resolved Runtime definition.
 
-A V1 `effect` binding is an **authority declaration**, not a filesystem delivery mechanism. Its path-shaped spelling does not imply that the payload receives a raw host path, that the sandbox bind-mounts an external object, or even that a filesystem node exists at that spelling. Concrete process-visible effect facilities require their own adapter/mechanism contract. The authoritative filesystem boundary is [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md).
-
-Moving capabilities onto the Runtime moved *where the derivation looks*, not *what the derivation is*. It remains one derivation with one implementation; no caller recomputes effective authority for itself. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §7.1.
+There is no filesystem `effect` binding in the settled model. When future typed effect interfaces are introduced — for example selected hardware, sockets, service/process channels, or IPC adapters — they join the same effective Waking effect-authority set. Each interface must define its own delivery/enforcement contract; POSIX pathname or file-descriptor representation does not make it a filesystem scope.
 
 The workflow author may explicitly override the default on the Summon.
 
@@ -109,7 +107,9 @@ The reason is mechanical rather than interpretive. With no external-effect autho
 
 > **Private execution is replayable by construction. External mutation is replayable only by declaration.**
 
-The existence of any effect-capable authority makes the conservative default `unsafe`; GIWRI does not attempt to assign independent retry-safety values to individual broad capabilities and then infer which capability the process actually exercised before a crash.
+The existence of any effect-capable authority makes the conservative default `unsafe`; GIWRI does not attempt to infer which granted interface the process exercised or what semantic operation it performed before a crash.
+
+Engine-side Publish and RuntimeResolution are separate authority-bearing operations with their own attempt/result and ambiguity semantics. They do not become Waking effect authority merely because they may cause external change.
 
 ---
 
@@ -199,13 +199,13 @@ The first implementation should include at least these cases.
 
 ### AR-01 — Default safe without effects
 
-A Summon declares no `effect` binding and selects a Runtime declaring no capability. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
+A Summon selects a Runtime declaring no effect-capable capability. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
 
 Requirement: effective `ambiguous_retry` is `safe`; recovery may abandon/fence the incomplete private Waking and create another Waking subject to ordinary recovery/retry limits.
 
 ### AR-02 — Default unsafe with effects
 
-A Summon selects a Runtime declaring `network`, or declares an `effect` binding of its own, and does not explicitly set `ambiguous_retry`. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
+A Summon selects a Runtime declaring `network`, and does not explicitly set `ambiguous_retry`. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
 
 Requirement: effective `ambiguous_retry` is `unsafe`; automatic replay is blocked and the Activation remains unresolved pending explicit recovery/reconciliation.
 
@@ -221,7 +221,7 @@ Requirement: an ambiguous Waking may be followed automatically by another Waking
 
 ### AR-04 — Explicit unsafe override without effects
 
-A Summon with no `effect` binding, selecting a Runtime with no capability, explicitly sets:
+A Summon selecting a Runtime with no effect-capable capability, explicitly sets:
 
 ```text
 ambiguous_retry = unsafe
@@ -249,7 +249,7 @@ Requirement: recovery does not synthesize `execution_failed`, `timeout`, or anot
 - **AR-INV-02:** `ambiguous_retry` is a closed `safe` / `unsafe` policy over the whole Summon/effective execution contract.
 - **AR-INV-03:** `ambiguous_retry` applies only to a recorded Waking lacking an authoritative `WakingResult`. A `RuntimeResolution` lacking a `RuntimeResolutionResult` is provider ambiguity governed by the provider adapter's own replay argument, never by this policy.
 - **AR-INV-04:** Known Waking outcomes remain governed by ordinary retry policy.
-- **AR-INV-05:** The default is `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. That authority is the union of the Summon's `effect` bindings and the effect-capable capabilities of the Runtime definition the Summon resolves to.
+- **AR-INV-05:** The default is `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. Today that authority is the effect-capable capability set of the Runtime definition the Summon resolves to; future typed Waking-effect interfaces join the same effective-authority set.
 - **AR-INV-06:** Explicit `ambiguous_retry` overrides the derived default.
 - **AR-INV-07:** `safe` authorizes replay after uncertainty; it does not provide or imply exactly-once external effects.
 - **AR-INV-08:** `unsafe` records inability to infer replay safety; it does not assert that an external effect definitely occurred.

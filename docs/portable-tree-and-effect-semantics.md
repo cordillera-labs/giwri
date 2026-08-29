@@ -17,15 +17,17 @@ The intended trajectory is that GIWRI runs on Windows and macOS hosts, even wher
 - **The Waking payload contract is Linux and private-view based.** `/proc`, `/dev`, `/tmp`, the sandbox identity, Landlock, the helper protocol — all of it is Linux and stays Linux. A non-Linux host supplies a Linux guest; the contract does not bend toward the host. Ordinary Wakings consume materialized immutable state and Runtime projections rather than raw mutable host filesystem paths.
 - **Capture and Publish are the cross-OS mutable-filesystem boundary.** They are the normal places where a real host filesystem meets an immutable tree. They therefore carry the whole portability obligation, and they carry it as a *codec*: a total reading of host state into portable flags, and a rendering of portable flags into host state that refuses rather than degrades.
 
-The stronger Waking-side boundary is normative in [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md): Capture imports mutable filesystem state, Materialize presents immutable state privately, and Publish exports selected immutable state. An effect declaration does not silently convert a host pathname into a sandbox bind mount.
+The stronger Waking-side boundary is normative in [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md): Capture imports mutable filesystem state, Materialize presents immutable state privately, and Publish exports selected immutable state. Waking effect authority is not a filesystem binding and cannot silently convert a host pathname into a sandbox bind mount.
 
 The tree model already satisfies this. `giwri-core/src/tree.rs` names four entry kinds — `File`, `ExecutableFile`, `Symlink`, `Directory` — with entry names as raw bytes sorted bytewise and exactly one access flag. That is the same abstraction Git has run on every major operating system for two decades, and for the same reason. This document states the principle the model has so far only embodied, so that the next change to `TreeEntryKind` is measured against it.
 
 ### 1.1 Effect authority is not filesystem aliasing
 
-A filesystem-related effect may ultimately change external mutable state, but that does not require the Waking to receive the external object in place. Publish is the canonical example: it is an engine-side effect over an operator-selected mutable destination and remains outside the Waking's private filesystem contract.
+Portable tree codecs govern immutable filesystem state. They do not define Waking effect authority.
 
-The current path-shaped `effect` vocabulary likewise does not imply raw host access. In V1, execution-view assembly materializes no external host object for an `effect` origin. A future feature that truly exposes an externally owned host object directly to a Waking is a separate authority/provenance/sandbox decision under [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md), not a natural extension of tree codecs or Publish mutation modes.
+Persistent mutable filesystem changes cross through Capture and engine-side Publish. Waking effects — network, selected hardware/devices, sockets, service/process channels, and future typed adapters — are modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md), regardless of whether a particular Linux mechanism happens to use a pathname or file descriptor.
+
+A future effect adapter may deliberately project a selected device node or socket into the private root, but that is adapter-specific delivery of typed authority. It is not a fifth tree/binding mode and does not expand the Capture/Materialize/Publish codec into a generic host-filesystem aliasing system.
 
 ## 2. The four laws
 
@@ -93,5 +95,5 @@ What is settled here is the standard a candidate flag must meet: it names an aut
 - Safe Publish into an existing directory of mode `0750` leaves that directory at `0750`.
 - When `--merge` or `--force` land: publishing a non-executable update over a `0750` file yields `0640`; publishing an executable update over it yields `0750`; publishing over a node the process does not own is a recorded refusal, not a `chown`.
 - Materialize renders into a private Waking view rather than exposing the host path it may have been captured from.
-- An `effect` declaration alone cannot create an arbitrary raw-host-filesystem alias inside a Waking.
+- No Waking effect authority is represented as an arbitrary raw-host-filesystem alias; effect adapters expose only their explicitly typed process surface.
 - A codec for a second operating system ships with its own reading and rendering table for the same flags, and its own refusal cases (forbidden names, case collisions, unavailable symlink authority), each tested.

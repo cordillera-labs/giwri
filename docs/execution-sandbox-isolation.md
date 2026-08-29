@@ -4,7 +4,9 @@
 **Scope:** kernel-level process isolation for Waking execution; the frozen behaviour, the selected mechanism, and the boundary between them  
 **Non-goals:** choosing exact seccomp allowlists, designing GPU/accelerator partitioning, macOS-native isolation, remote execution sandboxing, or duplicating the execution-view materialization model frozen in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
 
-This document has two halves, and the separation is load-bearing. The **frozen behaviour** must hold regardless of mechanism, and replacing the mechanism does not reopen it. The **selected V1 mechanism** is one way to satisfy it on Linux, chosen on measured evidence and replaceable behind the `Sandbox` trait without the Waking lifecycle learning what a namespace is.
+This document has two halves, and the separation is load-bearing. **Implementation reconciliation note (2026-08-29).** The accepted effect-authority remodel removes generic `BindingKind::Effect` from the filesystem algebra. The current pre-alpha sandbox path still converts that legacy variant through generic `ScopeGrant` plumbing; this is now explicit implementation debt and must be removed before the reserved `0.3.0` authored surface is implemented. The measured network capability path remains valid and is the first real Waking-effect mechanism. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
+
+The **frozen behaviour** must hold regardless of mechanism, and replacing the mechanism does not reopen it. The **selected V1 mechanism** is one way to satisfy it on Linux, chosen on measured evidence and replaceable behind the `Sandbox` trait without the Waking lifecycle learning what a namespace is.
 
 ---
 
@@ -27,7 +29,7 @@ These ten behaviours must hold regardless of mechanism. They are not new require
 | # | Behaviour | V1 state |
 | --- | --- | --- |
 | 1 | Engine-private `.giwri`, CAS, and registry state are **invisible** to the Waking. Enforcement is absence from the view, not refusal of a request to reach it. | Enforced |
-| 2 | Process-visible filesystem scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write. An `effect` declaration does not by itself materialize a host object or guarantee that a filesystem node exists at its path-shaped spelling. | Enforced for materialized filesystem scopes; effect authority is separate |
+| 2 | Process-visible filesystem scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write. Waking external-effect authority is a separate dimension and may add only the typed process surface its adapter defines. | Filesystem half enforced; legacy generic-effect `ScopeGrant` plumbing pending removal |
 | 3 | Sibling Wakings cannot observe, signal, or interfere with each other. | Enforced |
 | 4 | No ambient host filesystem access beyond the declared private view. | Enforced |
 | 5 | Network is denied absent declared authority, and reachable when granted. | Deny half enforced exactly; the grant is coarse — see below |
@@ -60,7 +62,7 @@ Everything in this table is implemented and exercised. Components considered for
 | Component | Role |
 | --- | --- |
 | **`nix` crate** | Safe Rust wrappers for `unshare(2)` with `CLONE_NEWUSER \| CLONE_NEWNS \| CLONE_NEWPID \| CLONE_NEWIPC \| CLONE_NEWUTS` (plus `CLONE_NEWNET` when network authority is denied), `pivot_root(2)`, `mount(2)`, `umount2(2)`, `prctl(PR_SET_PDEATHSIG)`, `setrlimit(2)`, `sethostname(2)`, `kill(2)`, `waitpid(2)`. Provides the namespace and mount isolation that defines the sandbox boundary. Maintained by the `nix-rust` team; the S11 spike verified that every wrapper the composition needs is a safe `fn`. |
-| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each materialized writable filesystem scope. An `effect` authority label does not acquire filesystem authority merely by being path-shaped. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
+| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each materialized writable filesystem scope. Waking effects are not generic filesystem scopes; a typed effect adapter that needs a device/socket mount must add only that selected facility. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
 | **`setrlimit`** | The per-Waking resource-ceiling seam: CPU time, address space, file size, descriptors, processes, core size. The helper applies every ceiling the specification carries. As noted in the frozen behaviour, the executor does not yet populate it. |
 
 The layer is a few thousand lines of safe Rust across the crate and its helper binary. Each piece is individually testable and replaceable, and the whole of it sits behind one `Sandbox` trait so the mechanism can be replaced without the Waking lifecycle learning anything about namespaces.
@@ -111,7 +113,7 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
 payload
 ```
 
-A path-shaped `effect` declaration is not a materialized filesystem scope merely by declaration. If a future concrete effect adapter exposes a process-visible facility, that adapter must add the facility to the private root explicitly and define its authority; the generic `effect` spelling does not manufacture a bind source.
+Waking external-effect authority is not a materialized filesystem scope. If a concrete typed effect adapter exposes a process-visible facility, that adapter must add the selected facility to the private root, descriptor table, namespace, or broker configuration explicitly and define its authority; the generic filesystem scope machinery does not manufacture an effect surface.
 
 Stage 2 doubles as the namespace's init: it reaps orphans reparented onto it, and it is the process from which the wall-clock ceiling's `kill(-1, SIGKILL)` is issued — a kill that reaches every process in the namespace, including anything the payload double-forked away, and cannot reach anything outside it.
 

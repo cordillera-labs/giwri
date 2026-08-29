@@ -44,7 +44,7 @@ The UUIDv7 rule applies uniformly to independently created durable observations 
 - Capture observations;
 - Promotion/Advance events;
 - Interment/Resurrection events;
-- Publish/effect attempts;
+- Publish attempts and Waking-effect-authority observations;
 - other independently created typed durable observations.
 
 Children receive independently generated IDs rather than hashes, counters, or compound identifiers derived from parents. Causal and structural relationships are represented explicitly:

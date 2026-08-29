@@ -22,7 +22,7 @@ The following are established constraints rather than storage-format questions:
 - terminal disposition uses the closed top-level vocabulary `resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `abandoned` / `skipped` with a registered typed detail layer; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
 - gather reuse envelopes are projection-defined, with a minimal default projection of resolved member values plus declared mapped keys;
 - gather persists a semantic `GatherPopulation` canonical value and a UUIDv7-identified provenance manifest as one authoritative manifest→population association; the manifest references the population, and the population is byte-for-byte reproducible from the manifest plus the authoritative record closure it references;
-- **immutable state is shared; mutable execution state is private; shared mutable state is an explicit effect;**
+- **immutable state is shared; mutable execution state is private; external authority is explicit; filesystem mutation crosses through Capture/Publish rather than Waking bindings;**
 - `ContentDigest` semantic identity is separate from `StorageObjectId` physical representation;
 - GIWRI has one logical CAS for immutable content, including canonical authority-record bodies; physical object storage, RecordRegistry authority admission, and process materialization are separate roles;
 - `RecordRegistry` establishes authoritative `RecordId -> ContentDigest<canonical-record-body>` admission and is not a second canonical byte store;
@@ -40,7 +40,7 @@ The following are established constraints rather than storage-format questions:
 - a pre-Waking input conflict instead records its conflict fact and `input_conflicted` terminal disposition atomically without creating a `WakingResult`;
 - crash consistency is local ordering, while independently resumed sibling continuations are preserved and reconciled later rather than prevented with distributed locking;
 - `ambiguous_retry` governs only a recorded Waking with no authoritative `WakingResult`; known Waking outcomes continue to use ordinary retry policy;
-- `ambiguous_retry` is a closed Summon-level `safe` / `unsafe` policy, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared; an explicit declaration overrides the default;
+- `ambiguous_retry` is a closed Summon-level `safe` / `unsafe` policy, defaulting to `safe` when no Waking external-effect authority is granted and `unsafe` when any is granted; today that authority is the effect-capable capability set of the resolved Runtime, with future typed effect interfaces joining the same set; an explicit declaration overrides the default;
 - GIWRI records what external authority arbitrary shell code was granted but does not infer a closed external-operation taxonomy or per-operation idempotency from process internals;
 - exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
 - divergent branch state never merges implicitly;
@@ -54,7 +54,7 @@ The following are established constraints rather than storage-format questions:
 - most recorded experimental states may remain unnamed forever while retaining ancestry to their nearest promoted anchor(s);
 - named project-state lineages are represented by immutable selection/lifecycle history, not one last-writer-wins mutable head pointer;
 - concurrent Promotions preserve divergent lineage heads until explicit reconciliation;
-- **Publish** applies selected immutable state to an external mutable filesystem and is an explicit effect; Promotion does not imply Publish and Publish does not imply Promotion;
+- **Publish** applies selected immutable state to an external mutable filesystem as an engine-side external transition; it is not Waking effect authority. Promotion does not imply Publish and Publish does not imply Promotion;
 - merge Publish captures the current destination, computes/records a merge result, and only then mutates the destination;
 - force Publish bypasses reconciliation but not preservation: GIWRI-controlled displaced state must become recoverable immutable content before being made unreachable;
 - the mutable project root is a working projection, not authoritative GIWRI state;
@@ -93,6 +93,7 @@ Normative sources include:
 - [`crash-and-power-loss-durability-contract.md`](crash-and-power-loss-durability-contract.md)
 - [`decentralized-project-state.md`](decentralized-project-state.md)
 - [`execution-identity-and-environment.md`](execution-identity-and-environment.md)
+- [`effect-authority-semantics.md`](effect-authority-semantics.md)
 - [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md)
 - [`interment-resurrection-convergence.md`](interment-resurrection-convergence.md)
 - [`experimental-version-control.md`](experimental-version-control.md)
@@ -107,7 +108,7 @@ The identity construction rule is now frozen and uniform:
 
 > **Every independently created durable historical fact receives its own opaque UUIDv7. Every canonical immutable semantic value receives a versioned content-derived identity. Relationships are explicit records; child identities are not derived from parent IDs.**
 
-This applies to Activations, Wakings, `ExecutionContinuation`s, Capture observations, Promotion/Advance and Interment/Resurrection events, Publish/effect attempts, runtime expansion instances, mapped occurrences, and other independently created typed durable observations.
+This applies to Activations, Wakings, `ExecutionContinuation`s, Capture observations, Promotion/Advance and Interment/Resurrection events, Publish attempts and Waking-effect-authority observations, runtime expansion instances, mapped occurrences, and other independently created typed durable observations.
 
 UUID ordering is useful for indexing/locality only. It is not authoritative causal order, scheduler order, recurrence order, fan-out order, or lineage position. Machine-local row numbers, insertion order, scheduler sequence, PIDs, or parent-local counters cannot replace the durable UUID.
 

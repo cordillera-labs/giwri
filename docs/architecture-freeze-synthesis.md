@@ -23,7 +23,7 @@ GIWRI's core architecture should continue to be organized around the following p
 
 - **Boring execution kernel, rich immutable evidence.** The kernel executes pinned definitions, resolves work, records authoritative facts, and exposes enough typed evidence for later analysis. It does not contain workflow-specific scientific interpretations.
 - **Semantic opacity.** GIWRI does not know that one node is an agent, another a validator, another a scorer, another a planner, or another a renderer. Those are workflow-level meanings expressed using generic graph operations.
-- **Immutable shared artifacts, private mutable state, and explicitly declared effects.** Authority over recorded evidence remains engine-owned.
+- **Immutable shared artifacts, private mutable execution state, and explicitly declared external authority.** Filesystem mutation crosses through Capture/Publish; Waking effects are a separate authority dimension. Authority over recorded evidence remains engine-owned.
 - **Artifact causality remains acyclic.** Control may recur through bounded explicit recurrence, but realized execution history is an acyclic provenance structure.
 - **Execution identity is layered.** A declared operation, a semantic activation, and a physical attempt are different entities.
 - **Reuse is substitution, not retroactive erasure of current-run identity.** A current activation may resolve from compatible recorded evidence without a new physical Waking.

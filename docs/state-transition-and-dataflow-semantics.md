@@ -67,11 +67,11 @@ Capture does not require a Ritual, GraphInstance, Activation, or Waking. A stand
 
 **Publish** applies selected immutable GIWRI state to an external mutable filesystem destination such as the ordinary project root.
 
-Publish is an explicit effect. It is never implied by preserving output values or recording workflow results.
+Publish is an explicit engine-side external transition. It is never implied by preserving output values or recording workflow results, and it is not Waking effect authority.
 
 A workflow may create thousands of immutable branch states, retain and score them, and publish none or exactly one.
 
-Publish observations may carry optional explanatory messages under the accepted semantics in [`operation-message-semantics.md`](operation-message-semantics.md). A message annotates the Publish attempt; it does not alter source identity, destination/mode semantics, effect outcome, dataflow, or reuse. A message declared on a Publish effect in a Ritual derives its source/authorship from the pinned RitualRevision/effect site rather than from the runtime principal that happens to execute the effect.
+Publish observations may carry optional explanatory messages under the accepted semantics in [`operation-message-semantics.md`](operation-message-semantics.md). A message annotates the Publish attempt; it does not alter source identity, destination/mode semantics, effect outcome, dataflow, or reuse. A message declared on a Publish operation in a Ritual derives its source/authorship from the pinned RitualRevision/Publish site rather than from the runtime principal that happens to authorize or execute the transition.
 
 ### Resurrection remains an Interment term
 
@@ -316,7 +316,7 @@ A compatibility decision is based on the effective Activation semantics, includi
 - structured/mapped bindings;
 - prior-evidence bindings exposed to the execution;
 - runtime/tool/model semantics;
-- capabilities, network/effect permissions, and resource/runtime constraints that can change behavior;
+- Runtime capabilities, typed Waking-effect authority, and resource/runtime constraints that can change behavior;
 - output/result contract;
 - reuse policy.
 

@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -16,7 +16,7 @@ Where practical, a graph instance and its activation/attempt history should reta
 
 - exact definition revision and elaborated graph;
 - normalized effective execution configuration;
-- declared inputs, bindings, resources, capabilities, effects, reuse/retry policy, and result contract;
+- declared inputs, private filesystem bindings, resources, effective Waking external-effect authority, reuse/retry policy, and result contract;
 - exact resolved semantic input values for each Activation, or the exact immutable input facts that made resolution conflict;
 - Activation, Waking, retry, revenance, and continuation identities;
 - ready, queue, start, end, record, retry, reuse, block, and abandonment facts;

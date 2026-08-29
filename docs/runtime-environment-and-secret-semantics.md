@@ -22,7 +22,7 @@ The existing execution view answers questions such as:
 - which filesystem regions are read-only;
 - which inherited regions are privately editable;
 - which namespaces begin fresh;
-- which external mutable paths are explicit effects.
+- what Waking external-effect authority is granted; this is separate from the filesystem view.
 
 It does not answer:
 
@@ -47,8 +47,11 @@ Runtime realization
               +
 Waking execution view
     semantic inputs
-    private edit/create/scratch state
-    explicit effect bindings
+    private read/edit/create/scratch filesystem state
+              +
+Waking external-effect authority
+    effect-capable Runtime capabilities
+    future typed devices/sockets/service channels
               +
 GIWRI sandbox controls
     process isolation
@@ -62,6 +65,8 @@ Effective Waking envelope
 The runtime supplies executable machinery and ambient authority. Workflow inputs supply semantic values being computed over.
 
 > **Runtime machinery is not workflow input merely because the process depends on it.**
+
+The same separation now applies to effects: a Runtime may grant ambient external authority such as `network`, but that authority is not a filesystem binding even when Linux exposes a future device/socket effect through a path or file descriptor. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
 
 ---
 
@@ -279,7 +284,7 @@ GIWRI owns:
 - exact effective Runtime definition and realization provenance available to each Waking;
 - semantic inputs and outputs;
 - private execution-view construction;
-- capabilities and effect authority;
+- Runtime capabilities and Waking external-effect authority;
 - secret selection and injection;
 - network/isolation/resource policy;
 - Waking authorization, retry/recovery, evidence, and causality;

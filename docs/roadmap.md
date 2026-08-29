@@ -14,7 +14,7 @@ V1 must include:
 
 - declared acyclic artifact causality and stable identities, with finite runtime mapped activation multiplicity only at declared expansion sites;
 - generic local shell actions and a small set of deterministic convenience actions;
-- `read` / `edit` / `create` / `scratch` / `effect` semantics;
+- `read` / `edit` / `create` / `scratch` private-filesystem semantics plus explicit Waking external-effect authority;
 - per-activation private execution views;
 - immutable local CAS/Merkle directory representation with logical identity separated from physical representation;
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
@@ -81,6 +81,8 @@ This prevents a static-only persistence model from hardening into the implementa
 
 ### Milestone 2: V1 transactional shell execution and private state
 
+**Effect-model correction (2026-08-29).** The pre-alpha path-shaped `effect` binding is retired. Filesystem bindings are the closed four-kind private-view algebra `read` / `edit` / `create` / `scratch`; Waking external-effect authority is modeled separately, with Runtime `network` as the first implemented member. Persistent filesystem mutation is an engine-side Publish transition. The next breaking Ritual surface implementing this correction is reserved as `giwri_schema = "0.3.0"`; current `0.2.3` implementation plumbing is not a compatibility constraint. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
+
 **Sequencing correction (2026-08-27).** The original split between Milestones 2 and 3 was impossible as written. M2 required immutable source trees, a private execution view, and a transactional authoritative result record, and every one of those needs the content-addressed substrate — the logical CAS, Merkle-style trees, and a durable authority store — that M3 was to provide. Storage therefore moved down into M2, where the things built on it already were. M3 keeps the work that genuinely sits *above* a working substrate: reuse, provenance analytics, telemetry, and reclamation.
 
 The following moved into M2 from M3 and are **implemented on this branch**:
@@ -96,7 +98,7 @@ The following moved into M2 from M3 and are **implemented on this branch**:
 The rest of the original M2 list is also implemented on this branch, including the Waking lifecycle, sandboxed execution, immutable Activation dataflow, recovery, and the `awaken` / `capture` / `publish` / `why` command surface. See `docs/storage-and-execution-view-semantics.md` §16 for the per-step implementation claim.
 
 - Freeze/import source state as immutable trees rather than mutating the live checkout by default.
-- Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` / `effect` bindings.
+- Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` bindings. Waking effects are a separate authority dimension; persistent filesystem mutation leaves through Capture/Publish.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
 - Implement Waking authorization, scratch cleanup, transactional result record, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.

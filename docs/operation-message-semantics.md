@@ -86,9 +86,9 @@ This prevents explanatory metadata from becoming an invisible ambient channel th
 
 Composite porcelain commands may create several authoritative records. Their user-facing contract must state which authority observation(s) an invocation message annotates. The underlying primitive authority operations should remain independently message-capable rather than relying on one global command annotation.
 
-## Ritual-declared effect messages
+## Ritual-declared external-transition messages
 
-A Ritual may supply an optional message to an explicit authority-bearing infrastructure effect such as Publish either as a literal or through an ordinary immutable binding.
+A Ritual may supply an optional message to an explicit authority-bearing engine transition such as Publish either as a literal or through an ordinary immutable binding.
 
 A literal form is conceptually:
 
@@ -99,7 +99,7 @@ Publish
     message = "publish selected implementation after evaluation"
 ```
 
-The authoring surface may elaborate that literal into an immutable text value bound to the effect's message input. Exact syntax is not frozen.
+The authoring surface may elaborate that literal into an immutable text value bound to the operation's message input. Exact syntax is not frozen.
 
 A dataflow form is conceptually:
 
@@ -110,13 +110,13 @@ selected-message
 
 The message input should accept an immutable text-bearing content value, such as a declared text file/content blob whose bytes satisfy the message text contract. The exact value type, UTF-8 validation boundary, size limit, and whether the attempt stores the bytes inline or references the preserved content identity remain schema/interface details.
 
-When the effect creates a `PublishAttempt`, the attempt records the resolved message value/text together with provenance identifying its source:
+When the Publish operation creates a `PublishAttempt`, the attempt records the resolved message value/text together with provenance identifying its source:
 
-- for a literal authored message, the pinned RitualRevision/effect site;
+- for a literal authored message, the pinned RitualRevision/Publish site;
 - for a bound message, the ordinary producer resolution/value binding that supplied it;
 - for a direct invocation message, the direct invocation/principal context.
 
-The runtime principal that causes or executes the Publish is not automatically the author of a definition-declared or upstream-generated message. Message source provenance and effect authority provenance remain distinct.
+The runtime principal that causes or executes the Publish is not automatically the author of a definition-declared or upstream-generated message. Message source provenance and Publish-operation authority provenance remain distinct.
 
 Conceptually:
 
@@ -125,7 +125,7 @@ PublishAttempt P9
     message value = FileDigest M7
     message source = selector.message resolution
     immediate cause = Waking W17
-    principal = principal exercising effect authority, where known
+    principal = principal authorizing the Publish transition, where known
     executor = E8
 ```
 
@@ -189,7 +189,7 @@ The generic capability should be available wherever a durable authority-bearing 
 - tether-resolution and cross-Grimoire derivation/fork observations;
 - GraphInstance-start or other explicit execution-start observations;
 - Capture observations;
-- Publish/effect attempts;
+- Publish attempts and Waking-effect-authority observations;
 - project-state Promotion/Advance;
 - Interment/Resurrection;
 - administrative archive/retention/effect observations where those later become durable authority records.
@@ -210,7 +210,7 @@ The following remain deliberately unfrozen:
 - exact persisted field/type name;
 - maximum length, UTF-8/text contract, and multiline handling;
 - whether later independent annotations can be attached to an already-recorded observation without rewriting it;
-- exact syntax for literal messages and ordinary message bindings in Ritual effects;
+- exact syntax for literal messages and ordinary message bindings in Ritual external transitions;
 - display conventions for logs, history inspection, and machine-readable output.
 
 These details must preserve the core boundary: messages are durable explanatory provenance attached to authority-bearing observations; workflow-generated messages are ordinary immutable dataflow into a dedicated annotation role, not hidden effect-control semantics.

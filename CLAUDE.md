@@ -22,7 +22,8 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/control-execution-semantics.md` — control flow, Waking lifecycle, sandbox contract, retry
 - `docs/state-transition-and-dataflow-semantics.md` — dataflow, bindings, state transitions
 - `docs/execution-identity-and-environment.md` — run identity, environment cohorts, UUIDv7 law
-- `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety, ambiguous Waking policy
+- `docs/effect-authority-semantics.md` — Waking external-effect authority; effects are not filesystem bindings; Capture/Publish own persistent filesystem crossings
+- `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety and ambiguous Waking policy
 - `docs/execution-sandbox-isolation.md` — kernel-level Waking isolation: namespaces, Landlock, seccomp, composition strategy
 - `docs/waking-host-filesystem-boundary.md` — ordinary Wakings receive engine-constructed private views; Capture/Publish are the normal mutable-filesystem crossings; effect authority does not imply a raw host-path bind
 - `docs/fault-injection-semantics-and-conformance.md` — fault families, injection, conformance

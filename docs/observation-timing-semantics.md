@@ -28,7 +28,7 @@ Every independently created durable observation carries an explicit wall-clock t
 - Waking authorization observations and `WakingResult` terminal observations;
 - GraphInstance start;
 - Capture observations;
-- Publish/effect attempts and outcomes;
+- Publish attempts and Waking-effect-authority observations and outcomes;
 - Bloodline Advance/reconciliation observations;
 - tether-resolution and cross-Grimoire derivation observations;
 - project-state Promotion/Advance;

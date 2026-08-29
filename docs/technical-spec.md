@@ -18,7 +18,7 @@ The generic substrate is intentionally mundane: shell commands connected by a de
 
 GIWRI is deliberately **semantically opaque to node purpose**. Terms such as candidate, evaluator, scorer, worker, reviewer, or winner belong to workflow authors and higher-level systems, not the GIWRI execution ontology.
 
-GIWRI governs declared inputs, outputs, filesystem bindings, resources, capabilities, effects, reuse, scheduling, gates, attention, and provenance.
+GIWRI governs declared inputs, outputs, private filesystem bindings, resources, external-effect authority, reuse, scheduling, gates, attention, and provenance.
 
 Its runtime boundary is:
 
@@ -101,9 +101,9 @@ See [`history-identity-vocabulary.md`](history-identity-vocabulary.md), [`ritual
 
 ## Core state law
 
-> **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
+> **Immutable state is shared. Mutable execution state is private. External authority is explicit.**
 
-A source tree or prior workflow state normally enters execution as immutable content-addressed state. An action that edits existing state receives a private descendant. Sibling actions may edit the same parent concurrently without sharing writes. Mutable host state such as a live checkout, database, device, or external service is an explicit effect.
+A source tree or prior workflow state normally enters execution as immutable content-addressed state. An action that edits existing state receives a private descendant. Sibling actions may edit the same parent concurrently without sharing writes. Mutable host filesystem state enters through Capture and leaves through Publish. Other externally observable authority available to a Waking — such as network, hardware/device access, sockets, or service/process channels — is explicit Waking effect authority and is not part of the filesystem binding algebra.
 
 The filesystem binding algebra is defined by both origin and lifecycle:
 
@@ -113,9 +113,10 @@ The filesystem binding algebra is defined by both origin and lifecycle:
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
 | `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
-| `effect` | external effect authority; no host object is materialized into the view | explicitly declared | not harvested as ordinary CAS output | external side effect (see [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md)) |
 
 `create` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `create` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
+
+Effects are not filesystem bindings. The closed filesystem algebra above describes only the Waking's private view. Waking external-effect authority is modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md); persistent host-filesystem mutation uses engine-side Capture/Publish rather than a writable host alias.
 
 ### Filesystem path scopes
 
