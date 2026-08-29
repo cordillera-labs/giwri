@@ -58,15 +58,15 @@ The settled execution-view model follows this rule: `read` and `edit` are materi
 
 ## 2. Capture and Publish are the normal mutable-filesystem crossings
 
-Raw mutable filesystem state should normally enter GIWRI through **Capture**, before it becomes graph dataflow. Capture observes selected mutable state and turns it into an immutable GIWRI value plus authoritative observation.
+Raw mutable filesystem state should normally enter GIWRI through **Capture**, before it becomes graph dataflow. GraphInstance admission performs the project Capture exactly once under the project `[capture]` authority before any selected entry Activation becomes eligible and pins it as `project.capture`. Explicit Capture Summons may make later causal observations, but only by refining that same project grant. Capture observes selected mutable state and turns it into an immutable GIWRI value plus authoritative observation. The detailed graph-facing contract is [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
 
-Mutable filesystem state should normally be changed by GIWRI through **Publish**, after an immutable value has been selected for an explicit external transition. Publish is an engine-side external transition with its own attempt/history semantics; it is not Waking effect authority and it is not a Waking receiving a writable alias to the destination.
+Mutable filesystem state should normally be changed by GIWRI through **Publish**, after an immutable value has been selected for an explicit external transition. Publish is an engine-side external transition with its own attempt/history semantics; it is not Waking effect authority and it is not a Waking receiving a writable alias to the destination. The initial boundary-Summon surface is safe/create-only. Future merge/force Publish performs its own preservation Capture internally before any destructive mutation; preservation-first is a Publish invariant rather than an authored requirement to wire a Capture predecessor.
 
 This yields the default rule:
 
 > **Capture imports mutable filesystem state. Materialize presents immutable state privately. Publish exports selected immutable state. A Waking does not need the raw host filesystem merely because its computation ultimately reads or changes files outside GIWRI.**
 
-Safe Publish and future `--merge` / `--force` Publish remain on the engine side of this boundary. Adding richer Publish mutation semantics does not by itself create any new Waking filesystem authority.
+Safe Publish and future `--merge` / `--force` Publish remain on the engine side of this boundary. Adding richer Publish mutation semantics does not by itself create any new Waking filesystem authority or reopen Waking credential provenance.
 
 ---
 
@@ -127,6 +127,9 @@ The architecture is satisfied when all of the following remain true:
 - Runtime userspace is projected into the private root rather than granting ambient host access;
 - Waking external-effect authority is not represented as a filesystem binding or raw host-path grant;
 - a concrete typed effect adapter may expose only the process surface its own authority contract specifies;
+- GraphInstance admission establishes `project.capture` exactly once before entry Activations and explicit Capture Summons only refine the project Capture grant;
 - Capture is the ordinary mutable-filesystem-to-immutable transition;
 - Publish is the ordinary immutable-to-mutable transition and remains engine-side;
+- safe Publish requires no preservation Capture because it does not overwrite or delete existing state;
+- future destructive Publish modes own their preservation Capture internally and do not create Waking filesystem authority;
 - a future direct-host-filesystem feature cannot land without an explicit authority, provenance, sandbox, and retry/ambiguity design.
