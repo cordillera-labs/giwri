@@ -60,6 +60,12 @@ jobs:
                       "**Superseded architecture note (2026-08-29):** the generic path-shaped `effect` binding identified here was rejected before schema freeze. Waking external-effect authority is now separate from filesystem bindings and is introduced through concrete capabilities or typed interfaces; persistent filesystem mutation crosses through Capture/Publish. For each future typed effect interface, decide which durable facts are necessary for retries and explainability — for example interface/resource identity, authority extent, confirmation state, or adapter-specific reconciliation evidence — without assuming a generic filesystem path or generic operation taxonomy. See [`effect-authority-semantics.md`](effect-authority-semantics.md)."
                   ),
               ],
+              "docs/workflow-tooling-failure-matrix.md": [
+                  (
+                      "| Shared mutable state creates hidden coupling | parallel actions mutate same checkout/database | immutable state, locking, transactions, explicit side effects | shared mutable state is an explicit effect, not default artifact behavior |",
+                      "| Shared mutable state creates hidden coupling | parallel actions mutate same checkout/database | immutable state, locking, transactions, explicit side effects | mutable execution state stays private; persistent filesystem state crosses through Capture/Publish, while Waking external authority is separately explicit and typed |"
+                  ),
+              ],
           }
 
           for path, pairs in replacements.items():
@@ -87,6 +93,7 @@ jobs:
               'docs/effect-authority-semantics.md',
               'docs/effect-ambiguity-and-retry-semantics.md',
               'docs/roadmap.md',
+              'docs/workflow-tooling-failure-matrix-research.md',
           }
           failures = []
           for p in [Path('README.md'), Path('CLAUDE.md'), *sorted(Path('docs').glob('*.md'))]:
