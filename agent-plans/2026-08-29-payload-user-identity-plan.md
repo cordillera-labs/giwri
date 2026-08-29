@@ -122,6 +122,8 @@ These fields are Waking provenance, not executor identity and not Runtime-defini
 
 Adding these fields changes the canonical Waking body. Before implementation, U4 must explicitly settle canonical-record compatibility: whether this requires a new canonical record layout schema with backward decoding, or another versioned representation that preserves readability of already-authoritative schema-1 Wakings. Older sandboxed Wakings may be reconstructable as the old frozen `0:0` contract; older unsandboxed Wakings did not retain uid/gid and must not be assigned invented historical values.
 
+This is a **correction of precedent, not a continuation of it.** M2.1 R6 added the required members `runtime_resolution_result` and `environment` to the Waking body while leaving `CANONICAL_RECORD_SCHEMA` at `1` and shipping no backward-decoding fixture, so every pre-R6 Waking body became undecodable under `BodyReader::of_record` without any recorded decision that this was acceptable. That was an oversight: a Waking is a durable historical observation, and the facts it must carry — which Runtime realization it ran through, which environment it ran under, and now which identity it ran as — are exactly the facts a reader of an old observation needs. The rule this plan establishes, and which governs every later required Waking-body member, is that a required member added to a frozen record layout either bumps the layout version with a decoder for the prior layout, or is accompanied by a recorded decision that no authoritative body of the prior layout exists. U4 owes the legacy fixture R6 never produced.
+
 ### 3.4 Provider independence
 
 Runtime providers do not choose payload identity. In particular, OCI `Config.User` remains deliberately unadopted provider metadata.
@@ -166,7 +168,7 @@ This slice exists because the current normative sandbox document explicitly free
 - [ ] Reconcile `docs/packaging-and-host-integration.md`: update the helper-stage/AppArmor explanation so construction capability remains non-transitive and arbitrary payload execution does not inherit the helper grant.
 - [ ] Reconcile the OCI runtime documentation with the explicit law that OCI `Config.User` remains non-adopted and does not choose GIWRI payload identity.
 - [ ] Update this plan from any normative consequences discovered during reconciliation before implementation begins. If the documents reveal a semantic contradiction U1 did not expose, resolve the contradiction rather than treating documentation as cleanup.
-- [ ] Run the architecture/documentation checks for the corrected contract.
+- [ ] Run the architecture/documentation checks for the corrected contract. This slice is deliberately docs-only, so its red-first obligation is discharged by U1's spike report and its gate is `scripts/architecture-check.sh` rather than a failing test; no implementation code changes here.
 
 ### U3 — sandbox protocol and payload-identity transition
 
@@ -181,7 +183,8 @@ This slice exists because the current normative sandbox document explicitly free
 
 ### U4 — Waking record compatibility, provenance, and executor integration
 
-- [ ] Before adding fields, settle the canonical-record version consequence. `giwri_schema` remains `0.2.3`, but adding required members to the canonical Waking body cannot silently reuse schema 1 if doing so makes older schema-1 bodies undecodable. Choose and document the versioned compatibility rule explicitly.
+- [ ] Before adding fields, settle the canonical-record version consequence. `giwri_schema` remains `0.2.3`, but adding required members to the canonical Waking body cannot silently reuse schema 1 if doing so makes older schema-1 bodies undecodable. Choose and document the versioned compatibility rule explicitly, recording it as the correction of the R6 precedent described in §3.3, and state it in `docs/persistence-schema-freeze-requirements.md` so it binds later Waking-body changes.
+- [ ] Write the failing decode test first: a body in the prior layout (both the pre-R6 shape lacking `runtime_resolution_result`/`environment`, and the R6 shape lacking `effective_uid`/`effective_gid`) decodes under the new rule rather than being refused as `UnsupportedSchema`, with each absent fact surfaced as historically unknown.
 - [ ] Add backward-decoding fixtures for pre-change Waking bodies. Preserve the old sandboxed `0:0` fact only where the prior frozen sandbox contract makes it reconstructable; represent pre-change unsandboxed uid/gid as historically unknown rather than inventing values that were never recorded.
 - [ ] Write failing executor/provenance tests: new sandboxed Wakings record the fixed effective uid/gid; new unsandboxed Wakings record the invoking host uid/gid; changing an effective numeric identity changes the canonical effective execution envelope/fault locus where that representation is derived; unrelated observation UUIDs do not perturb it.
 - [ ] Implement durable `effective_uid` / `effective_gid` Waking-envelope fields and thread the sandbox/unsandboxed observations into them without adding an authored Runtime field.
@@ -192,7 +195,7 @@ This slice exists because the current normative sandbox document explicitly free
 ### U5 — conformance, examples, and final reconciliation
 
 - [ ] Extend least-authority conformance: a sandboxed payload inside a projected Runtime reports the fixed non-root uid/gid and `CapEff` zero; host-side ownership of writable-scope output remains the invoking uid/gid; owner-only secret delivery remains readable; OCI `Config.User` cannot perturb the identity. Use the established skip convention where the host refuses user namespaces.
-- [ ] Update shipped examples and the agent-loop recipe so they rely on the fixed non-root sandbox identity and remove `IS_SANDBOX=1` wherever it existed only to bypass accidental-root checks.
+- [ ] Commit the composite agent workflow that exposed accidental root as a shipped example under `examples/` (it currently exists only as the out-of-tree live test), so the completion test below is reproducible from the repository. Then update all shipped examples and the agent-loop recipe so they rely on the fixed non-root sandbox identity and remove `IS_SANDBOX=1` wherever it existed only to bypass accidental-root checks.
 - [ ] Re-read the normative documents updated in U2 against the landed mechanism and durable record shape. Make only evidence-driven corrections required by implementation; do not let final documentation silently introduce semantics that were not frozen before U3.
 - [ ] Run the full validation gate: `scripts/architecture-check.sh` and `.test.sh`, `cargo fmt --all --check`, pedantic Clippy with warnings denied, the complete workspace test suite, and `scripts/coverage.sh`.
 
@@ -226,4 +229,4 @@ Complete when all of the following are true:
 - new Wakings record and explain effective payload uid/gid;
 - effective uid/gid participate in execution-envelope/fault-locus reasoning where they can affect behavior;
 - the packaged AppArmor path remains non-transitive and strips arbitrary payload code of the helper's construction grant; and
-- the composite agent workflow no longer needs `IS_SANDBOX=1` merely because GIWRI made every sandboxed payload look like root.
+- the composite agent workflow, now shipped under `examples/`, no longer needs `IS_SANDBOX=1` merely because GIWRI made every sandboxed payload look like root.
