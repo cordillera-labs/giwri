@@ -933,6 +933,34 @@ mod tests {
         MemoryRecordRegistry, RegistryFailPoint,
     };
     use std::sync::Arc;
+
+    /// The token must prove the exact `RuntimeResolution`'s admission: a proof
+    /// from some other transaction — however genuine — authorizes no provider
+    /// work for this resolution. The secret layer holds the identical
+    /// invariant for its Waking admission.
+    #[test]
+    #[should_panic(expected = "ProviderAuthority requires the exact RuntimeResolution admission")]
+    fn an_unrelated_admission_grants_no_provider_authority() {
+        let content = ContentStore::new(MemoryObjectStore::new());
+        let registry = MemoryRecordRegistry::new();
+        let preserved = content
+            .preserve(RuntimeResolution::DOMAIN, b"{\"schema\":1}")
+            .expect("an available store");
+        let mut transaction = registry.begin().expect("an open registry");
+        transaction
+            .admit(
+                giwri_core::RecordId::generate(RecordKind::RuntimeResolution),
+                preserved,
+            )
+            .expect("a fresh identity");
+        let admitted = transaction.finalize().expect("the admission is durable");
+        let graph = crate::hermetic_provider::tests::bootstrap_graph();
+        let _ = crate::runtime_realization::ProviderAuthority::granted(
+            &admitted,
+            giwri_core::RecordId::generate(RecordKind::RuntimeResolution),
+            effective_runtime(&graph, &name("only")).expect("declared Summon"),
+        );
+    }
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 
     type Store = ContentStore<MemoryObjectStore>;

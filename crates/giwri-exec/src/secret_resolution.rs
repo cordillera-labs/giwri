@@ -127,14 +127,27 @@ pub struct SecretAuthority {
 impl SecretAuthority {
     /// The authority `admitted` grants for the payload secrets of `waking`.
     ///
-    /// That `admitted` names `waking` is the registry's own contract rather
-    /// than a condition checked here: `finalize` exposes every admission its
-    /// transaction made, so a caller holding the `Finalized` of a transaction
-    /// that admitted `waking` holds proof of exactly that. What carries the
-    /// coupling is the argument type — the `Finalized` is otherwise unused, and
-    /// is required for that reason alone.
+    /// The token is not sufficient merely because *something* finalized: the
+    /// exact `waking` must appear among the admissions the token proves
+    /// durable, exactly as [`crate::ProviderAuthority`] requires of its
+    /// resolution one layer down. A mismatch is an internal invariant
+    /// violation — a caller pairing the wrong transaction's proof with a
+    /// Waking is a bug, not a runtime condition — and cannot yield a secret
+    /// authority value.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `admitted` does not prove `waking`'s own admission; see
+    /// above — this is an internal invariant, never a runtime condition.
     #[must_use]
-    pub const fn granted(_admitted: &Finalized, waking: RecordId) -> Self {
+    pub fn granted(admitted: &Finalized, waking: RecordId) -> Self {
+        assert!(
+            admitted
+                .admitted()
+                .iter()
+                .any(|record| record.id() == waking),
+            "SecretAuthority requires the exact Waking admission"
+        );
         Self { waking }
     }
 
@@ -988,6 +1001,25 @@ mod tests {
             .expect("a fresh identity");
         let admitted = transaction.finalize().expect("the admission is durable");
         SecretAuthority::granted(&admitted, waking)
+    }
+
+    /// The token must prove the exact Waking's admission: a proof from some
+    /// other transaction — however genuine — grants nothing for this Waking.
+    /// Mirrors `ProviderAuthority`'s identical invariant one layer down.
+    #[test]
+    #[should_panic(expected = "SecretAuthority requires the exact Waking admission")]
+    fn an_unrelated_admission_grants_no_secret_authority() {
+        let registry = MemoryRecordRegistry::new();
+        let content = ContentStore::new(MemoryObjectStore::new());
+        let preserved = content
+            .preserve(Waking::DOMAIN, b"{\"schema\":1}")
+            .expect("an available store");
+        let mut transaction = registry.begin().expect("an open registry");
+        transaction
+            .admit(RecordId::generate(RecordKind::Waking), preserved)
+            .expect("a fresh identity");
+        let admitted = transaction.finalize().expect("the admission is durable");
+        let _ = SecretAuthority::granted(&admitted, RecordId::generate(RecordKind::Waking));
     }
 
     /// Applies `scan` to the bytes of every file beneath `root`, so a durable
