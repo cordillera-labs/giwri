@@ -315,13 +315,19 @@ Packaging automation should name the GNU target explicitly rather than rely
 forever on whatever native target a runner happens to use.
 
 ```sh
-cargo build --release --workspace
-cargo deb -p giwri-cli --no-build
+cargo build --release --workspace --target x86_64-unknown-linux-gnu
+cargo deb -p giwri-cli --no-build --target x86_64-unknown-linux-gnu
 ```
 
 `--no-build` is used because the workspace build above produces both binaries,
 and cargo-deb's own build step would only produce the one belonging to the crate
-it is packaging.
+it is packaging. `--target` is passed to both commands: the explicit triple puts
+the binaries under `target/x86_64-unknown-linux-gnu/release/`, and cargo-deb
+rewrites the `target/release/` asset paths declared in `crates/giwri-cli/Cargo.toml`
+to that directory when it is given the same `--target`. Omitting it from either
+command leaves the two looking in different places. The `package` job in
+`.github/workflows/ci.yml` runs exactly these two commands on a GitHub-hosted
+`ubuntu-24.04` runner and uploads the resulting `.deb` as a build artifact.
 
 ### The packaging workflow must not run on the self-hosted runner
 

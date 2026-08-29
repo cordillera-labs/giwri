@@ -113,7 +113,7 @@ The filesystem binding algebra is defined by both origin and lifecycle:
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
 | `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
-| `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
+| `effect` | external effect authority; no host object is materialized into the view | explicitly declared | not harvested as ordinary CAS output | external side effect (see [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md)) |
 
 `create` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `create` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
 

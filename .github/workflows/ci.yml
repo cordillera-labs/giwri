@@ -46,3 +46,31 @@ jobs:
         run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --locked
       - name: Require 100% coverage
         run: ./scripts/coverage.sh
+
+  package:
+    # Packaging never runs on the self-hosted runner: it installs tooling and
+    # must leave nothing behind, so it gets an ephemeral GitHub-hosted host.
+    # See docs/packaging-and-host-integration.md, "The packaging workflow must
+    # not run on the self-hosted runner" and "Linux libc and Rust target policy".
+    name: package-deb
+    runs-on: ubuntu-24.04
+    env:
+      GIWRI_TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add "$GIWRI_TARGET" --toolchain stable
+      - name: Install cargo-deb
+        run: command -v cargo-deb >/dev/null 2>&1 || cargo +stable install cargo-deb --locked
+      - name: Build for the supported GNU target
+        run: cargo +stable build --release --workspace --target "$GIWRI_TARGET"
+      - name: Package
+        run: cargo +stable deb -p giwri-cli --no-build --target "$GIWRI_TARGET"
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: giwri-deb-${{ env.GIWRI_TARGET }}
+          path: target/${{ env.GIWRI_TARGET }}/debian/*.deb
+          if-no-files-found: error

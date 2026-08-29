@@ -280,7 +280,7 @@ The binding algebra is not merely a permission table.
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
 | `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
-| `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
+| `effect` | external effect authority; no host object is materialized into the view | explicitly declared | not harvested as ordinary CAS output | external side effect (see [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md)) |
 
 `create` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `create` begins from a fresh namespace.
 
