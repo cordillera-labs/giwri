@@ -18,6 +18,23 @@ The central architecture laws are:
 
 ---
 
+## 0. Reconciliation and precedence
+
+This document is the controlling semantic source for the boundary-Summon decisions accepted on 2026-08-29. Where older documents still contain narrower pre-decision wording, interpret them through this document until their implementation-facing text is mechanically reconciled.
+
+In particular, this document deliberately resolves these previously open or superseded clauses:
+
+- [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) §21 no longer leaves the Ritual semantics of Capture/Publish graph nodes open; this document freezes them while standalone CLI spelling remains open.
+- Older state-transition prose calling Publish a generic "effect" means only that it is an externally mutating engine-side transition. It does **not** make Publish Waking effect authority; [`effect-authority-semantics.md`](effect-authority-semantics.md) remains controlling for the word *effect* in the Waking model.
+- The preservation-first destination-prestate requirement in `state-transition-and-dataflow-semantics.md` applies to Publish modes that may overwrite/delete state. Safe/create-only Publish has no displaced pre-state and therefore performs no ceremonial preservation Capture.
+- `authored-surface-schema.md` remains correct that `giwri.toml` is the single authority for project Capture boundaries and that `project.capture` is instance-initial immutable state. This document makes the consequences explicit: project `[capture]` is the **maximum grant**, explicit Capture Summons only refine it, and the initial Capture occurs at GraphInstance admission rather than first reference.
+- The generic terminal-disposition vocabulary is widened by the accepted boundary architecture with `publish_ambiguous`, scoped to Publish boundary Activations. This does **not** silently modify the frozen `GatherPopulation` schema-1 encoding: whether boundary Summons may be expansion templates must be settled before that independent record family can carry the new disposition.
+- Future merge/force Publish remains engine-side. It does not reopen Waking filesystem authority or Waking supplementary-group/credential provenance merely because Publish gains destructive modes.
+
+This precedence rule is intentionally narrow: it reconciles only the Capture/Publish boundary decisions above and does not reopen unrelated graph, persistence, tree-codec, or Waking semantics in the referenced documents.
+
+---
+
 ## 1. Three execution dimensions
 
 After the pre-alpha `effect` binding is retired, GIWRI has three independent execution dimensions:
