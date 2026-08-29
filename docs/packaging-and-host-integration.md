@@ -292,6 +292,17 @@ Cargo default. For the architectures GIWRI packages, the intended target shape
 is therefore the corresponding `*-unknown-linux-gnu` target, for example
 `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`.
 
+The target triple selects the GNU ABI family; it does **not** by itself pin a
+minimum glibc version. A dynamically linked binary may use symbols provided by
+the userspace on which the package is built. The initial `.deb` binary-build
+baseline is therefore explicit: **x86-64, `x86_64-unknown-linux-gnu`, built on an
+Ubuntu 24.04 userspace.** GIWRI does not claim that such a package runs on an
+older glibc userspace until that compatibility has been tested and promoted to a
+supported floor. This is a binary-package build/compatibility baseline, not a
+claim that GIWRI source builds or the Linux sandbox architecture are
+Ubuntu-only; other GNU/Linux hosts remain valid targets when their required
+kernel and integration contracts are satisfied.
+
 GIWRI does not reject musl in principle, but musl is **not a supported packaging
 target by default** and static-libc packaging is not itself sufficient reason to
 adopt it. Moving a supported package away from glibc requires a concrete
@@ -325,20 +336,30 @@ it is packaging. `--target` is passed to both commands: the explicit triple puts
 the binaries under `target/x86_64-unknown-linux-gnu/release/`, and cargo-deb
 rewrites the `target/release/` asset paths declared in `crates/giwri-cli/Cargo.toml`
 to that directory when it is given the same `--target`. Omitting it from either
-command leaves the two looking in different places. The `package` job in
-`.github/workflows/ci.yml` runs exactly these two commands on a GitHub-hosted
-`ubuntu-24.04` runner and uploads the resulting `.deb` as a build artifact.
+command leaves the two looking in different places.
 
-### The packaging workflow must not run on the self-hosted runner
+Package **construction** is ordinary unprivileged build work. It may run on a
+self-hosted or ephemeral runner as long as that runner provides the declared
+build baseline and the job does not install the resulting package, load kernel
+policy, or modify host-wide security configuration. The runner choice for this
+archive-construction step is operational, not part of GIWRI's execution
+semantics.
 
-This repository's CI currently runs on `[self-hosted, linux]`. **The packaging
-workflow must run on GitHub-hosted ephemeral runners instead, never on the
-self-hosted runner.** Packaging work installs system packages, loads kernel
-policy, and — for the validation this document says is still outstanding —
-deliberately changes a host-wide security sysctl. None of that is acceptable on a
-persistent machine shared across jobs: an ephemeral runner is destroyed after the
-job, and a self-hosted one carries every side effect forward into whatever runs
-next.
+### Privileged package validation requires a disposable clean host
+
+Package installation and host-integration validation are different from package
+construction. Installing the `.deb` executes maintainer scripts; validating the
+AppArmor path/profile requires loading kernel policy; the development fallback
+may deliberately change `kernel.apparmor_restrict_unprivileged_userns`. Those
+operations **must run on a disposable clean host or VM, never on a persistent
+self-hosted runner shared across jobs.** An ephemeral validation host is destroyed
+after the job, so package-manager state, loaded policy, and sysctl changes cannot
+leak into later work.
+
+The clean-host validation should exercise the exact package produced by the
+ordinary build step rather than rebuilding it under a second, privileged path.
+That keeps binary construction reproducible and makes the privileged job a test
+of installation and kernel integration only.
 
 ## What is still unvalidated
 

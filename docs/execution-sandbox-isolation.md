@@ -27,9 +27,9 @@ These ten behaviours must hold regardless of mechanism. They are not new require
 | # | Behaviour | V1 state |
 | --- | --- | --- |
 | 1 | Engine-private `.giwri`, CAS, and registry state are **invisible** to the Waking. Enforcement is absence from the view, not refusal of a request to reach it. | Enforced |
-| 2 | Process-visible scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write, declared `effect` paths as declared. | Enforced |
+| 2 | Process-visible filesystem scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write. An `effect` declaration does not by itself materialize a host object or guarantee that a filesystem node exists at its path-shaped spelling. | Enforced for materialized filesystem scopes; effect authority is separate |
 | 3 | Sibling Wakings cannot observe, signal, or interfere with each other. | Enforced |
-| 4 | No ambient host filesystem access beyond the declared view. | Enforced |
+| 4 | No ambient host filesystem access beyond the declared private view. | Enforced |
 | 5 | Network is denied absent declared authority, and reachable when granted. | Deny half enforced exactly; the grant is coarse — see below |
 | 6 | No orphaned Waking survives engine death. | Enforced |
 | 7 | The wall-clock timeout and the resource ceilings V1 promises are enforced. | Timeout enforced; the ceiling seam exists but nothing populates it — see below |
@@ -60,7 +60,7 @@ Everything in this table is implemented and exercised. Components considered for
 | Component | Role |
 | --- | --- |
 | **`nix` crate** | Safe Rust wrappers for `unshare(2)` with `CLONE_NEWUSER \| CLONE_NEWNS \| CLONE_NEWPID \| CLONE_NEWIPC \| CLONE_NEWUTS` (plus `CLONE_NEWNET` when network authority is denied), `pivot_root(2)`, `mount(2)`, `umount2(2)`, `prctl(PR_SET_PDEATHSIG)`, `setrlimit(2)`, `sethostname(2)`, `kill(2)`, `waitpid(2)`. Provides the namespace and mount isolation that defines the sandbox boundary. Maintained by the `nix-rust` team; the S11 spike verified that every wrapper the composition needs is a safe `fn`. |
-| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each declared writable scope. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
+| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each materialized writable filesystem scope. An `effect` authority label does not acquire filesystem authority merely by being path-shaped. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
 | **`setrlimit`** | The per-Waking resource-ceiling seam: CPU time, address space, file size, descriptors, processes, core size. The helper applies every ceiling the specification carries. As noted in the frozen behaviour, the executor does not yet populate it. |
 
 The layer is a few thousand lines of safe Rust across the crate and its helper binary. Each piece is individually testable and replaceable, and the whole of it sits behind one `Sandbox` trait so the mechanism can be replaced without the Waking lifecycle learning anything about namespaces.
@@ -100,7 +100,7 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
         |    make the inherited mount tree private
         |    tmpfs over the engine-owned sandbox root
         |    project the Runtime realization's userspace, read-only
-        |    bind each declared scope; remount the read-only ones MS_RDONLY
+        |    bind each materialized filesystem scope; remount read-only scopes MS_RDONLY
         |    tmpfs /tmp; minimal /dev (null, zero, full, random, urandom)
         |    tmpfs the secret facility (0700); write its files (0600)
         |    mount /proc                   <- BEFORE pivot_root
@@ -111,6 +111,8 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
 payload
 ```
 
+A path-shaped `effect` declaration is not a materialized filesystem scope merely by declaration. If a future concrete effect adapter exposes a process-visible facility, that adapter must add the facility to the private root explicitly and define its authority; the generic `effect` spelling does not manufacture a bind source.
+
 Stage 2 doubles as the namespace's init: it reaps orphans reparented onto it, and it is the process from which the wall-clock ceiling's `kill(-1, SIGKILL)` is issued — a kill that reaches every process in the namespace, including anything the payload double-forked away, and cannot reach anything outside it.
 
 Three constraints in that ordering are not stylistic, and each was established by measurement:
@@ -119,7 +121,7 @@ Three constraints in that ordering are not stylistic, and each was established b
 - **`/proc` before `pivot_root`.** The kernel's `mount_too_revealing()` check refuses a fresh procfs when the mount namespace is owned by a non-initial user namespace and no fully visible procfs is already present. Detaching the old root removes the last one, so mounting afterwards fails with `EPERM`. The same constraint applies to `sysfs`.
 - **Read-only binds need an explicit remount.** A bind mount does not inherit read-only from the flags of the original `mount` call: `MS_BIND` first, then a second `MS_BIND | MS_REMOUNT | MS_RDONLY` on the same target. Omitting the second call yields a silently writable "read-only" input, which no test catches unless it specifically tries to write to a read-only scope.
 
-**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the declared writable scopes plus `/tmp` and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
+**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the materialized writable filesystem scopes plus `/tmp` and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
 
 **The request travels on a pipe, not in `argv`.** Protocol version 1 handed the
 request to stage 1 as `argv[1]`, which is world-readable through
@@ -151,16 +153,18 @@ userspace is ambient host state — yields the specification the sandbox has alw
 been given.
 
 Precedence follows the ordering: the realization first, then GIWRI's own `/proc`,
-`/dev`, `/tmp` and secret facility, then the declared scopes. The facilities are
-excluded from a whole-tree projection outright rather than mounted over it, because
-GIWRI writes *into* `/dev` and into the secret facility while building the root and
-cannot write into a read-only bind of an image's own `./dev`; a declared scope is
-not excluded, because binding it over its projected path is an ordinary overmount.
-Three arrangements are refused before anything is launched rather than discovered
-halfway through building a root: a projection that would cover a GIWRI facility,
-one that would sit beneath a facility and be hidden by it, and a scope declared
-*beneath* a projected path, whose mount point would have to be created inside
-read-only userspace.
+`/dev`, `/tmp` and secret facility, then the materialized filesystem scopes. The
+facilities are excluded from a whole-tree projection outright rather than mounted
+over it, because GIWRI writes *into* `/dev` and into the secret facility while
+building the root and cannot write into a read-only bind of an image's own `./dev`;
+a materialized scope is not excluded, because binding it over its projected path
+is an ordinary overmount. Three arrangements are refused before anything is
+launched rather than discovered halfway through building a root: a projection
+that would cover a GIWRI facility, one that would sit beneath a facility and be
+hidden by it, and a materialized filesystem scope declared *beneath* a projected
+path, whose mount point would have to be created inside read-only userspace.
+An effect-authority label that materializes no object does not enter that mount
+precedence relation.
 
 The projection is read-only without exception, and the second `MS_RDONLY` remount
 matters more here than anywhere else: the realization's tree is engine-private and
@@ -228,11 +232,11 @@ and TLS are userspace, and GIWRI supplies neither.
 
 That is a direct consequence of how the root is built rather than a rule applied
 on top of it. The private root is a `tmpfs`; the only things mounted into it are
-the realization's projected userspace, the declared scopes, and GIWRI's own
-`/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among the facilities
-GIWRI reserves, so there is no path by which GIWRI could supply one. A Waking
-that needs to resolve names or validate certificates gets those facilities from
-provider-supplied userspace — which is exactly the M2.2 law that the OCI
+the realization's projected userspace, the materialized filesystem scopes, and
+GIWRI's own `/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among the
+facilities GIWRI reserves, so there is no path by which GIWRI could supply one. A
+Waking that needs to resolve names or validate certificates gets those facilities
+from provider-supplied userspace — which is exactly the M2.2 law that the OCI
 provider supplies executable userspace and GIWRI supplies authority.
 
 The practical reading for an author: a Runtime whose image ships no CA bundle
@@ -368,7 +372,7 @@ This document specifies the **mechanism** for contracts established elsewhere:
 
 - **Execution views** ([`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §4–5): materialization produces ordinary files in a private directory. This document says that directory is inside a mount namespace, not merely a temporary directory on the host filesystem.
 - **Waking lifecycle** ([`control-execution-semantics.md`](control-execution-semantics.md)): the sandbox is prepared after input materialization and before user-process spawn. Sandbox preparation failure is an infrastructure failure, not a half-created Waking.
-- **Effect authority** ([`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md)): network and external-filesystem access are denied by default and enabled only when declared effect authority exists. The sandbox is the enforcement point.
+- **Effect authority** ([`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md), [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md)): declared effect-capable authority participates in ambiguity/retry semantics, but a path-shaped `effect` declaration is not an ambient host-filesystem alias. Network authority is enforced here through the network namespace; filesystem mutation of external mutable state normally crosses the engine-side Capture/Publish boundary. A future direct-host-filesystem effect requires its own explicit authority and sandbox design.
 - **Fault locus** ([`control-execution-semantics.md`](control-execution-semantics.md) §"Effective Waking fault locus"): the sandbox contract is part of the effective execution envelope. Filesystem bindings, network permissions, and resource ceilings participate in the fault locus.
 - **Storage integrity** ([`storage-validation-and-verification.md`](storage-validation-and-verification.md)): user processes cannot reach engine-private CAS, authority store, or definition-history namespaces. The sandbox is the enforcement boundary that makes storage-integrity assumptions hold without trusting user code.
 

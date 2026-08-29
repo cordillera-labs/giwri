@@ -85,9 +85,11 @@ Effects should be exposed through the narrowest interface that preserves their a
 
 The existing path-shaped `effect` vocabulary must therefore not be read as a promise that GIWRI will bind an arbitrary host path into the sandbox. In V1 it does not: execution-view assembly treats the effect origin as external and materializes no host object there.
 
+The path-shaped V1 declaration is an **effect-authority label** carried by the current authored algebra. It does not, by itself, promise any process-visible filesystem node at that spelling. An `effect` binding alone may therefore correspond to no object in the private root. If a concrete effect mechanism later exposes a socket, device, directory, proxy, or other process-visible facility, that mechanism must define and authorize the facility explicitly; the existence of the path-shaped declaration is not enough.
+
 Where older documents describe `effect` as "external mutable reality" or refer to "declared effect paths", the controlling interpretation is now:
 
-> **The declaration identifies external effect authority or its process-visible rendezvous point; it does not imply an ambient host-filesystem alias.**
+> **The declaration identifies external effect authority. Its path-shaped spelling is not a raw host path, not an implicit sandbox bind, and not a guarantee that a process-visible object exists there.**
 
 Those documents should be reconciled to this wording when next edited in their domain.
 
@@ -135,6 +137,7 @@ The architecture is satisfied when all of the following remain true:
 - `create` / `scratch` begin in private engine-created state;
 - Runtime userspace is projected into the private root rather than granting ambient host access;
 - an `effect` declaration alone cannot cause an arbitrary external host path to be mounted into the Waking;
+- an `effect` declaration alone does not guarantee that a filesystem object exists at its path-shaped spelling;
 - Capture is the ordinary mutable-filesystem-to-immutable transition;
 - Publish is the ordinary immutable-to-mutable transition and remains engine-side;
 - a future direct-host-filesystem feature cannot land without an explicit authority, provenance, sandbox, and retry/ambiguity design.
