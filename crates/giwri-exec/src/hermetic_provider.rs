@@ -140,15 +140,16 @@ impl OciRealization {
                     .expect("the process root is an absolute path"),
             ],
             // O4's whole environment contribution: the image's own `Env`
-            // entries, as the provider-default source
-            // `crate::process_environment::EffectiveEnvironment::compose`
-            // composes beneath the Runtime's authored `env` — authored always
-            // wins a name collision (R4).
+            // entries are live execution values, not durable provider prose.
+            // Preserve them byte-for-byte as Rust strings here; the process
+            // launch boundary, not history encoding, decides whether the host
+            // can represent a particular name/value. Authored Runtime env still
+            // wins a name collision during effective-environment composition.
             environment: obtained
                 .environment
                 .iter()
                 .map(|(name, value)| {
-                    EnvironmentContribution::new(stated_text(name), stated_text(value))
+                    EnvironmentContribution::new(name.clone(), value.clone())
                 })
                 .collect(),
             platform: facts(&[
@@ -701,5 +702,48 @@ pub(crate) mod tests {
             "a value that said nothing says so, rather than failing to be recorded"
         );
         assert_eq!(stated_text("  \n ").as_str(), "(unstated)");
+    }
+
+    /// Image `Config.Env` is live execution input, not bounded durable provider
+    /// prose. The adapter must preserve values exactly even when the durable
+    /// fact encoder would normalize them.
+    #[test]
+    fn image_environment_is_preserved_exactly_for_execution() {
+        let held = temporary_root();
+        let graph = sourced_graph("example.test/base:v1");
+        let definition = graph
+            .runtime(&fixture_name("only"))
+            .expect("declared Summon");
+        let source = match definition.source.as_ref().expect("OCI source") {
+            RuntimeSource::Oci(source) => source.reference().clone(),
+        };
+        let long = format!("  {}\n\t", "x".repeat(PROVIDER_TEXT_LIMIT + 100));
+        let obtained = ResolvedUserspace {
+            manifest: OciDigest::parse(
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            )
+            .expect("manifest digest"),
+            index: None,
+            config: OciDigest::parse(
+                "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            )
+            .expect("config digest"),
+            layers: 1,
+            operating_system: "linux".to_owned(),
+            architecture: "amd64".to_owned(),
+            environment: vec![
+                ("LONG".to_owned(), long.clone()),
+                ("EMPTY".to_owned(), String::new()),
+            ],
+            environment_malformed: 0,
+            root: held.path().to_path_buf(),
+        };
+
+        let realization = OciRealization::of(&source, obtained);
+        assert_eq!(realization.environment().len(), 2);
+        assert_eq!(realization.environment()[0].name().as_str(), "LONG");
+        assert_eq!(realization.environment()[0].value().as_str(), long);
+        assert_eq!(realization.environment()[1].name().as_str(), "EMPTY");
+        assert_eq!(realization.environment()[1].value().as_str(), "");
     }
 }
