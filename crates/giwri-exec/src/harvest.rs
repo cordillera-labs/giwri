@@ -193,14 +193,14 @@ mod tests {
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
     use giwri_core::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
     use giwri_definition::BindingKind;
-    use giwri_store::{ContentStore, MemoryObjectStore, Preserved};
+    use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, Preserved};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     fn path(value: &str) -> ViewPath {

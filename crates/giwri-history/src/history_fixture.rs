@@ -22,7 +22,7 @@ use giwri_core::{
     SelectionSource, WakingId,
 };
 use giwri_definition::SchemaVersion;
-use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use uuid::Uuid;
 
 /// A version 7 UUID chosen by index rather than by clock.
@@ -231,9 +231,12 @@ pub(crate) fn source() -> SourceEvidence {
 
 /// An in-memory content store and registry, which the conformance suites already
 /// hold to the same contract the durable adapters meet.
-pub(crate) fn memory_store() -> (ContentStore<MemoryObjectStore>, MemoryRecordRegistry) {
+pub(crate) fn memory_store() -> (
+    ContentStore<AssumedDurable<MemoryObjectStore>>,
+    MemoryRecordRegistry,
+) {
     (
-        ContentStore::new(MemoryObjectStore::new()),
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new())),
         MemoryRecordRegistry::new(),
     )
 }

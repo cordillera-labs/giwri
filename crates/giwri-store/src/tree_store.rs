@@ -331,13 +331,17 @@ fn malformed(location: &str, reason: String) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assumed_durable::AssumedDurable;
     use crate::memory_objects::MemoryObjectStore;
 
-    fn store() -> ContentStore<MemoryObjectStore> {
-        ContentStore::new(MemoryObjectStore::new())
+    fn store() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
-    fn preserve_file(store: &ContentStore<MemoryObjectStore>, content: &[u8]) -> Preserved {
+    fn preserve_file(
+        store: &ContentStore<AssumedDurable<MemoryObjectStore>>,
+        content: &[u8],
+    ) -> Preserved {
         store
             .preserve(DigestDomain::FileContent, content)
             .expect("preserves")

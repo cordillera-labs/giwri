@@ -1136,6 +1136,7 @@ mod tests {
         ValidatedRitual, ViewPath,
     };
     use giwri_sandbox::{SandboxError, SandboxHandle, SandboxSpec, Unsandboxed};
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
         MemoryRecordRegistry, RegistryFailPoint,
@@ -1144,7 +1145,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::sync::{Arc, Mutex};
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn name(value: &str) -> Name {
         Name::new(value).expect("a canonical name")
@@ -1169,7 +1170,7 @@ mod tests {
         Engine {
             _scratch: scratch,
             root,
-            store: ContentStore::new(MemoryObjectStore::new()),
+            store: ContentStore::new(AssumedDurable::new(MemoryObjectStore::new())),
             cache,
         }
     }
@@ -2512,6 +2513,10 @@ mod tests {
         assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
         assert!(failure.may_have_executed());
         assert!(failure.to_string().contains("may have executed"));
+        assert!(
+            std::error::Error::source(&failure).is_some(),
+            "the cause that left the attempt unobserved is reachable as the source"
+        );
         let waking = failure
             .ambiguous_waking()
             .expect("the process really ran under an authoritative Waking");

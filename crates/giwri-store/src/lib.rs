@@ -31,7 +31,11 @@
 //!
 //! - **Preserve is durable on acknowledgement.** [`ContentStore::preserve`]
 //!   returns only after the backend's durability barrier completed, and returns
-//!   a [`Preserved`] token that nothing outside the store can forge.
+//!   a [`Preserved`] token that nothing outside the store can forge. An adapter
+//!   that does not claim [`ObjectStoreProperty::DurableAfterAck`] cannot
+//!   complete a Preserve at all — [`MemoryObjectStore`] honestly declines the
+//!   claim and so never mints the token; fixtures that want its speed without
+//!   its honesty say so by wrapping it in [`AssumedDurable`].
 //!   [`RecordTransaction::admit`] accepts only that token, so *Preserve before
 //!   Record* is a rule the type system enforces rather than a rule somebody has
 //!   to remember, and [`DurableRecordRegistry`] re-checks presence before its
@@ -76,6 +80,7 @@
 //! boundary of both layers, and the cross-layer sequences the durability
 //! contract lists, through exactly that reopen-and-classify answer.
 
+mod assumed_durable;
 mod conformance;
 mod content;
 mod crash_conformance;
@@ -91,6 +96,7 @@ mod registry_conformance;
 mod store_error;
 mod tree_store;
 
+pub use assumed_durable::AssumedDurable;
 pub use conformance::{
     CaseOutcome, ConformanceCase, ConformanceReport, run_object_store_conformance,
 };

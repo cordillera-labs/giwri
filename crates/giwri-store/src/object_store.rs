@@ -131,6 +131,15 @@ impl ObjectStoreCapabilities {
         }
     }
 
+    /// The same claims plus `property`, everything else unchanged.
+    #[must_use]
+    pub const fn also_claiming(self, property: ObjectStoreProperty) -> Self {
+        Self {
+            claimed: self.claimed | property.bit(),
+            ..self
+        }
+    }
+
     /// The same claim, with a practical largest object size declared.
     #[must_use]
     pub const fn within(self, max_object_bytes: u64) -> Self {
@@ -361,5 +370,21 @@ mod tests {
         assert_eq!(stat.size_bytes(), 19);
         assert_eq!(stat, ObjectStat::of_size(19));
         assert!(format!("{stat:?}").contains("ObjectStat"));
+    }
+
+    #[test]
+    fn also_claiming_adds_one_property_and_keeps_the_rest() {
+        let base = ObjectStoreCapabilities::claiming(&[ObjectStoreProperty::NoOverwrite]).within(7);
+        let widened = base.also_claiming(ObjectStoreProperty::DurableAfterAck);
+
+        assert!(widened.claims(ObjectStoreProperty::NoOverwrite));
+        assert!(widened.claims(ObjectStoreProperty::DurableAfterAck));
+        assert!(!widened.claims(ObjectStoreProperty::SupportsRemove));
+        assert_eq!(widened.max_object_bytes(), Some(7));
+        assert_eq!(
+            widened.also_claiming(ObjectStoreProperty::DurableAfterAck),
+            widened,
+            "claiming a property twice is one claim"
+        );
     }
 }

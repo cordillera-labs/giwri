@@ -53,7 +53,16 @@ impl From<ObservationIdError> for RecordIdError {
 ///
 /// The set is deliberately closed: a new authoritative record family is an
 /// architecture decision that extends this enumeration, never an open string
-/// that a domain can mint for itself.
+/// that a domain can mint for itself. It is also complete over the accepted
+/// V1 persistence model rather than over what any one milestone has
+/// implemented: every independently created authoritative observation that
+/// `docs/record-registry-semantics.md` admits to the `RecordRegistry` —
+/// history, execution, mapped expansion, Capture/Publish, and the
+/// Promotion/Interment/Resurrection lifecycle — already has its family here,
+/// so a later milestone extends bodies, never this vocabulary, to persist
+/// what the model already accepted. The test below cross-checks that every
+/// reserved observation identity in [`crate::observation`] is either one of
+/// these families or is explicitly not a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RecordKind {
     Grimoire,
@@ -69,17 +78,22 @@ pub enum RecordKind {
     InputConflict,
     RuntimeResolution,
     RuntimeResolutionResult,
+    ExpansionInstance,
+    MappedOccurrence,
     Waking,
     WakingResult,
     ActivationResolution,
     TerminalDisposition,
     Capture,
     PublishAttempt,
+    Promotion,
+    Interment,
+    Resurrection,
 }
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 24] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -93,12 +107,17 @@ impl RecordKind {
         Self::InputConflict,
         Self::RuntimeResolution,
         Self::RuntimeResolutionResult,
+        Self::ExpansionInstance,
+        Self::MappedOccurrence,
         Self::Waking,
         Self::WakingResult,
         Self::ActivationResolution,
         Self::TerminalDisposition,
         Self::Capture,
         Self::PublishAttempt,
+        Self::Promotion,
+        Self::Interment,
+        Self::Resurrection,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -118,12 +137,17 @@ impl RecordKind {
             Self::InputConflict => "input_conflict",
             Self::RuntimeResolution => "runtime_resolution",
             Self::RuntimeResolutionResult => "runtime_resolution_result",
+            Self::ExpansionInstance => "expansion_instance",
+            Self::MappedOccurrence => "mapped_occurrence",
             Self::Waking => "waking",
             Self::WakingResult => "waking_result",
             Self::ActivationResolution => "activation_resolution",
             Self::TerminalDisposition => "terminal_disposition",
             Self::Capture => "capture",
             Self::PublishAttempt => "publish_attempt",
+            Self::Promotion => "promotion",
+            Self::Interment => "interment",
+            Self::Resurrection => "resurrection",
         }
     }
 }
@@ -271,12 +295,17 @@ mod tests {
                 RecordKind::RuntimeResolutionResult,
                 "runtime_resolution_result",
             ),
+            (RecordKind::ExpansionInstance, "expansion_instance"),
+            (RecordKind::MappedOccurrence, "mapped_occurrence"),
             (RecordKind::Waking, "waking"),
             (RecordKind::WakingResult, "waking_result"),
             (RecordKind::ActivationResolution, "activation_resolution"),
             (RecordKind::TerminalDisposition, "terminal_disposition"),
             (RecordKind::Capture, "capture"),
             (RecordKind::PublishAttempt, "publish_attempt"),
+            (RecordKind::Promotion, "promotion"),
+            (RecordKind::Interment, "interment"),
+            (RecordKind::Resurrection, "resurrection"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());
@@ -293,6 +322,103 @@ mod tests {
                 serde_json::from_str::<RecordKind>(&format!("\"{keyword}\"")).unwrap(),
                 kind
             );
+        }
+    }
+
+    /// Every reserved observation identity is accounted for: either it names
+    /// a durable record family that has a `RecordKind`, or it is explicitly
+    /// not a registry record and says why. The inventory is read from the
+    /// source of `observation.rs` so that reserving a new identity there
+    /// without deciding its registry standing here fails this test, rather
+    /// than leaving `ALL` complete only over what happened to be listed.
+    #[test]
+    fn every_reserved_observation_identity_has_a_registry_standing() {
+        enum Standing {
+            Family(RecordKind),
+            NotARecord(&'static str),
+        }
+        let standing = [
+            (
+                "GraphInstanceId",
+                Standing::Family(RecordKind::GraphInstance),
+            ),
+            (
+                "ExecutionContinuationId",
+                Standing::Family(RecordKind::ExecutionContinuation),
+            ),
+            ("ActivationId", Standing::Family(RecordKind::Activation)),
+            ("WakingId", Standing::Family(RecordKind::Waking)),
+            (
+                "ExpansionInstanceId",
+                Standing::Family(RecordKind::ExpansionInstance),
+            ),
+            (
+                "MappedOccurrenceId",
+                Standing::Family(RecordKind::MappedOccurrence),
+            ),
+            (
+                "GateId",
+                Standing::NotARecord(
+                    "a gate is a scheduling condition on an Activation, observed through the \
+                     Activation's own records rather than as an authoritative fact of its own",
+                ),
+            ),
+            (
+                "AttentionId",
+                Standing::NotARecord(
+                    "an attention request is an operator-facing signal, never history",
+                ),
+            ),
+            (
+                "ExecutorInstanceId",
+                Standing::NotARecord(
+                    "an executor identity is provenance carried by records, not a record",
+                ),
+            ),
+            (
+                "CaptureObservationId",
+                Standing::Family(RecordKind::Capture),
+            ),
+            ("PromotionEventId", Standing::Family(RecordKind::Promotion)),
+            ("IntermentEventId", Standing::Family(RecordKind::Interment)),
+            (
+                "ResurrectionEventId",
+                Standing::Family(RecordKind::Resurrection),
+            ),
+            (
+                "PublishAttemptId",
+                Standing::Family(RecordKind::PublishAttempt),
+            ),
+        ];
+
+        let reserved: Vec<&str> = include_str!("observation.rs")
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("define_observation_id!(")
+                    .and_then(|rest| rest.strip_suffix(");"))
+            })
+            .collect();
+        assert!(
+            !reserved.is_empty(),
+            "the inventory must be read from the real declarations"
+        );
+        for identity in &reserved {
+            assert!(
+                standing.iter().any(|(name, _)| name == identity),
+                "{identity} is reserved in observation.rs but has no registry standing here"
+            );
+        }
+        for (name, standing) in &standing {
+            assert!(
+                reserved.contains(name),
+                "{name} is classified here but no longer reserved in observation.rs"
+            );
+            if let Standing::Family(kind) = standing {
+                assert!(RecordKind::ALL.contains(kind));
+            }
+            if let Standing::NotARecord(reason) = standing {
+                assert!(!reason.is_empty());
+            }
         }
     }
 
