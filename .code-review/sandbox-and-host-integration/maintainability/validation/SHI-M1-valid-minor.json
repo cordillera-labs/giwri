@@ -1,0 +1,7 @@
+{
+  "claim_id": "SHI-M1",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "[New Dependency] Adds direct landlock and nix dependencies",
+  "analysis": "The new crate declares direct dependencies on the external `landlock` and `nix` crates in `crates/giwri-sandbox/Cargo.toml:20-21`. Although both entries correctly use workspace-managed versions and are gated to Linux, they still expand the workspace's dependency, supply-chain, version-resolution, and maintenance surface for Linux builds. The target gating limits non-Linux compilation impact but does not remove the need to review the selected versions/features against the workspace MSRV and supported Linux kernels, or to ensure CI covers both the Linux implementation and non-Linux target gating. This is a real maintainability concern, appropriately assessed as minor rather than a functional defect."
+}

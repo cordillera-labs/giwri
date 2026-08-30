@@ -1,0 +1,31 @@
+{
+  "subsystem": "Workspace Plans and Verification",
+  "specialization": "Maintainability & Patterns",
+  "summary": "The documentation and dependency wiring are mostly clear, but the architecture guard's new exemption can admit the exact forbidden vocabulary it is meant to prevent, and the roadmap overstates M2 completion despite documented validation gaps.",
+  "findings": [
+    {
+      "claim_id": "WPV-M1",
+      "title": "[New Dependency] Additions expand the workspace supply-chain and build surface",
+      "severity": "Minor",
+      "location": "Cargo.toml:33",
+      "description": "This change adds direct workspace dependencies on `landlock`, `nix` (with seven enabled feature groups), and `redb`, with corresponding lockfile entries and transitive packages such as `enumflags2`, `cfg_aliases`, and `thiserror`. These dependencies are presumably required by the sandbox and durable-registry implementations in other assigned subsystems, but they are a new build and supply-chain surface for every crate that can inherit workspace dependencies. The change should therefore remain explicitly justified and version-reviewed as part of the merge record; otherwise a future workspace-wide update can silently increase the trusted implementation surface without a corresponding architecture review.",
+      "suggestion": "Keep the dependency additions, but add or link a concise capability/version rationale (including why each enabled `nix` feature is needed and the supported platform boundary), and have CI or release review track updates to these direct dependencies and their transitive graph."
+    },
+    {
+      "claim_id": "WPV-M2",
+      "title": "Architecture-check method exemption admits arbitrary local `commit` calls",
+      "severity": "Major",
+      "location": "scripts/architecture-check.sh:58",
+      "description": "The guard now masks every textual occurrence matching `\\.commit\\(` before scanning for the banned VCS persistence verb. That syntax does not distinguish a third-party transaction API from a GIWRI-authored method: a local type can define `fn commit(&self)`, and any call such as `transaction.commit()` will be exempted even though it is precisely an in-repository identifier the rule says must remain forbidden. The fixtures cover a third-party-looking call and mixed-line residue, but do not cover a locally declared method, so the false-negative boundary is currently untested. This creates a direct bypass of a blocking architecture rule and makes the documented claim that the rule rejects the verb in GIWRI identifiers untrue.",
+      "suggestion": "Use a narrower exemption that identifies the approved backend call sites (for example, tightly scoped generated/adapter fixtures or an explicit allowlist of exact third-party paths and API forms), while retaining a forbidden fixture containing a locally declared `commit` method and call. At minimum, document that the syntax-only rule is not third-party-aware and should not be described as enforcing the identifier ban universally."
+    },
+    {
+      "claim_id": "WPV-M3",
+      "title": "Roadmap declares M2 implemented despite documented unfulfilled gates",
+      "severity": "Major",
+      "location": "docs/roadmap.md:2",
+      "description": "The roadmap says the rest of the original M2 list is implemented, which includes sandboxed execution and the M2 execution guarantees. The coordination plan's own wrap-up simultaneously records that the resource-ceiling seam is unpopulated (wall-clock timeout is the only enforced ceiling), native sandbox validation is blocked by the host's AppArmor setting, and tier-3 power-loss validation is deferred. Those are not merely future enhancements: basic resource/concurrency ceilings and validated sandbox/durability behavior are explicit M2/release claims elsewhere in the same planning set. Leaving the broad \u2018implemented\u2019 statement in the authoritative roadmap makes release and review status materially ambiguous and can cause consumers to treat unvalidated security/correctness guarantees as complete.",
+      "suggestion": "Split the roadmap status into \u2018implemented code\u2019 and \u2018validated/available guarantees\u2019, or qualify the sentence with the documented limitations. Link the pending resource-ceiling, native sandbox-validation, and tier-3 durability entries directly from the M2 section, and do not mark the milestone fully complete until the required gates are either satisfied or explicitly removed from scope."
+    }
+  ]
+}

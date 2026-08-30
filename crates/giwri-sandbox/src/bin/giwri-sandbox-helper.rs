@@ -30,328 +30,374 @@
 //!                                        reap, enforce the ceiling, report
 //! ```
 
-use giwri_sandbox::{
-    HelperReport, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
-    SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_report,
-    encode_request,
-};
-use std::fs::{self, File};
-use std::io::{Read as _, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant};
+use std::process::ExitCode;
 
-use nix::mount::{MntFlags, MsFlags, mount, umount2};
-use nix::sched::{CloneFlags, unshare};
-use nix::sys::prctl::set_pdeathsig;
-use nix::sys::resource::{Resource, setrlimit};
-use nix::sys::signal::{Signal, kill};
-use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
-use nix::unistd::{Pid, chdir, getgid, getuid, pivot_root, sethostname};
-
-/// The host name every sandbox reports, so a payload cannot read the engine's.
-const SANDBOX_HOST_NAME: &str = "giwri-waking";
-
-/// Where the old root is parked between the pivot and its detachment.
-const OLD_ROOT: &str = "oldroot";
-
-/// How often stage 2 asks whether the payload has ended.
-const REAP_INTERVAL: Duration = Duration::from_millis(2);
-
-/// The device nodes a payload may reasonably expect, bound from the host's own
-/// `/dev` rather than created, since creating them needs `CAP_MKNOD` the
-/// namespace may not carry.
-const DEVICE_NODES: [&str; 5] = ["null", "zero", "full", "random", "urandom"];
-
-/// A failure at a named step, which is the whole diagnostic value of this
-/// binary.
-struct StepFailure {
-    step: SetupStep,
-    detail: String,
-}
-
-type Staged<T> = Result<T, StepFailure>;
-
-/// Runs `work`, attributing any failure to `step`.
-fn at<T, E: std::fmt::Display>(step: SetupStep, work: Result<T, E>) -> Staged<T> {
-    work.map_err(|error| StepFailure {
-        step,
-        detail: error.to_string(),
-    })
-}
-
+/// The engine reaches this helper through an ordinary `Command::spawn` on
+/// Linux only; every namespace, mount, and Landlock primitive it uses exists
+/// only there. On any other host the binary still compiles — the manifest
+/// promises a non-Linux workspace build does — and refuses at runtime rather
+/// than pretending an isolation boundary it cannot build.
 fn main() -> ExitCode {
-    // Protocol version 2: the request arrives on standard input rather than in
-    // `argv`, because it may carry ephemeral secret delivery and a process's
-    // command line is world-readable.
-    let mut request = String::new();
-    if let Err(error) = std::io::stdin().lock().read_to_string(&mut request) {
-        return report(&HelperReport::SetupFailed {
-            stage: SetupStage::NamespaceCreation,
-            step: SetupStep::ProtocolDecode,
-            detail: format!("the helper could not read its request: {error}"),
-        });
+    #[cfg(target_os = "linux")]
+    {
+        linux::run()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        eprintln!("giwri-sandbox-helper builds kernel-enforced isolation and runs on Linux only");
+        ExitCode::FAILURE
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use giwri_sandbox::{
+        HelperReport, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
+        SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_report,
+        encode_request,
+    };
+    use std::fs::{self, File};
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, ExitCode, Stdio};
+    use std::time::{Duration, Instant};
+
+    use nix::mount::{MntFlags, MsFlags, mount, umount2};
+    use nix::sched::{CloneFlags, unshare};
+    use nix::sys::prctl::set_pdeathsig;
+    use nix::sys::resource::{Resource, setrlimit};
+    use nix::sys::signal::{Signal, kill};
+    use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+    use nix::unistd::{Pid, chdir, getgid, getuid, pivot_root, sethostname};
+
+    /// The host name every sandbox reports, so a payload cannot read the engine's.
+    const SANDBOX_HOST_NAME: &str = "giwri-waking";
+
+    /// Where the old root is parked between the pivot and its detachment.
+    const OLD_ROOT: &str = "oldroot";
+
+    /// How often stage 2 asks whether the payload has ended.
+    const REAP_INTERVAL: Duration = Duration::from_millis(2);
+
+    /// The device nodes a payload may reasonably expect, bound from the host's own
+    /// `/dev` rather than created, since creating them needs `CAP_MKNOD` the
+    /// namespace may not carry.
+    const DEVICE_NODES: [&str; 5] = ["null", "zero", "full", "random", "urandom"];
+
+    /// A failure at a named step, which is the whole diagnostic value of this
+    /// binary.
+    struct StepFailure {
+        step: SetupStep,
+        detail: String,
     }
 
-    let (stage, spec) = match decode_request(&request) {
-        Ok(decoded) => decoded,
-        Err(error) => {
+    type Staged<T> = Result<T, StepFailure>;
+
+    /// Runs `work`, attributing any failure to `step`.
+    fn at<T, E: std::fmt::Display>(step: SetupStep, work: Result<T, E>) -> Staged<T> {
+        work.map_err(|error| StepFailure {
+            step,
+            detail: error.to_string(),
+        })
+    }
+
+    pub(super) fn run() -> ExitCode {
+        // Protocol version 2: the request arrives on standard input rather than in
+        // `argv`, because it may carry ephemeral secret delivery and a process's
+        // command line is world-readable.
+        let mut request = String::new();
+        if let Err(error) = std::io::stdin().lock().read_to_string(&mut request) {
             return report(&HelperReport::SetupFailed {
                 stage: SetupStage::NamespaceCreation,
                 step: SetupStep::ProtocolDecode,
-                detail: error.to_string(),
+                detail: format!("the helper could not read its request: {error}"),
             });
         }
-    };
 
-    match stage {
-        SetupStage::NamespaceCreation => create_namespaces(&spec),
-        SetupStage::RootConstruction => construct_root(&spec),
-    }
-}
-
-fn report(report: &HelperReport) -> ExitCode {
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(encode_report(report).as_bytes());
-    let _ = out.flush();
-    // A setup failure is a staging failure rather than a Waking, so the exit
-    // status is deliberately uninformative: the report is the fact.
-    match report {
-        HelperReport::Exited { code } => ExitCode::from(u8::try_from(*code).unwrap_or(u8::MAX)),
-        _ => ExitCode::FAILURE,
-    }
-}
-
-fn failed(stage: SetupStage, failure: StepFailure) -> ExitCode {
-    report(&HelperReport::SetupFailed {
-        stage,
-        step: failure.step,
-        detail: failure.detail,
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Stage 1 — create the namespaces, then become somebody else's parent
-// ---------------------------------------------------------------------------
-
-/// Creates the namespaces and re-executes this binary inside them.
-///
-/// The re-exec is what makes the composition work at all. `unshare` with
-/// `CLONE_NEWPID` moves the caller's *subsequent children* into the new PID
-/// namespace rather than the caller, so the process that can mount a procfs
-/// reflecting it, and whose death collapses it, is the next one — not this one.
-fn create_namespaces(spec: &SandboxSpec) -> ExitCode {
-    match enter_namespaces(spec) {
-        Ok(mut stage_two) => match stage_two.wait() {
-            // Stage 2 wrote its report onto the same standard output, so there
-            // is nothing to add here; its status is carried through so a
-            // supervisor sees one process tree end once.
-            Ok(status) => {
-                ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(u8::MAX))
-            }
-            Err(error) => failed(
-                SetupStage::NamespaceCreation,
-                StepFailure {
-                    step: SetupStep::ReExec,
+        let (stage, spec) = match decode_request(&request) {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                return report(&HelperReport::SetupFailed {
+                    stage: SetupStage::NamespaceCreation,
+                    step: SetupStep::ProtocolDecode,
                     detail: error.to_string(),
-                },
-            ),
-        },
-        Err(failure) => failed(SetupStage::NamespaceCreation, failure),
-    }
-}
+                });
+            }
+        };
 
-fn enter_namespaces(spec: &SandboxSpec) -> Staged<std::process::Child> {
-    at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
-
-    // Read the identities before unsharing: afterwards the process sees the
-    // namespace's own view, and the map has to be written in the outer terms.
-    let uid = getuid();
-    let gid = getgid();
-
-    let mut flags = CloneFlags::CLONE_NEWUSER
-        | CloneFlags::CLONE_NEWNS
-        | CloneFlags::CLONE_NEWPID
-        | CloneFlags::CLONE_NEWIPC
-        | CloneFlags::CLONE_NEWUTS;
-    if spec.network() == NetworkAuthority::Denied {
-        // Denial is an empty network namespace: loopback exists but is down, so
-        // even a local connection fails immediately with ENETUNREACH rather
-        // than hanging. A grant is the absence of this flag, which keeps the
-        // engine's own namespace — coarse, and recorded as such.
-        flags |= CloneFlags::CLONE_NEWNET;
-    }
-    at(SetupStep::Unshare, unshare(flags))?;
-
-    // Denying setgroups is a precondition of writing the group map as an
-    // unprivileged user, not an optional hardening step.
-    at(
-        SetupStep::SetgroupsDeny,
-        fs::write("/proc/self/setgroups", b"deny"),
-    )?;
-    at(
-        SetupStep::UidMap,
-        fs::write("/proc/self/uid_map", format!("0 {uid} 1")),
-    )?;
-    at(
-        SetupStep::GidMap,
-        fs::write("/proc/self/gid_map", format!("0 {gid} 1")),
-    )?;
-
-    let executable = at(SetupStep::ReExec, std::env::current_exe())?;
-    let request = at(
-        SetupStep::ReExec,
-        encode_request(spec, SetupStage::RootConstruction),
-    )?;
-    let mut stage_two = at(
-        SetupStep::ReExec,
-        Command::new(executable)
-            .stdin(Stdio::piped())
-            // Stage 2 reports onto the same pipe the engine is already reading.
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::null())
-            .env_clear()
-            .spawn(),
-    )?;
-    let mut pipe = at(
-        SetupStep::ReExec,
-        stage_two
-            .stdin
-            .take()
-            .ok_or("stage 2 was given no standard input to read"),
-    )?;
-    at(SetupStep::ReExec, pipe.write_all(request.as_bytes()))?;
-    drop(pipe);
-    Ok(stage_two)
-}
-
-// ---------------------------------------------------------------------------
-// Stage 2 — become PID 1, build the root, confine it, run the payload
-// ---------------------------------------------------------------------------
-
-fn construct_root(spec: &SandboxSpec) -> ExitCode {
-    let streams = match build(spec) {
-        Ok(streams) => streams,
-        Err(failure) => return failed(SetupStage::RootConstruction, failure),
-    };
-    report(&run_payload(spec, streams))
-}
-
-/// Where the payload's own output goes, opened while the paths still resolve.
-struct Streams {
-    out: Stdio,
-    err: Stdio,
-}
-
-fn open(routing: &OutputRouting) -> Staged<Stdio> {
-    match routing {
-        OutputRouting::Discard => Ok(Stdio::null()),
-        // Opened before the pivot, so the payload inherits a descriptor onto a
-        // file whose path it can no longer name, let alone reach.
-        OutputRouting::File(path) => {
-            Ok(Stdio::from(at(SetupStep::BindSource, File::create(path))?))
+        match stage {
+            SetupStage::NamespaceCreation => create_namespaces(&spec),
+            SetupStage::RootConstruction => construct_root(&spec),
         }
     }
-}
 
-fn build(spec: &SandboxSpec) -> Staged<Streams> {
-    at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
-
-    let streams = Streams {
-        out: open(spec.stdout())?,
-        err: open(spec.stderr())?,
-    };
-
-    // Nothing this stage mounts may propagate back to the engine's own tree.
-    at(
-        SetupStep::PrivateRoot,
-        mount::<str, str, str, str>(None, "/", None, MsFlags::MS_REC | MsFlags::MS_PRIVATE, None),
-    )?;
-
-    let root = spec.sandbox_root();
-    at(
-        SetupStep::RootTmpfs,
-        mount::<str, Path, str, str>(
-            Some("tmpfs"),
-            root,
-            Some("tmpfs"),
-            MsFlags::empty(),
-            Some("mode=0755"),
-        ),
-    )?;
-
-    for scope in spec.scopes() {
-        bind_scope(root, scope)?;
+    fn report(report: &HelperReport) -> ExitCode {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(encode_report(report).as_bytes());
+        let _ = out.flush();
+        // A setup failure is a staging failure rather than a Waking, so the exit
+        // status is deliberately uninformative: the report is the fact.
+        match report {
+            HelperReport::Exited { code } => ExitCode::from(u8::try_from(*code).unwrap_or(u8::MAX)),
+            _ => ExitCode::FAILURE,
+        }
     }
 
-    let scratch = root.join("tmp");
-    at(SetupStep::ScratchTmpfs, fs::create_dir_all(&scratch))?;
-    at(
-        SetupStep::ScratchTmpfs,
-        mount::<str, Path, str, str>(
-            Some("tmpfs"),
-            &scratch,
-            Some("tmpfs"),
-            MsFlags::empty(),
-            Some("mode=1777"),
-        ),
-    )?;
-
-    bind_devices(root)?;
-    deliver_secrets(root, spec.secrets())?;
-
-    // Before the pivot, and this ordering is not stylistic. The kernel refuses
-    // a fresh procfs when the mount namespace is owned by a non-initial user
-    // namespace and no fully visible procfs is already present; detaching the
-    // old root removes the last one. Mounting here still reflects the new PID
-    // namespace, because this process is already inside it.
-    let proc = root.join("proc");
-    at(SetupStep::MountProc, fs::create_dir_all(&proc))?;
-    at(
-        SetupStep::MountProc,
-        mount::<str, Path, str, str>(Some("proc"), &proc, Some("proc"), MsFlags::empty(), None),
-    )?;
-
-    pivot(root)?;
-    confine(spec)?;
-    Ok(streams)
-}
-
-fn bind_scope(root: &Path, scope: &ScopeGrant) -> Staged<()> {
-    let source = scope.host_path();
-    // Following symlinks, because `mount` follows them too: the mount point has
-    // to be the same kind of thing the bind will actually attach there.
-    let metadata = at(SetupStep::BindSource, fs::metadata(source))?;
-
-    // A view path is absolute, portable, and free of `.` and `..`, so this join
-    // can never leave the sandbox root.
-    let target = root.join(scope.view_path().as_node().trim_start_matches('/'));
-    if let Some(parent) = target.parent() {
-        at(SetupStep::BindTarget, fs::create_dir_all(parent))?;
-    }
-    if metadata.is_dir() {
-        at(SetupStep::BindTarget, fs::create_dir_all(&target))?;
-    } else {
-        at(SetupStep::BindTarget, File::create(&target))?;
+    fn failed(stage: SetupStage, failure: StepFailure) -> ExitCode {
+        report(&HelperReport::SetupFailed {
+            stage,
+            step: failure.step,
+            detail: failure.detail,
+        })
     }
 
-    at(
-        SetupStep::Bind,
-        mount::<Path, Path, str, str>(
-            Some(source),
-            &target,
-            None,
-            MsFlags::MS_BIND | MsFlags::MS_REC,
-            None,
-        ),
-    )?;
+    // ---------------------------------------------------------------------------
+    // Stage 1 — create the namespaces, then become somebody else's parent
+    // ---------------------------------------------------------------------------
 
-    if scope.writability() == Writability::ReadOnly {
-        // A bind mount does not inherit read-only from the flags of the call
-        // that created it. Without this second pass the scope is silently
-        // writable, which no test notices unless it specifically tries to write
-        // to a read-only input — `tests/kernel_isolation.rs` does.
+    /// Creates the namespaces and re-executes this binary inside them.
+    ///
+    /// The re-exec is what makes the composition work at all. `unshare` with
+    /// `CLONE_NEWPID` moves the caller's *subsequent children* into the new PID
+    /// namespace rather than the caller, so the process that can mount a procfs
+    /// reflecting it, and whose death collapses it, is the next one — not this one.
+    fn create_namespaces(spec: &SandboxSpec) -> ExitCode {
+        match enter_namespaces(spec) {
+            Ok(mut stage_two) => match stage_two.wait() {
+                // Stage 2 wrote its report onto the same standard output, so there
+                // is nothing to add here; its status is carried through so a
+                // supervisor sees one process tree end once.
+                Ok(status) => {
+                    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(u8::MAX))
+                }
+                Err(error) => failed(
+                    SetupStage::NamespaceCreation,
+                    StepFailure {
+                        step: SetupStep::ReExec,
+                        detail: error.to_string(),
+                    },
+                ),
+            },
+            Err(failure) => failed(SetupStage::NamespaceCreation, failure),
+        }
+    }
+
+    fn enter_namespaces(spec: &SandboxSpec) -> Staged<std::process::Child> {
+        at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
+
+        // Read the identities before unsharing: afterwards the process sees the
+        // namespace's own view, and the map has to be written in the outer terms.
+        let uid = getuid();
+        let gid = getgid();
+
+        let mut flags = CloneFlags::CLONE_NEWUSER
+            | CloneFlags::CLONE_NEWNS
+            | CloneFlags::CLONE_NEWPID
+            | CloneFlags::CLONE_NEWIPC
+            | CloneFlags::CLONE_NEWUTS;
+        if spec.network() == NetworkAuthority::Denied {
+            // Denial is an empty network namespace: loopback exists but is down, so
+            // even a local connection fails immediately with ENETUNREACH rather
+            // than hanging. A grant is the absence of this flag, which keeps the
+            // engine's own namespace — coarse, and recorded as such.
+            flags |= CloneFlags::CLONE_NEWNET;
+        }
+        at(SetupStep::Unshare, unshare(flags))?;
+
+        // Denying setgroups is a precondition of writing the group map as an
+        // unprivileged user, not an optional hardening step.
+        at(
+            SetupStep::SetgroupsDeny,
+            fs::write("/proc/self/setgroups", b"deny"),
+        )?;
+        at(
+            SetupStep::UidMap,
+            fs::write("/proc/self/uid_map", format!("0 {uid} 1")),
+        )?;
+        at(
+            SetupStep::GidMap,
+            fs::write("/proc/self/gid_map", format!("0 {gid} 1")),
+        )?;
+
+        let executable = at(SetupStep::ReExec, std::env::current_exe())?;
+        let request = at(
+            SetupStep::ReExec,
+            encode_request(spec, SetupStage::RootConstruction),
+        )?;
+        let mut stage_two = at(
+            SetupStep::ReExec,
+            Command::new(executable)
+                .stdin(Stdio::piped())
+                // Stage 2 reports onto the same pipe the engine is already reading.
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::null())
+                .env_clear()
+                .spawn(),
+        )?;
+        let mut pipe = at(
+            SetupStep::ReExec,
+            stage_two
+                .stdin
+                .take()
+                .ok_or("stage 2 was given no standard input to read"),
+        )?;
+        at(SetupStep::ReExec, pipe.write_all(request.as_bytes()))?;
+        drop(pipe);
+        Ok(stage_two)
+    }
+
+    // ---------------------------------------------------------------------------
+    // Stage 2 — become PID 1, build the root, confine it, run the payload
+    // ---------------------------------------------------------------------------
+
+    fn construct_root(spec: &SandboxSpec) -> ExitCode {
+        let streams = match build(spec) {
+            Ok(streams) => streams,
+            Err(failure) => return failed(SetupStage::RootConstruction, failure),
+        };
+        report(&run_payload(spec, streams))
+    }
+
+    /// Where the payload's own output goes, opened while the paths still resolve.
+    struct Streams {
+        out: Stdio,
+        err: Stdio,
+    }
+
+    fn open(routing: &OutputRouting) -> Staged<Stdio> {
+        match routing {
+            OutputRouting::Discard => Ok(Stdio::null()),
+            // Opened before the pivot, so the payload inherits a descriptor onto a
+            // file whose path it can no longer name, let alone reach.
+            OutputRouting::File(path) => {
+                Ok(Stdio::from(at(SetupStep::BindSource, File::create(path))?))
+            }
+        }
+    }
+
+    fn build(spec: &SandboxSpec) -> Staged<Streams> {
+        at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
+
+        let streams = Streams {
+            out: open(spec.stdout())?,
+            err: open(spec.stderr())?,
+        };
+
+        // Nothing this stage mounts may propagate back to the engine's own tree.
+        at(
+            SetupStep::PrivateRoot,
+            mount::<str, str, str, str>(
+                None,
+                "/",
+                None,
+                MsFlags::MS_REC | MsFlags::MS_PRIVATE,
+                None,
+            ),
+        )?;
+
+        let root = spec.sandbox_root();
+        at(
+            SetupStep::RootTmpfs,
+            mount::<str, Path, str, str>(
+                Some("tmpfs"),
+                root,
+                Some("tmpfs"),
+                MsFlags::empty(),
+                Some("mode=0755"),
+            ),
+        )?;
+
+        // Two passes, and the order is load-bearing. A nested read-only scope such
+        // as `/app/out` inside `/app` must have its mount point created through the
+        // parent's bind while that bind is still writable; remounting the parent
+        // read-only first would make the child's `create_dir_all` fail with EROFS
+        // on a perfectly valid nested authorization. So every scope is bound first,
+        // then the read-only scopes are remounted once all targets exist.
+        for scope in spec.scopes() {
+            bind_scope(root, scope)?;
+        }
+        for scope in spec.scopes() {
+            if scope.writability() == Writability::ReadOnly {
+                remount_read_only(root, scope)?;
+            }
+        }
+
+        let scratch = root.join("tmp");
+        at(SetupStep::ScratchTmpfs, fs::create_dir_all(&scratch))?;
+        at(
+            SetupStep::ScratchTmpfs,
+            mount::<str, Path, str, str>(
+                Some("tmpfs"),
+                &scratch,
+                Some("tmpfs"),
+                MsFlags::empty(),
+                Some("mode=1777"),
+            ),
+        )?;
+
+        bind_devices(root)?;
+        deliver_secrets(root, spec.secrets())?;
+
+        // Before the pivot, and this ordering is not stylistic. The kernel refuses
+        // a fresh procfs when the mount namespace is owned by a non-initial user
+        // namespace and no fully visible procfs is already present; detaching the
+        // old root removes the last one. Mounting here still reflects the new PID
+        // namespace, because this process is already inside it.
+        let proc = root.join("proc");
+        at(SetupStep::MountProc, fs::create_dir_all(&proc))?;
+        at(
+            SetupStep::MountProc,
+            mount::<str, Path, str, str>(Some("proc"), &proc, Some("proc"), MsFlags::empty(), None),
+        )?;
+
+        pivot(root)?;
+        confine(spec)?;
+        Ok(streams)
+    }
+
+    fn bind_scope(root: &Path, scope: &ScopeGrant) -> Staged<()> {
+        let source = scope.host_path();
+        // Following symlinks, because `mount` follows them too: the mount point has
+        // to be the same kind of thing the bind will actually attach there.
+        let metadata = at(SetupStep::BindSource, fs::metadata(source))?;
+
+        // A view path is absolute, portable, and free of `.` and `..`, so this join
+        // can never leave the sandbox root.
+        let target = root.join(scope.view_path().as_node().trim_start_matches('/'));
+        if let Some(parent) = target.parent() {
+            at(SetupStep::BindTarget, fs::create_dir_all(parent))?;
+        }
+        if metadata.is_dir() {
+            at(SetupStep::BindTarget, fs::create_dir_all(&target))?;
+        } else {
+            at(SetupStep::BindTarget, File::create(&target))?;
+        }
+
+        at(
+            SetupStep::Bind,
+            mount::<Path, Path, str, str>(
+                Some(source),
+                &target,
+                None,
+                MsFlags::MS_BIND | MsFlags::MS_REC,
+                None,
+            ),
+        )?;
+
+        Ok(())
+    }
+
+    /// Remounts an already-bound scope read-only.
+    ///
+    /// A bind mount does not inherit read-only from the flags of the call that
+    /// created it, so a read-only scope needs this second pass. It runs only after
+    /// every scope has been bound, so remounting a parent read-only can never
+    /// block the creation of a nested child's mount point — the defect a per-scope
+    /// remount had when scopes arrive parent-before-child. Without it a read-only
+    /// scope is silently writable, which `tests/kernel_isolation.rs` notices.
+    fn remount_read_only(root: &Path, scope: &ScopeGrant) -> Staged<()> {
+        let target = root.join(scope.view_path().as_node().trim_start_matches('/'));
         at(
             SetupStep::ReadOnlyRemount,
             mount::<str, Path, str, str>(
@@ -361,259 +407,258 @@ fn bind_scope(root: &Path, scope: &ScopeGrant) -> Staged<()> {
                 MsFlags::MS_BIND | MsFlags::MS_REC | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
                 None,
             ),
-        )?;
+        )
     }
-    Ok(())
-}
 
-fn bind_devices(root: &Path) -> Staged<()> {
-    let dev = root.join("dev");
-    at(SetupStep::DeviceNodes, fs::create_dir_all(&dev))?;
-    for node in DEVICE_NODES {
-        let target = dev.join(node);
-        at(SetupStep::DeviceNodes, File::create(&target))?;
+    fn bind_devices(root: &Path) -> Staged<()> {
+        let dev = root.join("dev");
+        at(SetupStep::DeviceNodes, fs::create_dir_all(&dev))?;
+        for node in DEVICE_NODES {
+            let target = dev.join(node);
+            at(SetupStep::DeviceNodes, File::create(&target))?;
+            at(
+                SetupStep::DeviceNodes,
+                mount::<PathBuf, Path, str, str>(
+                    Some(&PathBuf::from("/dev").join(node)),
+                    &target,
+                    None,
+                    MsFlags::MS_BIND,
+                    None,
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Mounts the private secret facility and writes the ephemeral files into it.
+    ///
+    /// `docs/runtime-environment-and-secret-semantics.md` §8.0 requires exactly
+    /// this shape for a sandboxed realization: a GIWRI-created facility on the
+    /// sandbox's own private `tmpfs`, owner-only, holding owner-read/write files.
+    /// Because it is a `tmpfs` inside this mount namespace, the secret never
+    /// touches the host filesystem and dies with the namespace — there is no
+    /// cleanup step that could fail to run.
+    fn deliver_secrets(root: &Path, secrets: &SecretDelivery) -> Staged<()> {
+        let Some(facility) = secrets.facility() else {
+            return Ok(());
+        };
+        // A view path is absolute and free of `.` and `..`, so this join stays
+        // within the sandbox root.
+        let target = root.join(facility.as_node().trim_start_matches('/'));
+        at(SetupStep::SecretFacility, fs::create_dir_all(&target))?;
         at(
-            SetupStep::DeviceNodes,
-            mount::<PathBuf, Path, str, str>(
-                Some(&PathBuf::from("/dev").join(node)),
+            SetupStep::SecretFacility,
+            mount::<str, Path, str, str>(
+                Some("tmpfs"),
                 &target,
-                None,
-                MsFlags::MS_BIND,
-                None,
+                Some("tmpfs"),
+                MsFlags::empty(),
+                Some("mode=0700"),
             ),
         )?;
-    }
-    Ok(())
-}
-
-/// Mounts the private secret facility and writes the ephemeral files into it.
-///
-/// `docs/runtime-environment-and-secret-semantics.md` §8.0 requires exactly
-/// this shape for a sandboxed realization: a GIWRI-created facility on the
-/// sandbox's own private `tmpfs`, owner-only, holding owner-read/write files.
-/// Because it is a `tmpfs` inside this mount namespace, the secret never
-/// touches the host filesystem and dies with the namespace — there is no
-/// cleanup step that could fail to run.
-fn deliver_secrets(root: &Path, secrets: &SecretDelivery) -> Staged<()> {
-    let Some(facility) = secrets.facility() else {
-        return Ok(());
-    };
-    // A view path is absolute and free of `.` and `..`, so this join stays
-    // within the sandbox root.
-    let target = root.join(facility.as_node().trim_start_matches('/'));
-    at(SetupStep::SecretFacility, fs::create_dir_all(&target))?;
-    at(
-        SetupStep::SecretFacility,
-        mount::<str, Path, str, str>(
-            Some("tmpfs"),
-            &target,
-            Some("tmpfs"),
-            MsFlags::empty(),
-            Some("mode=0700"),
-        ),
-    )?;
-    // The mount carries the mode, but a pre-existing mount point would not, and
-    // the directory a payload sees must be owner-only either way.
-    at(
-        SetupStep::SecretFacility,
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o700)),
-    )?;
-
-    for (name, value) in secrets.files() {
-        let path = target.join(name);
-        let mut file = at(
-            SetupStep::SecretFacility,
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                // Set at creation, so the file is never momentarily more
-                // readable than §8.0 permits.
-                .mode(0o600)
-                .open(&path),
-        )?;
+        // The mount carries the mode, but a pre-existing mount point would not, and
+        // the directory a payload sees must be owner-only either way.
         at(
             SetupStep::SecretFacility,
-            file.write_all(value.expose_for_delivery().as_bytes()),
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o700)),
         )?;
+
+        for (name, value) in secrets.files() {
+            let path = target.join(name);
+            let mut file = at(
+                SetupStep::SecretFacility,
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    // Set at creation, so the file is never momentarily more
+                    // readable than §8.0 permits.
+                    .mode(0o600)
+                    .open(&path),
+            )?;
+            at(
+                SetupStep::SecretFacility,
+                file.write_all(value.expose_for_delivery().as_bytes()),
+            )?;
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-/// Pivots into the constructed root and removes the old one from the mount
-/// namespace entirely.
-///
-/// `chroot` would leave the old root reachable through any retained descriptor.
-/// `pivot_root` followed by a detaching unmount does not: after this there is
-/// no mount in the namespace through which the engine's filesystem exists.
-fn pivot(root: &Path) -> Staged<()> {
-    let parked = root.join(OLD_ROOT);
-    at(SetupStep::PivotRoot, fs::create_dir_all(&parked))?;
-    at(SetupStep::PivotRoot, pivot_root(root, &parked))?;
-    at(SetupStep::PivotRoot, chdir("/"))?;
+    /// Pivots into the constructed root and removes the old one from the mount
+    /// namespace entirely.
+    ///
+    /// `chroot` would leave the old root reachable through any retained descriptor.
+    /// `pivot_root` followed by a detaching unmount does not: after this there is
+    /// no mount in the namespace through which the engine's filesystem exists.
+    fn pivot(root: &Path) -> Staged<()> {
+        let parked = root.join(OLD_ROOT);
+        at(SetupStep::PivotRoot, fs::create_dir_all(&parked))?;
+        at(SetupStep::PivotRoot, pivot_root(root, &parked))?;
+        at(SetupStep::PivotRoot, chdir("/"))?;
 
-    let parked = PathBuf::from("/").join(OLD_ROOT);
-    at(
-        SetupStep::DetachOldRoot,
-        umount2(&parked, MntFlags::MNT_DETACH),
-    )?;
-    at(SetupStep::DetachOldRoot, fs::remove_dir(&parked))?;
-    Ok(())
-}
+        let parked = PathBuf::from("/").join(OLD_ROOT);
+        at(
+            SetupStep::DetachOldRoot,
+            umount2(&parked, MntFlags::MNT_DETACH),
+        )?;
+        at(SetupStep::DetachOldRoot, fs::remove_dir(&parked))?;
+        Ok(())
+    }
 
-fn confine(spec: &SandboxSpec) -> Staged<()> {
-    apply_landlock(spec)?;
+    fn confine(spec: &SandboxSpec) -> Staged<()> {
+        apply_landlock(spec)?;
 
-    for (ceiling, value) in spec.ceilings() {
-        let resource = match ceiling {
-            ResourceCeiling::CpuSeconds => Resource::RLIMIT_CPU,
-            ResourceCeiling::AddressSpaceBytes => Resource::RLIMIT_AS,
-            ResourceCeiling::FileSizeBytes => Resource::RLIMIT_FSIZE,
-            ResourceCeiling::OpenFiles => Resource::RLIMIT_NOFILE,
-            ResourceCeiling::Processes => Resource::RLIMIT_NPROC,
-            ResourceCeiling::CoreFileBytes => Resource::RLIMIT_CORE,
+        for (ceiling, value) in spec.ceilings() {
+            let resource = match ceiling {
+                ResourceCeiling::CpuSeconds => Resource::RLIMIT_CPU,
+                ResourceCeiling::AddressSpaceBytes => Resource::RLIMIT_AS,
+                ResourceCeiling::FileSizeBytes => Resource::RLIMIT_FSIZE,
+                ResourceCeiling::OpenFiles => Resource::RLIMIT_NOFILE,
+                ResourceCeiling::Processes => Resource::RLIMIT_NPROC,
+                ResourceCeiling::CoreFileBytes => Resource::RLIMIT_CORE,
+            };
+            at(
+                SetupStep::ResourceCeiling,
+                setrlimit(resource, *value, *value),
+            )?;
+        }
+
+        at(SetupStep::HostName, sethostname(SANDBOX_HOST_NAME))?;
+        at(
+            SetupStep::WorkingDirectory,
+            chdir(spec.working_directory().as_node()),
+        )?;
+        Ok(())
+    }
+
+    /// Applies the Landlock ruleset, which is load-bearing rather than defence in
+    /// depth.
+    ///
+    /// Mount topology alone leaves the sandbox's own tmpfs root writable: a payload
+    /// can create files anywhere in the pivoted root that no read-only bind covers.
+    /// The S11 spike measured exactly that, and measured the ruleset closing it at
+    /// no observable cost. A kernel that will not enforce it is therefore a
+    /// degraded configuration to be reported, not one to proceed on.
+    fn apply_landlock(spec: &SandboxSpec) -> Staged<()> {
+        use landlock::{
+            ABI, Access, AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr,
+            RulesetStatus,
         };
-        at(
-            SetupStep::ResourceCeiling,
-            setrlimit(resource, *value, *value),
-        )?;
-    }
 
-    at(SetupStep::HostName, sethostname(SANDBOX_HOST_NAME))?;
-    at(
-        SetupStep::WorkingDirectory,
-        chdir(spec.working_directory().as_node()),
-    )?;
-    Ok(())
-}
-
-/// Applies the Landlock ruleset, which is load-bearing rather than defence in
-/// depth.
-///
-/// Mount topology alone leaves the sandbox's own tmpfs root writable: a payload
-/// can create files anywhere in the pivoted root that no read-only bind covers.
-/// The S11 spike measured exactly that, and measured the ruleset closing it at
-/// no observable cost. A kernel that will not enforce it is therefore a
-/// degraded configuration to be reported, not one to proceed on.
-fn apply_landlock(spec: &SandboxSpec) -> Staged<()> {
-    use landlock::{
-        ABI, Access, AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr,
-        RulesetStatus,
-    };
-
-    let abi = ABI::V5;
-    let mut ruleset = at(
-        SetupStep::Landlock,
-        Ruleset::default()
-            .handle_access(AccessFs::from_all(abi))
-            .and_then(Ruleset::create),
-    )?;
-
-    let readable = at(
-        SetupStep::Landlock,
-        PathFd::new("/").map(|fd| PathBeneath::new(fd, AccessFs::from_read(abi))),
-    )?;
-    ruleset = at(SetupStep::Landlock, ruleset.add_rule(readable))?;
-
-    let mut writable: Vec<PathBuf> = vec![PathBuf::from("/tmp"), PathBuf::from("/dev")];
-    writable.extend(
-        spec.scopes()
-            .iter()
-            .filter(|scope| scope.writability() == Writability::Writable)
-            .map(|scope| PathBuf::from(scope.view_path().as_node())),
-    );
-    for path in writable {
-        let rule = at(
+        let abi = ABI::V5;
+        let mut ruleset = at(
             SetupStep::Landlock,
-            PathFd::new(&path).map(|fd| PathBeneath::new(fd, AccessFs::from_all(abi))),
+            Ruleset::default()
+                .handle_access(AccessFs::from_all(abi))
+                .and_then(Ruleset::create),
         )?;
-        ruleset = at(SetupStep::Landlock, ruleset.add_rule(rule))?;
-    }
 
-    let status = at(SetupStep::Landlock, ruleset.restrict_self())?;
-    if status.ruleset == RulesetStatus::NotEnforced {
-        return Err(StepFailure {
-            step: SetupStep::Landlock,
-            detail: "the kernel would not enforce the ruleset; Landlock requires Linux 5.13 \
-                     or later with landlock in /sys/kernel/security/lsm"
-                .to_owned(),
-        });
-    }
-    Ok(())
-}
+        let readable = at(
+            SetupStep::Landlock,
+            PathFd::new("/").map(|fd| PathBeneath::new(fd, AccessFs::from_read(abi))),
+        )?;
+        ruleset = at(SetupStep::Landlock, ruleset.add_rule(readable))?;
 
-// ---------------------------------------------------------------------------
-// The payload, and this namespace's duty as its init
-// ---------------------------------------------------------------------------
-
-fn run_payload(spec: &SandboxSpec, streams: Streams) -> HelperReport {
-    let Some((program, arguments)) = spec.argv().split_first() else {
-        // The no-payload form. Every setup step above has run; there is simply
-        // nothing to start, which is exactly what the availability probe wants
-        // to establish on a host whose sandbox contains no executable.
-        return HelperReport::Exited { code: 0 };
-    };
-
-    let payload = Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(streams.out)
-        .stderr(streams.err)
-        .env_clear()
-        .envs(spec.environment())
-        .envs(
-            spec.secrets()
-                .environment()
+        let mut writable: Vec<PathBuf> = vec![PathBuf::from("/tmp"), PathBuf::from("/dev")];
+        writable.extend(
+            spec.scopes()
                 .iter()
-                .map(|(name, value)| (name, value.expose_for_delivery())),
-        )
-        .spawn();
-    let payload = match payload {
-        Ok(payload) => Pid::from_raw(i32::try_from(payload.id()).unwrap_or(i32::MAX)),
-        Err(error) => {
-            return HelperReport::SpawnFailed {
-                detail: error.to_string(),
-            };
+                .filter(|scope| scope.writability() == Writability::Writable)
+                .map(|scope| PathBuf::from(scope.view_path().as_node())),
+        );
+        for path in writable {
+            let rule = at(
+                SetupStep::Landlock,
+                PathFd::new(&path).map(|fd| PathBeneath::new(fd, AccessFs::from_all(abi))),
+            )?;
+            ruleset = at(SetupStep::Landlock, ruleset.add_rule(rule))?;
         }
-    };
 
-    supervise(payload, spec.timeout())
-}
+        let status = at(SetupStep::Landlock, ruleset.restrict_self())?;
+        if status.ruleset == RulesetStatus::NotEnforced {
+            return Err(StepFailure {
+                step: SetupStep::Landlock,
+                detail: "the kernel would not enforce the ruleset; Landlock requires Linux 5.13 \
+                     or later with landlock in /sys/kernel/security/lsm"
+                    .to_owned(),
+            });
+        }
+        Ok(())
+    }
 
-/// Reaps as this namespace's init until the payload ends or the ceiling does.
-///
-/// Waiting on `-1` rather than on the payload alone is what makes this an init:
-/// anything the payload orphans is reparented here and must be collected, or
-/// the namespace fills with zombies. The ceiling's kill is addressed to `-1`
-/// too, which inside a PID namespace reaches every process in it — including
-/// whatever the payload double-forked away — and cannot reach anything outside.
-fn supervise(payload: Pid, limit: Duration) -> HelperReport {
-    let deadline = Instant::now() + limit;
-    loop {
-        match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
-            Ok(WaitStatus::Exited(pid, code)) if pid == payload => {
-                return HelperReport::Exited { code };
-            }
-            Ok(WaitStatus::Signaled(pid, signal, _)) if pid == payload => {
-                return HelperReport::Signalled {
-                    signal: signal as i32,
-                };
-            }
-            // Somebody else's child, or nobody yet: keep reaping.
-            Ok(_) => {}
+    // ---------------------------------------------------------------------------
+    // The payload, and this namespace's duty as its init
+    // ---------------------------------------------------------------------------
+
+    fn run_payload(spec: &SandboxSpec, streams: Streams) -> HelperReport {
+        let Some((program, arguments)) = spec.argv().split_first() else {
+            // The no-payload form. Every setup step above has run; there is simply
+            // nothing to start, which is exactly what the availability probe wants
+            // to establish on a host whose sandbox contains no executable.
+            return HelperReport::Exited { code: 0 };
+        };
+
+        let payload = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(streams.out)
+            .stderr(streams.err)
+            .env_clear()
+            .envs(spec.environment())
+            .envs(
+                spec.secrets()
+                    .environment()
+                    .iter()
+                    .map(|(name, value)| (name, value.expose_for_delivery())),
+            )
+            .spawn();
+        let payload = match payload {
+            Ok(payload) => Pid::from_raw(i32::try_from(payload.id()).unwrap_or(i32::MAX)),
             Err(error) => {
-                return HelperReport::SetupFailed {
-                    stage: SetupStage::RootConstruction,
-                    step: SetupStep::ProtocolDecode,
-                    detail: format!("the sandbox init could not reap: {error}"),
+                return HelperReport::SpawnFailed {
+                    detail: error.to_string(),
                 };
             }
+        };
+
+        supervise(payload, spec.timeout())
+    }
+
+    /// Reaps as this namespace's init until the payload ends or the ceiling does.
+    ///
+    /// Waiting on `-1` rather than on the payload alone is what makes this an init:
+    /// anything the payload orphans is reparented here and must be collected, or
+    /// the namespace fills with zombies. The ceiling's kill is addressed to `-1`
+    /// too, which inside a PID namespace reaches every process in it — including
+    /// whatever the payload double-forked away — and cannot reach anything outside.
+    fn supervise(payload: Pid, limit: Duration) -> HelperReport {
+        let deadline = Instant::now() + limit;
+        loop {
+            match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
+                Ok(WaitStatus::Exited(pid, code)) if pid == payload => {
+                    return HelperReport::Exited { code };
+                }
+                Ok(WaitStatus::Signaled(pid, signal, _)) if pid == payload => {
+                    return HelperReport::Signalled {
+                        signal: signal as i32,
+                    };
+                }
+                // Somebody else's child, or nobody yet: keep reaping.
+                Ok(_) => {}
+                Err(error) => {
+                    return HelperReport::SetupFailed {
+                        stage: SetupStage::RootConstruction,
+                        step: SetupStep::ProtocolDecode,
+                        detail: format!("the sandbox init could not reap: {error}"),
+                    };
+                }
+            }
+            if Instant::now() >= deadline {
+                let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
+                return HelperReport::TimedOut {
+                    limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
+                };
+            }
+            std::thread::sleep(REAP_INTERVAL);
         }
-        if Instant::now() >= deadline {
-            let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
-            return HelperReport::TimedOut {
-                limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
-            };
-        }
-        std::thread::sleep(REAP_INTERVAL);
     }
 }

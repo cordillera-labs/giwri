@@ -93,7 +93,15 @@ The following moved into M2 from M3 and are **implemented on this branch**:
 - standalone Capture of mutable project state as preserved immutable trees;
 - safe, create-only Publish as the preservation-first egress boundary.
 
-The rest of the original M2 list is also implemented on this branch, including the Waking lifecycle, sandboxed execution, immutable Activation dataflow, recovery, and the `awaken` / `capture` / `publish` / `why` command surface. See `docs/storage-and-execution-view-semantics.md` §16 for the per-step implementation claim.
+The rest of the original M2 list is **implemented in code** on this branch, including the Waking lifecycle, sandboxed execution, immutable Activation dataflow, recovery, and the `awaken` / `capture` / `publish` / `why` command surface. See `docs/storage-and-execution-view-semantics.md` §16 for the per-step implementation claim.
+
+Implemented code is not the same as a validated guarantee, and three M2/V1 commitments are landed in code but not yet established, each tracked as an open item rather than presented as complete:
+
+- **Resource and concurrency ceilings.** The sandbox carries a real `setrlimit` seam, but the executor supplies no ceilings, so only the wall-clock timeout is currently enforced. The basic resource/concurrency ceilings V1 requires are not yet wired.
+- **Native unprivileged sandbox operation.** Kernel isolation is validated in a privileged container; on a stock Ubuntu host `apparmor_restrict_unprivileged_userns` denies the user-namespace creation the composition rests on, and the shipped-AppArmor-profile remedy remains an unvalidated design hypothesis (`docs/packaging-and-host-integration.md`, PR #24).
+- **Device-level durability.** The Preserve-before-Record barrier is structural, but device-level power-loss validation of the write barrier itself remains open.
+
+These gaps are recorded in `DEFERRED.md`; treat M2 as implemented-and-unit-covered rather than fully validated until they are closed or explicitly removed from scope.
 
 - Freeze/import source state as immutable trees rather than mutating the live checkout by default.
 - Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` / `effect` bindings.

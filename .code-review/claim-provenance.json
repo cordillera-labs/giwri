@@ -1,0 +1,234 @@
+{
+  "auditors": {
+    "CDD-F1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CDD-F2": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CDD-F3": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CDD-M1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CWD-F1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "DSH-F1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "ERE-F1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "ERE-F2": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "ERE-F3": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "ERE-M1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "ERE-S1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "SHI-F1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "SHI-F2": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "SHI-M1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "SHI-S1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "SHI-S2": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "WPV-M1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "WPV-M2": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "WPV-M3": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    }
+  },
+  "validators": {
+    "CDD-F1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CDD-F2": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CDD-F3": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CDD-M1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CWD-F1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "DSH-F1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "ERE-F1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "ERE-F2": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "ERE-F3": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "ERE-M1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "ERE-S1": {
+      "harness": "codex",
+      "mode": "full-context",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "SHI-F1": {
+      "harness": "codex",
+      "mode": "full-context",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "SHI-F2": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "SHI-M1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "SHI-S1": {
+      "harness": "codex",
+      "mode": "full-context",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "SHI-S2": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "WPV-M1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "WPV-M2": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "WPV-M3": {
+      "harness": "codex",
+      "mode": "full-context",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    }
+  }
+}

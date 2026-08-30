@@ -1,0 +1,23 @@
+{
+  "subsystem": "Sandbox and Host Integration",
+  "specialization": "Security",
+  "summary": "The core namespace and Landlock composition is security-oriented, but the trust boundary around helper selection is not enforced and scope sources are resolved through a check/use race. Either issue can undermine the execution-view guarantee under a hostile deployment or mutable workspace.",
+  "findings": [
+    {
+      "claim_id": "SHI-S1",
+      "title": "A user-controlled helper can spoof the availability probe and bypass isolation",
+      "severity": "Critical",
+      "location": "crates/giwri-sandbox/src/installation.rs",
+      "description": "Helper resolution accepts any existing file from `GIWRI_SANDBOX_HELPER` or the development layout, while `HelperOrigin::is_confinable` is only metadata and is never enforced by `LinuxNamespaceSandbox` or `probe`. The availability probe then treats a helper's reported `Exited { code: 0 }` as proof that all isolation steps ran. A writable override or development helper can therefore emit a valid success report without creating namespaces, and the probe reports `Available`; a later launch can execute payloads outside the intended kernel boundary. Even without a fake report, replacing a user-writable helper between resolution, probing, and use defeats the fixed AppArmor-path assumption. This is a complete sandbox bypass for any deployment where an attacker can influence the helper path or replace the selected file.",
+      "suggestion": "Make the trust policy enforceable: production selection should require the packaged fixed helper path, or a verified root-owned and non-user-writable installation with an integrity check. Reject symlinked or mutable overrides by default, and make development helpers an explicit insecure mode that cannot satisfy the production availability gate. Treat the probe as a capability check only after helper provenance has been authenticated; do not let a helper-supplied success report alone establish the security boundary."
+    },
+    {
+      "claim_id": "SHI-S2",
+      "title": "Scope source validation and binding are vulnerable to path races",
+      "severity": "Major",
+      "location": "crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs",
+      "description": "`bind_scope` first calls `fs::metadata(source)`, which follows symlinks, and later passes the original path string to `mount`. The filesystem object and even the symlink traversal can change between those operations. A concurrent rename or symlink replacement can make the mount attach a different host file or directory than the one that was inspected and authorized. Because this operation turns an execution-view grant into host reachability, a path check/use race can expose data outside the intended scope or bind the wrong writable destination. The comment intentionally notes that symlinks are followed, but it does not make that resolution stable or constrain the final object to an approved root.",
+      "suggestion": "Resolve and hold the source as a stable object before authorization and mount, using an `O_PATH` or `openat`-style descriptor and a descriptor-based mount path where the platform API permits it, or canonicalize and revalidate immediately before binding while rejecting unsafe symlinks. Define and enforce the intended symlink policy for scope sources, and add a race-oriented test for replacement of a source path during setup."
+    }
+  ]
+}

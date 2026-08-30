@@ -1,0 +1,7 @@
+{
+  "claim_id": "DSH-F1",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "Decoder accepts non-canonical control characters and negative zero",
+  "analysis": "The concern is valid. In crates/giwri-history/src/record_body.rs, Scanner::string handles every unescaped character other than quote and backslash with `value.push(other)`, and it has no rejection for U+0000..U+001F. Consequently raw tab and newline bytes inside a JSON string are accepted and decoded directly, even though BodyWriter's CanonicalJson encoder emits them as \\t and \\n. This permits a non-canonical body spelling to reach typed consumers, including the optional authority message field. Scanner::whole_number likewise accepts an optional minus followed by digits and parses the complete spelling as i64; there is no special case for `-0`, so it is admitted as zero despite the writer emitting `0`. Because BodyReader::body and the higher-level history decoding use this scanner, these alternate spellings can be accepted as valid record bytes and undermine the canonical-byte/CAS and auditability invariant. The appropriate fix is to reject raw control characters in string scanning and reject the exact negative-zero spelling before parsing, with regression tests for raw tab/newline and `-0` plus canonical forms. Major severity is appropriate because this affects the integrity of the persisted canonical representation rather than merely diagnostics or presentation."
+}

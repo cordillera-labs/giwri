@@ -1591,9 +1591,35 @@ mod tests {
             ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
             ObservationDuration::from_millis(1),
         );
+        // Two guards, one invariant. First, `record_terminal` refuses to make
+        // the terminal authoritative at all when no admitted Waking authorizes
+        // the attempt: the hole where a forged terminal became durable and was
+        // only caught on the next recovery is closed at the write.
         project.with(|open| {
-            record_terminal(open.content(), open.registry(), &result, None)
-                .expect("the store records what it is handed");
+            let refused = record_terminal(open.content(), open.registry(), &result, None)
+                .expect_err("an unauthorized terminal is refused before it is recorded");
+            assert!(
+                refused
+                    .to_string()
+                    .contains("no admitted Waking authorizes"),
+                "{refused}"
+            );
+            assert!(
+                open.registry().lookup(result.id()).unwrap().is_none(),
+                "the refused terminal recorded nothing"
+            );
+        });
+
+        // Second, recovery still fails closed for the decentralized case the
+        // write guard cannot cover: an unauthorized result that reaches this
+        // registry another way — evidence merge from a sibling executor,
+        // modelled here by a direct admission — is refused rather than trusted.
+        project.with(|open| {
+            let body = open
+                .content()
+                .preserve(WakingResult::DOMAIN, &result.to_canonical_bytes())
+                .expect("preserves");
+            open.record(&[(result.id(), body)]).expect("finalizes");
         });
 
         assert_eq!(

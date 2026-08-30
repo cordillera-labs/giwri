@@ -1,0 +1,7 @@
+{
+  "claim_id": "SHI-F2",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "The Linux-only helper binary is still compiled on non-Linux targets",
+  "analysis": "The concern is valid. crates/giwri-sandbox/Cargo.toml declares giwri-sandbox-helper as an unconditional [[bin]] target, while landlock and nix are available only under target.'cfg(target_os = \"linux\")'. The helper implementation uses those Linux-only crates unconditionally, so compiling the binary on a non-Linux target cannot resolve its imports. The cfg-gated library modules do not affect separately declared binary targets. This contradicts the manifest comment promising that non-Linux workspace builds can compile the crate's portable isolation vocabulary. The issue is major because commands such as cargo check --workspace --all-targets fail on non-Linux hosts; the helper target or implementation needs matching target gating, such as a Linux-only implementation plus a non-Linux stub or an appropriately gated Cargo target."
+}

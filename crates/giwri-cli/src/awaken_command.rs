@@ -34,7 +34,7 @@
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
-use crate::sandbox_warning_report::shadowed_helper_warning;
+use crate::sandbox_warning_report::{shadowed_helper_warning, unconfined_helper_warning};
 use giwri_core::{ActivationId, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
 use giwri_definition::{Disposition, Name, SlotKind, ValidatedRitual};
 use giwri_exec::{
@@ -140,6 +140,32 @@ fn select_resolved_sandbox(
     let installed = resolved.map_err(|error| unresolvable_helper(&error))?;
     if let Some(shadow) = installed.shadowed() {
         warnings.push(shadowed_helper_warning(shadow));
+    }
+    // Before the probe: a helper the host will not confine cannot be trusted to
+    // isolate a payload, and a successful probe of one proves only that it can
+    // emit the expected report, not that it built the kernel boundary. A
+    // packaged helper that fails this is a tamper indicator and refuses; an
+    // override or development build is the operator's explicit insecure choice
+    // and proceeds with a warning, so no unconfined helper is selected
+    // silently. A helper that is simply *not there* is not a tamper case — it
+    // is unavailability, which the probe reports truthfully — so the trust gate
+    // acts only on a helper that actually exists.
+    if std::fs::symlink_metadata(installed.path()).is_ok()
+        && let Some(reason) = installed.trust().reason()
+    {
+        {
+            if installed.origin() == giwri_sandbox::HelperOrigin::Packaged {
+                return Err(GiwriError::from(ExecError::new(
+                    "sandbox-helper",
+                    ExecErrorKind::SandboxHelperUnauthenticated(reason.to_owned()),
+                )));
+            }
+            warnings.push(unconfined_helper_warning(
+                installed.origin(),
+                &installed.path().display().to_string(),
+                reason,
+            ));
+        }
     }
     let real = LinuxNamespaceSandbox::at(installed.path());
     let availability = probe(&real, workspace.join("sandbox-probe"));
@@ -2309,6 +2335,52 @@ mod tests {
             warnings.is_empty(),
             "a resolution that named nothing to shadow warns about nothing"
         );
+    }
+
+    /// SHI-S1: a helper the host will not confine is never selected silently.
+    /// A packaged helper that fails authentication is a tamper indicator and
+    /// refuses; an override or development build is the operator's explicit
+    /// choice and proceeds with an unconfined warning.
+    #[test]
+    fn an_unconfinable_helper_is_refused_when_packaged_and_warned_otherwise() {
+        // A file this test can create is owned by the test user, not root, so
+        // it fails authentication — the honest state of any helper on a dev
+        // host, which is exactly what the policy must decide on.
+        let dir = TempDir::new().unwrap();
+        let helper = dir.path().join("giwri-sandbox-helper");
+        std::fs::write(&helper, b"#!/bin/sh\n").unwrap();
+        let scratch = TempDir::new().unwrap();
+
+        // Packaged and unauthenticated: refused as a tamper indicator, before
+        // any probe, with the stable machine code.
+        let packaged = InstalledHelper::new(helper.clone(), giwri_sandbox::HelperOrigin::Packaged);
+        let mut warnings = Vec::new();
+        let refused = select_resolved_sandbox(Ok(packaged), scratch.path(), &mut warnings)
+            .expect_err("an unauthenticated packaged helper is refused");
+        assert_eq!(
+            crate::error_code::code(&refused),
+            "sandbox_helper_unauthenticated"
+        );
+        assert!(refused.to_string().contains("will confine"));
+
+        // Override and development: used as an explicit choice, with a warning
+        // rather than a refusal. The probe then decides availability on its own
+        // boundary, which on this host refuses for lack of namespaces — but the
+        // unconfined warning is appended before that, so it survives.
+        for origin in [
+            giwri_sandbox::HelperOrigin::Override,
+            giwri_sandbox::HelperOrigin::Development,
+        ] {
+            let installed = InstalledHelper::new(helper.clone(), origin);
+            let mut warnings = Vec::new();
+            let _ = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings);
+            assert!(
+                warnings
+                    .iter()
+                    .any(|warning| warning.code == "sandbox_helper_unconfined"),
+                "{origin} must warn that it is not kernel-confined: {warnings:?}"
+            );
+        }
     }
 
     /// The one case that does warn: the packaged helper was chosen while a

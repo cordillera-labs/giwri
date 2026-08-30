@@ -1,0 +1,7 @@
+{
+  "claim_id": "ERE-F2",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "AttemptCoordinates permits contradictory first-attempt metadata",
+  "analysis": "AttemptCoordinates::after in crates/giwri-exec/src/activation.rs accepts any u32 ordinal while always setting previous to Some(previous). Therefore AttemptCoordinates::after(0, waking) constructs a state that simultaneously identifies ordinal zero and follows another Waking. ActivationPlan::at then copies that unchecked value into the plan without validation. The existing tests cover only the valid ordinal-one case and do not enforce the invariant. This allows malformed first-attempt metadata to reach Waking construction/encoding; the coordinate API should enforce that ordinal zero has no predecessor and that every nonzero ordinal has one, preferably through a checked constructor or validation in the plan boundary and decode path. The issue is major because it can persist contradictory retry relationships in durable execution history and impair reconstruction."
+}

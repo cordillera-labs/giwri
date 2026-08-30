@@ -1,0 +1,7 @@
+{
+  "claim_id": "ERE-F1",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "Safe ambiguous retry can reuse the exhausted ordinal",
+  "analysis": "The concern is valid. In crates/giwri-exec/src/ambiguous.rs, ReplayDecision::of maps every AmbiguousRetry::Safe value to ReplayPermission::Fenced and computes the successor ordinal with saturating_add(1). For an ambiguous Waking at ordinal u32::MAX, the returned permission is therefore Fenced(AttemptCoordinates::after(u32::MAX, waking_id)), and both replays() and fencing() continue to indicate that automatic replay is allowed. The test the_successor_follows_the_recorded_attempt_ordinal explicitly exercises this boundary and asserts the saturated ordinal, but does not assert that replay stops; its comment describes stopping while the implementation still authorizes a successor. The successor may have a distinct previous_waking ID, but it has no strictly greater representable ordinal, so repeated recovery can produce a chain of attempts sharing the exhausted ordinal and violates the stated ordinal progression invariant. Overflow should be handled as an exhausted/blocked decision, for example by using checked_add(1) and returning a non-replaying permission when it yields None, with a test asserting replays() is false at u32::MAX."
+}

@@ -36,10 +36,17 @@ enum EpochSide {
 /// Converts an offset from the Unix epoch into signed milliseconds, saturating
 /// rather than wrapping a reading too extreme to represent.
 fn utc_millis(offset: Duration, side: EpochSide) -> i64 {
-    let magnitude = i64::try_from(offset.as_millis()).unwrap_or(i64::MAX);
+    let millis = offset.as_millis();
     match side {
-        EpochSide::After => magnitude,
-        EpochSide::Before => -magnitude,
+        EpochSide::After => i64::try_from(millis).unwrap_or(i64::MAX),
+        // The signed range is asymmetric: a pre-epoch magnitude one past
+        // i64::MAX is representable as i64::MIN, so it saturates there rather
+        // than to -i64::MAX (which would be one short of the true value).
+        EpochSide::Before => millis
+            .try_into()
+            .ok()
+            .and_then(|magnitude: i64| magnitude.checked_neg())
+            .unwrap_or(i64::MIN),
     }
 }
 
@@ -255,7 +262,14 @@ mod tests {
         // conversion is exercised directly because no portable `SystemTime`
         // arithmetic can reach those offsets without overflowing.
         assert_eq!(utc_millis(Duration::MAX, EpochSide::After), i64::MAX);
-        assert_eq!(utc_millis(Duration::MAX, EpochSide::Before), -i64::MAX);
+        // A pre-epoch magnitude past the representable range saturates to
+        // i64::MIN — the extreme of the side it is on — not -i64::MAX.
+        assert_eq!(utc_millis(Duration::MAX, EpochSide::Before), i64::MIN);
+        // One millisecond past i64::MAX in magnitude is representable as
+        // i64::MIN on the pre-epoch side; it must land there rather than at
+        // -i64::MAX.
+        let past_max = Duration::from_millis(i64::MAX as u64) + Duration::from_millis(1);
+        assert_eq!(utc_millis(past_max, EpochSide::Before), i64::MIN);
         assert_eq!(utc_millis(Duration::from_millis(7), EpochSide::After), 7);
         assert_eq!(utc_millis(Duration::from_millis(7), EpochSide::Before), -7);
     }

@@ -167,10 +167,15 @@ impl ReplayDecision {
     #[must_use]
     pub fn of(ambiguous: AmbiguousWaking) -> Self {
         let permission = match ambiguous.policy() {
-            AmbiguousRetry::Safe => ReplayPermission::Fenced(AttemptCoordinates::after(
-                ambiguous.coordinates().ordinal().saturating_add(1),
-                ambiguous.waking(),
-            )),
+            // A successor must carry a strictly greater ordinal than the
+            // fenced attempt; at u32::MAX there is none, so the ordinal is
+            // exhausted and automatic replay stops rather than reusing it.
+            AmbiguousRetry::Safe => match ambiguous.coordinates().ordinal().checked_add(1) {
+                Some(next) => {
+                    ReplayPermission::Fenced(AttemptCoordinates::after(next, ambiguous.waking()))
+                }
+                None => ReplayPermission::Blocked,
+            },
             AmbiguousRetry::Unsafe => ReplayPermission::Blocked,
         };
         Self {
@@ -420,10 +425,19 @@ mod tests {
 
         let exhausted = authorized("", AttemptCoordinates::after(u32::MAX, earlier.waking()));
         let stopped = ReplayDecision::of(AmbiguousWaking::of_record(&exhausted));
+        assert!(
+            !stopped.replays(),
+            "an ordinal that cannot advance exhausts automatic replay rather than reusing it"
+        );
         assert_eq!(
-            stopped.fencing().map(AttemptCoordinates::ordinal),
-            Some(u32::MAX),
-            "an ordinal that cannot advance saturates rather than naming an earlier attempt"
+            stopped.fencing(),
+            None,
+            "no successor is authorized once the ordinal cannot advance"
+        );
+        assert_eq!(stopped.permission(), ReplayPermission::Blocked);
+        assert!(
+            stopped.to_string().contains("automatic replay is blocked"),
+            "the diagnostic explains the stop"
         );
     }
 }

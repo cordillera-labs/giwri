@@ -1,0 +1,6 @@
+{
+  "subsystem": "Durable Storage and History",
+  "specialization": "Security",
+  "summary": "The supplied storage/history paths consistently bind record identities to decoded bodies, validate referents and cross-Grimoire edges, and preserve divergence instead of guessing. No separate security finding is warranted from the supplied content.",
+  "findings": []
+}

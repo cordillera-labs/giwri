@@ -206,3 +206,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** Removing it before Milestone 2.2 would leave development and tests on hosts that cannot create unprivileged user namespaces with no way to run a Waking at all, which is a worse state than a flag honestly labelled deprecated.
 - **Until then:** The flag remains functional, its help text says it is deprecated, and every Waking records the sandbox kind it ran under so no recorded history is ambiguous about which it used.
 - **Status:** Pending
+
+## Descriptor-based scope binding (TOCTOU) (2026-08-30)
+- **Deferred from:** PR #40 review finding SHI-S2; `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs` `bind_scope`.
+- **What:** `bind_scope` resolves a scope source with `fs::metadata` (following symlinks) and later passes the original path to `mount`; between the inspection, target creation, and the mount an attacker who can alter the source path or its symlink components could redirect the bind to an object other than the one inspected and authorized.
+- **Why deferred:** the sound fix is stable-descriptor resolution — `open`/`openat`-style handles and a descriptor-based bind (`open_tree`/`move_mount` where available) — which is a helper redesign rather than a drive-by, and the racing writer must already hold write access to the scope source on the host. It deserves its own slice with a race-focused test.
+- **Prerequisite:** a decision on the minimum kernel/`nix` surface for descriptor-based mounts, and a symlink policy (canonicalize-and-revalidate vs refuse) stated in `docs/execution-sandbox-isolation.md`.

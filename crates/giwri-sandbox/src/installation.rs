@@ -217,6 +217,113 @@ impl InstalledHelper {
     }
 }
 
+impl InstalledHelper {
+    /// Whether the host will confine this helper, established from the file
+    /// itself rather than from which layer named it.
+    ///
+    /// A helper the kernel will confine is a regular, non-symlink file owned by
+    /// root and not writable by group or other: an unprivileged user can
+    /// neither replace it between the availability probe and a later launch nor
+    /// point a symlink somewhere else. `is_confinable` reports what the
+    /// *origin* allows a profile to name; this reports what the file on disk
+    /// actually is.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn trust(&self) -> HelperTrust {
+        use std::os::unix::fs::MetadataExt as _;
+        let metadata = match std::fs::symlink_metadata(&self.path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                return HelperTrust::Untrusted(format!(
+                    "{} could not be inspected: {error}",
+                    self.path.display()
+                ));
+            }
+        };
+        evaluate_trust(
+            &self.path,
+            metadata.file_type().is_symlink(),
+            metadata.is_file(),
+            metadata.uid(),
+            metadata.mode(),
+        )
+    }
+
+    /// On a non-unix host the helper cannot run at all, so it is never one the
+    /// host will confine.
+    #[cfg(not(unix))]
+    #[must_use]
+    pub fn trust(&self) -> HelperTrust {
+        HelperTrust::Untrusted("the sandbox helper is confined only on a unix host".to_owned())
+    }
+}
+
+/// Whether a helper file is one the host will confine, decided from its
+/// inspected attributes alone so the policy is unit-testable without a
+/// root-owned file the test user cannot create.
+#[must_use]
+fn evaluate_trust(
+    path: &Path,
+    is_symlink: bool,
+    is_file: bool,
+    uid: u32,
+    mode: u32,
+) -> HelperTrust {
+    if is_symlink {
+        return HelperTrust::Untrusted(format!(
+            "{} is a symlink, so what it resolves to could change between probe and launch",
+            path.display()
+        ));
+    }
+    if !is_file {
+        return HelperTrust::Untrusted(format!("{} is not a regular file", path.display()));
+    }
+    if uid != 0 {
+        return HelperTrust::Untrusted(format!(
+            "{} is owned by uid {uid}, not root, so an unprivileged user could replace it",
+            path.display()
+        ));
+    }
+    if mode & 0o022 != 0 {
+        return HelperTrust::Untrusted(format!(
+            "{} is writable by group or other (mode {:04o})",
+            path.display(),
+            mode & 0o7777
+        ));
+    }
+    HelperTrust::Trusted
+}
+
+/// Whether the host will confine a resolved helper.
+///
+/// `is_confinable` is a property of the origin — only the packaged path can
+/// carry a profile. This is a property of the file: a profile is worthless if
+/// an unprivileged user can swap the bytes it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperTrust {
+    /// A regular, root-owned, non-symlink file not writable by group or other.
+    Trusted,
+    /// The stated reason the file is not one the host will confine.
+    Untrusted(String),
+}
+
+impl HelperTrust {
+    /// Whether the host will confine the helper.
+    #[must_use]
+    pub const fn is_trusted(&self) -> bool {
+        matches!(self, Self::Trusted)
+    }
+
+    /// The reason it will not, when it will not.
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Trusted => None,
+            Self::Untrusted(reason) => Some(reason),
+        }
+    }
+}
+
 impl fmt::Display for InstalledHelper {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({})", self.path.display(), self.origin)
@@ -430,6 +537,70 @@ fn development_candidates(executable: Option<&Path>) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn helper_trust_is_decided_from_the_file_attributes() {
+        let path = Path::new("/usr/lib/giwri/giwri-sandbox-helper");
+
+        assert_eq!(
+            evaluate_trust(path, false, true, 0, 0o755),
+            HelperTrust::Trusted
+        );
+        assert!(evaluate_trust(path, false, true, 0, 0o755).is_trusted());
+        assert!(
+            evaluate_trust(path, false, true, 0, 0o755)
+                .reason()
+                .is_none()
+        );
+
+        // A symlink could resolve elsewhere between probe and launch.
+        let symlink = evaluate_trust(path, true, true, 0, 0o755);
+        assert!(!symlink.is_trusted());
+        assert!(symlink.reason().unwrap().contains("symlink"));
+
+        // Not a regular file.
+        assert!(!evaluate_trust(path, false, false, 0, 0o755).is_trusted());
+
+        // Owned by an unprivileged user, who could replace it.
+        let owned = evaluate_trust(path, false, true, 1000, 0o755);
+        assert!(!owned.is_trusted());
+        assert!(owned.reason().unwrap().contains("uid 1000"));
+
+        // Group-writable, and world-writable, are both untrusted.
+        assert!(!evaluate_trust(path, false, true, 0, 0o775).is_trusted());
+        assert!(
+            evaluate_trust(path, false, true, 0, 0o775)
+                .reason()
+                .unwrap()
+                .contains("writable by group or other")
+        );
+        assert!(!evaluate_trust(path, false, true, 0, 0o757).is_trusted());
+    }
+
+    #[test]
+    fn a_helper_that_cannot_be_inspected_is_untrusted() {
+        // A path with nothing at it cannot be inspected, so trust() reports it
+        // untrusted with the operating system's own reason rather than
+        // pretending the absent file is one the host will confine.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let missing = dir.path().join("no-such-helper");
+        let installed = InstalledHelper::new(missing, HelperOrigin::Packaged);
+        let trust = installed.trust();
+        assert!(!trust.is_trusted());
+        assert!(trust.reason().unwrap().contains("could not be inspected"));
+    }
+
+    #[test]
+    fn a_real_user_owned_helper_is_untrusted() {
+        // A file this test can actually create is owned by the test user, not
+        // root, so trust() reports it untrusted — the honest answer on a dev
+        // host, and why production selection refuses a packaged helper here.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("giwri-sandbox-helper");
+        std::fs::write(&path, b"#!/bin/sh\n").expect("writes");
+        let installed = InstalledHelper::new(path, HelperOrigin::Packaged);
+        assert!(!installed.trust().is_trusted());
+    }
     use super::*;
     use std::fs;
 
