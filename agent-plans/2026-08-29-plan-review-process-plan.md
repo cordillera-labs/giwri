@@ -2,10 +2,10 @@
 
 **Date:** 2026-08-29
 **Status:** Not Started
-**Scope:** Define the first repo-owned development workflow: iterative adversarial review of an implementation plan, executable by a capable agent or a human from one plain-prose process definition, producing an append-only sequence of independently hashable review-round records. Land the process, round schema, verifier, and contribution convention first. After the accepted `giwri_schema = "0.3.0"` boundary work makes `project.capture` available to ordinary graph execution, ship the first GIWRI-native one-round review Ritual with the GIWRI project's captured files bound as immutable inputs and the reviewing agent realized through a selected Runtime. Keep the review process independent of any one model or orchestration mechanism so later Vigils, bounded recurrence, Publish, and typed Ritual arguments can compose around it without changing what a review round means.
-**Consumes:** the repository planning rules in `CLAUDE.md` / future `AGENTS.md`; `docs/authored-surface-schema.md`; `docs/boundary-summon-semantics.md`; the M2.1/M2.2 Runtime, secret-delivery, Waking, harvested-slot, and provenance surfaces; `scripts/architecture-check.test.sh` as the precedent for shell-tested repository scripts; the payload-identity review sequence as design evidence for the process.
-**Unblocks:** a checkable contribution requirement that plans carry evidence-grounded converged review; implementation and code-review workflows that can reuse the same review-record conventions; GIWRI self-hosting/dogfood in which an agent is a swappable payload rather than the orchestrator; later parameterized review workflows once typed Ritual arguments exist.
-**Does not implement:** typed Ritual arguments; multi-round loop control inside a Ritual; Vigils/manual gates; the implementation or code-review workflows; Publish/merge/force semantics; model-quality scoring; GitHub project-management scaffolding; any Rust or `giwri` engine change. The GIWRI-native Ritual slice is explicitly sequenced after the already-planned `0.3.0` `project.capture` support rather than inventing a temporary clone/token architecture for `0.2.3`.
+**Scope:** Define the first repo-owned development workflow: iterative adversarial review of an implementation plan, executable by a capable agent or a human from one plain-prose process definition, producing an append-only sequence of immutable review-round files. Land the process, round schema, verifier, and contribution convention first. After the accepted `giwri_schema = "0.3.0"` boundary work makes `project.capture` available to ordinary graph execution, ship the first GIWRI-native one-round review Ritual with the GIWRI project's captured files bound as immutable inputs and the reviewing agent realized through a selected Runtime. Keep the process independent of any one model or orchestration mechanism so later Vigils, bounded recurrence, Publish, and typed Ritual arguments can compose around it without changing what a review round means.
+**Consumes:** the repository planning rules in `CLAUDE.md` / future `AGENTS.md`; `docs/authored-surface-schema.md`; `docs/boundary-summon-semantics.md`; `docs/storage-validation-and-verification.md`; `docs/persistence-schema-freeze-requirements.md`; the M2.1/M2.2 Runtime, secret-delivery, Waking, harvested-slot, and provenance surfaces; `scripts/architecture-check.test.sh` as the precedent for shell-tested repository scripts; the payload-identity review sequence as design evidence for the process.
+**Unblocks:** a checkable contribution requirement that plans carry evidence-grounded converged review; implementation and code-review workflows that can reuse the same review conventions; GIWRI self-hosting/dogfood in which an agent is a swappable payload rather than the orchestrator; later parameterized review workflows once typed Ritual arguments exist.
+**Does not implement:** typed Ritual arguments; multi-round loop control inside a Ritual; Vigils/manual gates; the implementation or code-review workflows; Publish/merge/force semantics; model-quality scoring; GitHub project-management scaffolding; a new GIWRI semantic record family for review rounds; or any Rust/engine change. The GIWRI-native Ritual slice is explicitly sequenced after the already-planned `0.3.0` `project.capture` support rather than inventing a temporary clone/token architecture for `0.2.3`.
 
 ## 1. Why
 
@@ -19,7 +19,7 @@ Two rules hold throughout:
 
 > **Review records are evidence-grounded and mechanically validated where possible; they are not model-quality attestations.** The verifier can prove structural integrity, content linkage, and that cited material says what the record claims it quotes. It cannot prove that a finding is important, that a reviewer exercised good judgment, or that a remote model name asserted by a payload is cryptographically authentic.
 
-The final judgment therefore remains with the maintainer, but it is made over a review history whose factual hooks are inspectable rather than over an opaque "an agent approved this" claim.
+The final judgment therefore remains with the maintainer, but it is made over an inspectable review history rather than an opaque "an agent approved this" claim.
 
 ---
 
@@ -36,7 +36,7 @@ One review round receives:
 3. all earlier immutable round records for this review line, if any;
 4. the repository's authoritative document index/instructions.
 
-For the first shell/manual implementation, the exact repository snapshot is identified by a full Git commit SHA because the verifier already has `git` available. For the later GIWRI-native Ritual, the authoritative reviewed bytes are the GraphInstance's immutable `project.capture` input; a Git revision may be retained as useful VCS metadata when the captured state corresponds to one, but Git is not the semantic source of the Waking's input bytes.
+For the first shell/manual implementation, an exact review snapshot may be a full Git commit SHA. For the later GIWRI-native Ritual, the authoritative reviewed bytes are the GraphInstance's immutable `project.capture` input. A Git revision may be retained as secondary VCS provenance only when correspondence to that captured state has actually been established; Git is not the semantic source of the Waking's input bytes.
 
 ### One round
 
@@ -46,19 +46,31 @@ For the first shell/manual implementation, the exact repository snapshot is iden
 4. Reconstruct the outstanding finding state from all prior rounds. Do not inspect only the immediately previous round: a reopened finding remains open until a later round explicitly closes it.
 5. Re-examine every outstanding finding against the revised plan before producing new findings.
 6. Produce new findings. A finding is one concrete defect: factual error, contradiction with normative architecture, missing case, unstated assumption, invariant break, scope leak, missing test, impossible checklist item, or similar issue. Each finding must carry inspectable evidence. A concern without adequate evidence is a `question`, not a finding.
-7. For each new finding, give a reviewer recommendation: `fix`, `reject`, or `defer`, with the reasoning. This is a recommendation, not proof that the maintainer has accepted that disposition.
-8. Record lifecycle transitions for previously open findings: `resolved`, `reopened`, `rejected`, or `deferred`, with evidence/reasoning and the actor/source of the decision where relevant. A reviewer may confirm a fix as `resolved` or reopen it; a maintainer decision to reject/defer a finding is represented as such rather than being confused with the reviewer's original recommendation.
+7. For each new finding, give a reviewer recommendation: `fix`, `reject`, or `defer`, with reasoning. This is a recommendation, not proof that the maintainer has accepted that disposition.
+8. Record lifecycle transitions for previously open findings: `resolved`, `reopened`, `rejected`, or `deferred`, with evidence/reasoning and the actor/source of the decision where relevant. A reviewer may confirm a fix as `resolved` or reopen it; a maintainer decision to reject/defer a finding is represented separately from the reviewer's original recommendation.
 9. State the round verdict:
    - `findings` if any finding remains open or a new/reopened finding exists;
    - `converged` only when no finding remains open and the reviewer found no new defect in the reviewed snapshot.
 
-### Convergence and budgets
+### Convergence and automated budget
 
-The review **semantics** do not assign a magic round count: convergence occurs when the outstanding finding set is empty and a fresh pass finds nothing new.
+Convergence, not round count, is the success criterion. A review converges when the outstanding finding set is empty and a fresh pass finds nothing new.
 
-That does not imply an unbounded automated loop. Any eventual GIWRI orchestration of repeated rounds must have a hard operational budget, consistent with GIWRI's bounded-recurrence architecture. Exhausting the budget leaves the review incomplete/pending; it never converts non-convergence into approval.
+Automated recurrence must nevertheless have a hard operational budget. The **tentative initial automated ceiling is 10 review rounds before a Vigil/operator handoff**. Ten is not a semantic failure threshold: it is an empirical safety/control default. A plan that has not converged after ten automated passes is likely to contain a deeper architectural problem, an unresolved disagreement, or a defect the automated loop cannot repair productively. The exact default may be adjusted later from observed review histories.
 
-A future typed Ritual argument such as `max_review_rounds` is the natural way for an invocation to choose that budget once Ritual arguments exist.
+Reaching the automated ceiling therefore means:
+
+```text
+not converged after 10 automated rounds
+    -> stop autonomous recurrence
+    -> Vigil / human review
+    -> operator may revise architecture, grant another bounded budget,
+       defer/reject the plan, or stop
+```
+
+It never means "round 10 implies approval" or "round 10 mechanically rejects the plan."
+
+A future typed Ritual argument such as `max_review_rounds`, defaulting initially to `10`, is the natural invocation-level control once Ritual arguments exist.
 
 ### What a reviewer must not do
 
@@ -67,100 +79,152 @@ A future typed Ritual argument such as `max_review_rounds` is the natural way fo
 - turn unsupported speculation into a finding;
 - raise findings about an explicit non-goal unless the non-goal itself creates a defect;
 - cite evidence it has not read;
-- claim remote model/authentication provenance more strongly than the recorded execution evidence supports.
+- claim remote model/authentication provenance more strongly than recorded execution evidence supports.
 
 ---
 
-## 3. Physical review history: immutable, independently hashable rounds
+## 3. Physical review history: immutable round files
 
-The physical repository representation is **not** one growing JSON array. Each round is a separate immutable JSON value:
+The physical repository representation is **not** one growing JSON array. Each round is one immutable UTF-8 JSON file:
 
 ```text
 agent-plans/2026-08-29-example-plan.review/
-    0001.json
-    0002.json
-    0003.json
+    0001-<sha256>.json
+    0002-<sha256>.json
+    0003-<sha256>.json
 ```
 
-The directory is the repository convention for one logical review history. Every file is independently hashable and append-only.
+The directory is the repository convention for one logical review history. A new round never rewrites an earlier round.
 
 This shape is intentional:
 
-- a new round never rewrites an earlier round;
 - safe/create-only Publish can eventually publish a new round file without requiring merge/force mutation;
-- individual round identities can be cited directly;
+- individual rounds have stable raw-file fingerprints that can be cited directly;
 - two independently produced candidate rounds can exist without pretending filesystem append order reconciles them;
 - review-history branching/reconciliation can be designed later without abandoning the record format.
 
-### 3.1 Round digest
+### 3.1 Round hash: hash the file, do not invent another canonical value
 
-Every round carries a `round_digest` computed from the canonical JSON form of the round body **excluding the `round_digest` field itself**. The digest domain and canonicalization rule are versioned in the round schema.
+A finalized round contains **no self-hash field**. The add-round operation first constructs the complete round body, including trusted provenance it is responsible for attaching, then serializes the round exactly once as UTF-8 JSON and writes one final byte sequence. It computes SHA-256 over those **exact file bytes** and places the full hash in the filename:
 
-The repository freezes RFC 8785 (JCS) as the canonical form for structured values and requires one canonical encoder (`persistence-schema-freeze-requirements.md`, `storage-validation-and-verification.md`). A shell verifier canonicalizing with `jq -cS`-style key sorting is a **second encoder**, tolerable only because the round schema is deliberately restricted to the subset on which the two coincide: object keys are ASCII, values are strings, integers, `null`, arrays, and objects — **no floating-point numbers, no non-ASCII keys**. That restriction is load-bearing, is pinned in `round.schema.json`, and is tested: the verifier's test suite carries at least one round body and its digest **produced by GIWRI's own JCS encoder**, so that drift between the shell canonicalization and the engine's is caught before a Waking-emitted round (§8) and a shell-verified round can disagree about the same bytes.
+```text
+0007-a4f3...<64 hex>....json
+```
 
-Every round after round 1 also carries `previous_round_digest`, which must equal the prior canonical round's digest in that review line.
+The next round carries:
+
+```json
+"previous_round_hash": "sha256:<full hash of exact prior file bytes>"
+```
+
+Round 1 carries `previous_round_hash: null`.
+
+The verifier checks a round's own identity by hashing the bytes it actually read and comparing them with the filename. It checks history linkage by comparing `previous_round_hash` with the exact prior file's raw-byte hash.
+
+This is deliberately **not** a new GIWRI canonical semantic-value encoding and does not use a second JCS implementation. `jq` may be used by add-round to emit a stable repository formatting convention for readability/diff stability, but verification of round identity never reserializes the JSON: it hashes the stored bytes.
+
+The SHA-256 filename/link is therefore a review-tool integrity fingerprint, not a `giwri_core::ContentDigest` and not a new digest domain. When GIWRI later harvests one of these round files, the file independently receives GIWRI's ordinary raw-byte `file-content` BLAKE3 identity under the existing storage law. The two identities answer different questions and neither replaces the other.
 
 Conceptually:
 
 ```text
-canonical round 1 body
-    -> R1
+completed round body
+    -> serialize once
+    -> exact UTF-8 file bytes B1
+    -> SHA256(B1) = H1
+    -> 0001-H1.json
 
-canonical round 2 body
-    previous_round_digest = R1
-    -> R2
-
-canonical round 3 body
-    previous_round_digest = R2
-    -> R3
+completed round body 2
+    previous_round_hash = H1
+    -> exact file bytes B2
+    -> SHA256(B2) = H2
+    -> 0002-H2.json
 ```
 
-The digest is content identity for the round artifact. If the round was produced by a GIWRI Waking, its Waking identity remains a separate historical observation identity.
+No field-exclusion rule, self-referential digest, JCS subset, float restriction, or Unicode-key restriction is needed.
 
-### 3.1.1 Who computes the digest: the candidate body and the add-round step
+### 3.2 Candidate body versus finalized round
 
-A reviewer — human or payload — never produces a final round. It produces a **candidate body**: every field of the round *except* the identities only the engine side knows. A sandboxed payload cannot know its own Waking identity (its environment carries only `GIWRI_SCOPE_*`, `GIWRI_SECRET_FILE_*`, and the helper path), cannot know the project-Capture identity of the tree it was handed, and cannot read a Git revision from a captured project that excludes `.git` (`boundary-summon-semantics.md`). So the fields `reviewer.waking`, `reviewed_snapshot.project_capture`, and `reviewed_snapshot.git_revision` are **attached by the add-round step** (§7), which is the trusted engine-side operation with access to the `awaken --events` stream and the worktree — and `round_digest` is computed **after** attachment, over the completed body. A candidate carries `round_digest: null` and the verifier refuses any round whose digest was computed over a body missing those fields.
+A reviewer — human or payload — produces a **candidate body**, not the final repository file.
 
-The candidate *may* compute `previous_round_digest`, `plan.content_digest`, and `plan.review_content_digest` itself, since the prior rounds and the plan are in the tree it reviewed; add-round re-derives and checks them rather than trusting them.
+The candidate owns review content:
 
-This division is what keeps `run-round.sh` and `add-round` from disagreeing about who owns the digest: the payload owns the review content, the engine side owns provenance and identity.
+- verdict;
+- findings/questions;
+- finding transitions/recommendations;
+- reported reviewer/model metadata;
+- evidence citations.
 
-### 3.2 Reviewed snapshot and plan identity
+Trusted host/operator-side add-round tooling owns facts the reviewer cannot truthfully manufacture:
 
-Each round identifies exactly what it reviewed.
+- next round number;
+- `previous_round_hash`;
+- `reviewer.waking`, when supplied by machine-readable GIWRI execution evidence;
+- `reviewed_snapshot.project_capture`, when supplied by machine-readable GIWRI execution evidence;
+- `reviewed_snapshot.git_revision`, only when correspondence to the reviewed snapshot is established rather than guessed from the current worktree;
+- the final serialization and raw-file SHA-256 filename.
 
-The initial shell/manual format records:
+`plan.content_hash` and `plan.review_content_hash` are re-derived by add-round/verifier rather than trusted from reviewer output.
+
+`plan-review-add-round.sh` is **trusted operator-side repository tooling**, not an engine operation. If equivalent behavior later moves behind GIWRI Capture/Publish machinery, that is a separate implementation placement; this plan does not call an ordinary host script "engine-side" merely because it consumes engine evidence.
+
+### 3.3 Reviewed snapshot and Git correspondence
+
+The reviewed snapshot has two possible evidence strengths.
+
+#### Git-addressable shell/manual round
 
 ```json
 "reviewed_snapshot": {
+  "project_capture": null,
   "git_revision": "<full 40-hex commit sha>"
 }
 ```
 
-`git_revision` is not optional in practice. CI has no access to a local CAS, so a round whose `git_revision` is `null` can be verified structurally but **its citations cannot be checked** — and a convergence claim resting on unchecked citations is exactly what this process exists to refuse. Therefore: add-round records the worktree's `HEAD` as `git_revision` and **refuses to add a round from a dirty worktree** (the captured bytes would not correspond to any commit); and `--require-converged` fails if any round in the line has a `null` `git_revision`. A round may still exist with `null` for local experimentation; it simply cannot underwrite a reviewed claim.
+The full commit names the exact repository snapshot against which source/doc citations are checked.
 
-The GIWRI-native form additionally records the immutable project-Capture identity/digest supplied to the Waking:
+#### GIWRI-native round
 
 ```json
 "reviewed_snapshot": {
   "project_capture": "<immutable captured tree/value identity>",
-  "git_revision": "<optional corresponding full commit sha>"
+  "git_revision": null
 }
 ```
 
-The plan block contains:
+For a GIWRI-native round, `project_capture` is authoritative for what bytes the Waking reviewed.
+
+A later `git_revision` may be attached only when a trusted mechanism proves that Git revision corresponds to the captured project state under the applicable project Capture envelope. **`HEAD` plus a clean worktree after the review is not proof**: HEAD can move between admission Capture and add-round while the worktree remains clean. Add-round must never attach the current `HEAD` merely because `git status` is empty.
+
+The exact capture-to-Git correspondence adapter is not invented here. Until one exists, Capture-backed rounds remain valid local review evidence but are not automatically Git-verifiable by repository CI. A checked-in contribution claim can use Git-addressable rounds, or later use a proven Capture/Git correspondence mechanism when one lands.
+
+This preserves the hierarchy:
+
+```text
+project.capture
+    = authoritative bytes reviewed by GIWRI
+
+verified git_revision correspondence
+    = optional VCS provenance / CI addressability
+```
+
+Git never becomes authoritative over a Waking merely because CI can read it more easily.
+
+### 3.4 Plan identity and review freshness
+
+The plan block contains repository-local hashes, not GIWRI semantic digests:
 
 ```json
 "plan": {
   "path": "agent-plans/2026-08-29-example-plan.md",
-  "content_digest": "sha256:...",
-  "review_content_digest": "sha256:..."
+  "content_hash": "sha256:...",
+  "review_content_hash": "sha256:..."
 }
 ```
 
-`content_digest` identifies the exact plan bytes reviewed.
+`content_hash` is SHA-256 over the exact plan bytes reviewed.
 
-`review_content_digest` addresses a repository-specific problem: implementation plans are required to mutate mechanically during execution (`Status`, `[ ] -> [x]`, and explicit deferred markers). Those bookkeeping changes should not force a new architecture review, while substantive plan changes must.
+`review_content_hash` addresses a repository-specific problem: implementation plans are required to mutate mechanically during execution (`Status`, `[ ] -> [x]`, and explicit deferred markers). Those bookkeeping changes should not force a new architecture review, while substantive plan changes must.
 
 The review-content normalization therefore ignores **only** explicitly enumerated mechanical execution bookkeeping:
 
@@ -170,29 +234,27 @@ The review-content normalization therefore ignores **only** explicitly enumerate
 
 It does **not** ignore changed prose, new/deleted checklist items, reordered requirements, changed commands, changed scope, changed tests, altered non-goals, or any other semantic content.
 
-CI may therefore require the current plan's `review_content_digest` to match the digest of the latest converged review while still permitting ordinary checklist/status progress. Any substantive plan edit invalidates convergence and requires another review round.
-
-The normalization algorithm is part of the verifier's versioned contract and is tested adversarially; it must never be a fuzzy Markdown semantic parser.
+The normalized bytes are hashed with SHA-256 as a review-tool freshness fingerprint. This normalization is local workflow tooling, not GIWRI canonical semantic identity and not a replacement for authored-definition normalization.
 
 ---
 
 ## 4. Round record
 
-Illustrative round 1:
+Illustrative round 1 body, stored in a file whose filename contains the SHA-256 of these exact stored bytes:
 
 ```json
 {
   "schema": "plan-review-round/1",
   "round": 1,
-  "round_digest": "sha256:...",
-  "previous_round_digest": null,
+  "previous_round_hash": null,
   "reviewed_snapshot": {
+    "project_capture": null,
     "git_revision": "0123456789abcdef0123456789abcdef01234567"
   },
   "plan": {
     "path": "agent-plans/2026-08-29-boundary-summons-plan.md",
-    "content_digest": "sha256:...",
-    "review_content_digest": "sha256:..."
+    "content_hash": "sha256:...",
+    "review_content_hash": "sha256:..."
   },
   "reviewer": {
     "kind": "agent",
@@ -235,15 +297,15 @@ Illustrative later round:
 {
   "schema": "plan-review-round/1",
   "round": 2,
-  "round_digest": "sha256:...",
-  "previous_round_digest": "sha256:<round-1>",
+  "previous_round_hash": "sha256:<exact raw-byte hash of round 1>",
   "reviewed_snapshot": {
-    "git_revision": "fedcba9876543210fedcba9876543210fedcba98"
+    "project_capture": "tree:b3:...",
+    "git_revision": null
   },
   "plan": {
     "path": "agent-plans/2026-08-29-boundary-summons-plan.md",
-    "content_digest": "sha256:...",
-    "review_content_digest": "sha256:..."
+    "content_hash": "sha256:...",
+    "review_content_hash": "sha256:..."
   },
   "reviewer": {
     "kind": "human",
@@ -273,26 +335,24 @@ Illustrative later round:
 
 ### 4.1 Closed vocabularies
 
-Initial fixed vocabularies:
-
 ```text
-verdict       = findings | converged
-severity      = blocking | should-fix | minor
+verdict        = findings | converged
+severity       = blocking | should-fix | minor
 recommendation = fix | reject | defer
-transition    = resolved | reopened | rejected | deferred
-evidence.kind = source | doc | command
-reviewer.kind = human | agent | service | unknown
+transition     = resolved | reopened | rejected | deferred
+evidence.kind  = source | doc | command
+reviewer.kind  = human | agent | service | unknown
 ```
 
 A stable finding id is introduced once and transitions over the whole history. Reopening does not create a new finding id merely because another round observed that the defect still exists.
 
 ### 4.2 Evidence classes
 
-`source` evidence contains exact `path`, `line`, and `quote` and can be mechanically checked against the reviewed snapshot.
+`source` evidence contains exact `path`, `line`, and `quote` and can be mechanically checked against an addressable reviewed snapshot.
 
-`doc` evidence contains exact `path`, `section`, and `quote`; the verifier checks both heading existence and quoted supporting text, not merely that a similarly named heading exists.
+`doc` evidence contains exact `path`, `section`, and `quote`; the verifier checks both heading existence and quoted supporting text where it has access to the reviewed bytes.
 
-`command` evidence is **reproducibility evidence**, not something CI blindly executes. It records the command, the observation/output claimed, and where applicable a retained artifact/result reference. The verifier validates its structure and retained-reference linkage but does not execute arbitrary commands from PR-controlled JSON.
+`command` evidence is **reproducibility evidence**, not something CI blindly executes. It records the command, the observation/output claimed, and where applicable a retained artifact/result reference. The verifier validates structure/linkage but does not execute arbitrary commands from PR-controlled JSON.
 
 A future GIWRI-native round can point at retained Waking evidence for a command observation. Until then, command evidence is explicitly weaker than a mechanically checked repository quote.
 
@@ -340,19 +400,21 @@ This keeps the durable review record distinct from one reviewer's recommendation
 
 ## 6. Verifier (`scripts/verify-plan-review.sh`)
 
-Shell, dependency-light (`jq`, `git`, standard hashing tools), with `scripts/verify-plan-review.test.sh` in the style of `architecture-check.test.sh`.
+Shell, dependency-light (`jq`, `git`, SHA-256 tooling), with `scripts/verify-plan-review.test.sh` in the style of `architecture-check.test.sh`.
 
 The verifier accepts a plan path or review-directory path and checks:
 
-### Structure and identity
+### Structure and raw-file identity
 
-- round files are exactly the expected zero-padded sequence for the review line;
-- each file is one JSON object matching `round.schema.json`;
-- round numbers are contiguous;
-- `round_digest` matches canonical round-body bytes under the versioned digest rule;
-- each `previous_round_digest` links to the exact prior round;
+- filenames are exactly `<zero-padded-round>-<64 lowercase hex>.json`;
+- hashing each file's exact bytes with SHA-256 reproduces the hash in its filename;
+- each file parses as one JSON object matching `round.schema.json`;
+- round numbers are contiguous for one linear review line;
+- each `previous_round_hash` equals the exact prior file's raw-byte hash;
 - all closed vocabularies are respected;
 - finding ids and lifecycle transitions are legal over the whole history.
+
+The verifier **does not reserialize a round to verify its hash**. Parsing validates structure; hashing validates exact stored bytes. Formatting changes intentionally change the raw-file hash without changing the logical review interpretation.
 
 ### Reviewed content
 
@@ -360,19 +422,23 @@ For a Git-addressable review snapshot:
 
 - `git_revision` must be a full commit SHA, not an arbitrary rev expression;
 - the plan path exists at that exact revision;
-- `plan.content_digest` matches the exact plan bytes there;
-- the cited revision is reachable in the checkout — CI must check out with full history (`fetch-depth: 0`) or the verifier must fetch the exact SHA, because cited revisions are older than the PR head;
-- `plan.review_content_digest` matches the verifier's narrow bookkeeping-normalization algorithm;
+- `plan.content_hash` matches the exact plan bytes there;
+- the cited revision is reachable in the checkout — CI must check out with full history (`fetch-depth: 0`) or otherwise obtain the exact SHA;
+- `plan.review_content_hash` matches the verifier's narrow bookkeeping-normalization algorithm;
 - each `source` citation's path/line/quote resolves at that exact revision;
 - each `doc` citation's path contains the named heading and quoted supporting text at that exact revision.
 
-For a GIWRI-native project-Capture review, `run-round.sh` performs the equivalent citation validation directly against the materialized immutable input tree before the round can become a valid output. The record retains the `project_capture` identity. Where a corresponding Git commit exists, the shell/CI verifier may additionally cross-check it; absence of Git metadata does not redefine what bytes the Waking reviewed.
+For a GIWRI-native project-Capture review, `run-round.sh` performs equivalent citation validation directly against the materialized immutable `/repo` tree before emitting its candidate. The finalized record retains `project_capture`. The shell/CI verifier must not pretend it can re-check Capture-backed citations from Git unless a trusted Capture/Git correspondence has been recorded.
 
-### Convergence and current-plan freshness
+### Convergence, CI-verifiability, and current-plan freshness
 
-`--require-converged` requires the final reconstructed review state to converge and every round in the line to carry a non-null `git_revision`, so that every citation the convergence rests on was actually checked.
+These are distinct checks:
 
-`--require-current-plan` additionally computes the current plan's `review_content_digest` and requires it to equal the latest converged round's digest. Mechanical status/checklist progress remains legal; substantive changes require another review round.
+- `--require-converged` means only that the reconstructed finding state has converged.
+- `--require-ci-verifiable` additionally requires sufficient Git-addressable snapshot evidence for CI to mechanically re-check every source/doc citation that underwrites the review claim. Until a trusted Capture/Git correspondence adapter exists, a Capture-only round is structurally valid but does not satisfy this mode.
+- `--require-current-plan` computes the current plan's `review_content_hash` and requires it to equal the latest converged round's value. Mechanical status/checklist progress remains legal; substantive changes require another review round.
+
+The contribution gate can require all three without redefining what convergence itself means.
 
 ### Security hardening
 
@@ -381,7 +447,7 @@ The scripts operate on PR-controlled JSON, so tests must cover hostile path/revi
 - no `eval`;
 - every shell expansion argument-safe and quoted;
 - paths constrained to repository-relative plan/source/doc locations and rejected when they escape;
-- Git revisions accepted only as the expected full-object spelling for this format;
+- Git revisions accepted only as full commit SHAs for Git-backed rounds;
 - no execution of `command` evidence;
 - no command substitution or path interpretation from record strings;
 - deterministic diagnostics naming the offending round/id.
@@ -394,29 +460,37 @@ It does not decide:
 - whether a maintainer's rejection/defer decision was wise;
 - whether a `converged` reviewer missed something;
 - whether a reported remote model name is authenticated;
-- whether reproducibility evidence would reproduce on every machine.
+- whether reproducibility evidence would reproduce on every machine;
+- that a Git revision corresponds to a `project.capture` merely because both were observed near the same time.
 
 The verifier establishes record integrity and checkable evidence, not review omniscience.
 
 ---
 
-## 7. Current/manual append operation
+## 7. Current/manual add-round operation
 
-Before the GIWRI-native Publish step exists, adding a round is a repository operation that creates one new immutable file rather than rewriting an array.
+Before a GIWRI-native Publish step exists, adding a round is a repository operation that creates one new immutable file.
 
 `scripts/plan-review-add-round.sh`:
 
-1. validates the candidate round body;
-2. reads the existing review directory;
-3. requires the next exact round number;
-4. fills/checks `previous_round_digest`;
-5. computes/checks `round_digest`;
-6. writes exactly one new `NNNN.json` with create-only semantics;
-7. re-runs the full verifier.
+1. validates the reviewer candidate body;
+2. reads and verifies the existing review directory;
+3. determines the next exact round number;
+4. fills/checks `previous_round_hash` from the prior file's exact bytes;
+5. attaches trusted provenance supplied by the invocation (`reviewer.waking`, `project_capture`, and only a proven `git_revision`);
+6. re-derives `plan.content_hash` and `plan.review_content_hash` against the reviewed snapshot available to it;
+7. serializes the completed body once to a temporary UTF-8 JSON file using the repository formatting convention;
+8. hashes those exact temporary-file bytes with SHA-256;
+9. atomically creates `<NNNN>-<hash>.json` and refuses overwrite/collision;
+10. re-runs the full verifier.
 
-It refuses to overwrite an existing round.
+There is no `round_hash` field to fill and no self-referential encoding problem.
 
-This physical shape is deliberately already compatible with future safe Publish: the orchestration changes, but one logical review round remains one immutable round artifact.
+For manual/Git-addressable review, the invocation names the exact Git revision reviewed and add-round verifies citations/hashes against it. For a GIWRI-native review, add-round accepts `project_capture` only from machine-readable GIWRI evidence associated with the review Waking; it does not accept a reviewer-authored string as authoritative provenance.
+
+**R2 prerequisite:** the landed `0.3.0` admission-Capture/awaken inspection path must expose the exact admission `project.capture` identity in a machine-readable form that operator-side tooling can associate with the review Waking/GraphInstance. Current `awaken --events` exposing only Waking/Activation identity is insufficient for this provenance promise; R2 must not invent or scrape it.
+
+This physical shape is already compatible with future safe Publish: the orchestration changes, but one logical review round remains one immutable file.
 
 ---
 
@@ -443,10 +517,15 @@ review Summon
     Runtime   <- reviewer CLI/userspace + model secret + network
         |
         v
-/out/round.json
+/out/round-candidate.json
         |
         v
-harvested immutable round candidate
+harvested immutable candidate
+        |
+operator/add-round attaches execution provenance
+        |
+        v
+NNNN-<raw-file-sha256>.json
 ```
 
 Illustrative target shape after `0.3.0`:
@@ -472,7 +551,7 @@ input = [
 binding = [
   { kind = "create", path = "/out/" },
 ]
-slots.round = { path = "/out/round.json", kind = "file" }
+slots.round = { path = "/out/round-candidate.json", kind = "file" }
 ```
 
 The exact reviewer adapter/image spelling is implementation evidence to pin later; the important architecture is:
@@ -482,7 +561,7 @@ The exact reviewer adapter/image spelling is implementation evidence to pin late
 - network authority is for the remote agent/model service only;
 - the only secret needed by a given reviewer Runtime is that review service's credential;
 - the reviewer harness is part of/pinned by the Runtime realization rather than downloaded through unversioned `npx -y` on every Waking;
-- output is one independently verifiable round object.
+- output is one review candidate whose final repository identity is assigned only after trusted provenance is attached.
 
 The current network grant is coarse rather than destination-filtered. Documentation must therefore say the Waking uses the minimum **currently expressible declared GIWRI authority**, not claim destination-level network least authority GIWRI has not implemented.
 
@@ -517,11 +596,11 @@ For plan review, natural future arguments include:
 plan                 string/path-like semantic argument
 review_prompt        optional string
 reviewer             enum { claude, codex, gemini, ... }
-max_review_rounds    positive integer
+max_review_rounds    positive integer, tentative default 10
 workers              positive integer
 ```
 
-More generally the same facility should support arguments such as worker counts, hard budgets, numeric values piped into computations, strings used as prompts, and enums that select declared control branches.
+More generally the same facility should support worker counts, hard budgets, numeric values piped into computations, strings used as prompts, and enums that select declared control branches.
 
 The intended separation is:
 
@@ -553,7 +632,7 @@ Any tool-specific instruction that is actually required should be isolated as an
 `CONTRIBUTING.md` gains the requirement that an implementation plan claimed as reviewed has a review directory whose final state passes:
 
 ```text
-verify-plan-review.sh --require-converged --require-current-plan
+verify-plan-review.sh --require-converged --require-ci-verifiable --require-current-plan
 ```
 
 The contribution rule explicitly states that a human may perform the process without any agent tooling.
@@ -564,61 +643,68 @@ The contribution rule explicitly states that a human may perform the process wit
 
 Every implementation slice is red-first. Shell scripts are tested by `.test.sh` companions following the `architecture-check.test.sh` precedent. No Rust changes are expected in this plan; if implementation discovers that Rust changes are required, stop and update/reauthorize the plan rather than silently broadening scope.
 
-### R0 — process, immutable round schema, verifier
+### R0 — process, immutable round schema, verifier, add-round
 
-- [ ] Write failing `scripts/verify-plan-review.test.sh` cases first. Cover at minimum: valid multi-round convergence; a GIWRI-encoder-produced round body whose digest the shell canonicalization must reproduce; a round body containing a float or non-ASCII key refused by the schema; a round with `null` `git_revision` accepted structurally but refused under `--require-converged`; a round whose digest covers a body missing the engine-attached fields; malformed JSON/schema; missing/gapped/duplicate round files; bad `round_digest`; bad predecessor digest; unknown vocabularies; duplicate finding ids; impossible/unknown lifecycle transitions; reopened finding that remains outstanding; a false `converged` verdict; source quote mismatch; doc heading mismatch; doc quote mismatch; plan content-digest mismatch; review-content normalization accepting only status/check/deferred-marker bookkeeping; substantive prose/checklist change invalidating current-plan freshness; malicious path/revision/string inputs; and proof that `command` evidence is never executed.
+- [ ] Write failing `scripts/verify-plan-review.test.sh` cases first. Cover at minimum: valid multi-round convergence; filename SHA-256 matching exact stored bytes; changed whitespace changing the raw-file hash without breaking schema interpretation; bad predecessor hash; malformed JSON/schema; missing/gapped/duplicate round numbers; unknown vocabularies; duplicate finding ids; impossible/unknown lifecycle transitions; reopened finding that remains outstanding; false `converged` verdict; source quote mismatch; doc heading/quote mismatch; plan `content_hash` mismatch; review-content normalization accepting only status/check/deferred-marker bookkeeping; substantive prose/checklist change invalidating current-plan freshness; Capture-only round accepted structurally/convergently but refused by `--require-ci-verifiable`; malicious path/revision/string inputs; and proof that `command` evidence is never executed.
 - [ ] Write `workflows/plan-review/PROCESS.md` from §2.
-- [ ] Write `workflows/plan-review/round.schema.json` for one round object, not a whole history array.
-- [ ] Implement the canonical round-digest function and the narrowly specified plan review-content normalization once, with tests consumed by both verifier and add-round tooling.
-- [ ] Implement `scripts/verify-plan-review.sh` with whole-history finding-state reconstruction and `--require-converged` / `--require-current-plan`.
-- [ ] Implement `scripts/plan-review-add-round.sh` as create-only addition of one new immutable `NNNN.json` plus full re-verification: it takes a candidate body, attaches `git_revision` (refusing a dirty worktree) and, when given the `awaken --events` stream, `reviewer.waking` and `project_capture`, then computes `round_digest` over the completed body per §3.1.1.
+- [ ] Write `workflows/plan-review/round.schema.json` for one round body. Do not add a self-hash field or restrict ordinary JSON merely to emulate JCS.
+- [ ] Implement the narrow plan review-content normalization once, with shared tests consumed by verifier/add-round. Keep it explicitly separate from GIWRI canonical semantic encoding.
+- [ ] Implement `scripts/verify-plan-review.sh` with raw-file hashing, predecessor linkage, whole-history finding-state reconstruction, `--require-converged`, `--require-ci-verifiable`, and `--require-current-plan`.
+- [ ] Implement `scripts/plan-review-add-round.sh` as create-only addition of one `<NNNN>-<sha256>.json`: attach trusted available provenance, serialize once, hash exact bytes, atomically create, and fully re-verify.
 - [ ] Add a reconstructed **fixture** from the payload-identity review only to the extent the historical rounds/citations can be represented truthfully. Label it reconstructed; do not call it Waking-produced or process-native evidence where it was not.
-- [ ] Run the architecture checks and every changed/new shell test.
+- [ ] Run architecture checks and every changed/new shell test.
 
 ### R1 — contribution convention and agent-neutral instructions
 
 - [ ] Move generic repository instructions to `AGENTS.md` and retain `CLAUDE.md` as a compatibility symlink only after a test/architecture check establishes that supported checkout/packaging environments preserve it acceptably; otherwise keep a minimal generated/checked compatibility file rather than assuming symlink portability.
 - [ ] Add `workflows/plan-review/` to the repository instruction index.
-- [ ] Add the verifier to the normal CI quality job. Every checked-in review directory verifies structurally; plans a PR claims as reviewed must pass `--require-converged --require-current-plan`.
+- [ ] Add the verifier to the normal CI quality job. Every checked-in review directory verifies structurally; plans a PR claims as reviewed must pass `--require-converged --require-ci-verifiable --require-current-plan`.
 - [ ] Add the human-executable contribution requirement to `CONTRIBUTING.md`.
-- [ ] Record the future typed-Ritual-arguments dependency/direction in the workflow README or appropriate planning index without inventing its syntax here.
-- [ ] Run the architecture checks and changed shell tests.
+- [ ] Record the future typed-Ritual-arguments dependency/direction, including tentative `max_review_rounds = 10`, in the workflow README or appropriate planning index without inventing its syntax here.
+- [ ] Run architecture checks and changed shell tests.
 
 ### R2 — GIWRI-native one-round Ritual, gated on `project.capture` implementation
 
-**Prerequisite:** the accepted `giwri_schema = "0.3.0"` boundary-Summon/project-Capture work has landed and a command Summon can bind `project.capture` as ordinary immutable input.
+**Prerequisites:**
+
+1. the accepted `giwri_schema = "0.3.0"` boundary-Summon/project-Capture work has landed and a command Summon can bind `project.capture` as ordinary immutable input;
+2. the exact admission `project.capture` identity is available through a machine-readable inspection/event result that operator-side add-round tooling can associate with the review Waking/GraphInstance.
 
 - [ ] Re-read the landed `0.3.0` authored surface before writing Ritual syntax; do not copy the illustrative TOML above if implementation differs.
-- [ ] Write `workflows/plan-review/run-round.sh` tests first using a fake reviewer adapter: exact project tree mounted at `/repo`; round number/predecessor derivation; review-content and source-citation validation against that immutable tree; brief assembly; refusal of malformed reviewer output; canonical round digest; one valid `/out/round.json` result.
+- [ ] Write `workflows/plan-review/run-round.sh` tests first using a fake reviewer adapter: exact project tree mounted at `/repo`; round number/predecessor derivation; review-content and source-citation validation against that immutable tree; brief assembly; refusal of malformed reviewer output; one valid `/out/round-candidate.json` result.
 - [ ] Define a small reviewer-adapter contract so the Summon invokes one stable harness interface while each Runtime image supplies the tool-specific implementation. Do not put arbitrary `REVIEWER="npx ..."` shell strings in Runtime `env`.
-- [ ] Build the reviewer Runtime images — one per supported reviewer, each with a pinned CLI version and the reviewer-adapter contract installed — from a checked-in, reproducible build definition, and pin each by digest in the Ritual. This is real work with no other home: it is a prerequisite of the acceptance runs below, not a detail of them. Do not use mutable `node:...` plus unversioned `npx -y` as acceptance evidence.
+- [ ] Build reviewer Runtime images — one per supported reviewer, each with a pinned CLI version and the reviewer-adapter contract installed — from checked-in reproducible build definitions, and pin each by digest in the Ritual. Do not use mutable `node:...` plus unversioned `npx -y` as acceptance evidence.
 - [ ] Declare only the model/service credential each reviewer Runtime needs. Do not add a repository token: project content is already an immutable graph input.
 - [ ] Write `workflows/plan-review/ritual.toml` and README under the landed surface.
-- [ ] Run one candidate review against one exact project snapshot with at least two distinct reviewer Runtimes. Treat them as independent candidate rounds for interchangeability evidence, not sequential rounds unless the second actually reviews a plan modified in response to the first.
-- [ ] Record the Waking identities and project-Capture identity for the acceptance runs. Report agent/model names as asserted metadata unless stronger provider evidence exists.
+- [ ] Run one candidate review against one exact captured project snapshot with at least two distinct reviewer Runtimes. Treat them as independent candidate rounds for interchangeability evidence, not sequential rounds unless the second actually reviews a plan modified in response to the first.
+- [ ] Finalize acceptance candidates through add-round using machine-recorded Waking and project-Capture provenance. Do not attach a Git revision unless correspondence to the Capture is proven by an explicit mechanism.
+- [ ] Record agent/model names as asserted metadata unless stronger provider evidence exists.
 - [ ] Run architecture checks and the normal repository validation appropriate to files changed by this slice.
 
 ### R3 — final reconciliation
 
-- [ ] Re-read `PROCESS.md`, schema, verifier, README, contribution rule, and Ritual against the landed behavior.
-- [ ] Verify that safe Publish can later create one new round artifact without changing the round format or requiring mutation of earlier files.
-- [ ] Verify that future Vigils and bounded recurrence can wrap the same one-round operation without changing round semantics.
+- [ ] Re-read `PROCESS.md`, schema, verifier, README, contribution rule, and Ritual against landed behavior.
+- [ ] Verify that safe Publish can later create one new hashed round file without changing the round format or mutating earlier files.
+- [ ] Verify that future bounded recurrence can use tentative default 10 automated rounds and hand off to a Vigil without changing round semantics.
 - [ ] Verify that the typed-Ritual-arguments direction remains a documented dependency rather than accidentally being approximated with Runtime `env` or definition edits.
+- [ ] Verify that no review-local hash is represented or documented as a GIWRI `ContentDigest`/canonical semantic identity.
 - [ ] Run the full documentation/script validation gate; if any Rust changed unexpectedly, run the full Rust gate and update this plan's scope before claiming completion.
 
 ---
 
 ## 12. Non-goals and future boundary
 
-- **No loop inside this plan's Ritual.** One GIWRI-native round per Activation is enough to prove the process. Multi-round orchestration waits for bounded recurrence/Vigils.
+- **No multi-round loop inside this plan's Ritual.** One GIWRI-native round per Activation is enough to prove the process. Multi-round orchestration waits for bounded recurrence/Vigils; the tentative future automated budget is 10 rounds before Vigil.
 - **No typed Ritual arguments here.** They get a separate plan. This workflow is explicitly expected to evolve toward them.
 - **No implementation or code-review workflow.** They reuse the process/record ideas through their own plans.
+- **No new GIWRI review-round content domain.** Round files are ordinary files; their repository SHA-256 fingerprints and GIWRI file-content identities remain separate.
 - **No GitHub scaffolding beyond CI verification.** The review evidence is repository data, not a board/template system.
 - **No review-quality score.** Citation integrity is not judgment quality.
 - **No agent-specific process definitions.** Tool-native wrappers may invoke the process; they may not redefine it.
 - **No clone/token workaround for `0.2.3`.** The self-review Ritual waits for project inputs rather than baking in a temporary architecture we intend to delete.
 - **No automatic execution of evidence commands in CI.** Reproducibility evidence remains data unless another explicitly authorized workflow executes it.
 - **No claim of fine-grained network least authority before the graduated network grant exists.**
+- **No inference that current Git HEAD equals a prior Capture.** Correspondence is evidence that must be established, not guessed from temporal proximity or a clean worktree.
 
 ---
 
@@ -626,20 +712,22 @@ Every implementation slice is red-first. Shell scripts are tested by `.test.sh` 
 
 Complete when all of the following are true:
 
-- `PROCESS.md` can be followed by a human with no agent and yields valid immutable round records;
-- each round has independent canonical content identity and links to its predecessor digest, computed by the add-round step over a body that already carries the engine-attached provenance, on a schema subset where the shell canonicalization provably matches GIWRI's JCS encoder;
-- every round underwriting a converged claim names a full Git revision at which its citations were checked;
+- `PROCESS.md` can be followed by a human with no agent and yields valid immutable round files;
+- each round's exact stored bytes hash to the SHA-256 in its filename and every later round links to the exact prior file through `previous_round_hash`;
+- round hashing never requires a second JCS/canonical semantic encoder and is documented as repository integrity rather than GIWRI semantic content identity;
 - the verifier reconstructs finding lifecycle across the whole review line, including reopenings, and refuses false convergence;
-- repository evidence citations are mechanically checked against the exact reviewed snapshot where the available substrate permits it;
-- the latest converged round binds to a `review_content_digest` that tolerates only mechanical plan-execution bookkeeping and becomes stale on substantive plan changes;
+- `--require-converged` expresses convergence alone, while `--require-ci-verifiable` separately expresses whether repository CI can mechanically re-check the evidence;
+- repository evidence citations are mechanically checked against the exact reviewed snapshot wherever the verifier has authoritative access to those bytes;
+- a GIWRI-native round records `project.capture` as authoritative reviewed input provenance and never invents Git correspondence from later `HEAD` state;
+- the latest converged round binds to a `review_content_hash` that tolerates only mechanical plan-execution bookkeeping and becomes stale on substantive plan changes;
 - a reconstructed historical fixture is labelled truthfully rather than presented as native Waking evidence;
-- CI verifies checked-in review histories and requires current-plan convergence when review is claimed;
-- the generic instructions are consumable as `AGENTS.md` with a tested compatibility path for Claude-specific discovery;
+- CI verifies checked-in review histories and requires converged, CI-verifiable, current-plan review where review is claimed;
+- generic instructions are consumable as `AGENTS.md` with a tested compatibility path for Claude-specific discovery;
 - after `project.capture` lands, the GIWRI-native review Summon consumes the GIWRI project's immutable captured files directly rather than cloning the repository;
 - no repository token exists merely to read those project inputs;
 - reviewer Runtime/harness versions used as acceptance evidence are pinned/inspectable rather than fetched unversioned during each Waking;
-- at least two reviewer Runtimes can execute the same one-round process against the same captured project snapshot and emit independently valid round candidates;
-- a Waking-produced round distinguishes immutable round content identity, Waking observation identity, project-Capture identity, and asserted reviewer/model metadata;
-- later safe Publish can add a new round artifact without rewriting existing review history;
-- later bounded recurrence/Vigils can orchestrate repeated rounds without changing `PROCESS.md` or round semantics;
+- at least two reviewer Runtimes can execute the same one-round process against the same captured project snapshot and emit independently valid candidates;
+- finalized Waking-produced rounds distinguish raw round-file hash, ordinary GIWRI harvested-file identity, Waking observation identity, project-Capture identity, optional verified Git provenance, and asserted reviewer/model metadata;
+- later safe Publish can add a new round file without rewriting existing review history;
+- later bounded recurrence/Vigils can orchestrate repeated rounds with a tentative default ceiling of 10 automated rounds before Vigil without changing `PROCESS.md` or round semantics;
 - typed named Ritual arguments are explicitly recorded as the intended future parameterization mechanism for reviewer choice, prompts, worker counts, numeric computation inputs, and hard round budgets, without this plan inventing their syntax or identity rules.
