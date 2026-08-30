@@ -594,7 +594,7 @@ The scripts operate on PR-controlled JSON, so tests must cover hostile path/revi
 - Git revisions accepted only as full commit SHAs for Git-backed rounds;
 - no execution of `command` evidence;
 - no command substitution or path interpretation from record strings;
-- deterministic diagnostics naming the offending round/id).
+- deterministic diagnostics naming the offending round/id.
 
 ### What the verifier deliberately cannot prove
 
