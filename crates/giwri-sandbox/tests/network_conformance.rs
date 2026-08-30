@@ -181,8 +181,10 @@ impl Endpoint {
                     return;
                 }
                 if let Ok(socket) = accepted {
-                    // A refused handshake is a case this file deliberately
-                    // measures, so it ends this connection and nothing else.
+                    // justification: a refused handshake is a case this file
+                    // deliberately measures, so it ends this connection and
+                    // nothing else.
+                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
                     let _ = answer(socket, &config);
                 }
             }
@@ -208,7 +210,9 @@ impl Endpoint {
 impl Drop for Endpoint {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::SeqCst);
-        // One connection the accept loop will observe the flag on.
+        // justification: this connection exists only so the accept loop wakes
+        // and observes the stop flag; whether it succeeded is irrelevant.
+        #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
         let _ = TcpStream::connect(self.address);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -319,7 +323,12 @@ fn perform(authority: &str, trust: &Trust) -> Vec<String> {
             return report;
         }
     };
+    // justification: the timeouts are a best-effort guard so a wedged probe
+    // fails by timeout instead of hanging the suite; a socket that refuses
+    // them still produces a measured, reported outcome either way.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
     let _ = socket.set_read_timeout(Some(Duration::from_secs(20)));
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
     let _ = socket.set_write_timeout(Some(Duration::from_secs(20)));
 
     let config = ClientConfig::builder()

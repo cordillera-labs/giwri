@@ -12,6 +12,9 @@ members = [
     "crates/giwri-cli",
 ]
 resolver = "3"
+# The dylint lint library builds under its own pinned nightly and is its own
+# workspace; see lints/giwri_lints and scripts/dylint.sh.
+exclude = ["lints/giwri_lints"]
 
 [workspace.package]
 version = "0.1.0"
@@ -87,7 +90,16 @@ uuid = { version = "1", features = ["serde", "v7"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# `dylint_lib` is the cfg the dylint driver sets so sanctioned lint exceptions
+# (`#[cfg_attr(dylint_lib = "giwri_lints", allow(..))]`) stay inert and
+# warning-free under ordinary builds.
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(dylint_lib, values(any()))'] }
 
 [workspace.lints.clippy]
 all = "deny"
 pedantic = "deny"
+
+# Repository-specific lints that need type information; scripts/dylint.sh runs
+# them and CI enforces them beside clippy. See lints/giwri_lints/src/lib.rs.
+[workspace.metadata.dylint]
+libraries = [{ path = "lints/giwri_lints" }]

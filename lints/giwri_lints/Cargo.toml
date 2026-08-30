@@ -1,0 +1,24 @@
+[package]
+name = "giwri_lints"
+version = "0.1.0"
+authors = ["Cordillera Labs"]
+description = "GIWRI repository-specific dylint lints: the mechanized residue of review findings"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "9fca3bc9fc2bc83c60bde26d18ed68f11564b228" }
+dylint_linting = "6.0"
+
+[dev-dependencies]
+dylint_testing = "6.0"
+
+[package.metadata.rust-analyzer]
+rustc_private = true
+
+# The lint library builds under its own pinned nightly (rust-toolchain.toml)
+# and must not join the stable root workspace.
+[workspace]

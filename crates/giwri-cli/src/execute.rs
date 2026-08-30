@@ -28,6 +28,13 @@
 //! as much as the success envelope's, so that a warning about the invocation
 //! stays visible however the command it preceded turns out.
 
+// The rendering convention this module owns: reports and diagnostics written
+// to stdout/stderr tolerate a closed pipe — `giwri ... | head` must not turn a
+// completed command into a failure — so their write results are deliberately
+// discarded. Machine-consumed streams (`--events`) live elsewhere and do NOT
+// share this exemption: their writes propagate.
+#![cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+
 use crate::capture_warning_report::{capture_warnings, warning_line};
 use crate::cli::{Cli, Command, StaticQuestion, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};

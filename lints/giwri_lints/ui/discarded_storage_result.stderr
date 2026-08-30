@@ -1,0 +1,35 @@
+error: a storage, effect, or verification outcome is discarded with `let _ =`
+  --> $DIR/discarded_storage_result.rs:12:5
+   |
+LL |     let _ = giwri_store::preserve();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: propagate or consult it; a deliberate discard states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]`
+   = note: `#[deny(discarded_storage_result)]` on by default
+
+error: a storage, effect, or verification outcome is discarded with `let _ =`
+  --> $DIR/discarded_storage_result.rs:15:5
+   |
+LL |     let _ = io_write();
+   |     ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: propagate or consult it; a deliberate discard states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]`
+
+error: a storage, effect, or verification outcome is discarded with `let _ =`
+  --> $DIR/discarded_storage_result.rs:18:5
+   |
+LL |     let _ = giwri_store::verify();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: propagate or consult it; a deliberate discard states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]`
+
+error: a storage, effect, or verification outcome is discarded with `let _ =`
+  --> $DIR/discarded_storage_result.rs:22:5
+   |
+LL |     let _ = writeln!(sink, "event");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: propagate or consult it; a deliberate discard states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]`
+
+error: aborting due to 4 previous errors
+

@@ -236,3 +236,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Explicitly outside that plan:** merge/force Publish execution and its future authored mode vocabulary; Capture/Publish outside project authority; remote-executor boundary operations; direct external host objects inside a Waking; lore names. Future merge/force Publish remains engine-side and does not reopen Waking credential provenance.
 - **Until then:** the `0.2.3` parser still carries legacy `effect` plumbing; Capture and Publish remain available as standalone operations; the accepted `0.3.0` semantics are normative architecture rather than implemented parser behavior.
 - **Status:** Pending
+
+## Storage-call-in-a-loop lint (2026-08-30)
+- **Deferred from:** `agent-plans/2026-08-30-dylint-seed-corpus-plan.md` (seed-corpus selection).
+- **What:** A dylint rule flagging `ContentStore`/`RecordRegistry` calls inside loop bodies, the Rust port of corpbook's `no-db-call-in-loop` N+1 rule.
+- **Why deferred:** `FUTURE_SCALING_CONCERNS.md` deliberately blesses present-scale per-item storage access (for example the recovery reads that scan a family per record); a naive port would flag deliberate policy and drown signal. The rule needs an allow-list design that cites the scaling document's migration triggers as its justification vocabulary before it can earn a place under the engineering rule that a check must name a concrete failure mode with low ambiguity.
+- **Prerequisite:** a measured trigger from `FUTURE_SCALING_CONCERNS.md` actually appearing, or a reviewed inventory of sanctioned loop sites to seed the allow-list.

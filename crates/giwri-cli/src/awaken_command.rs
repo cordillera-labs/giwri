@@ -295,7 +295,10 @@ struct EventDetail {
     waking: Option<String>,
 }
 
-fn write_event(out: &mut dyn Write, fact: &EventFact) {
+/// Writes one event line, whose failure is the caller's to report: the
+/// `--events` stream is a machine contract, and a consumer must be able to
+/// distinguish a complete stream from one truncated by a broken pipe.
+fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), ExecError> {
     let detail = EventDetail {
         summon: fact.summon.clone(),
         activation: fact.activation.to_string(),
@@ -304,7 +307,12 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) {
     };
     let envelope = EventEnvelope::new(fact.kind, detail);
     let rendered = serde_json::to_string(&envelope).expect("an event envelope always serializes");
-    let _ = writeln!(out, "{rendered}");
+    writeln!(out, "{rendered}").map_err(|error| {
+        ExecError::new(
+            "--events",
+            crate::exec_error::ExecErrorKind::EventStream(error.to_string()),
+        )
+    })
 }
 
 /// Composes the settled dataflow, reuse, and Waking machinery into one
@@ -585,7 +593,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     disposition,
                     waking,
                 },
-            );
+            )?;
         }
         Ok(disposition)
     }
@@ -601,7 +609,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     disposition: Disposition::Skipped,
                     waking: None,
                 },
-            );
+            )?;
         }
         Ok(())
     }
@@ -2580,6 +2588,108 @@ mod tests {
     /// `Executor::execute` finished recording the Waking and its terminal
     /// group would write its first fragment at snapshot `0`, which this test
     /// would catch.
+    /// The `--events` contract: a consumer must be able to distinguish a
+    /// complete stream from one truncated by output failure, so a stream
+    /// write that fails must fail the command rather than let traversal
+    /// continue to a successful exit over a partial stream.
+    #[test]
+    fn a_failed_event_stream_write_fails_the_command() {
+        struct RefusingStream;
+        impl std::io::Write for RefusingStream {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "the consumer went away",
+                ))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        /// Succeeds for a budget of complete lines, then refuses: the shape a
+        /// consumer disappearing mid-stream leaves behind.
+        struct FailsAfter {
+            remaining: usize,
+        }
+        impl std::io::Write for FailsAfter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.remaining == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "the consumer went away mid-stream",
+                    ));
+                }
+                if buf.contains(&b'\n') {
+                    self.remaining -= 1;
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        // The machine code is unique to `ExecErrorKind::EventStream`, so it
+        // pins the variant; the rendered text pins the operator-facing
+        // explanation.
+        let expect_event_stream_refusal = |refused: &GiwriError| {
+            assert_eq!(crate::error_code::code(refused), "event_stream_unwritable");
+            let rendered = refused.to_string();
+            assert!(
+                rendered.contains("not the complete event stream"),
+                "expected the event-stream refusal rendering, got: {rendered}"
+            );
+        };
+
+        // A stream that fails on the very first event: the `decide` path.
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let mut sink = RefusingStream;
+        assert!(std::io::Write::flush(&mut sink).is_ok());
+
+        let refused = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            Some(&mut sink),
+            &mut Vec::new(),
+        )
+        .expect_err("a truncated event stream must not become a successful exit");
+        expect_event_stream_refusal(&refused);
+
+        // A stream that dies after the first event: the failing Summon's
+        // terminal event is written, and the skip event for its dependent is
+        // where the stream refuses — the `skip` path.
+        let project = self::project();
+        let text = concat!(
+            "giwri_schema = \"0.2.3\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"false\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n\n",
+            "[ritual.summon.report]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let mut sink = FailsAfter { remaining: 1 };
+        assert!(std::io::Write::flush(&mut sink).is_ok());
+
+        let refused = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            Some(&mut sink),
+            &mut Vec::new(),
+        )
+        .expect_err("a skip event lost to the stream must not become a successful exit");
+        expect_event_stream_refusal(&refused);
+    }
+
     #[test]
     fn events_are_emitted_only_after_their_records_finalize() {
         let project = project();

@@ -111,7 +111,13 @@ fn main() -> ExitCode {
 
 fn report(report: &HelperReport) -> ExitCode {
     let mut out = std::io::stdout().lock();
+    // justification: the report write is the helper's last act on its only
+    // channel; a failure here leaves the engine reading an absent or truncated
+    // report, which it already classifies as staging ambiguity, and there is
+    // no second channel on which the helper could report the write failure.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
     let _ = out.write_all(encode_report(report).as_bytes());
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
     let _ = out.flush();
     // A setup failure is a staging failure rather than a Waking, so the exit
     // status is deliberately uninformative: the report is the fact.

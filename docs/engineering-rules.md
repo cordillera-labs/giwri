@@ -35,6 +35,22 @@ Names such as `common`, `shared`, or `misc` may deserve scrutiny for the same re
 
 The current rule is enforced by `scripts/architecture-check.sh`.
 
+## Typed lints: the dylint seed corpus
+
+Rules that need type information live one tier above the textual architecture
+check, in the dylint library `lints/giwri_lints`, run by `scripts/dylint.sh`
+and enforced in CI beside clippy. Each lint is the mechanized residue of a
+review finding and cites its motivating incident in its own documentation. The
+initial corpus: `discarded_storage_result` (a storage, effect, or verification
+outcome discarded with `let _ =`; motivated by PR #40 finding CWD-F1) and
+`env_empty_fallback` (absent environment variables collapsing into empty
+strings; ported from the corpbook ESLint corpus). A sanctioned exception is
+spelled beside the code it excuses —
+`#[cfg_attr(dylint_lib = "giwri_lints", allow(<lint>))]` with a justification
+comment — inert under ordinary builds and greppable. New lints follow the same
+loop the architecture check uses: incident, rule citing the incident, valid
+and forbidden fixtures under `lints/giwri_lints/ui/`.
+
 ## The banned VCS persistence verb has one narrow exemption
 
 `scripts/architecture-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.
