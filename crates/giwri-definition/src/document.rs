@@ -445,14 +445,14 @@ mod tests {
 
         assert_eq!(ritual.default_runtime, Some(name("offline")));
         let fetch = &ritual.summons[&name("fetch-sources")];
-        assert_eq!(fetch.runtime, Some(name("fetch")));
+        assert_eq!(fetch.runtime, Some(name("networked")));
         assert_eq!(
             fetch.timeout,
             Some(AuthoredDuration::parse("5m").unwrap()),
             "one attempt's ceiling stays authored on the Summon"
         );
 
-        let fetch_runtime = &ritual.runtimes[&name("fetch")];
+        let fetch_runtime = &ritual.runtimes[&name("networked")];
         let offline = &ritual.runtimes[&name("offline")];
         assert_eq!(fetch_runtime.capabilities, vec![Capability::Network]);
         assert!(offline.capabilities.is_empty());
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(
             fetch.effective_ambiguous_retry(fetch_runtime),
             AmbiguousRetry::Unsafe,
-            "AR-02: declared network and effect authority derive the conservative default"
+            "AR-02: declared network authority derives the conservative default"
         );
         assert_eq!(
             ritual.summons[&name("build")].effective_ambiguous_retry(offline),
@@ -495,10 +495,10 @@ mod tests {
                 .iter()
                 .map(|binding| binding.kind)
                 .collect::<Vec<_>>(),
-            vec![BindingKind::Read, BindingKind::Effect, BindingKind::Create]
+            vec![BindingKind::Read, BindingKind::Create]
         );
         assert_eq!(fetch.bindings[0].path.as_node(), "/config/sources.lock");
-        assert_eq!(fetch.bindings[2].path.to_authored(), "/workspace/");
+        assert_eq!(fetch.bindings[1].path.to_authored(), "/workspace/");
         assert_eq!(
             fetch.inputs[0].source,
             InputSource::Resolution(SlotRef::parse("project.capture").unwrap()),
