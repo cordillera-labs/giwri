@@ -1,0 +1,12 @@
+# Repository lint configuration read by `cargo clippy`.
+
+# The mechanized residue of PR #40 review finding ERE-F1: a saturating add on
+# an attempt ordinal silently authorized a replay past the exhausted value.
+# Ordinal and attempt arithmetic must state its overflow policy explicitly
+# (`checked_add` and a decision), never saturate into a reused ordinal. The one
+# legitimate use of saturating arithmetic elsewhere is on lengths/indices, which
+# do not carry identity; those spell `usize::saturating_sub` and are unaffected
+# by this u32 ban.
+disallowed-methods = [
+    { path = "u32::saturating_add", reason = "an ordinal that saturates reuses an exhausted attempt ordinal (PR #40, ERE-F1); use checked_add and decide what an exhausted ordinal means" },
+]

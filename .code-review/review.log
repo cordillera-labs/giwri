@@ -1,0 +1,97 @@
+[review] Phase 0: Running setup...
+[review] PR #40 → branch 'feat/m2-integration'
+Fetching PR #40 head...
+Branch 'origin/code-review-pr-40' resolved to 8f02d24964 (remote mode)
+[review] Logging to /home/sonic/Projects/Alex/giwri/.code-review/review.log
+[review] Logging to /home/sonic/Projects/Alex/giwri/.code-review/review.log
+[review] Remote mode: reviewing branch 'code-review-pr-40' at 8f02d24964 without checkout
+[review] Remote mode: reviewing branch 'code-review-pr-40' at 8f02d24964 without checkout
+[review] Phase 1: Dispatching Surveyor...
+[review] Phase 1: Dispatching Surveyor...
+[review] Surveyor identified 6 subsystem(s)
+[review] Surveyor identified 6 subsystem(s)
+[review] Wrote subsystems.json with 6 subsystem(s)
+[review] Wrote subsystems.json with 6 subsystem(s)
+[review] Phase 2: Routing subsystems through default pre-read review...
+[review] Phase 2: Routing subsystems through default pre-read review...
+[review] Phase 2: Dispatching 6 Auditor(s) across 6 subsystem(s) (default-pre-read mode)...
+[review] Phase 2: Dispatching 6 Auditor(s) across 6 subsystem(s) (default-pre-read mode)...
+[review]   Auditor Core Domain and Definitions/merged-pre-read: 4 finding(s)
+[review]   Auditor Core Domain and Definitions/merged-pre-read: 4 finding(s)
+[review]   Auditor Durable Storage and History/merged-pre-read: 1 finding(s)
+[review]   Auditor Durable Storage and History/merged-pre-read: 1 finding(s)
+[review]   Auditor Execution and Recovery Engine/merged-pre-read: 5 finding(s)
+[review]   Auditor Execution and Recovery Engine/merged-pre-read: 5 finding(s)
+[review]   Auditor Sandbox and Host Integration/merged-pre-read: 5 finding(s)
+[review]   Auditor Sandbox and Host Integration/merged-pre-read: 5 finding(s)
+[review]   Auditor CLI Workflows and Diagnostics/merged-pre-read: 1 finding(s)
+[review]   Auditor CLI Workflows and Diagnostics/merged-pre-read: 1 finding(s)
+[review]   Auditor Workspace Plans and Verification/merged-pre-read: 3 finding(s)
+[review]   Auditor Workspace Plans and Verification/merged-pre-read: 3 finding(s)
+[review] Phase 2 complete: 19 claim(s) to validate
+[review] Phase 2 complete: 19 claim(s) to validate
+[review] Phase 3: Dispatching Validation Coordinator (optimized mode)...
+[review] Phase 3: Dispatching Validation Coordinator (optimized mode)...
+[coordinator] Validation mode: optimized
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/core-domain-and-definitions/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/core-domain-and-definitions/maintainability.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/durable-storage-and-history/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/execution-and-recovery-engine/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/execution-and-recovery-engine/maintainability.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/execution-and-recovery-engine/security.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-and-host-integration/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-and-host-integration/maintainability.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-and-host-integration/security.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/cli-workflows-and-diagnostics/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/workspace-plans-and-verification/maintainability.json
+[coordinator] Normalized 19 field(s) in auditor JSON
+[coordinator] Pre-reading file context for 19 claim(s)...
+[coordinator] Pre-reading complete
+[coordinator] Dispatching 19 validator(s)...
+[coordinator]   Wave 1/2: 10 validator(s)
+[coordinator]     CDD-F1: CDD-F1: STAGED
+[coordinator]     CDD-F2: CDD-F2: STAGED
+[coordinator]     CDD-F3: CDD-F3: STAGED
+[coordinator]     CDD-M1: CDD-M1: STAGED
+[coordinator]     DSH-F1: DSH-F1: STAGED
+[coordinator]     ERE-F1: ERE-F1: STAGED
+[coordinator]     ERE-F2: ERE-F2: STAGED
+[coordinator]     ERE-F3: ERE-F3: STAGED
+[coordinator]     ERE-M1: ERE-M1: STAGED
+[coordinator]     ERE-S1: NEEDS_INVESTIGATION
+[coordinator]   Wave 2/2: 9 validator(s)
+[coordinator]     SHI-F1: NEEDS_INVESTIGATION
+[coordinator]     SHI-F2: SHI-F2: STAGED
+[coordinator]     SHI-M1: SHI-M1: STAGED
+[coordinator]     SHI-S1: NEEDS_INVESTIGATION
+[coordinator]     SHI-S2: SHI-S2: STAGED
+[coordinator]     CWD-F1: CWD-F1: STAGED
+[coordinator]     WPV-M1: WPV-M1: STAGED
+[coordinator]     WPV-M2: WPV-M2: STAGED
+[coordinator]     WPV-M3: NEEDS_INVESTIGATION
+[coordinator] Re-dispatching 4 NEEDS_INVESTIGATION claim(s) with full context...
+[coordinator]   Wave 1/1: 4 validator(s)
+[coordinator]     ERE-S1: ERE-S1: STAGED
+[coordinator]     SHI-F1: SHI-F1: STAGED
+[coordinator]     SHI-S1: SHI-S1: STAGED
+[coordinator]     WPV-M3: WPV-M3: STAGED
+[coordinator] Parsing 19 staged validator verdict artifact(s)...
+[coordinator] Validator usage: $0.00, 5,800,552 input / 45,602 output, 23 agents
+[coordinator] Wrote /home/sonic/Projects/Alex/giwri/.code-review/validation-summary.json
+[coordinator] Validation complete: 19 validated, 4 fallback, 0 failed
+[review] Phase 3 complete: 19 validated, 4 fallback, 0 failed (optimized mode)
+[review] Phase 3 complete: 19 validated, 4 fallback, 0 failed (optimized mode)
+[review] Token usage: $0.00 total, 7,785,591 input / 100,439 output tokens, 30 agents — details in /home/sonic/Projects/Alex/giwri/.code-review/token-usage.json
+[review] Token usage: $0.00 total, 7,785,591 input / 100,439 output tokens, 30 agents — details in /home/sonic/Projects/Alex/giwri/.code-review/token-usage.json
+[review] Phase 4: Assembling report...
+[review] Phase 4: Assembling report...
+[review] Reports written to /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
+  Valid claims: 19
+  Invalid claims: 0
+[review] Reports written to /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
+  Valid claims: 19
+  Invalid claims: 0
+[review] Final report: /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
+[review] Final report: /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
+[review] Review complete
+[review] Review complete

@@ -17,7 +17,10 @@ giwri-definition = { path = "../giwri-definition" }
 # Both crates are Linux-only, and so is every mechanism they provide. Gating
 # them by target keeps a non-Linux workspace build compiling the isolation
 # vocabulary — spec, protocol, stages, outcomes — without pretending the
-# mechanism exists there.
+# mechanism exists there. The giwri-sandbox-helper binary honours the same
+# promise: its Linux-only body is `#[cfg(target_os = "linux")]` and a non-Linux
+# build gets a portable stub `main` that refuses at runtime, so
+# `cargo check --workspace --all-targets` compiles on a non-Linux host.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 nix = { workspace = true }

@@ -1,0 +1,234 @@
+{
+  "routing_mode": "default-pre-read",
+  "selected_branch_counts": {
+    "merged-pre-read": 6
+  },
+  "planner_attempts": 0,
+  "planner_failures": 0,
+  "planner_terminal_failures": 0,
+  "subsystems": [
+    {
+      "routing_mode": "default-pre-read",
+      "subsystem": "CLI Workflows and Diagnostics",
+      "selected_branch": "merged-pre-read",
+      "planner_first_override": false,
+      "planner_attempts": 0,
+      "planner_failures": 0,
+      "planner_retry_count": 0,
+      "planner_failed": false,
+      "shard_plan": null,
+      "estimated_review_tokens": 168534,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 21,
+        "distinct_top_level_directory_count": 1,
+        "hub_file_count": 0,
+        "hub_files": []
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "default-pre-read",
+      "subsystem": "Core Domain and Definitions",
+      "selected_branch": "merged-pre-read",
+      "planner_first_override": false,
+      "planner_attempts": 0,
+      "planner_failures": 0,
+      "planner_retry_count": 0,
+      "planner_failed": false,
+      "shard_plan": null,
+      "estimated_review_tokens": 173204,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 29,
+        "distinct_top_level_directory_count": 2,
+        "hub_file_count": 1,
+        "hub_files": [
+          {
+            "filepath": "docs/authored-surface-schema.md",
+            "fan_in_count": 4,
+            "directory_span": 1
+          }
+        ]
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "default-pre-read",
+      "subsystem": "Durable Storage and History",
+      "selected_branch": "merged-pre-read",
+      "planner_first_override": false,
+      "planner_attempts": 0,
+      "planner_failures": 0,
+      "planner_retry_count": 0,
+      "planner_failed": false,
+      "shard_plan": null,
+      "estimated_review_tokens": 442556,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 49,
+        "distinct_top_level_directory_count": 3,
+        "hub_file_count": 1,
+        "hub_files": [
+          {
+            "filepath": "crates/giwri-store/src/conformance.rs",
+            "fan_in_count": 4,
+            "directory_span": 2
+          }
+        ]
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "default-pre-read",
+      "subsystem": "Execution and Recovery Engine",
+      "selected_branch": "merged-pre-read",
+      "planner_first_override": false,
+      "planner_attempts": 0,
+      "planner_failures": 0,
+      "planner_retry_count": 0,
+      "planner_failed": false,
+      "shard_plan": null,
+      "estimated_review_tokens": 336940,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 28,
+        "distinct_top_level_directory_count": 3,
+        "hub_file_count": 2,
+        "hub_files": [
+          {
+            "filepath": "docs/storage-and-execution-view-semantics.md",
+            "fan_in_count": 7,
+            "directory_span": 1
+          },
+          {
+            "filepath": "crates/giwri-exec/src/lib.rs",
+            "fan_in_count": 5,
+            "directory_span": 2
+          }
+        ]
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "default-pre-read",
+      "subsystem": "Sandbox and Host Integration",
+      "selected_branch": "merged-pre-read",
+      "planner_first_override": false,
+      "planner_attempts": 0,
+      "planner_failures": 0,
+      "planner_retry_count": 0,
+      "planner_failed": false,
+      "shard_plan": null,
+      "estimated_review_tokens": 177760,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 25,
+        "distinct_top_level_directory_count": 4,
+        "hub_file_count": 4,
+        "hub_files": [
+          {
+            "filepath": "packaging/apparmor/giwri-sandbox-helper",
+            "fan_in_count": 4,
+            "directory_span": 3
+          },
+          {
+            "filepath": "agent-plans/2026-08-27-m2-sandbox-spike-report.md",
+            "fan_in_count": 4,
+            "directory_span": 2
+          },
+          {
+            "filepath": "docs/execution-sandbox-isolation.md",
+            "fan_in_count": 4,
+            "directory_span": 2
+          },
+          {
+            "filepath": "docs/packaging-and-host-integration.md",
+            "fan_in_count": 4,
+            "directory_span": 2
+          }
+        ]
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "default-pre-read",
+      "subsystem": "Workspace Plans and Verification",
+      "selected_branch": "merged-pre-read",
+      "planner_first_override": false,
+      "planner_attempts": 0,
+      "planner_failures": 0,
+      "planner_retry_count": 0,
+      "planner_failed": false,
+      "shard_plan": null,
+      "estimated_review_tokens": 103319,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 12,
+        "distinct_top_level_directory_count": 4,
+        "hub_file_count": 2,
+        "hub_files": [
+          {
+            "filepath": "DEFERRED.md",
+            "fan_in_count": 5,
+            "directory_span": 4
+          },
+          {
+            "filepath": "scripts/architecture-check.sh",
+            "fan_in_count": 4,
+            "directory_span": 3
+          }
+        ]
+      },
+      "fallback_history": []
+    }
+  ]
+}

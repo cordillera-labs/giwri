@@ -1,0 +1,6 @@
+{
+  "subsystem": "CLI Workflows and Diagnostics",
+  "specialization": "Security",
+  "summary": "No security finding was identified in the visible changed files. The unsandboxed execution mode is explicit and the default path refuses when isolation is unavailable.",
+  "findings": []
+}

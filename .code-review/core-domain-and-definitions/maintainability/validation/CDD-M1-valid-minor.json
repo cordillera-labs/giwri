@@ -1,0 +1,7 @@
+{
+  "claim_id": "CDD-M1",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "Vocabulary tables are not actually exhaustive",
+  "analysis": "The concern is valid. In crates/giwri-definition/src/authority_envelope.rs, each vocabulary is represented by a fixed-size array, but Rust checks only the array's declared length; it does not verify that the entries correspond one-for-one with all variants of the associated enum. The keyword function searches the table and returns an empty string when the value is absent, so a newly added ClockQuality, PrincipalKind, SelectionSource, Assurance, or Interface variant could compile without a table update and be serialized as an empty vocabulary string. The current every_vocabulary_variant_has_a_spelling test iterates the tables themselves, so it would also pass while an enum variant is omitted. This can produce a canonical envelope containing an empty vocabulary value rather than failing at the extension point. The appropriate severity is minor because the issue is latent and requires adding a new enum variant, but it weakens a stated compile-time invariant and can affect canonical identity. Exhaustive match-based encoders, or generated enum/table definitions, should make omissions a compile error; at minimum, unmapped values should be represented by a typed encoding error and tests should enumerate the enum variants independently of the tables."
+}

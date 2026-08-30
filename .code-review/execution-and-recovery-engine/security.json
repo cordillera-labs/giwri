@@ -1,0 +1,15 @@
+{
+  "subsystem": "Execution and Recovery Engine",
+  "specialization": "Security",
+  "summary": "The code records effective retry and sandbox facts explicitly, but the terminal-recording API does not prove that the referenced Waking was ever authorized. That leaves an authorization-boundary gap in the durable execution history.",
+  "findings": [
+    {
+      "claim_id": "ERE-S1",
+      "title": "Terminal records can be admitted without an authorized Waking",
+      "severity": "Major",
+      "location": "crates/giwri-exec/src/exec_records.rs",
+      "description": "record_terminal accepts only a WakingResult and an optional fate. It validates that the result and fate agree with each other and that referenced content exists, but it never accepts or looks up the corresponding Waking record, and it never verifies that result.waking() names an admitted launch authorization. A caller can therefore construct a result for an arbitrary WakingId/ActivationId and make a terminal disposition or ActivationResolution authoritative without first passing the record_waking boundary. Because the module documents the Waking record as the event that authorizes user code, allowing terminal facts to bypass that fact permits forged execution history and can cause downstream state to be accepted as if it came from an authorized attempt.",
+      "suggestion": "Require a durable authorization proof when recording a terminal group: pass the authorized Waking (or a registry-backed Waking proof), check that its id, activation, and attempt match the result, and reject the group if the Waking is absent or not authoritative. Keep the existing result/fate consistency checks as an additional validation layer."
+    }
+  ]
+}

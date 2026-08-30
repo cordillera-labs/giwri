@@ -1,0 +1,6 @@
+{
+  "subsystem": "CLI Workflows and Diagnostics",
+  "specialization": "Maintainability & Patterns",
+  "summary": "No maintainability finding was identified in the visible changed files; the new CLI paths follow the existing library-first and stable-diagnostic patterns.",
+  "findings": []
+}

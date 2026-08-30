@@ -1,0 +1,15 @@
+{
+  "subsystem": "Durable Storage and History",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The supplied history model is generally coherent and has substantial round-trip and closure tests. One correctness gap remains in the hand-written body parser: it accepts byte spellings that the canonical encoder can never produce, so malformed/non-canonical history bodies can pass decoding and semantic verification.",
+  "findings": [
+    {
+      "claim_id": "DSH-F1",
+      "title": "Decoder accepts non-canonical control characters and negative zero",
+      "severity": "Major",
+      "location": "crates/giwri-history/src/record_body.rs",
+      "description": "The reader is intended to fail closed on anything other than the canonical RFC 8785 body, but Scanner::string appends every unescaped character other than quote and backslash, including JSON control characters. In particular, a body can contain a literal tab or newline in the authority message; the scanner accepts it even though BodyWriter emits the escaped `\\t`/`\\n` spelling. The typed OperationMessage surface explicitly permits those two characters, so this creates two accepted byte spellings for the same history value. The number parser has the analogous issue for `-0`: it parses it as i64 zero without rejecting the non-canonical spelling, so an authority timestamp such as `\\\"utc_ms\\\":-0` can be admitted even though the encoder writes `0`. HistoryRecord::decode and verify_history rely on this parser, therefore a directly admitted malformed body can be treated as a valid history record and pass the semantic half of verification. That breaks the canonical-CAS/auditability contract and makes fail-closed decoding dependent on who wrote the body rather than on its bytes.",
+      "suggestion": "Make Scanner::string reject any unescaped code point in U+0000..U+001F, including raw tab/newline, while continuing to accept only the four escapes the encoder emits. In Scanner::whole_number, reject a negative zero spelling (`self.text[start..self.index] == \"-0\"`) before parsing. Add decoder tests that directly feed raw tab/newline in a message and `utc_ms:-0`, and assert `MalformedRecordBytes`; also assert that the canonical escaped/zero forms still round-trip."
+    }
+  ]
+}

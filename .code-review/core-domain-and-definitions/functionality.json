@@ -1,0 +1,31 @@
+{
+  "subsystem": "Core Domain and Definitions",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The new canonical-value readers and identity types are generally well structured, but two public numeric/construction paths can silently produce invalid or lossy canonical values. There is also an extreme pre-epoch timestamp saturation off by one.",
+  "findings": [
+    {
+      "claim_id": "CDD-F1",
+      "title": "Public canonical-object constructor permits duplicate members",
+      "severity": "Major",
+      "location": "crates/giwri-definition/src/canonical_json.rs",
+      "description": "This constructor was made public while accepting an arbitrary Vec of member pairs and performing no distinctness check. Its resulting CanonicalJson can therefore contain duplicate object names, and to_canonical_bytes() emits them verbatim. That violates the type's stated RFC 8785/I-JSON invariant and produces bytes that are not a valid canonical object; a caller can consequently assign an identity to a duplicate-key document even though CanonicalJson::parse() correctly rejects such input. The name and documentation only ask the caller to promise distinctness, which is not an enforceable boundary for a public foundational type.",
+      "suggestion": "Keep this helper pub(crate), or make the public constructor fallible and route it through CanonicalJson::object so duplicate names return CanonicalJsonError::DuplicateMember. If an infallible internal helper is retained, expose only a private/internal wrapper and add a test that public construction cannot emit duplicate keys."
+    },
+    {
+      "claim_id": "CDD-F2",
+      "title": "Integral reader saturates large JSON numbers into a false i64",
+      "severity": "Major",
+      "location": "crates/giwri-definition/src/canonical_json.rs",
+      "description": "integral() checks only value.fract() == 0.0 and then casts any integral f64 to i64. Rust's float-to-integer cast saturates, so a valid finite JCS number such as 1e20 is reported as Some(i64::MAX), and a sufficiently negative value as Some(i64::MIN), even though neither is the number represented. CanonicalJson::number() accepts these values and the parser can obtain them from exponent notation, so this is reachable with authored JSON. Any reader using integral() to interpret a numeric field can silently change the value rather than reject an out-of-range number.",
+      "suggestion": "Return None (or a typed range error) when the integral f64 is outside the representable i64 range before casting. Use an exact boundary check that accounts for the fact that i64::MAX as f64 rounds to 2^63; alternatively expose a checked conversion and require callers to handle the failure. Add tests for values such as 1e20, -1e20, and the values immediately around the i64 limits."
+    },
+    {
+      "claim_id": "CDD-F3",
+      "title": "Pre-epoch millisecond conversion misses i64::MIN",
+      "severity": "Minor",
+      "location": "crates/giwri-core/src/time.rs",
+      "description": "The Before branch negates a saturated i64::MAX magnitude. For an offset of i64::MAX + 1 milliseconds before the Unix epoch, the mathematically correct saturated result is i64::MIN, but the function returns -i64::MAX. The implementation documents saturation, yet the signed range is asymmetric and this extreme representable SystemTime offset is handled one millisecond incorrectly.",
+      "suggestion": "Handle the negative bound explicitly, for example by returning i64::MIN when the millisecond magnitude is greater than i64::MAX, and otherwise negating the magnitude. Add a regression test using an offset of i64::MAX as u64 + 1 milliseconds."
+    }
+  ]
+}
