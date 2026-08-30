@@ -17,6 +17,17 @@ coverage.json
 # Configuration under .claude/ stays trackable.
 .claude/worktrees/
 
+# The multi-agent code-review skill is maintained in a sibling repository and
+# symlinked here so one copy serves every repo (its INSTALLATION.md says
+# symlinks must never be committed). The link is machine-local by nature.
+.claude/skills/code-review
+
+# The review pipeline's working directory and bootstrap log at the repo root.
+# Review artifacts are run output, not tree content.
+.code-review/
+.code-review-backup-*/
+.code-review-bootstrap.log
+
 # Coverage instrumentation normally writes under target/, but a manual
 # instrument-coverage run drops profile data in the crate root.
 *.profraw
