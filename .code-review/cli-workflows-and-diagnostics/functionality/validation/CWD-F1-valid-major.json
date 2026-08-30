@@ -1,0 +1,7 @@
+{
+  "claim_id": "CWD-F1",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "Event-stream write failures are silently ignored",
+  "analysis": "The concern is present in crates/giwri-cli/src/awaken_command.rs: write_event constructs the NDJSON envelope and executes writeln!(out, \"{rendered}\") through `let _ =`, discarding any io::Error. Both ActivationDecider::decide and skip call write_event and then return Ok, so a failed event write cannot reach traverse or run_observed as an execution error. Traversal may therefore continue to later Summons, render its terminal payload, and return success even though the requested event stream was only partially delivered. This is a major reliability issue for the --events contract because downstream consumers cannot distinguish a complete authoritative stream from one truncated by a broken pipe or other output failure. The write result should be propagated through write_event, decide, and skip, with the top-level command reporting the failure; if broken pipes are intentionally tolerated, that policy should be explicit rather than silently producing success."
+}

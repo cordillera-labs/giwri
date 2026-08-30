@@ -1,0 +1,7 @@
+{
+  "claim_id": "SHI-S2",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "Scope source validation and binding are vulnerable to path races",
+  "analysis": "The concern is valid. In crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs, bind_scope first resolves and inspects the source with fs::metadata(source), which follows symlinks, but later passes the original source path to mount. The target type and preparation are also based on that earlier metadata result: directories get a directory target and non-directories get a file target. Between metadata, target creation, and the mount call, an attacker able to modify the source path or its symlink components can replace the resolved object or redirect traversal. The bind can therefore attach an object different from the one inspected and authorized, including a path outside the intended scope. The comment explicitly chooses symlink-following semantics but does not stabilize the resolution or revalidate the object. The issue is a major sandbox boundary problem because it can turn an authorized scope grant into unintended host reachability. Remediation should use stable descriptor/openat-style resolution and a descriptor-based bind where supported, or otherwise enforce a clear symlink policy with canonicalization and immediate revalidation, together with a race-focused test."
+}

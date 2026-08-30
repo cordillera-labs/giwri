@@ -1,0 +1,31 @@
+{
+  "subsystem": "Execution and Recovery Engine",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The execution record and recovery seams are generally carefully modeled, but two retry-coordinate paths can produce non-advancing or internally contradictory attempt histories. Harvesting also assigns the wrong content domain to symlink evidence, which can break downstream materialization of changed links.",
+  "findings": [
+    {
+      "claim_id": "ERE-F1",
+      "title": "Safe ambiguous retry can reuse the exhausted ordinal",
+      "severity": "Major",
+      "location": "crates/giwri-exec/src/ambiguous.rs",
+      "description": "For a safe ambiguous Waking, the successor ordinal is computed with saturating_add(1). When the recorded ordinal is u32::MAX, this produces AttemptCoordinates::after(u32::MAX, ...), and the result is still ReplayPermission::Fenced, so replays() remains true. The test explicitly describes this case as one that stops, but the implementation authorizes another attempt carrying the same ordinal. A recovery loop can therefore create duplicate attempt coordinates (and potentially continue retrying without a representable successor), making the durable retry chain ambiguous and violating the stated ordinal progression invariant.",
+      "suggestion": "Treat overflow as a blocked/exhausted decision, or return a distinct exhausted permission. For example, use checked_add(1) and map None to ReplayPermission::Blocked (or an Exhausted variant), and test that replays() is false at u32::MAX."
+    },
+    {
+      "claim_id": "ERE-F2",
+      "title": "AttemptCoordinates permits contradictory first-attempt metadata",
+      "severity": "Major",
+      "location": "crates/giwri-exec/src/activation.rs",
+      "description": "AttemptCoordinates::after accepts any ordinal, including zero, and ActivationPlan::at accepts those coordinates without validation. Consequently a public caller can construct an attempt with ordinal 0 and a previous Waking. Waking::to_canonical_bytes writes that predecessor, and Waking::decode accepts the Some(previous) branch without checking that an ordinal-zero attempt must be the first attempt. The inverse malformed case (an ordinal greater than zero with no predecessor) is rejected, so the validation is asymmetric. This permits durable histories that claim to be the first attempt while also following another attempt, which can confuse recovery and chain reconstruction.",
+      "suggestion": "Enforce the coordinate invariant at construction and decoding: ordinal 0 must have no predecessor, while every ordinal greater than zero must have one. Prefer a checked constructor returning an error, or make after set/require a nonzero ordinal, and reject Some(previous) when ordinal == 0 during decode."
+    },
+    {
+      "claim_id": "ERE-F3",
+      "title": "Harvested symlink evidence is stored in the file-content domain",
+      "severity": "Major",
+      "location": "crates/giwri-exec/src/exec_records.rs",
+      "description": "The capture walk preserves a symlink target using TreeEntryKind::Symlink.child_domain(), but preserve_leaf unconditionally calls store.preserve(DigestDomain::FileContent, &bytes) for every harvested non-directory entry. Thus an added or modified symlink is recorded as kind Symlink while its value digest belongs to the file-content domain instead of the symlink domain. Content identity includes the digest domain, so this does not match the identity produced by capture and can cause evidence consumers that materialize or validate values by entry kind to reject or misinterpret changed links. The existing harvesting tests cover symlink bytes but do not assert the digest domain.",
+      "suggestion": "Select the child domain from the observed entry kind, matching capture: use the symlink-target domain for symlinks, the file-content domain for files, and the corresponding executable domain where applicable. Add a test asserting that a harvested symlink value has the symlink domain."
+    }
+  ]
+}

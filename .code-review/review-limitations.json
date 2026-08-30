@@ -1,0 +1,42 @@
+[
+  {
+    "kind": "default-pre-read-truncated",
+    "subsystem": "CLI Workflows and Diagnostics",
+    "mode": "default-pre-read",
+    "title": "Default pre-read omitted part of the subsystem context",
+    "recommendation": "Rerun with --cascade-routing for broader auditor context",
+    "details": "Merged pre-read was kept as the default cost tier; omitted files were not reviewed by read-on-demand tools."
+  },
+  {
+    "kind": "default-pre-read-truncated",
+    "subsystem": "Core Domain and Definitions",
+    "mode": "default-pre-read",
+    "title": "Default pre-read omitted part of the subsystem context",
+    "recommendation": "Rerun with --cascade-routing for broader auditor context",
+    "details": "Merged pre-read was kept as the default cost tier; omitted files were not reviewed by read-on-demand tools."
+  },
+  {
+    "kind": "default-pre-read-truncated",
+    "subsystem": "Durable Storage and History",
+    "mode": "default-pre-read",
+    "title": "Default pre-read omitted part of the subsystem context",
+    "recommendation": "Rerun with --cascade-routing for broader auditor context",
+    "details": "Merged pre-read was kept as the default cost tier; omitted files were not reviewed by read-on-demand tools."
+  },
+  {
+    "kind": "default-pre-read-truncated",
+    "subsystem": "Execution and Recovery Engine",
+    "mode": "default-pre-read",
+    "title": "Default pre-read omitted part of the subsystem context",
+    "recommendation": "Rerun with --cascade-routing for broader auditor context",
+    "details": "Merged pre-read was kept as the default cost tier; omitted files were not reviewed by read-on-demand tools."
+  },
+  {
+    "kind": "default-pre-read-truncated",
+    "subsystem": "Sandbox and Host Integration",
+    "mode": "default-pre-read",
+    "title": "Default pre-read omitted part of the subsystem context",
+    "recommendation": "Rerun with --cascade-routing for broader auditor context",
+    "details": "Merged pre-read was kept as the default cost tier; omitted files were not reviewed by read-on-demand tools."
+  }
+]

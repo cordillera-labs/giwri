@@ -62,7 +62,7 @@ use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
 use giwri_core::{
     ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, ExecutorInstanceId,
-    ObservationDuration, ObservationTimestamp, RecordId, TreeEntryKind, WakingId,
+    ObservationDuration, ObservationTimestamp, RecordId, RecordKind, TreeEntryKind, WakingId,
 };
 use giwri_definition::{AmbiguousRetry, BindingKind, CanonicalJson, Disposition, Name, ViewPath};
 use giwri_sandbox::{NetworkAuthority, SandboxKind};
@@ -422,8 +422,18 @@ impl Waking {
         // Absent rather than null is how a first attempt says it follows
         // nothing, so an ordinal past the first with no predecessor is a body
         // that contradicts itself rather than one to interpret generously.
-        let coordinates = match reader.optional_text("previous_waking")? {
-            Some(previous) => AttemptCoordinates::after(
+        let coordinates = match (ordinal, reader.optional_text("previous_waking")?) {
+            (0, None) => AttemptCoordinates::first(),
+            // Ordinal zero is the first attempt and follows nothing; a body
+            // that pairs it with a predecessor contradicts itself rather than
+            // being interpreted generously.
+            (0, Some(_)) => {
+                return Err(RecordDecodeError::UnexpectedShape {
+                    member: "attempt_ordinal".to_owned(),
+                    expected: "a first attempt (ordinal 0) names no previous_waking",
+                });
+            }
+            (_, Some(previous)) => AttemptCoordinates::after(
                 ordinal,
                 previous
                     .parse()
@@ -432,8 +442,7 @@ impl Waking {
                         value: previous.to_owned(),
                     })?,
             ),
-            None if ordinal == 0 => AttemptCoordinates::first(),
-            None => {
+            (_, None) => {
                 return Err(RecordDecodeError::MissingMember(
                     "previous_waking".to_owned(),
                 ));
@@ -1466,6 +1475,23 @@ pub enum TerminalGroupError {
         /// The attempt the resolution names.
         basis: WakingId,
     },
+    /// No admitted `Waking` authorizes the attempt this result reports. A
+    /// terminal fact of an attempt that was never launch-authorized is forged
+    /// history, whatever its bytes say.
+    UnauthorizedAttempt {
+        /// The attempt the result claims to be the outcome of.
+        attempt: WakingId,
+    },
+    /// An admitted `Waking` authorizes the attempt, but for a different
+    /// Activation than the result attributes it to.
+    MisauthorizedActivation {
+        /// The attempt both records name.
+        attempt: WakingId,
+        /// The Activation the authorizing Waking was for.
+        authorized: ActivationId,
+        /// The Activation the result attributes the attempt to.
+        claimed: ActivationId,
+    },
 }
 
 impl fmt::Display for TerminalGroupError {
@@ -1484,6 +1510,20 @@ impl fmt::Display for TerminalGroupError {
             Self::DivergentBasis { result, basis } => write!(
                 f,
                 "this is the result of {result} and the resolution is based on {basis}"
+            ),
+            Self::UnauthorizedAttempt { attempt } => write!(
+                f,
+                "no admitted Waking authorizes attempt {attempt}; a terminal fact cannot precede \
+                 its launch authorization"
+            ),
+            Self::MisauthorizedActivation {
+                attempt,
+                authorized,
+                claimed,
+            } => write!(
+                f,
+                "attempt {attempt} was authorized for {authorized} but this result attributes it \
+                 to {claimed}"
             ),
         }
     }
@@ -1584,6 +1624,14 @@ where
         agree(result, fate)?;
     }
 
+    // The attempt must have been launch-authorized: a terminal fact cannot
+    // precede the Waking it is the outcome of. This is a read of the same
+    // registry through the same trusted decode ordinary recovery uses — the
+    // Waking is admitted before its result on the executor recording both — so
+    // it needs no distributed coordination, only that the authorization it
+    // names is present here and for the Activation it claims.
+    authorize_attempt(content, registry, result)?;
+
     // Every referenced value first. `Preserved` is unforgeable, so a body that
     // named content the store could not provide has no way to reach the
     // transaction below.
@@ -1608,6 +1656,51 @@ where
         transaction.admit(fate.id(), body)?;
     }
     Ok(transaction.finalize()?)
+}
+
+/// Refuses a terminal fact whose attempt no admitted `Waking` authorizes, or
+/// whose Activation the authorizing Waking disagrees with.
+///
+/// Composed from the ordinary trusted reads: [`RecordRegistry::enumerate`]
+/// lists the `Waking` family and each body is loaded through the CAS read that
+/// verifies it against the identity that named it, then decoded through the one
+/// decoder. There is no parallel index and nothing is written.
+fn authorize_attempt<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    result: &WakingResult,
+) -> Result<(), ExecutionRecordError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    for registered in registry.enumerate(Some(RecordKind::Waking))? {
+        let bytes = content.load(&registered.digest())?;
+        let waking = Waking::decode(&bytes).map_err(|error| {
+            ExecutionRecordError::Storage(StoreError::new(
+                registered.id().to_string(),
+                giwri_store::StoreErrorKind::MalformedTreeRecord(error.to_string()),
+            ))
+        })?;
+        if waking.waking() != result.waking() {
+            continue;
+        }
+        if waking.activation() != result.activation() {
+            return Err(ExecutionRecordError::Group(
+                TerminalGroupError::MisauthorizedActivation {
+                    attempt: result.waking(),
+                    authorized: waking.activation(),
+                    claimed: result.activation(),
+                },
+            ));
+        }
+        return Ok(());
+    }
+    Err(ExecutionRecordError::Group(
+        TerminalGroupError::UnauthorizedAttempt {
+            attempt: result.waking(),
+        },
+    ))
 }
 
 /// Refuses a pairing in which the attempt fact and the Activation fact would
@@ -1644,7 +1737,7 @@ mod tests {
     use crate::slot_observation::SlotFailure;
     use crate::terminal::{DispositionDetail, TerminalClassification};
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
-    use giwri_core::{ClockQuality, ExecutionContinuationId, RecordKind, TreeEntry, TreeRecord};
+    use giwri_core::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
     use giwri_definition::{RitualDocument, Summon};
     use giwri_sandbox::TerminalOutcome;
     use giwri_store::AssumedDurable;
@@ -1655,7 +1748,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 
     type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
@@ -1894,13 +1987,22 @@ mod tests {
     #[derive(Debug)]
     struct StopOnce {
         point: RegistryFailPoint,
+        skip: AtomicUsize,
         armed: AtomicBool,
     }
 
     impl StopOnce {
         fn at(point: RegistryFailPoint) -> Arc<Self> {
+            Self::at_after(point, 0)
+        }
+
+        /// Lets `skip` matching boundaries through before aborting the next
+        /// one, so a test can record its authorizing Waking through the same
+        /// observed registry and still interrupt a later transaction.
+        fn at_after(point: RegistryFailPoint, skip: usize) -> Arc<Self> {
             Arc::new(Self {
                 point,
+                skip: AtomicUsize::new(skip),
                 armed: AtomicBool::new(true),
             })
         }
@@ -1908,7 +2010,14 @@ mod tests {
 
     impl DurabilityObserver for StopOnce {
         fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
-            if point == self.point && self.armed.swap(false, AtomicOrdering::SeqCst) {
+            if point != self.point {
+                return Continue::Proceed;
+            }
+            if self.skip.load(AtomicOrdering::SeqCst) > 0 {
+                self.skip.fetch_sub(1, AtomicOrdering::SeqCst);
+                return Continue::Proceed;
+            }
+            if self.armed.swap(false, AtomicOrdering::SeqCst) {
                 return Continue::Abort;
             }
             Continue::Proceed
@@ -2088,6 +2197,18 @@ mod tests {
             RecordDecodeError::UnreadableValue {
                 member: "previous_waking".to_owned(),
                 value: "not-a-waking".to_owned(),
+            }
+        );
+
+        // The mirror of the ordinal-3-follows-nothing case: an ordinal-0 body
+        // that names a predecessor is equally self-contradictory, and must be
+        // a decode error rather than reaching `AttemptCoordinates::after(0, ..)`.
+        let contradictory = previous.replace(r#""attempt_ordinal":1"#, r#""attempt_ordinal":0"#);
+        assert_eq!(
+            Waking::decode(contradictory.as_bytes()).expect_err("refused"),
+            RecordDecodeError::UnexpectedShape {
+                member: "attempt_ordinal".to_owned(),
+                expected: "a first attempt (ordinal 0) names no previous_waking",
             }
         );
     }
@@ -2326,6 +2447,7 @@ mod tests {
         let plan = planned();
         let waking_id = WakingId::generate();
         store.preserve(DigestDomain::FileContent, b"tree").unwrap();
+        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
 
         let resolved = result_of(
             &plan,
@@ -2355,9 +2477,11 @@ mod tests {
         // A failed attempt that settles its Activation records a terminal
         // disposition instead, which carries no semantic value.
         let failed_plan = planned();
+        let failed_waking = WakingId::generate();
+        record_waking(&store, &registry, &waking_of(&failed_plan, failed_waking)).unwrap();
         let failed = result_of(
             &failed_plan,
-            WakingId::generate(),
+            failed_waking,
             TerminalClassification::detailed(DispositionDetail::timeout()),
             Vec::new(),
         );
@@ -2386,9 +2510,16 @@ mod tests {
         // unresolved: that is the recorded state meaning another attempt may
         // still be allowed.
         let retryable_plan = planned();
+        let retryable_waking = WakingId::generate();
+        record_waking(
+            &store,
+            &registry,
+            &waking_of(&retryable_plan, retryable_waking),
+        )
+        .unwrap();
         let retryable = result_of(
             &retryable_plan,
-            WakingId::generate(),
+            retryable_waking,
             TerminalClassification::detailed(DispositionDetail::spawn_failed()),
             Vec::new(),
         );
@@ -2481,11 +2612,14 @@ mod tests {
     #[test]
     fn an_interrupted_terminal_group_leaves_neither_record_authoritative() {
         let store = store();
-        let observer = StopOnce::at(RegistryFailPoint::BeforeFinalizationBarrier);
+        // The authorizing Waking's own transaction crosses the same boundary,
+        // so the observer lets that first one through and stops the terminal.
+        let observer = StopOnce::at_after(RegistryFailPoint::BeforeFinalizationBarrier, 1);
         let registry = MemoryRecordRegistry::observed_by(DurabilityObservation::by(observer));
         let plan = planned();
         let waking_id = WakingId::generate();
         store.preserve(DigestDomain::FileContent, b"tree").unwrap();
+        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
 
         let result = result_of(
             &plan,
@@ -2509,7 +2643,11 @@ mod tests {
             registry.lookup(fate.id()).unwrap().is_none(),
             "half a terminal group is never authoritative"
         );
-        assert!(registry.is_empty());
+        assert_eq!(
+            registry.enumerate(None).unwrap().len(),
+            1,
+            "only the authorizing Waking stands; the interrupted terminal recorded nothing"
+        );
 
         // CAS residue from the abandoned attempt proves nothing was recorded,
         // and the same group succeeds whole once the interruption is spent.
@@ -2524,6 +2662,104 @@ mod tests {
         assert!(registry.lookup(fate.id()).unwrap().is_some());
     }
 
+    /// A terminal fact must be authorized: no admitted Waking naming the
+    /// attempt means the result is forged history, and an admitted Waking for
+    /// a different Activation is misattribution. Both are refused before the
+    /// terminal can become authoritative.
+    #[test]
+    fn record_terminal_refuses_a_terminal_without_a_matching_authorized_waking() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let waking_id = WakingId::generate();
+
+        // No Waking admitted at all: unauthorized.
+        let orphan = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        let refused = record_terminal(&store, &registry, &orphan, None)
+            .expect_err("no admitted Waking authorizes this attempt");
+        assert!(matches!(
+            refused,
+            ExecutionRecordError::Group(TerminalGroupError::UnauthorizedAttempt { attempt })
+                if attempt == waking_id
+        ));
+        assert!(
+            refused
+                .to_string()
+                .contains("no admitted Waking authorizes")
+        );
+        assert!(registry.is_empty());
+
+        // A Waking is admitted for this attempt, but for a different
+        // Activation than the result attributes it to: misattribution.
+        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
+        let other_activation = planned();
+        let misattributed = result_of(
+            &other_activation,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        let refused = record_terminal(&store, &registry, &misattributed, None)
+            .expect_err("the authorizing Waking is for another Activation");
+        assert!(matches!(
+            refused,
+            ExecutionRecordError::Group(TerminalGroupError::MisauthorizedActivation {
+                attempt,
+                authorized,
+                claimed,
+            }) if attempt == waking_id
+                && authorized == plan.activation()
+                && claimed == other_activation.activation()
+        ));
+        assert!(refused.to_string().contains("was authorized for"));
+
+        // The authorized, correctly attributed terminal records.
+        let authorized = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        assert!(record_terminal(&store, &registry, &authorized, None).is_ok());
+    }
+
+    /// A `Waking` record whose body will not decode stops the authorization
+    /// read rather than being skipped: a body the engine cannot read is not a
+    /// body it may treat as absent when deciding whether an attempt was
+    /// authorized.
+    #[test]
+    fn an_undecodable_waking_record_stops_terminal_authorization() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+
+        // A body preserved under a Waking identity that is not a Waking record.
+        let preserved = store
+            .preserve(Waking::DOMAIN, b"not a canonical waking body")
+            .expect("preserves the residue");
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction
+            .admit(RecordId::generate(RecordKind::Waking), preserved)
+            .expect("staged");
+        transaction.finalize().expect("finalized");
+
+        let result = result_of(
+            &plan,
+            WakingId::generate(),
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        let refused = record_terminal(&store, &registry, &result, None)
+            .expect_err("an unreadable Waking record cannot be read past");
+        assert!(matches!(refused, ExecutionRecordError::Storage(_)));
+        assert!(std::error::Error::source(&refused).is_some());
+    }
+
     /// A body may never become authoritative naming content the store cannot
     /// provide, so the group refuses rather than recording a dangling
     /// reference.
@@ -2532,9 +2768,11 @@ mod tests {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let plan = planned();
+        let waking_id = WakingId::generate();
+        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
         let result = result_of(
             &plan,
-            WakingId::generate(),
+            waking_id,
             TerminalClassification::resolved(),
             vec![candidate("workspace", b"never preserved")],
         );
@@ -2547,7 +2785,12 @@ mod tests {
             "a storage refusal carries what the store said"
         );
         assert!(error.to_string().contains("no preserved value"));
-        assert!(registry.is_empty());
+        assert_eq!(
+            registry.enumerate(None).unwrap().len(),
+            1,
+            "only the authorizing Waking stands; the refused terminal recorded nothing"
+        );
+        assert!(registry.lookup(result.id()).unwrap().is_none());
 
         store
             .preserve(DigestDomain::FileContent, b"never preserved")

@@ -128,8 +128,20 @@ impl AttemptCoordinates {
     }
 
     /// The attempt following `previous`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `ordinal` is zero. Ordinal zero is the first attempt and
+    /// follows nothing ([`Self::first`]); an attempt that follows a
+    /// predecessor is necessarily a later ordinal. A contradictory pair is a
+    /// construction bug here; a decoded body carrying the same contradiction
+    /// is a decode error rather than a panic.
     #[must_use]
     pub const fn after(ordinal: u32, previous: WakingId) -> Self {
+        assert!(
+            ordinal != 0,
+            "AttemptCoordinates::after names a predecessor, so its ordinal cannot be zero"
+        );
         Self {
             ordinal,
             previous: Some(previous),

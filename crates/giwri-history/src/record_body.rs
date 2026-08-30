@@ -653,6 +653,12 @@ impl Scanner<'_> {
         if digits.len() > 1 && digits.starts_with('0') {
             return Err(self.malformed("a whole number carries no leading zero"));
         }
+        // The canonical encoder writes zero as `0`; `-0` is a second spelling
+        // of the same value and must not decode, or one canonical body would
+        // have two byte forms.
+        if digits == "0" && self.text[start..digits_from].contains('-') {
+            return Err(self.malformed("a record body carries no negative zero"));
+        }
         if self
             .peek()
             .is_some_and(|character| character == '.' || character == 'e' || character == 'E')
@@ -691,6 +697,13 @@ impl Scanner<'_> {
                     };
                     self.index += escaped.len_utf8();
                     value.push(decoded);
+                }
+                other if (other as u32) < 0x20 => {
+                    return Err(self.malformed(format!(
+                        "a record body carries no raw control character (U+{:04X}); the canonical \
+                         encoder escapes it",
+                        other as u32
+                    )));
                 }
                 other => value.push(other),
             }
@@ -1184,7 +1197,7 @@ mod tests {
         // A `\u` escape is well-formed JSON and is not a shape a history body
         // can produce, so the reader treats it as corruption.
         let unsupported_escape: &[u8] = b"{\"name\":\"a\\u0041b\"}";
-        let cases: [(&[u8], &str); 15] = [
+        let cases: [(&[u8], &str); 19] = [
             (br#"{"p":[7]}"#, "expected '\"'"),
             (b"[]", "expected '{'"),
             (b"{\"name\"}", "expected ':'"),
@@ -1217,6 +1230,30 @@ mod tests {
             (
                 br#"{"n":99999999999999999999}"#,
                 "the number does not fit a 64-bit whole number",
+            ),
+            // `-0` is a second spelling of zero the canonical encoder never
+            // emits, so it is corruption rather than a value to read.
+            (br#"{"n":-0}"#, "a record body carries no negative zero"),
+            // A raw tab inside a string is a control character the encoder
+            // escapes; accepting it would admit a non-canonical body spelling.
+            (
+                b"{\"name\":\"a\tb\"}",
+                "a record body carries no raw control character (U+0009); the canonical \
+                 encoder escapes it",
+            ),
+            // And a raw newline, the other control character the escape path
+            // decodes but the scanner must not accept unescaped.
+            (
+                b"{\"name\":\"a\nb\"}",
+                "a record body carries no raw control character (U+000A); the canonical \
+                 encoder escapes it",
+            ),
+            // The low bound of the class, so the whole U+0000..=U+001F range
+            // is pinned rather than only the two the escape path names.
+            (
+                b"{\"name\":\"a\x00b\"}",
+                "a record body carries no raw control character (U+0000); the canonical \
+                 encoder escapes it",
             ),
         ];
 

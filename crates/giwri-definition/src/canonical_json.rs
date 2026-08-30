@@ -39,6 +39,10 @@ use std::fmt::Write as _;
 /// Appendix B note (1) recommends staying within.
 const SAFE_INTEGER_MAGNITUDE: i64 = 9_007_199_254_740_991;
 
+/// The same bound as an exactly representable `f64`, for range-checking a
+/// parsed number before it is read as an integer.
+const SAFE_INTEGER_MAGNITUDE_F64: f64 = 9_007_199_254_740_991.0;
+
 /// The first integer double precision no longer represents exactly: 2^53, one
 /// above [`SAFE_INTEGER_MAGNITUDE`].
 const EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
@@ -293,9 +297,25 @@ impl CanonicalJson {
 
     /// An object built from members whose names are already known distinct —
     /// literal record keys, or the keys of a map that cannot hold duplicates.
+    ///
+    /// # Panics
+    ///
+    /// Panics when two members share a name. The name states the caller's
+    /// precondition; a duplicate here is a construction bug, not authored
+    /// input (which reaches [`Self::object`], the fallible door). A silent
+    /// accept would let a canonical body carry a repeated key that
+    /// [`Self::parse`] would reject.
     #[must_use]
     pub fn object_of_distinct_members(members: Vec<(String, Self)>) -> Self {
-        Self(Value::Object(sort_members(members)))
+        let sorted = sort_members(members);
+        for pair in sorted.windows(2) {
+            assert!(
+                pair[0].0 != pair[1].0,
+                "object_of_distinct_members was given a duplicate member name '{}'",
+                pair[0].0
+            );
+        }
+        Self(Value::Object(sorted))
     }
 
     /// The canonical form of the one RFC 8259 JSON document `bytes` holds.
@@ -359,15 +379,22 @@ impl CanonicalJson {
     #[must_use]
     pub fn integral(&self) -> Option<i64> {
         match &self.0 {
-            Value::Number(value) if value.fract() == 0.0 =>
+            Value::Number(value)
+                if value.fract() == 0.0
+                    && *value >= -SAFE_INTEGER_MAGNITUDE_F64
+                    && *value <= SAFE_INTEGER_MAGNITUDE_F64 =>
             {
                 #[expect(
                     clippy::cast_possible_truncation,
-                    reason = "a saturating cast is the honest answer for a magnitude no \
-                              canonical integer reaches; the encoder clamps at ±(2^53 − 1)"
+                    reason = "the guard above admits only magnitudes the encoder represents \
+                              exactly, so this cast is lossless rather than saturating"
                 )]
                 Some(*value as i64)
             }
+            // A parsed exponent-form number such as 1e20 is a finite f64 with
+            // no fractional part but is not an integer this codec represents:
+            // answering it would silently substitute a saturated value, so it
+            // is reported as not-an-integral instead.
             _ => None,
         }
     }
@@ -835,6 +862,58 @@ mod tests {
 
     fn encoded(value: &CanonicalJson) -> String {
         String::from_utf8(value.to_canonical_bytes()).unwrap()
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate member name 'a'")]
+    fn object_of_distinct_members_refuses_a_duplicate_name() {
+        // The infallible constructor states distinctness as its precondition;
+        // violating it is a construction bug, not a value to encode. Without
+        // this the body would carry a repeated key that `parse` rejects.
+        let _ = CanonicalJson::object_of_distinct_members(vec![
+            member("a", CanonicalJson::integer(1)),
+            member("a", CanonicalJson::integer(2)),
+        ]);
+    }
+
+    #[test]
+    fn integral_answers_only_within_the_exact_integer_range() {
+        assert_eq!(CanonicalJson::integer(7).integral(), Some(7));
+        assert_eq!(CanonicalJson::integer(0).integral(), Some(0));
+        assert_eq!(CanonicalJson::integer(-7).integral(), Some(-7));
+        assert_eq!(
+            CanonicalJson::exact_integer(SAFE_INTEGER_MAGNITUDE)
+                .unwrap()
+                .integral(),
+            Some(SAFE_INTEGER_MAGNITUDE)
+        );
+        assert_eq!(
+            CanonicalJson::exact_integer(-SAFE_INTEGER_MAGNITUDE)
+                .unwrap()
+                .integral(),
+            Some(-SAFE_INTEGER_MAGNITUDE)
+        );
+
+        // A parsed exponent-form number sits above the exact-integer range:
+        // it is a whole f64, but not an integral this codec represents, so it
+        // must not be cast into a saturated i64.
+        let huge = CanonicalJson::parse(b"1e20").unwrap();
+        assert_eq!(
+            huge.integral(),
+            None,
+            "1e20 must not silently become i64::MAX"
+        );
+        let tiny = CanonicalJson::parse(b"-1e20").unwrap();
+        assert_eq!(
+            tiny.integral(),
+            None,
+            "-1e20 must not silently become i64::MIN"
+        );
+
+        // A number with a fractional part is not integral, as before.
+        assert_eq!(CanonicalJson::number(1.5).unwrap().integral(), None);
+        // A non-number is not integral.
+        assert_eq!(CanonicalJson::string("7").integral(), None);
     }
 
     /// RFC 8785 §3.2.2/§3.2.3/§3.2.4: the specification's own worked example,

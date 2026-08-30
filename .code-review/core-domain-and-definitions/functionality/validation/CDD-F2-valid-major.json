@@ -1,0 +1,7 @@
+{
+  "claim_id": "CDD-F2",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "Integral reader saturates large JSON numbers into a false i64",
+  "analysis": "CanonicalJson::integral in crates/giwri-definition/src/canonical_json.rs checks only whether the stored f64 has zero fractional part, then casts it directly to i64. Rust's float-to-integer cast saturates out-of-range finite values, so an integral value such as 1e20 is returned as Some(i64::MAX), while a sufficiently negative value is returned as Some(i64::MIN), rather than being rejected or reported as unavailable. The parser reaches this state because exponent-form JSON is passed to CanonicalJson::number, which accepts any finite f64 without an i64-range check. Thus authored JSON can silently change a numeric field when callers use integral(). The major severity is appropriate because this is a lossy, silent value interpretation at a shared canonical-value boundary. integral() should perform a checked range conversion and return None (or expose a typed conversion error), with boundary tests around both i64 limits and large exponent values."
+}

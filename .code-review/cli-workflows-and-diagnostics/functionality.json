@@ -1,0 +1,15 @@
+{
+  "subsystem": "CLI Workflows and Diagnostics",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The visible CLI composition is generally coherent, but the new event-stream path silently discards output failures, so an invocation can report success after failing to deliver its requested authoritative event stream.",
+  "findings": [
+    {
+      "claim_id": "CWD-F1",
+      "title": "Event-stream write failures are silently ignored",
+      "severity": "Major",
+      "location": "crates/giwri-cli/src/awaken_command.rs",
+      "description": "The `--events` contract is implemented by `write_event`, but the function discards the result of `writeln!(out, ...)` with `let _ =`. If stdout is closed, full, or otherwise returns an I/O error (for example, a downstream consumer stops reading the NDJSON stream), the event is lost while traversal continues. The command can then emit a successful terminal payload and exit 0 even though the requested event stream was not delivered, and it may continue executing later Summons after the stream has already failed. This makes the streaming output an unreliable record of authoritative execution facts and hides a normal CLI failure from callers.",
+      "suggestion": "Make event rendering return `io::Result<()>` (or an `ExecError` carrying the write failure), propagate it from both `ActivationDecider::decide` and `skip`, and have the top-level renderer stop/report the command failure. If the intended policy is to tolerate a broken pipe, handle that explicitly and terminate with the platform's documented broken-pipe behavior rather than silently claiming success."
+    }
+  ]
+}

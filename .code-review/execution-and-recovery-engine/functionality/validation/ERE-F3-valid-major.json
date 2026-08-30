@@ -1,0 +1,7 @@
+{
+  "claim_id": "ERE-F3",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "Harvested symlink evidence is stored in the file-content domain",
+  "analysis": "The issue is present in `crates/giwri-exec/src/exec_records.rs`. `harvest_evidence` preserves every non-directory candidate through `preserve_leaf`, and `preserve_leaf` always calls `store.preserve(DigestDomain::FileContent, &bytes)`. However, symlink entries are read by `leaf_content` as their raw unresolved target bytes and are classified as `TreeEntryKind::Symlink`; the capture-side identity contract uses the entry kind's child domain for such values. Consequently, a harvested symlink is recorded with kind `Symlink` but its value digest is in the file-content domain rather than the symlink-target domain. Since the digest domain is part of content identity, the harvested value does not match the identity expected for a symlink and can be rejected or misinterpreted by consumers that use the entry kind to materialize or validate it. The existing test checks the symlink target bytes but not the digest domain. `preserve_leaf` should select the domain from the observed entry kind, using the symlink-target domain for symlinks and the appropriate file/executable domain for other leaf kinds, with a regression assertion for a harvested symlink's domain. The major severity is appropriate because this can make changed symlink evidence unusable despite successful harvesting and recording."
+}

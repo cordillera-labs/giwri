@@ -52,6 +52,10 @@ pub enum ExecErrorKind {
     /// Kernel-enforced isolation is unavailable on this host and
     /// `--unsandboxed` was not given.
     SandboxUnavailable(String),
+    /// The packaged sandbox helper is not one the host will confine — it is a
+    /// symlink, not root-owned, or writable by an unprivileged user — so it is
+    /// refused as a tamper indicator rather than trusted to isolate a payload.
+    SandboxHelperUnauthenticated(String),
     /// The mutable project root could not be observed truthfully.
     CaptureObservation(String),
     /// A Capture observation could not be canonicalized.
@@ -152,6 +156,12 @@ impl fmt::Display for ExecErrorKind {
                 "kernel-enforced isolation is unavailable on this host: {message}; pass \
                  --unsandboxed to run without it, or provide a host that supports user, mount, \
                  and PID namespaces plus Landlock"
+            ),
+            Self::SandboxHelperUnauthenticated(message) => write!(
+                f,
+                "the packaged sandbox helper is not one this host will confine: {message}; a \
+                 packaged helper must be a root-owned, non-symlink file no unprivileged user can \
+                 replace, or a payload could run outside the kernel boundary"
             ),
             // Every one of these wraps a foreign crate's own, already
             // located `Display` rendering (the executor, sandbox, Capture,
@@ -323,6 +333,12 @@ mod tests {
                 "kernel-enforced isolation is unavailable on this host: no landlock; pass \
                  --unsandboxed to run without it, or provide a host that supports user, mount, \
                  and PID namespaces plus Landlock",
+            ),
+            (
+                ExecErrorKind::SandboxHelperUnauthenticated("world-writable".to_owned()),
+                "the packaged sandbox helper is not one this host will confine: world-writable; a \
+                 packaged helper must be a root-owned, non-symlink file no unprivileged user can \
+                 replace, or a payload could run outside the kernel boundary",
             ),
             (ExecErrorKind::CaptureObservation("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureEncoding("bad".to_owned()), "bad"),

@@ -166,3 +166,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The history half of this CLI is mid-revocabulary — `docs/history-identity-vocabulary.md`'s Grimoire/Bloodline/Scion/Chronicle/Quill/Strand names are settled, and the `ritual` command group still spells its surface in the older terms. Adding a second question family in the older spelling would double the surface that later has to be renamed, and choosing the new spelling here alone would leave one binary answering the same domain two ways.
 - **Until then:** `giwri ritual status` and `giwri ritual verify` report what the store holds and whether it is sound; neither explains *why* one history fact follows from another.
 - **Status:** Pending
+
+## Descriptor-based scope binding (TOCTOU) (2026-08-30)
+- **Deferred from:** PR #40 review finding SHI-S2; `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs` `bind_scope`.
+- **What:** `bind_scope` resolves a scope source with `fs::metadata` (following symlinks) and later passes the original path to `mount`; between the inspection, target creation, and the mount an attacker who can alter the source path or its symlink components could redirect the bind to an object other than the one inspected and authorized.
+- **Why deferred:** the sound fix is stable-descriptor resolution — `open`/`openat`-style handles and a descriptor-based bind (`open_tree`/`move_mount` where available) — which is a helper redesign rather than a drive-by, and the racing writer must already hold write access to the scope source on the host. It deserves its own slice with a race-focused test.
+- **Prerequisite:** a decision on the minimum kernel/`nix` surface for descriptor-based mounts, and a symlink policy (canonicalize-and-revalidate vs refuse) stated in `docs/execution-sandbox-isolation.md`.

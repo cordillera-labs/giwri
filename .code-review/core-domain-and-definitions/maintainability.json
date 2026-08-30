@@ -1,0 +1,15 @@
+{
+  "subsystem": "Core Domain and Definitions",
+  "specialization": "Maintainability & Patterns",
+  "summary": "The changes centralize several domain contracts effectively. One maintainability hazard remains: closed-vocabulary encoding tables are described as compiler-checked but are not exhaustive, so future enum extensions can silently produce invalid canonical keywords.",
+  "findings": [
+    {
+      "claim_id": "CDD-M1",
+      "title": "Vocabulary tables are not actually exhaustive",
+      "severity": "Minor",
+      "location": "crates/giwri-definition/src/authority_envelope.rs",
+      "description": "The module says the fixed-size arrays let the compiler check that every enum variant is covered, but Rust only checks the declared array length; it does not compare the table entries with an enum. Adding a new variant without updating a table therefore compiles, and keyword() returns the empty string for that variant. The resulting canonical record can contain an empty vocabulary value and acquire an identity rather than failing at the extension point. The tests iterate the tables themselves, so they also do not detect a newly added enum variant omitted from a table.",
+      "suggestion": "Use exhaustive match functions for each enum (or a macro that generates both the enum-to-keyword match and the reverse table), so adding a variant causes a compile error until its spelling is defined. At minimum, add explicit tests over every enum variant and make an unmapped value return a typed error instead of an empty string."
+    }
+  ]
+}
