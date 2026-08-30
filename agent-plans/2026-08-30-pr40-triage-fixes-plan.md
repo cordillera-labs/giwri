@@ -1,7 +1,7 @@
 # Plan: PR #40 review triage — confirmed-finding fixes
 
 **Date:** 2026-08-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Fix the confirmed findings from the PR #40 multi-agent review triage on `feat/m2-integration` and merge up the stack: helper-provenance gating for sandbox selection, canonical-decoder strictness, terminal-record authorization, canonical-JSON constructor/reader invariants, attempt-coordinate invariants, retry-ordinal exhaustion, pre-epoch time saturation, mount-order safety in the sandbox helper, non-Linux compilation of the helper crate, and the roadmap's implemented-versus-validated wording. Where a finding's whole class is mechanically detectable, add the detector beside the fix.
 **Consumes:** the PR #40 review triage (session record); findings SHI-S1, DSH-F1, ERE-S1, CDD-F1, CDD-F2, CDD-F3, ERE-F1, ERE-F2, SHI-F1, SHI-F2, WPV-M3. CWD-F1 already fixed with the dylint seed corpus.
 **Does not implement:** SHI-S2 (TOCTOU-hardened descriptor-based scope binding — deferred with a `DEFERRED.md` entry; a helper redesign, not a drive-by); CDD-M1 (match-exhaustive vocabulary encoders); the rejected findings ERE-F3 (false positive: `child_domain()` maps `Symlink → FileContent` by design) and WPV-M2 (the lexical exemption is the accepted #20 design).
@@ -34,4 +34,4 @@
 
 ### 3. Validation and propagation
 - [x] Full gate on `feat/m2-integration`: architecture check, fmt, pedantic clippy, workspace tests, `scripts/coverage.sh`.
-- [ ] Merge up `feat/m2.1-integration` and `feat/m2.2-integration`; full gate plus `scripts/dylint.sh` on the top of the stack; push all three; reply on PR #40 with the fix inventory.
+- [x] Merge up `feat/m2.1-integration` and `feat/m2.2-integration`; full gate plus `scripts/dylint.sh` on the top of the stack; push all three; reply on PR #40 with the fix inventory.
