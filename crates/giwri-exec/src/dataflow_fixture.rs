@@ -11,7 +11,9 @@ use giwri_core::{
     TreeRecord,
 };
 use giwri_definition::{AccessMode, EdgeBinding, Name, ValueSource, ViewPath};
-use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry, PhysicalObjectStore};
+use giwri_store::{
+    AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry, PhysicalObjectStore,
+};
 
 use crate::input_conflict::InputConflictFact;
 use crate::input_resolution::{
@@ -19,9 +21,12 @@ use crate::input_resolution::{
 };
 use crate::projection::{Coherence, ImmutableValue, Overlap, Projection, compose};
 
-pub(crate) fn store() -> (ContentStore<MemoryObjectStore>, MemoryRecordRegistry) {
+pub(crate) fn store() -> (
+    ContentStore<AssumedDurable<MemoryObjectStore>>,
+    MemoryRecordRegistry,
+) {
     (
-        ContentStore::new(MemoryObjectStore::new()),
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new())),
         MemoryRecordRegistry::new(),
     )
 }

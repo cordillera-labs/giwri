@@ -574,6 +574,7 @@ impl fmt::Display for RecoveryState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assumed_durable::AssumedDurable;
     use crate::content::Preserved;
     use crate::memory_registry::MemoryRecordRegistry;
     use crate::object_store::{ObjectStat, ObjectStoreCapabilities, PutOutcome};
@@ -586,14 +587,14 @@ mod tests {
     /// A content store and an authority over it, both in memory, so a test can
     /// arrange exactly the recovered state it wants to classify.
     struct Project {
-        content: ContentStore<MemoryObjectStore>,
+        content: ContentStore<AssumedDurable<MemoryObjectStore>>,
         registry: MemoryRecordRegistry,
     }
 
     impl Project {
         fn new() -> Self {
             Self {
-                content: ContentStore::new(MemoryObjectStore::new()),
+                content: ContentStore::new(AssumedDurable::new(MemoryObjectStore::new())),
                 registry: MemoryRecordRegistry::new(),
             }
         }
@@ -935,7 +936,7 @@ mod tests {
 
     #[test]
     fn an_authority_that_cannot_be_enumerated_stops_the_walk_too() {
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = RefusingRegistry;
         content
             .preserve(DigestDomain::FileContent, b"a preserved body")
@@ -989,7 +990,7 @@ mod tests {
 
     #[test]
     fn a_registry_that_cannot_answer_during_classification_reaches_the_caller() {
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let sound = verify(&content, &MemoryRecordRegistry::new());
         assert!(sound.is_clean(), "the report itself is clean");
 

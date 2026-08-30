@@ -433,14 +433,15 @@ mod tests {
     use super::*;
     use crate::execution_view::ResolvedScope;
     use giwri_definition::{BindingKind, ViewPath};
+    use giwri_store::AssumedDurable;
     use giwri_store::MemoryObjectStore;
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     fn name(value: &str) -> Name {

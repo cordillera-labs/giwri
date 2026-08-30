@@ -985,6 +985,7 @@ mod tests {
         TreeEntry, TreeRecord,
     };
     use giwri_definition::ProjectConfig;
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry, RecordingDurability,
         RegistryFailPoint, verify,
@@ -994,10 +995,10 @@ mod tests {
     use std::sync::Arc;
     use tempfile::TempDir;
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     fn authority() -> AuthorityContext {
@@ -1616,7 +1617,7 @@ mod tests {
         let root = project();
         let tree = source(&store, root.path());
         let entries = store.load_tree(&tree).expect("loads");
-        let hollow = ContentStore::new(MemoryObjectStore::new());
+        let hollow = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         hollow
             .preserve(DigestDomain::Tree, &entries.encode())
             .expect("only the tree record is preserved");

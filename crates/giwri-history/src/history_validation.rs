@@ -909,6 +909,7 @@ mod tests {
     use crate::history_fixture as fixture;
     use crate::history_query::{Selection, scion};
     use crate::record_body::HistoryName;
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         ContentStore, DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry,
         RecordingDurability, RegistryFailPoint,
@@ -1447,7 +1448,7 @@ mod tests {
     /// become visible together, or neither does.
     #[test]
     fn a_grimoire_and_its_initial_root_finalize_together_or_not_at_all() {
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let observer = Arc::new(RecordingDurability::aborting_at_registry(
             RegistryFailPoint::BeforeFinalizationBarrier,
         ));
@@ -1640,7 +1641,7 @@ mod tests {
     /// next read.
     #[test]
     fn an_observation_whose_storage_failed_never_reaches_the_history() {
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::observed_by(giwri_store::DurabilityObservation::by(
             std::sync::Arc::new(StopAtFinalization),
         ));

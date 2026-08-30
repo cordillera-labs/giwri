@@ -1647,6 +1647,7 @@ mod tests {
     use giwri_core::{ClockQuality, ExecutionContinuationId, RecordKind, TreeEntry, TreeRecord};
     use giwri_definition::{RitualDocument, Summon};
     use giwri_sandbox::TerminalOutcome;
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
         MemoryRecordRegistry, RegistryFailPoint,
@@ -1656,10 +1657,10 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     fn name(value: &str) -> Name {

@@ -759,12 +759,13 @@ fn racing_transactions_all_become_authoritative(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assumed_durable::AssumedDurable;
     use crate::content::ContentStore;
     use crate::memory_objects::MemoryObjectStore;
     use crate::memory_registry::MemoryRecordRegistry;
 
-    fn bodies() -> ContentStore<MemoryObjectStore> {
-        ContentStore::new(MemoryObjectStore::new())
+    fn bodies() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     /// One operation a deliberately broken registry refuses.

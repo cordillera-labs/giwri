@@ -245,6 +245,7 @@ fn converges(existing: Option<&RegisteredRecord>, admitted: &RegisteredRecord) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assumed_durable::AssumedDurable;
     use crate::content::ContentStore;
     use crate::memory_objects::MemoryObjectStore;
     use crate::record_registry::PreservedContent;
@@ -252,11 +253,11 @@ mod tests {
     use giwri_core::DigestDomain;
     use std::sync::Arc;
 
-    fn bodies() -> ContentStore<MemoryObjectStore> {
-        ContentStore::new(MemoryObjectStore::new())
+    fn bodies() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
-    fn body(store: &ContentStore<MemoryObjectStore>, bytes: &[u8]) -> Preserved {
+    fn body(store: &ContentStore<AssumedDurable<MemoryObjectStore>>, bytes: &[u8]) -> Preserved {
         store
             .preserve_body(DigestDomain::FileContent, bytes)
             .expect("preserves a record body")

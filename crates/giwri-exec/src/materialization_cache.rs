@@ -351,11 +351,12 @@ impl MaterializationCache {
 mod tests {
     use super::*;
     use giwri_core::DigestDomain;
+    use giwri_store::AssumedDurable;
     use giwri_store::MemoryObjectStore;
     use std::os::unix::fs::MetadataExt as _;
 
-    fn store() -> ContentStore<MemoryObjectStore> {
-        ContentStore::new(MemoryObjectStore::new())
+    fn store() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     #[test]

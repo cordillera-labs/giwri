@@ -56,7 +56,7 @@ impl From<ObservationIdError> for RecordIdError {
 /// that a domain can mint for itself. It is also complete over the accepted
 /// V1 persistence model rather than over what any one milestone has
 /// implemented: every independently created authoritative observation that
-/// [`docs/record-registry-semantics.md`] admits to the RecordRegistry —
+/// `docs/record-registry-semantics.md` admits to the `RecordRegistry` —
 /// history, execution, mapped expansion, Capture/Publish, and the
 /// Promotion/Interment/Resurrection lifecycle — already has its family here,
 /// so a later milestone extends bodies, never this vocabulary, to persist
@@ -327,7 +327,10 @@ mod tests {
             NotARecord(&'static str),
         }
         let standing = [
-            ("GraphInstanceId", Standing::Family(RecordKind::GraphInstance)),
+            (
+                "GraphInstanceId",
+                Standing::Family(RecordKind::GraphInstance),
+            ),
             (
                 "ExecutionContinuationId",
                 Standing::Family(RecordKind::ExecutionContinuation),

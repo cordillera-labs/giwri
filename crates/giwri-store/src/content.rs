@@ -30,7 +30,7 @@
 //! arrangement become part of what a `ContentDigest` means.
 
 use crate::durability::{DurabilityObservation, FailPoint};
-use crate::object_store::PhysicalObjectStore;
+use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
 use crate::record_registry::PreservedContent;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
 use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
@@ -75,7 +75,10 @@ pub fn physical_identity(digest: &ContentDigest) -> StorageObjectId {
 /// A value of this type can only come from a successful
 /// [`ContentStore::preserve`]. It is not constructible anywhere else, including
 /// elsewhere in this crate, so a caller cannot assemble one from a digest it
-/// merely happens to know.
+/// merely happens to know. Nor can a store mint one over an adapter that does
+/// not claim [`ObjectStoreProperty::DurableAfterAck`]: Preserve refuses first,
+/// so the proof is only ever produced behind a durability barrier the adapter
+/// has promised to cross.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Preserved(ContentDigest);
 
@@ -97,6 +100,27 @@ impl Preserved {
     #[cfg(test)]
     pub(crate) const fn forged_for(digest: ContentDigest) -> Self {
         Self(digest)
+    }
+}
+
+/// Refuses, before any byte is written, a Preserve of `digest` through an
+/// adapter whose `capabilities` do not claim
+/// [`ObjectStoreProperty::DurableAfterAck`].
+///
+/// # Errors
+///
+/// Returns [`StoreErrorKind::DurabilityNotClaimed`] located at `digest`.
+fn require_durability_claim(
+    capabilities: ObjectStoreCapabilities,
+    digest: &ContentDigest,
+) -> StoreResult<()> {
+    if capabilities.claims(ObjectStoreProperty::DurableAfterAck) {
+        Ok(())
+    } else {
+        Err(StoreError::new(
+            digest.to_string(),
+            StoreErrorKind::DurabilityNotClaimed,
+        ))
     }
 }
 
@@ -147,11 +171,17 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
     ///
     /// # Errors
     ///
-    /// Returns whatever storage failure prevented the value from becoming
-    /// durable, or [`StoreErrorKind::DurabilityInterrupted`] when an observer
-    /// stopped the insertion at a named boundary.
+    /// Returns [`StoreErrorKind::DurabilityNotClaimed`], before any byte is
+    /// written, when the physical adapter does not claim
+    /// [`ObjectStoreProperty::DurableAfterAck`]: an adapter that cannot
+    /// promise the bytes survive a crash cannot complete a Preserve, whatever
+    /// its write returned. Otherwise returns whatever storage failure prevented
+    /// the value from becoming durable, or
+    /// [`StoreErrorKind::DurabilityInterrupted`] when an observer stopped the
+    /// insertion at a named boundary.
     pub fn preserve(&self, domain: DigestDomain, bytes: &[u8]) -> StoreResult<Preserved> {
         let digest = ContentDigest::compute(domain, bytes);
+        require_durability_claim(self.objects.capabilities(), &digest)?;
         self.objects
             .put_if_absent(&physical_identity(&digest), bytes)?;
         self.observation
@@ -210,16 +240,66 @@ impl<P: PhysicalObjectStore + Send + Sync> PreservedContent for ContentStore<P> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assumed_durable::AssumedDurable;
     use crate::durability::RecordingDurability;
     use crate::local_objects::LocalObjectStore;
     use crate::memory_objects::MemoryObjectStore;
-    use crate::object_store::{ObjectStat, ObjectStoreCapabilities, PutOutcome};
+    use crate::object_store::{
+        ObjectStat, ObjectStoreCapabilities, PhysicalObjectStore, PutOutcome,
+    };
     use crate::store_error::assert_kind;
     use std::sync::Arc;
     use tempfile::TempDir;
 
-    fn memory() -> ContentStore<MemoryObjectStore> {
-        ContentStore::new(MemoryObjectStore::new())
+    /// The fast semantic fixture: memory, with durability *assumed* so that
+    /// Preserve can be exercised at all. Nothing here is evidence about crash
+    /// survival; the tests over `observed_local` are.
+    fn memory() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
+    }
+
+    /// The seam the durability contract becomes load-bearing at: an adapter
+    /// that does not claim `DurableAfterAck` cannot complete a Preserve, so
+    /// no `Preserved` — and therefore no registry admission — can ever rest
+    /// on `MemoryObjectStore` as it honestly defines itself.
+    #[test]
+    fn an_adapter_that_does_not_claim_durability_cannot_mint_a_preserved_proof() {
+        let store = ContentStore::new(MemoryObjectStore::new());
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"never durable");
+
+        let refused = store
+            .preserve(DigestDomain::FileContent, b"never durable")
+            .expect_err("a non-durable adapter cannot complete a Preserve");
+        assert_eq!(refused.kind(), &StoreErrorKind::DurabilityNotClaimed);
+        assert_eq!(refused.location(), digest.to_string());
+        assert!(
+            !store.contains(&digest).expect("answers"),
+            "the refusal happens before any byte is written"
+        );
+        assert!(
+            store.physical_objects().is_empty(),
+            "nothing reached the adapter"
+        );
+
+        let through_the_trait: &dyn PreservedContent = &store;
+        assert_eq!(
+            through_the_trait
+                .preserve_body(DigestDomain::FileContent, b"never durable")
+                .expect_err("the registry-facing view refuses identically")
+                .kind(),
+            &StoreErrorKind::DurabilityNotClaimed
+        );
+        assert!(
+            !through_the_trait.holds_body(&digest).expect("answers"),
+            "and holds nothing, because nothing was ever written"
+        );
+        assert_eq!(
+            store
+                .load(&digest)
+                .expect_err("reading what was refused is an ordinary miss")
+                .kind(),
+            &StoreErrorKind::MissingContent
+        );
     }
 
     /// A content store on disk, beside the observer watching it.
@@ -522,7 +602,9 @@ mod tests {
             }
 
             fn capabilities(&self) -> ObjectStoreCapabilities {
-                ObjectStoreCapabilities::none()
+                // It claims durability so the refusal reached is the write's
+                // own rather than the missing-claim refusal ahead of it.
+                ObjectStoreCapabilities::claiming(&[ObjectStoreProperty::DurableAfterAck])
             }
         }
 
@@ -545,8 +627,8 @@ mod tests {
         );
         assert_eq!(
             RefusingObjectStore.capabilities(),
-            ObjectStoreCapabilities::none(),
-            "an adapter that refuses everything promises nothing"
+            ObjectStoreCapabilities::claiming(&[ObjectStoreProperty::DurableAfterAck]),
+            "an adapter that refuses everything promises only what lets the refusal be reached"
         );
         assert_eq!(
             RefusingObjectStore.stat(&physical_identity(&digest)),

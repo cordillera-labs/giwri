@@ -704,12 +704,13 @@ mod tests {
     use super::*;
     use crate::materialization_cache::CopyMechanism;
     use giwri_core::{DigestDomain, TreeEntry, TreeRecord};
+    use giwri_store::AssumedDurable;
     use giwri_store::{MemoryObjectStore, Preserved, StoreErrorKind};
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     fn path(value: &str) -> ViewPath {
