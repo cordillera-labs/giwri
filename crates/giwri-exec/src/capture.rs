@@ -408,6 +408,7 @@ mod tests {
     use giwri_core::{
         ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
     };
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry, RecordingDurability,
         RegistryFailPoint, verify,
@@ -416,10 +417,10 @@ mod tests {
     use std::sync::Arc;
     use tempfile::TempDir;
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     fn authority() -> AuthorityContext {

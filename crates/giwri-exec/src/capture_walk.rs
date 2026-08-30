@@ -443,14 +443,15 @@ fn sorted_names(host: &Path) -> Result<Vec<String>, CaptureError> {
 mod tests {
     use super::*;
     use giwri_definition::ProjectConfig;
+    use giwri_store::AssumedDurable;
     use giwri_store::MemoryObjectStore;
     use std::os::unix::net::UnixListener;
     use tempfile::TempDir;
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     fn config(capture: &str) -> ProjectConfig {
@@ -1017,7 +1018,7 @@ mod tests {
             FailPoint::BeforeAcknowledgement,
         ));
         let store = ContentStore::observed_by(
-            MemoryObjectStore::new(),
+            AssumedDurable::new(MemoryObjectStore::new()),
             DurabilityObservation::by(observer.clone()),
         );
         let root = project();

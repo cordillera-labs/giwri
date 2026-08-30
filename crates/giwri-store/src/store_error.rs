@@ -44,6 +44,12 @@ pub enum StoreErrorKind {
     /// operation is interrupted, not failed: whatever durable state exists is
     /// exactly the state a crash at that boundary would have left.
     DurabilityInterrupted(FailPoint),
+    /// Preserve was asked of a physical adapter that does not claim to keep
+    /// acknowledged bytes across a crash. A successful Preserve *means* the
+    /// value is durable, so an adapter without that promise cannot complete
+    /// one; refusing here is what keeps a `Preserved` proof unforgeable by a
+    /// backend that merely returned from a write.
+    DurabilityNotClaimed,
     /// No preserved value is stored under this content identity.
     MissingContent,
     /// The bytes stored under a content identity are not the bytes that
@@ -99,6 +105,7 @@ impl StoreErrorKind {
             Self::UnexpectedStoreEntry(_) => "unexpected_store_entry",
             Self::ObjectIdentityConflict => "object_identity_conflict",
             Self::DurabilityInterrupted(_) => "durability_interrupted",
+            Self::DurabilityNotClaimed => "durability_not_claimed",
             Self::MissingContent => "missing_content",
             Self::ContentDigestMismatch => "content_digest_mismatch",
             Self::TransactionInterrupted(_) => "transaction_interrupted",
@@ -134,6 +141,9 @@ impl fmt::Display for StoreErrorKind {
             Self::DurabilityInterrupted(point) => {
                 write!(f, "the durability observer stopped the operation {point}")
             }
+            Self::DurabilityNotClaimed => f.write_str(
+                "the physical adapter does not claim durability after acknowledgement, so it cannot complete a Preserve",
+            ),
             Self::MissingContent => {
                 f.write_str("no preserved value is stored under this content identity")
             }
@@ -333,6 +343,10 @@ mod tests {
                 StoreErrorKind::DurabilityInterrupted(FailPoint::BeforePhysicalWrite),
                 "durability_interrupted",
             ),
+            (
+                StoreErrorKind::DurabilityNotClaimed,
+                "durability_not_claimed",
+            ),
             (StoreErrorKind::MissingContent, "missing_content"),
             (
                 StoreErrorKind::ContentDigestMismatch,
@@ -404,6 +418,10 @@ mod tests {
                 StoreErrorKind::DurabilityInterrupted(FailPoint::BeforeDurabilityBarrier),
                 "the durability observer stopped the operation before the durability barrier"
                     .to_owned(),
+            ),
+            (
+                StoreErrorKind::DurabilityNotClaimed,
+                "the physical adapter does not claim durability after acknowledgement, so it cannot complete a Preserve".to_owned(),
             ),
             (
                 StoreErrorKind::MissingContent,

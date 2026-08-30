@@ -549,6 +549,7 @@ impl From<InputResolutionError> for ConflictGroupOutcome {
 mod tests {
     use super::*;
     use crate::dataflow_fixture as fixture;
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry, RecordingDurability,
         RegistryFailPoint, verify,
@@ -782,7 +783,7 @@ mod tests {
 
     #[test]
     fn a_group_that_would_not_be_one_truthful_fact_is_refused_before_anything_is_preserved() {
-        let store = ContentStore::new(MemoryObjectStore::new());
+        let store = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
         let (values, _) = fixture::store();
         let fact = fixture::simple_conflict(&values);
