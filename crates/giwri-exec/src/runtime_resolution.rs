@@ -999,7 +999,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "ProviderAuthority requires the exact RuntimeResolution admission")]
     fn an_unrelated_admission_grants_no_provider_authority() {
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
         let preserved = content
             .preserve(RuntimeResolution::DOMAIN, b"{\"schema\":1}")

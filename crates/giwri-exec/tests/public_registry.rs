@@ -38,7 +38,7 @@ use giwri_exec::{
     ProviderOperationState, RealizationIdentity, ViewSpec, provider_operations,
 };
 use giwri_sandbox::Unsandboxed;
-use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 
 /// A public multi-platform reference: dynamically linked, small, and published
 /// as an index over several architectures — the spike's own probe.
@@ -67,7 +67,7 @@ fn graph(source: &str) -> ValidatedRitual {
 fn resolved(source: &str) -> Vec<ProviderOperation> {
     let graph = graph(source);
     let workspace = tempfile::tempdir().expect("a temporary directory");
-    let content = ContentStore::new(MemoryObjectStore::new());
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
     let records = MemoryRecordRegistry::new();
     let cache = MaterializationCache::under(workspace.path());
     let summon = Name::new("only").expect("a canonical name");

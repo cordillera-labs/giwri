@@ -1011,7 +1011,7 @@ mod tests {
     #[should_panic(expected = "SecretAuthority requires the exact Waking admission")]
     fn an_unrelated_admission_grants_no_secret_authority() {
         let registry = MemoryRecordRegistry::new();
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let preserved = content
             .preserve(Waking::DOMAIN, b"{\"schema\":1}")
             .expect("an available store");

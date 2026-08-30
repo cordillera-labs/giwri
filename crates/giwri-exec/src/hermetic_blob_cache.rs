@@ -10,17 +10,36 @@
 //! # Everything is named by the digest of its own content
 //!
 //! A blob file appears under its digest's name only once its bytes are
-//! complete: transfers write `<name>.partial.<pid>` and rename, and rename on
-//! one filesystem is atomic. So a reader that finds `<name>` never has to
-//! wonder whether it is looking at a prefix of the content, which is the
-//! property the spike measured across `SIGKILL` (§6.2, "a killed acquisition
-//! never produces a false cache entry").
+//! complete: transfers write to a temporary name and link it into place, and
+//! both link and rename on one filesystem are atomic. So a reader that finds
+//! `<name>` never has to wonder whether it is looking at a prefix of the
+//! content, which is the property the spike measured across `SIGKILL` (§6.2,
+//! "a killed acquisition never produces a false cache entry").
 //!
 //! A materialized root filesystem is published the same way, by renaming a
 //! fully written directory into place. Materialization is never *resumed* —
 //! the spike measured it at 58–141 ms and proved a partial tree is discarded
 //! and rebuilt byte-identically — so a partial directory is residue, never a
 //! starting point.
+//!
+//! # Every in-flight write has a name of its own
+//!
+//! A temporary name is `<name>.partial.<pid>.<sequence>`: the writing
+//! process's id, and a counter that process never repeats. Two concurrent
+//! operations inside one GIWRI process — two named Runtimes pointing at one
+//! OCI source, or independent ready Wakings realizing one manifest at once —
+//! therefore never share a temporary path, and neither can delete or rename
+//! the other's live work. Nothing here ever removes a temporary it did not
+//! create.
+//!
+//! # Publication is create-if-absent, and converges
+//!
+//! Two writers may finish the same content at the same moment. The first to
+//! link or rename into the final name wins; the other finds the name taken,
+//! confirms the winner is complete, and discards its own identical copy. The
+//! content cannot differ — it is named by the digest of what produced it — so
+//! the loser has lost nothing. That is the convergence the spike measured,
+//! expressed as behaviour and tested under a barrier rather than assumed.
 //!
 //! # Trusted only after re-hashing
 //!
@@ -30,20 +49,24 @@
 //! must be caught and refetched, never used. A cache that trusted its own file
 //! names would be a way for corruption to become a realization.
 //!
-//! # Reclamation is opportunistic, and deliberately so
+//! # Reclamation is opportunistic, and never touches live work
 //!
-//! [`BlobCache::open`] sweeps `.partial.` residue and ignores every failure to
-//! do so. Residue is inert — nothing reads it, because nothing is named by it
-//! — and a provider that refused to start because it could not tidy up would
-//! be trading a real capability for a cosmetic one. Reclaiming *complete*
-//! entries no realization references any more is retention's question, not
-//! this module's; `DEFERRED.md` records it.
+//! [`BlobCache::open`] sweeps `.partial.` residue whose writing process is no
+//! longer alive, and ignores every failure to do so. A cache root is shareable
+//! between GIWRI processes, so residue whose process still exists is somebody's
+//! transfer in progress and is left alone; a reused process id can at worst
+//! delay reclamation of one dead transfer's residue, which is inert — nothing
+//! reads it, because nothing is named by it. A provider that refused to start
+//! because it could not tidy up would be trading a real capability for a
+//! cosmetic one. Reclaiming *complete* entries no realization references any
+//! more is retention's question, not this module's; `DEFERRED.md` records it.
 
 use giwri_definition::OciDigest;
 use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -55,9 +78,12 @@ const BLOBS: &str = "blobs";
 const ROOTS: &str = "roots";
 
 /// The infix marking an entry as the residue of a transfer that had not
-/// finished. It carries the writing process's id so two executors sharing a
-/// cache root never collide on one temporary name.
+/// finished. What follows it is `<pid>.<sequence>`: the writing process, and
+/// a number that process never reuses.
 const PARTIAL: &str = ".partial.";
+
+/// The per-process counter that makes every temporary name unique.
+static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// The engine-private provider cache: verified blobs, and the root filesystems
 /// materialized from them.
@@ -67,8 +93,8 @@ pub(crate) struct BlobCache {
 }
 
 impl BlobCache {
-    /// The cache beneath `root`, with any residue of an interrupted transfer
-    /// swept away.
+    /// The cache beneath `root`, with the residue of dead transfers swept
+    /// away.
     ///
     /// Infallible: the sweep is opportunistic (see this module's own
     /// documentation), and the directories themselves are created by the first
@@ -80,9 +106,9 @@ impl BlobCache {
         cache
     }
 
-    /// Removes every `.partial.` entry under both directories, ignoring every
-    /// failure — including a cache root that does not exist yet, which is the
-    /// ordinary first-run case.
+    /// Removes every `.partial.` entry under both directories whose writing
+    /// process no longer exists, ignoring every failure — including a cache
+    /// root that does not exist yet, which is the ordinary first-run case.
     fn sweep(&self) {
         for directory in [self.root.join(BLOBS), self.root.join(ROOTS)] {
             let Ok(entries) = fs::read_dir(&directory) else {
@@ -90,7 +116,7 @@ impl BlobCache {
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if !file_name_of(&path).contains(PARTIAL) {
+                if !is_dead_residue(&file_name_of(&path)) {
                     continue;
                 }
                 if path.is_dir() {
@@ -122,8 +148,8 @@ impl BlobCache {
     /// hash to it.
     ///
     /// An entry that disagrees with its own name is removed before answering
-    /// `false`, so the next acquisition is a clean write rather than a rename
-    /// over corruption.
+    /// `false`, so the next acquisition is a clean write rather than a link
+    /// beside corruption.
     pub(crate) fn held(&self, digest: &OciDigest) -> Option<PathBuf> {
         let path = self.blob(digest);
         let Ok(bytes) = fs::read(&path) else {
@@ -143,6 +169,10 @@ impl BlobCache {
     /// that handed over the wrong bytes learns so here rather than at
     /// materialization.
     ///
+    /// Publication is create-if-absent: the complete temporary is linked to
+    /// the final name, and a writer that finds the name already taken has
+    /// been beaten to identical content and discards its own copy.
+    ///
     /// # Errors
     ///
     /// Returns [`io::ErrorKind::InvalidData`] when `bytes` do not hash to
@@ -159,12 +189,17 @@ impl BlobCache {
         let partial = partial_beside(&published);
         fs::create_dir_all(self.root.join(BLOBS))?;
         fs::write(&partial, bytes)?;
-        fs::rename(&partial, &published)?;
+        let linked = fs::hard_link(&partial, &published);
+        drop(fs::remove_file(&partial));
+        linked.or_else(already_published)?;
         Ok(published)
     }
 
-    /// A directory to materialize a root filesystem into, which
+    /// A fresh directory to materialize a root filesystem into, which
     /// [`Self::publish`] renames into place once it is complete.
+    ///
+    /// Every call answers a name no other call — in this process or any
+    /// other sharing the root — is writing to, so nothing is removed first.
     ///
     /// # Errors
     ///
@@ -172,11 +207,6 @@ impl BlobCache {
     /// created.
     pub(crate) fn staging(&self, digest: &OciDigest) -> io::Result<PathBuf> {
         let partial = partial_beside(&self.root_filesystem(digest));
-        // A previous process's residue under this exact name would otherwise
-        // merge into what is written next, so it is removed rather than
-        // reused. `.partial.<pid>` makes a collision rare; it does not make it
-        // impossible, because process ids are reused.
-        drop(fs::remove_dir_all(&partial));
         fs::create_dir_all(&partial)?;
         Ok(partial)
     }
@@ -184,25 +214,28 @@ impl BlobCache {
     /// Publishes the fully materialized `staging` directory as the root
     /// filesystem for `digest`, and answers where it landed.
     ///
-    /// A second executor that published the same digest first wins: the
-    /// content is identical by construction — it is named by the digest of the
-    /// manifest that produced it — so this discards its own copy rather than
-    /// failing. That is the convergence property the spike measured, expressed
-    /// as behaviour rather than assumed.
+    /// The rename is the create-if-absent step: renaming a directory onto a
+    /// name that already holds a non-empty directory fails, and that failure
+    /// is how a second writer learns it lost. It then confirms the winner is
+    /// there and discards its own copy rather than failing — the content is
+    /// identical by construction, because it is named by the digest of the
+    /// manifest that produced it.
     ///
     /// # Errors
     ///
     /// Returns the operating system's refusal when the directory cannot be
-    /// published.
+    /// published and nobody else published it either.
     pub(crate) fn publish(&self, staging: &Path, digest: &OciDigest) -> io::Result<PathBuf> {
         let published = self.root_filesystem(digest);
-        if self.materialized(digest) {
-            drop(fs::remove_dir_all(staging));
-            return Ok(published);
-        }
         fs::create_dir_all(self.root.join(ROOTS))?;
-        fs::rename(staging, &published)?;
-        Ok(published)
+        match fs::rename(staging, &published) {
+            Ok(()) => Ok(published),
+            Err(_) if self.materialized(digest) => {
+                drop(fs::remove_dir_all(staging));
+                Ok(published)
+            }
+            Err(refused) => Err(refused),
+        }
     }
 
     /// Whether the root filesystem for `digest` is still here and still looks
@@ -219,17 +252,50 @@ impl BlobCache {
     }
 }
 
+/// Reads a refused link as convergence when the name was already taken —
+/// another writer published identical content first — and as the refusal it
+/// is otherwise.
+fn already_published(refused: io::Error) -> io::Result<()> {
+    (refused.kind() == io::ErrorKind::AlreadyExists)
+        .then_some(())
+        .ok_or(refused)
+}
+
 /// The digest as one path component: `sha256:0f…` becomes `sha256-0f…`.
 fn flattened(digest: &OciDigest) -> String {
     digest.as_str().replace(':', "-")
 }
 
-/// The temporary name a transfer writes before publishing `published`.
+/// A temporary name beside `published` that no other write anywhere is using.
 fn partial_beside(published: &Path) -> PathBuf {
     let mut name = file_name_of(published);
     name.push_str(PARTIAL);
     name.push_str(&std::process::id().to_string());
+    name.push('.');
+    name.push_str(&SEQUENCE.fetch_add(1, Ordering::Relaxed).to_string());
     published.with_file_name(name)
+}
+
+/// Whether `name` is `.partial.` residue whose writing process is gone.
+///
+/// Residue that names a live process is a transfer in progress in another
+/// GIWRI process sharing this root, and is not residue at all yet. Residue
+/// whose name cannot say which process wrote it predates this naming and is
+/// nobody's.
+fn is_dead_residue(name: &str) -> bool {
+    let Some((_, suffix)) = name.split_once(PARTIAL) else {
+        return false;
+    };
+    let owner = suffix.split('.').next().unwrap_or_default();
+    match owner.parse::<u32>() {
+        Ok(pid) => !process_exists(pid),
+        Err(_) => true,
+    }
+}
+
+/// Whether a process with `pid` currently exists on this host.
+fn process_exists(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).is_dir()
 }
 
 /// The final component of `path`, as an owned string. A path this module built
@@ -250,6 +316,8 @@ pub(crate) fn sha256_of(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
 
     fn digest_of(bytes: &[u8]) -> OciDigest {
         OciDigest::parse(&sha256_of(bytes)).expect("a sha256 digest is a well-formed OciDigest")
@@ -259,6 +327,19 @@ mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let cache = BlobCache::open(directory.path().join("oci"));
         (directory, cache)
+    }
+
+    /// Every `.partial.` entry under `directory`, by name.
+    fn residue_in(directory: &Path) -> Vec<String> {
+        fs::read_dir(directory)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| file_name_of(&entry.path()))
+                    .filter(|name| name.contains(PARTIAL))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Opening a cache root that does not exist yet is the ordinary first run,
@@ -287,11 +368,28 @@ mod tests {
         assert_eq!(cache.held(&digest), Some(stored.clone()));
         assert_eq!(fs::read(&stored).unwrap(), b"layer bytes");
         assert!(
-            !stored
-                .with_file_name(file_name_of(&stored) + PARTIAL)
-                .exists(),
+            residue_in(&cache.root.join(BLOBS)).is_empty(),
             "publishing leaves no temporary behind"
         );
+    }
+
+    /// Storing the same blob twice converges on the first copy: the second
+    /// writer finds the name taken, discards its temporary, and answers the
+    /// same path.
+    #[test]
+    fn a_second_store_of_one_blob_converges_and_leaves_no_residue() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"layer bytes");
+
+        let first = cache
+            .store(&digest, b"layer bytes")
+            .expect("a writable cache");
+        let second = cache
+            .store(&digest, b"layer bytes")
+            .expect("converges rather than failing");
+        assert_eq!(first, second);
+        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+        assert_eq!(cache.held(&digest), Some(first));
     }
 
     /// Content that does not hash to the name it was offered under is refused
@@ -348,20 +446,31 @@ mod tests {
     }
 
     /// A cache root that cannot be written explains itself as the operating
-    /// system's own refusal rather than as a silent miss.
+    /// system's own refusal rather than as a silent miss — for a blob, for a
+    /// staging directory, and for a publication nobody else completed.
     #[test]
-    fn an_unwritable_cache_refuses_to_store() {
+    fn an_unwritable_cache_refuses_to_store_stage_or_publish() {
         let (directory, _) = cache();
         let root = directory.path().join("readonly");
-        fs::create_dir_all(&root).expect("a directory");
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o555))
-            .expect("the directory is ours");
+        fs::create_dir_all(root.join(ROOTS)).expect("a directory");
+        let elsewhere = directory.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).expect("a staging tree somewhere writable");
+        fs::write(elsewhere.join("bin"), b"userspace").expect("writable");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).expect("the root is ours");
+        fs::set_permissions(root.join(ROOTS), fs::Permissions::from_mode(0o555))
+            .expect("the roots directory is ours");
         let cache = BlobCache::open(root.clone());
 
         let digest = digest_of(b"layer bytes");
         assert!(cache.store(&digest, b"layer bytes").is_err());
         assert!(cache.staging(&digest).is_err());
+        assert!(
+            cache.publish(&elsewhere, &digest).is_err(),
+            "a rename that fails with nothing published is a refusal, not convergence"
+        );
+        assert!(elsewhere.is_dir(), "a refused publication discards nothing");
 
+        fs::set_permissions(root.join(ROOTS), fs::Permissions::from_mode(0o755)).expect("restored");
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).expect("restored");
     }
 
@@ -398,9 +507,9 @@ mod tests {
         assert!(!cache.materialized(&digest));
     }
 
-    /// Two executors materializing the same manifest converge: the second
-    /// discards its own copy rather than failing, because the content is named
-    /// by the manifest that produced it and cannot differ.
+    /// Two materializations of the same manifest converge: the second's rename
+    /// fails against the published tree, it confirms the winner is complete,
+    /// and discards its own copy rather than failing.
     #[test]
     fn a_second_materialization_of_one_manifest_converges_rather_than_failing() {
         let (_directory, cache) = cache();
@@ -411,6 +520,10 @@ mod tests {
         let published = cache.publish(&first, &digest).expect("a writable cache");
 
         let second = cache.staging(&digest).expect("a writable cache");
+        assert_ne!(
+            first, second,
+            "every staging directory has a name of its own"
+        );
         fs::write(second.join("bin"), b"userspace").expect("writable");
         assert_eq!(
             cache.publish(&second, &digest).expect("converges"),
@@ -421,32 +534,113 @@ mod tests {
             "the losing copy is discarded, not left as residue"
         );
         assert!(cache.materialized(&digest));
+        assert!(residue_in(&cache.root.join(ROOTS)).is_empty());
     }
 
-    /// Residue under a name a new transfer is about to use is removed rather
-    /// than merged into: process ids are reused, so `.partial.<pid>` narrows
-    /// the collision without eliminating it.
+    /// Concurrent realizations of one manifest inside one process — the
+    /// situation two named Runtimes over one OCI source, or independent ready
+    /// Wakings, produce — all stage under distinct names, all publish
+    /// successfully, all answer the same path, and leave one tree and no
+    /// residue. The barrier makes them contend for the final name at once.
     #[test]
-    fn staging_discards_residue_left_under_the_same_temporary_name() {
+    fn concurrent_materializations_of_one_manifest_in_one_process_converge() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"a contended manifest");
+        let writers = 8;
+        let barrier = Arc::new(Barrier::new(writers));
+
+        let published: Vec<PathBuf> = (0..writers)
+            .map(|_| {
+                let cache = cache.clone();
+                let digest = digest.clone();
+                let barrier = barrier.clone();
+                thread::spawn(move || {
+                    let staging = cache.staging(&digest).expect("a writable cache");
+                    fs::write(staging.join("bin"), b"userspace").expect("writable");
+                    barrier.wait();
+                    let published = cache.publish(&staging, &digest).expect("converges");
+                    assert!(!staging.exists(), "no writer leaves its copy behind");
+                    published
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|writer| writer.join().expect("no writer panicked"))
+            .collect();
+
+        assert!(
+            published
+                .iter()
+                .all(|path| *path == cache.root_filesystem(&digest))
+        );
+        assert!(cache.materialized(&digest));
+        assert_eq!(fs::read(published[0].join("bin")).unwrap(), b"userspace");
+        assert!(residue_in(&cache.root.join(ROOTS)).is_empty());
+        assert_eq!(
+            fs::read_dir(cache.root.join(ROOTS)).unwrap().count(),
+            1,
+            "exactly one tree is published"
+        );
+    }
+
+    /// Concurrent acquisitions of one blob likewise contend under a barrier,
+    /// each through its own temporary, and converge on one published entry
+    /// whose bytes still hash to its name.
+    #[test]
+    fn concurrent_acquisitions_of_one_blob_in_one_process_converge() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"a contended layer");
+        let writers = 8;
+        let barrier = Arc::new(Barrier::new(writers));
+
+        let stored: Vec<PathBuf> = (0..writers)
+            .map(|_| {
+                let cache = cache.clone();
+                let digest = digest.clone();
+                let barrier = barrier.clone();
+                thread::spawn(move || {
+                    barrier.wait();
+                    cache
+                        .store(&digest, b"a contended layer")
+                        .expect("converges rather than failing")
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|writer| writer.join().expect("no writer panicked"))
+            .collect();
+
+        assert!(stored.iter().all(|path| *path == cache.blob(&digest)));
+        assert_eq!(cache.held(&digest), Some(cache.blob(&digest)));
+        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+        assert_eq!(fs::read_dir(cache.root.join(BLOBS)).unwrap().count(), 1);
+    }
+
+    /// Two staging requests for one digest never share a name, so neither
+    /// can disturb the other's tree — the defect a `<pid>`-only temporary
+    /// name had inside one process.
+    #[test]
+    fn staging_never_hands_out_one_name_twice() {
         let (_directory, cache) = cache();
         let digest = digest_of(b"a manifest");
 
         let first = cache.staging(&digest).expect("a writable cache");
-        fs::write(first.join("stale"), b"from a dead process").expect("writable");
+        fs::write(first.join("live"), b"still being written").expect("writable");
 
         let second = cache.staging(&digest).expect("a writable cache");
-        assert_eq!(first, second, "the same process reaches the same name");
+        assert_ne!(first, second);
         assert!(
-            !second.join("stale").exists(),
-            "a new transfer starts from nothing, never from residue"
+            first.join("live").exists(),
+            "a second staging request never touches the first's live tree"
         );
+        assert!(fs::read_dir(&second).unwrap().next().is_none());
     }
 
     /// The spike found the tooling never reclaims a killed transfer's residue
-    /// (§6.2). GIWRI does, at provider startup, and never fails for having
-    /// been unable to.
+    /// (§6.2). GIWRI does, at provider startup — for residue whose writing
+    /// process is gone — and never fails for having been unable to.
     #[test]
-    fn opening_a_cache_sweeps_the_residue_of_killed_transfers() {
+    fn opening_a_cache_sweeps_the_residue_of_dead_transfers_only() {
         let (directory, cache) = cache();
         let digest = digest_of(b"layer bytes");
         let kept_blob = cache
@@ -457,21 +651,42 @@ mod tests {
             fs::write(staging.join("bin"), b"userspace").expect("writable");
             cache.publish(&staging, &digest).expect("a writable cache")
         };
+        // This process's own in-flight staging tree: live, and left alone.
+        let live = cache.staging(&digest).expect("a writable cache");
+        fs::write(live.join("bin"), b"being written").expect("writable");
 
-        // Exactly the two shapes the spike observed: a partial blob file, and
-        // a partial tree, both from process ids that are no longer ours.
-        let stray_blob = cache.root.join(BLOBS).join("sha256-0f.partial.999999");
-        let stray_root = cache.root.join(ROOTS).join("sha256-0f.partial.999998");
+        // The shapes the spike observed — a partial blob file and a partial
+        // tree — from a process id that no longer exists, plus residue too
+        // old to say whose it was.
+        let dead = (2..u32::MAX)
+            .rev()
+            .find(|pid| !process_exists(*pid))
+            .expect("some process id is free");
+        let stray_blob = cache
+            .root
+            .join(BLOBS)
+            .join(format!("sha256-0f.partial.{dead}.0"));
+        let stray_root = cache
+            .root
+            .join(ROOTS)
+            .join(format!("sha256-0f.partial.{dead}.1"));
+        let unowned = cache.root.join(BLOBS).join("sha256-0f.partial.unknown");
         fs::write(&stray_blob, b"2604410 of 3846391 bytes").expect("writable");
         fs::create_dir_all(stray_root.join("nested")).expect("writable");
+        fs::write(&unowned, b"residue of an older layout").expect("writable");
 
         let reopened = BlobCache::open(directory.path().join("oci"));
 
         assert!(
             !stray_blob.exists(),
-            "a killed transfer's file residue is reclaimed"
+            "a dead transfer's file residue is reclaimed"
         );
         assert!(!stray_root.exists(), "and so is its tree residue");
+        assert!(!unowned.exists(), "and residue nobody can claim");
+        assert!(
+            live.join("bin").exists(),
+            "a live process's in-flight tree is not residue and is never swept"
+        );
         assert_eq!(
             reopened.held(&digest),
             Some(kept_blob),
@@ -487,7 +702,7 @@ mod tests {
         let (directory, _) = cache();
         let root = directory.path().join("unsweepable");
         fs::create_dir_all(root.join(BLOBS)).expect("a directory");
-        fs::write(root.join(BLOBS).join("stray.partial.1"), b"residue").expect("writable");
+        fs::write(root.join(BLOBS).join("stray.partial.1.0"), b"residue").expect("writable");
         fs::set_permissions(root.join(BLOBS), fs::Permissions::from_mode(0o000))
             .expect("the directory is ours");
 
@@ -497,9 +712,9 @@ mod tests {
         fs::set_permissions(root.join(BLOBS), fs::Permissions::from_mode(0o755)).expect("restored");
     }
 
-    /// The two small shapes this module states about names, stated directly.
+    /// The small shapes this module states about names, stated directly.
     #[test]
-    fn a_digest_is_one_path_component_and_a_partial_sits_beside_it() {
+    fn a_digest_is_one_path_component_and_a_partial_names_its_writer() {
         let digest = digest_of(b"content");
         assert_eq!(
             flattened(&digest),
@@ -511,7 +726,24 @@ mod tests {
         let published = Path::new("/cache/blobs/sha256-0f");
         let partial = partial_beside(published);
         assert_eq!(partial.parent(), published.parent());
-        assert!(file_name_of(&partial).starts_with("sha256-0f.partial."));
+        let name = file_name_of(&partial);
+        assert!(name.starts_with(&format!("sha256-0f.partial.{}.", std::process::id())));
+        assert_ne!(
+            partial,
+            partial_beside(published),
+            "no name is handed out twice"
+        );
+
+        assert!(
+            !is_dead_residue("sha256-0f"),
+            "a published name is never residue"
+        );
+        assert!(
+            !is_dead_residue(&name),
+            "this process's own temporary is a live transfer"
+        );
+        assert!(is_dead_residue("sha256-0f.partial.garbage"));
+        assert!(process_exists(std::process::id()));
 
         assert_eq!(file_name_of(Path::new("/")), String::new());
         assert_eq!(

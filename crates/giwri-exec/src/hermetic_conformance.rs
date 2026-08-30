@@ -34,7 +34,7 @@ use crate::runtime_resolution::{
 };
 use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp};
 use giwri_definition::{ValidatedRitual, effective_runtime};
-use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -150,7 +150,7 @@ fn config_bytes(
 #[test]
 fn not_one_registry_request_precedes_the_durable_resolution() {
     let cache = workspace();
-    let content = ContentStore::new(MemoryObjectStore::new());
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
     let records = MemoryRecordRegistry::new();
     let registry = FixtureRegistry::start();
     registry.publish_image(Some("v1"), vec![layer(&[("bin/tool", b"only")])]);
@@ -420,7 +420,7 @@ fn an_immutable_digest_source_cannot_drift() {
 #[test]
 fn a_mutable_tag_may_resolve_differently_and_both_results_are_retained() {
     let cache = workspace();
-    let content = ContentStore::new(MemoryObjectStore::new());
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
     let records = MemoryRecordRegistry::new();
     let registry = FixtureRegistry::start();
 
@@ -514,7 +514,7 @@ fn a_mutable_tag_may_resolve_differently_and_both_results_are_retained() {
 #[test]
 fn a_provider_failure_records_a_failed_result_and_no_waking() {
     let cache = workspace();
-    let content = ContentStore::new(MemoryObjectStore::new());
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
     let records = MemoryRecordRegistry::new();
     let registry = FixtureRegistry::start();
     registry.publish_image(Some("v1"), vec![layer(&[("bin/tool", b"only")])]);
@@ -776,7 +776,7 @@ fn an_already_materialized_root_filesystem_is_not_merged_again() {
 #[test]
 fn no_credential_text_reaches_any_durable_record() {
     let cache = workspace();
-    let content = ContentStore::new(MemoryObjectStore::new());
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
     let records = MemoryRecordRegistry::new();
     let registry = FixtureRegistry::start();
     registry.publish_image(Some("v1"), vec![layer(&[("bin/tool", b"only")])]);
