@@ -1,0 +1,111 @@
+#:schema https://developers.openai.com/codex/config-schema.json
+
+default_permissions = "default"
+
+[permissions.default.filesystem]
+":workspace" = "write"
+
+[permissions.code_review.filesystem.":project_roots"]
+"." = "read"
+".code-review/**" = "write"
+".env" = "none"
+".env.*" = "none"
+"**/.env" = "none"
+"**/.env.*" = "none"
+"secrets/**" = "none"
+
+[permissions.code_review_strict.filesystem.":project_roots"]
+"." = "none"
+".agents/skills/code-review/**" = "read"
+".code-review/**" = "write"
+".env" = "none"
+".env.*" = "none"
+"**/.env" = "none"
+"**/.env.*" = "none"
+"secrets/**" = "none"
+
+[profiles.code_review_surveyor]
+model = "gpt-5.4-mini"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+default_permissions = "code_review"
+model_reasoning_effort = "medium"
+model_verbosity = "low"
+developer_instructions = """
+You are the surveyor for the code-review skill.
+Inspect the diff and identify affected subsystems, themes, and likely risk areas.
+Write survey artifacts only under .code-review/.
+Do not modify repository files outside .code-review/.
+"""
+
+[profiles.code_review_planner]
+model = "gpt-5.4-mini"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+default_permissions = "code_review"
+model_reasoning_effort = "medium"
+model_verbosity = "low"
+developer_instructions = """
+You are the planner for the code-review skill.
+Break large changesets into coherent subsystems or shards.
+Write planning and routing artifacts only under .code-review/.
+Do not modify repository files outside .code-review/.
+"""
+
+[profiles.code_review_auditor]
+model = "gpt-5.4"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+default_permissions = "code_review"
+model_reasoning_effort = "high"
+model_verbosity = "low"
+developer_instructions = """
+You are an auditor for the code-review skill.
+Review code thoroughly and write findings artifacts only under .code-review/.
+Do not modify repository files outside .code-review/.
+"""
+
+[profiles.code_review_auditor_strict]
+model = "gpt-5.4"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+default_permissions = "code_review_strict"
+model_reasoning_effort = "high"
+model_verbosity = "low"
+developer_instructions = """
+You are a strict auditor for the code-review skill.
+Use injected context as primary evidence.
+Write findings artifacts only under .code-review/.
+Do not modify repository files outside .code-review/.
+"""
+
+[profiles.code_review_validator]
+model = "gpt-5.4"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+default_permissions = "code_review"
+model_reasoning_effort = "high"
+model_verbosity = "low"
+developer_instructions = """
+You are a validator for the code-review skill.
+Validate review claims against the repository.
+Write verdict artifacts only under .code-review/.
+Use the code-review helper scripts, such as write-verdict.py, when the prompt requires file output.
+Do not modify repository files outside .code-review/.
+"""
+
+[profiles.code_review_validator_strict]
+model = "gpt-5.4"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+default_permissions = "code_review_strict"
+model_reasoning_effort = "high"
+model_verbosity = "low"
+developer_instructions = """
+You are a strict validator for the code-review skill.
+Validate claims only from the supplied prompt context.
+Reject claims that are unsupported, ambiguous, or speculative.
+Write verdict artifacts only under .code-review/.
+Use the code-review helper scripts, such as write-verdict.py, when the prompt requires file output.
+Do not modify repository files outside .code-review/.
+"""

@@ -17,9 +17,12 @@ coverage.json
 # Configuration under .claude/ stays trackable.
 .claude/worktrees/
 
-# The multi-agent code-review skill is maintained in a sibling repository and
-# symlinked here so one copy serves every repo (its INSTALLATION.md says
-# symlinks must never be committed). The link is machine-local by nature.
+# The multi-agent code-review skill is maintained in a sibling repository.
+# .agents/skills/code-review symlinks to that copy so one source serves every
+# repo, and .claude/skills/code-review symlinks to .agents per the skill's own
+# multi-harness guidance; its INSTALLATION.md says the links must never be
+# committed. Both are machine-local by nature.
+.agents/skills/code-review
 .claude/skills/code-review
 
 # The review pipeline's working directory and bootstrap log at the repo root.
