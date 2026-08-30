@@ -48,6 +48,8 @@ Loose objects are simple, inspectable, portable, crash-testable, and make no per
 **Migration path:**
 Add a packed, embedded-database, or remote `PhysicalObjectStore` adapter while preserving logical `ContentDigest` identity. Pack indexes and compaction metadata remain physical mechanism. Existing loose objects can be migrated incrementally by reading through the logical content layer and writing the same storage identities into the new adapter; no Waking, history, tree, or semantic-value identity changes merely because the bytes are packed differently.
 
+**Seam built ahead of trigger (2026-08-30):** `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` adds a rebuildable content index (`giwri.content-by-id`: bare 64-hex → versioned representation descriptor carrying the self-describing canonical digest) before any of the triggers above, for two present reasons — bare-hex ergonomics on every operator surface, and a versioned descriptor the chunked representation below can extend additively. The triggers above still govern *when* a second physical representation is added; the descriptor is where it lands. Preserve acknowledgement does not depend on the index, and it is rebuildable from the objects, so the current loose-object approach remains the deliberate present-scale choice.
+
 ---
 
 ## Payload Residency: Local Project Store → Tiered/Remote Archive and Hydration
@@ -86,6 +88,8 @@ Whole-object storage keeps the first CAS implementation small and makes durabili
 
 **Migration path:**
 Introduce a versioned chunked physical representation behind the logical content layer, potentially using content-defined chunks for large payloads. The semantic value's `ContentDigest` must continue to identify the same logical bytes/value independent of the representation selected by a physical store. Chunk manifests, pack files, compression, and transfer resumability are storage mechanics and must not leak into graph value identity or Waking provenance.
+
+**Seam built ahead of trigger (2026-08-30):** the representation descriptor introduced by `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` (`whole-v1` today) is the union a `chunked-v1` member joins, naming an immutable manifest object so the index stays rebuildable from objects alone. That plan explicitly implements no chunking; these triggers still decide when `chunked-v1` is worth building.
 
 ---
 
