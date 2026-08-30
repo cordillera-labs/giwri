@@ -2,10 +2,10 @@
 
 **Date:** 2026-08-29
 **Status:** Not Started
-**Scope:** Define the first repo-owned development workflow: iterative adversarial review of an implementation plan, executable by a capable agent or a human from one plain-prose process definition, producing an append-only sequence of immutable review-round files. Land the process, round schema, verifier, and contribution convention first. After the accepted `giwri_schema = "0.3.0"` boundary work makes `project.capture` available to ordinary graph execution, ship the first GIWRI-native one-round review Ritual with the GIWRI project's captured files bound as immutable inputs and the reviewing agent realized through a selected Runtime. Keep the process independent of any one model or orchestration mechanism so later Vigils, bounded recurrence, Publish, and typed Ritual arguments can compose around it without changing what a review round means.
-**Consumes:** the repository planning rules in `CLAUDE.md` / future `AGENTS.md`; `docs/authored-surface-schema.md`; `docs/boundary-summon-semantics.md`; `docs/storage-validation-and-verification.md`; `docs/persistence-schema-freeze-requirements.md`; `docs/control-execution-semantics.md`; the M2.1/M2.2 Runtime, secret-delivery, Waking, harvested-slot, and provenance surfaces; `scripts/architecture-check.test.sh` as the precedent for shell-tested repository scripts; the payload-identity review sequence as design evidence for the process.
+**Scope:** Define the first repo-owned development workflow: iterative adversarial review of an implementation plan, executable by a capable agent or a human from one plain-prose process definition, producing an append-only sequence of immutable review-round files. Land the process, round schema, verifier, and contribution convention first. Before the GIWRI-native review slice, land one narrow storage/Publish prerequisite: a content-index table in the existing embedded `redb` metadata file and generalized safe Publish that can resolve a simple bare-hex content reference and publish either a single immutable file or an immutable tree. After the accepted `giwri_schema = "0.3.0"` boundary work makes `project.capture` available to ordinary graph execution, ship the first GIWRI-native one-round review Ritual with the GIWRI project's captured files bound as immutable inputs and the reviewing agent realized through a selected Runtime. Keep the process independent of any one model or orchestration mechanism so later Vigils, bounded recurrence, Publish, and typed Ritual arguments can compose around it without changing what a review round means.
+**Consumes:** the repository planning rules in `CLAUDE.md` / future `AGENTS.md`; `docs/authored-surface-schema.md`; `docs/boundary-summon-semantics.md`; `docs/storage-and-execution-view-semantics.md`; `docs/record-registry-semantics.md`; `docs/storage-validation-and-verification.md`; `docs/persistence-schema-freeze-requirements.md`; `docs/control-execution-semantics.md`; the M2.1/M2.2 Runtime, secret-delivery, Waking, harvested-slot, and provenance surfaces; `scripts/architecture-check.test.sh` as the precedent for shell-tested repository scripts; the payload-identity review sequence as design evidence for the process.
 **Unblocks:** a checkable contribution requirement that plans carry evidence-grounded converged review; implementation and code-review workflows that can reuse the same review conventions; GIWRI self-hosting/dogfood in which an agent is a swappable payload rather than the orchestrator; later parameterized and recurrent review workflows once typed Ritual arguments, bounded recurrence, and Vigils exist.
-**Does not implement:** typed Ritual arguments; multi-round loop control inside a Ritual; Vigils/manual gates; the implementation or code-review workflows; Publish/merge/force semantics; model-quality scoring; GitHub project-management scaffolding; a new GIWRI semantic record family for review rounds; or any Rust/engine change. The GIWRI-native Ritual slice is explicitly sequenced after the already-planned `0.3.0` `project.capture` support rather than inventing a temporary clone/token architecture for `0.2.3`.
+**Does not implement:** typed Ritual arguments; multi-round loop control inside a Ritual; Vigils/manual gates; the implementation or code-review workflows; new destructive Publish modes such as merge/force; model-quality scoring; GitHub project-management scaffolding; a new GIWRI semantic record family for review rounds; or a global replacement of the canonical `ContentDigest` representation. The plan does include one intentionally narrow Rust/storage prerequisite before R2: add content-reference lookup metadata and bring safe Publish into alignment with the already-accepted file-or-tree boundary semantics. The GIWRI-native Ritual slice is explicitly sequenced after the already-planned `0.3.0` `project.capture` support rather than inventing a temporary clone/token architecture for `0.2.3`.
 
 ## 1. Why
 
@@ -199,9 +199,73 @@ Trusted host/operator-side add-round tooling owns facts the reviewer cannot trut
 
 For a Waking-produced review, attaching a real Waking ID to arbitrary bytes is not sufficient provenance. Before add-round records `reviewer.waking`, machine-readable GIWRI evidence must establish that the candidate being finalized is **the exact immutable value harvested from the review Activation's declared round output slot**. The candidate's ordinary GIWRI file-content identity/output reference and the recorded Waking/Activation relationship are therefore the bridge from payload output to finalized repository round.
 
-That bridge **already exists**. The `WakingResult` record carries `harvested: Vec<HarvestedValue>` (`crates/giwri-exec/src/exec_records.rs`), and `why waking` renders every declared slot as `WhySlot { slot, value: WhyValue { kind, content } }` (`crates/giwri-cli/src/why_execution_command.rs`), where `content` is the harvested value's content identity — serializable, so operator tooling can read it. Add-round therefore proves the association by asking `giwri` for the candidate's own `file-content` identity (never by reimplementing the hash in shell) and comparing it with `WhySlot.value.content` for the review Waking's `round` slot; a match attaches `reviewer.waking`, a mismatch or an absent slot value leaves it unattached. Nothing needs to be added to the engine for this.
+The recorded half of that bridge **already exists**. The `WakingResult` record carries `harvested: Vec<HarvestedValue>` (`crates/giwri-exec/src/exec_records.rs`), and `why waking` renders every declared slot as `WhySlot { slot, value: WhyValue { kind, content } }` (`crates/giwri-cli/src/why_execution_command.rs`), where `content` is the harvested value's canonical content identity. What is missing today is not another provenance record; it is a general host-side way to retrieve the exact immutable file named by that identity without reimplementing GIWRI's hashing in shell. R1.5 supplies that operation by generalizing safe Publish to file-or-tree content references. Finalization then asks `why waking` for the `round` slot identity and Publishes **that recorded immutable file** into a fresh temporary destination before parsing/finalizing it. There is no arbitrary candidate-path comparison step and no local reimplementation of the GIWRI content digest.
 
 `plan-review-add-round.sh` is **trusted operator-side repository tooling**, not an engine operation. If equivalent behavior later moves behind GIWRI Capture/Publish machinery, that is a separate implementation placement; this plan does not call an ordinary host script "engine-side" merely because it consumes engine evidence.
+
+#### 3.2.1 Content lookup and generalized safe Publish
+
+The storage architecture already separates logical `ContentDigest` identity from physical representation and explicitly leaves room for whole blobs to become chunked/packed representations later. The current implementation collapses that mapping to a deterministic `ContentDigest -> StorageObjectId` function because every logical value is presently one physical object. R1.5 makes the mapping explicit without conflating it with RecordRegistry authority.
+
+The existing embedded `redb` file (`.giwri/store/registry.giwri`) remains the one local metadata database, but it gains a **separate table/API role** for logical-content lookup. Conceptually:
+
+```text
+giwri.admissions
+    RecordId -> canonical record-body ContentDigest
+    authoritative historical admission
+
+giwri.by-kind
+    rebuildable RecordRegistry index
+
+giwri.content-by-id
+    bare 64-hex content id -> versioned content/representation descriptor
+    storage lookup metadata, not historical authority
+```
+
+The first descriptor version carries at least:
+
+- the full canonical `ContentDigest` (`domain:algorithm:hex`) so domain-separated verification remains unchanged;
+- the logical filesystem/value kind needed by storage/materialization (`file`, `tree`, or non-publishable semantic content as applicable);
+- the current representation class and enough location metadata to load it (initially the existing whole-object representation).
+
+The **bare 64 lowercase hex digest is a `ContentRef`/lookup spelling, not a replacement for canonical persisted `ContentDigest`** in this plan. Existing records may continue to store `file-content:b3:<hex>`, `tree:b3:<hex>`, and other fully self-describing canonical digests. The lookup table lets human/operator surfaces use the shorter globally unique digest bytes when the local content store can resolve them.
+
+One bare hex key may resolve to exactly one canonical logical digest. If insertion ever observes the same 256-bit hex mapped to a different canonical `ContentDigest` (including a different domain/algorithm), that is an integrity failure rather than an ambiguous lookup. Domain separation remains in the digest computation; the table merely stops requiring callers to repeat the domain in ordinary lookup syntax.
+
+The table is storage metadata and must stay semantically separate from `RecordRegistry` admissions even if both are implemented by tables in the same `redb` file. Preserve must not acknowledge a content value as usable through bare-id lookup until the representation descriptor needed to retrieve it is durably installed. Where representation information is derivable from immutable physical objects, the table should remain rebuildable; the current whole-object layout can be enumerated, and any future chunked/packed representation must retain enough immutable manifest/self-description to rebuild or validate the lookup index rather than making one mutable table the only surviving explanation of stored chunks.
+
+The CLI surface becomes conceptually:
+
+```text
+giwri publish <content-ref> --to <destination>
+```
+
+where a bare 64-hex reference is the normal concise form and the implementation may also accept a full canonical `ContentDigest` where useful for machine plumbing. Publish resolves the logical descriptor first and then:
+
+```text
+file-content -> safely create exactly one destination file
+tree         -> safely create the destination tree
+other domain -> refuse before external mutation
+```
+
+This is not a new Publish mode. It brings the standalone implementation into alignment with the accepted boundary architecture, where Publish consumes one immutable **file or tree** value. Safe/create-only collision and `publish_ambiguous` rules remain unchanged.
+
+The same table is the intended seam for future chunking:
+
+```text
+bare ContentRef
+      |
+      v
+content descriptor
+      |
+      +-- whole-v1   -> one physical object
+      |
+      +-- chunked-v1 -> immutable manifest -> chunk objects
+      |
+      +-- future packed/compressed representation
+```
+
+Logical content identity does not change when the physical representation does.
 
 ### 3.3 Reviewed snapshot and Git correspondence
 
@@ -452,7 +516,7 @@ This keeps the durable review record distinct from one reviewer's recommendation
 
 ## 6. Verifier (`scripts/verify-plan-review.sh`)
 
-Shell, dependency-light (`jq`, `git`, SHA-256 tooling), with `scripts/verify-plan-review.test.sh` in the style of `architecture-check.test.sh`.
+Shell, dependency-light (`jq`, `git`, SHA-256 tooling), with `scripts/verify-plan-review.test.sh` in the style of `architecture-check.sh`.
 
 The repository copy is the implementation/source for the verifier, but a PR must not gain authority to weaken the verifier and then validate itself with that weakened copy. Normal CI review enforcement therefore executes a pinned trusted/base version of the verifier/process contract. Changes to the verifier/process are themselves reviewed under the preceding trusted version before becoming the next trusted version.
 
@@ -540,24 +604,25 @@ Before a GIWRI-native Publish/finalization step exists, adding a round is a repo
 2. reads and verifies the existing review directory;
 3. determines the next exact round number;
 4. fills/checks `previous_round_hash` from the prior file's exact bytes;
-5. attaches trusted provenance supplied by the invocation (`reviewer.waking`, `project_capture`, and only a proven `git_revision`), but attaches Waking provenance only after proving the candidate is the recorded review Activation's harvested round-slot value by matching the candidate's GIWRI `file-content` identity against `why waking`'s recorded slot value (§3.2);
-6. re-derives `plan.content_hash` and `plan.review_content_hash` against the reviewed snapshot available to it;
-7. serializes the completed body once to a temporary UTF-8 JSON file using the repository formatting convention — **frozen per `schema` version** (two-space indent, sorted keys, LF, trailing newline, stated beside `round.schema.json`) so future tooling cannot silently change the bytes for an old format;
-8. hashes those exact temporary-file bytes with SHA-256;
-9. atomically creates `<NNNN>-<hash>.json` and refuses overwrite/collision;
-10. re-runs the full verifier.
+5. for a Waking-backed review, reads the review Waking's declared `round` slot from machine-readable `why waking`, uses generalized safe Publish to materialize **that exact recorded immutable file** into a fresh temporary destination, and only then attaches `reviewer.waking`; for a manual candidate, uses the explicitly supplied candidate file without claiming Waking provenance;
+6. attaches other trusted provenance supplied by the invocation (`project_capture` and only a proven `git_revision`);
+7. re-derives `plan.content_hash` and `plan.review_content_hash` against the reviewed snapshot available to it;
+8. serializes the completed body once to a temporary UTF-8 JSON file using the repository formatting convention — **frozen per `schema` version** (two-space indent, sorted keys, LF, trailing newline, stated beside `round.schema.json`) so future tooling cannot silently change the bytes for an old format;
+9. hashes those exact temporary-file bytes with SHA-256;
+10. atomically creates `<NNNN>-<hash>.json` and refuses overwrite/collision;
+11. re-runs the full verifier.
 
 There is no `round_hash` field to fill and no self-referential encoding problem.
 
 For manual/Git-addressable review, the invocation names the exact Git revision reviewed and add-round verifies citations/hashes against it. For a GIWRI-native review, add-round accepts `project_capture` and Waking/output provenance only from machine-readable GIWRI evidence associated with that review Activation; it does not accept reviewer-authored strings as authoritative provenance.
 
-**R2 prerequisites:** the landed `0.3.0` admission-Capture/inspection path must expose enough machine-readable evidence for operator-side finalization to associate all three facts:
+**R2 prerequisites:** the landed `0.3.0` admission-Capture/inspection path and R1.5 content-Publish substrate must expose enough machine-readable/host-side capability for operator-side finalization to associate all three facts:
 
 1. the review Waking/Activation;
 2. that GraphInstance's exact admission `project.capture` identity;
-3. the exact immutable file-content/output identity harvested for the review Summon's declared `round` slot — **already available** through `why waking`'s recorded `WhySlot.value.content` (§3.2).
+3. the exact immutable file-content/output identity harvested for the review Summon's declared `round` slot, already available through `why waking`'s recorded `WhySlot.value.content`, plus a trusted way to retrieve that exact immutable file by content reference (R1.5 generalized safe Publish).
 
-Only fact 2 is missing today: `awaken --events` exposes Waking/Activation identity and `why waking` exposes harvested slot identities, but nothing yet exposes the admission `project.capture` identity, which does not exist until the `0.3.0` boundary work lands. R2 must not invent or scrape it. Git correspondence itself requires no new encoder: §3.3 proves it with the existing `giwri capture --json` path.
+Only fact 2 requires a new execution-provenance exposure from the `0.3.0` boundary work. The slot identity already exists; R1.5 is the local storage/CLI prerequisite that makes the recorded identity directly retrievable without shell-side digest reimplementation. Git correspondence itself requires no new encoder: §3.3 proves it with the existing `giwri capture --json` path.
 
 This physical shape is already compatible with future safe Publish and recurrence: the orchestration changes, but one logical review round remains one immutable file that can be routed as ordinary input to a later Activation.
 
@@ -594,8 +659,10 @@ review Summon
         v
 harvested immutable candidate C
         |
-trusted finalization proves C is this Waking's round-slot value,
-attaches execution/snapshot provenance
+why waking exposes C's exact immutable content identity
+        |
+trusted finalization Publishes C from GIWRI storage to a fresh temp file,
+then attaches execution/snapshot provenance
         |
         v
 NNNN-<raw-file-sha256>.json
@@ -636,7 +703,7 @@ The exact installed harness path is illustrative and must follow the landed Runt
 - the only secret needed by a given reviewer Runtime is that review service's credential;
 - the review harness and reviewer adapter are part of/pinned by the Runtime realization rather than downloaded through unversioned `npx -y` or executed from the reviewed tree;
 - output is one review candidate whose final repository identity is assigned only after trusted provenance is attached;
-- finalization must prove the candidate corresponds to the recorded Waking's harvested `round` output before attaching that Waking identity.
+- finalization must retrieve the candidate from GIWRI's immutable storage using the recorded `round` slot content reference before attaching that Waking identity.
 
 The current network grant is coarse rather than destination-filtered. Documentation must therefore say the Waking uses the minimum **currently expressible declared GIWRI authority**, not claim destination-level network least authority GIWRI has not implemented.
 
@@ -731,7 +798,7 @@ The contribution rule explicitly states that a human may perform the process wit
 
 ## 11. Implementation sequence
 
-Every implementation slice is red-first. Shell scripts are tested by `.test.sh` companions following the `architecture-check.test.sh` precedent. No Rust changes are expected in this plan; if implementation discovers that Rust changes are required inside this plan rather than as a prerequisite owned elsewhere, stop and update/reauthorize the plan rather than silently broadening scope.
+Every implementation slice is red-first. Shell scripts are tested by `.test.sh` companions following the `architecture-check.sh` precedent. R0 and R1 remain repository/process work with no Rust requirement. R1.5 intentionally contains the narrow Rust/storage change this review uncovered; it must stay limited to content lookup and already-accepted safe file/tree Publish semantics. Any broader persistence or Publish-mode change requires a separate plan/update rather than being smuggled through this prerequisite.
 
 ### R0 — process, immutable round schema, verifier, add-round
 
@@ -742,7 +809,7 @@ Every implementation slice is red-first. Shell scripts are tested by `.test.sh` 
 - [ ] Implement the narrow plan review-content normalization once, with shared tests consumed by verifier/add-round. Keep it explicitly separate from GIWRI canonical semantic encoding.
 - [ ] Implement `scripts/verify-plan-review.sh` with raw-file hashing, predecessor linkage, whole-history finding-state reconstruction, process/schema validation, `--require-converged`, `--require-ci-verifiable`, `--require-current-plan`, and `--candidate` for a single unlinked finalized round.
 - [ ] Define the trusted-verifier bootstrap rule for CI per §3.5: base-branch workflow on `pull_request_target`, PR head checked out as data into a subdirectory, base-branch verifier run over it, nothing from the PR executed, `contents: read`; candidate changes cannot lower their own review gate; process/verifier changes are validated under the preceding trusted/base version before promotion.
-- [ ] Implement `scripts/plan-review-add-round.sh` as create-only addition of one `<NNNN>-<sha256>.json`: attach trusted available provenance, prove a proposed Git revision by §3.3's pristine-checkout re-capture, serialize once under the frozen convention, hash exact bytes, atomically create, and fully re-verify. Waking provenance remains absent unless exact harvested candidate/output identity is supplied and verified.
+- [ ] Implement `scripts/plan-review-add-round.sh` as create-only addition of one `<NNNN>-<sha256>.json`: attach trusted available provenance, prove a proposed Git revision by §3.3's pristine-checkout re-capture, serialize once under the frozen convention, hash exact bytes, atomically create, and fully re-verify. Until R1.5 lands, Waking-backed finalization remains gated because the exact harvested file cannot yet be retrieved through the public Publish surface without digest reimplementation.
 - [ ] Add a reconstructed **fixture** from the payload-identity review only to the extent the historical rounds/citations can be represented truthfully. Label it reconstructed; do not call it Waking-produced or process-native evidence where it was not.
 - [ ] Run architecture checks and every changed/new shell test.
 
@@ -755,13 +822,28 @@ Every implementation slice is red-first. Shell scripts are tested by `.test.sh` 
 - [ ] Record the future typed-Ritual-arguments dependency/direction, including tentative `max_review_rounds = 10`, in the workflow README or appropriate planning index without inventing its syntax here.
 - [ ] Run architecture checks and changed shell tests.
 
+### R1.5 — content lookup and generalized safe Publish substrate
+
+This is a narrow prerequisite discovered by review, not a new storage architecture. It makes the accepted logical-to-physical representation seam explicit enough for single-file Publish now and future chunked representations later.
+
+- [ ] Reconcile `docs/storage-and-execution-view-semantics.md`, `docs/record-registry-semantics.md`, `docs/boundary-summon-semantics.md`, and persistence/schema documentation before code: one embedded `redb` file may implement several semantic tables, but RecordRegistry admissions and content-representation lookup remain distinct roles.
+- [ ] Add a semantically separate content-index API/table in the existing `.giwri/store/registry.giwri` database, tentatively `giwri.content-by-id`, keyed by the 64 lowercase digest hex and containing a versioned descriptor with the full canonical `ContentDigest`, logical kind/domain, and current physical representation information.
+- [ ] Preserve the existing canonical `ContentDigest` domain/algorithm/hex representation in durable records for this slice. Introduce the bare hex only as a concise `ContentRef` lookup spelling; do not silently migrate every persisted digest representation as part of plan-review work.
+- [ ] Make content-index insertion idempotent for the same bare id -> same canonical digest/descriptor and an integrity failure if the same 256-bit hex would map to a different canonical `ContentDigest`. Keep domain separation in digest computation unchanged.
+- [ ] Define the durability/rebuild contract: a Preserve exposed through bare-id lookup does not acknowledge until its representation descriptor is durably installed; the table is storage metadata rather than historical authority and should be rebuildable wherever immutable physical representations contain enough information. Require future chunked/packed representations to retain immutable manifest/self-description sufficient for rebuild/verification.
+- [ ] Generalize standalone `giwri publish` from `<tree-digest>` to `<content-ref>`, resolving a bare hex (and optionally a canonical full digest for machine plumbing) through the content index. Accept only logical filesystem content: `file-content` creates one destination file, `tree` uses the existing tree path, and all other domains refuse before mutation.
+- [ ] Keep safe/create-only semantics unchanged for both files and trees: no overwrite, collision refusal before mutation where established, and `publish_ambiguous` only when mutation may have occurred without a fully established intended result.
+- [ ] Reconcile `PublishAttempt`/inspection record shape if the current implementation is tree-specific: the recorded source must be able to state a file-or-tree immutable source and its exact content identity without turning physical representation into workflow semantics. Treat any required record-body change as an explicit pre-1.0 schema revision with same-build durability tests, not an incidental field rename.
+- [ ] Add red-first tests covering: bare-id lookup for a preserved file and tree; canonical-digest lookup where supported; duplicate convergent registration; cross-domain/bare-id conflict rejection; missing lookup; non-filesystem-domain Publish refusal before mutation; successful single-file Publish with byte equality; existing tree Publish unchanged; file and tree collision refusal; crash/durability behavior for the content-index mapping; index rebuild over current whole-object storage; and no regression to RecordRegistry admission/index invariants.
+- [ ] Run the full Rust gate plus architecture/document checks for this slice.
+
 ### R2 — GIWRI-native one-round Ritual, gated on `project.capture` implementation and machine-readable provenance
 
 **Prerequisites:**
 
 1. the accepted `giwri_schema = "0.3.0"` boundary-Summon/project-Capture work has landed and a command Summon can bind `project.capture` as ordinary immutable input;
 2. the exact admission `project.capture` identity is available through a machine-readable inspection/event result that operator-side finalization can associate with the review Waking/GraphInstance;
-3. *(already met)* the exact immutable output/content identity for the review Activation's declared `round` slot is available machine-readably through `why waking` (`WhySlot.value.content`), so finalization can prove which harvested candidate the Waking actually produced without any engine change.
+3. R1.5 has landed, so the exact immutable output/content identity already exposed for the review Activation's declared `round` slot can be used to retrieve that file through generalized safe Publish without shell-side digest reimplementation.
 
 Git correspondence needs nothing further: §3.3's pristine-checkout re-capture proves it with the existing `giwri capture --json` path.
 
@@ -773,20 +855,22 @@ Git correspondence needs nothing further: §3.3's pristine-checkout re-capture p
 - [ ] Write `workflows/plan-review/ritual.toml` and README under the landed surface.
 - [ ] Run one candidate review against one exact captured project snapshot with at least two distinct reviewer Runtimes. Treat them as independent candidates for interchangeability evidence, not sequential rounds unless the second actually reviews a plan modified in response to the first.
 - [ ] Store non-appended candidates under `workflows/plan-review/acceptance/<project-capture-or-sha>/<runtime>-<sha256>.json`, never in a plan's `.review/` directory. Verify each with trusted `verify-plan-review.sh --candidate <file>`, which checks a single finalized round's schema/process, raw-byte hash, and citations but skips predecessor linkage and round-number contiguity.
-- [ ] Finalize acceptance candidates through add-round using machine-recorded Waking, harvested round-slot identity, and project-Capture provenance. Refuse to attach a Waking if the candidate is not exactly that recorded output. Attach a Git revision only when §3.3's pristine-checkout re-capture proves correspondence.
+- [ ] Finalize acceptance candidates through add-round using machine-recorded Waking, harvested round-slot identity, and project-Capture provenance. Retrieve the candidate itself by Publishing the exact recorded `round` content reference into a fresh temporary path; do not trust a separately supplied file as proof of that Waking's output. Attach a Git revision only when §3.3's pristine-checkout re-capture proves correspondence.
 - [ ] Record agent/model names as asserted metadata unless stronger provider evidence exists.
 - [ ] Run architecture checks and the normal repository validation appropriate to files changed by this slice.
 
 ### R3 — final reconciliation
 
-- [ ] Re-read `PROCESS.md`, schema, verifier, trusted-verifier bootstrap rule, README, contribution rule, and Ritual against landed behavior.
-- [ ] Verify that safe Publish can later create one new hashed round file without changing the round format or mutating earlier files.
+- [ ] Re-read `PROCESS.md`, schema, verifier, trusted-verifier bootstrap rule, README, contribution rule, content-index/Publish substrate, and Ritual against landed behavior.
+- [ ] Verify that generalized safe Publish can create one new hashed round **file** directly from its recorded immutable content reference without changing the round format or mutating earlier files.
+- [ ] Verify that bare-hex `ContentRef` lookup remains storage/CLI addressing sugar over canonical domain-separated content identity rather than silently becoming a second semantic digest scheme.
+- [ ] Verify that the content-index table remains semantically distinct from RecordRegistry authority even when both inhabit the same `redb` file, and that the representation descriptor leaves a clean path to future chunked/packed content without changing logical identity.
 - [ ] Verify that a finalized round file can be bound as an ordinary immutable input to a later/revenant review Activation without any mutable review-history channel.
 - [ ] Verify that future bounded recurrence can use tentative default 10 automated rounds and hand off to a Vigil without changing round semantics; exact in-graph finalization placement remains planned recurrence/provenance implementation work rather than a new architecture dependency.
 - [ ] Verify that the typed-Ritual-arguments direction remains a documented dependency rather than accidentally being approximated with Runtime `env` or definition edits.
 - [ ] Verify that no review-local hash is represented or documented as a GIWRI `ContentDigest`/canonical semantic identity.
 - [ ] Verify that automated review/CI enforcement uses a pinned trusted harness/verifier rather than executable validation logic supplied by the reviewed project revision itself.
-- [ ] Run the full documentation/script validation gate; if any Rust changed unexpectedly, run the full Rust gate and update this plan's scope before claiming completion.
+- [ ] Run the full documentation/script validation gate and the full Rust gate because R1.5 intentionally changes Rust/storage behavior.
 
 ---
 
@@ -798,6 +882,8 @@ Git correspondence needs nothing further: §3.3's pristine-checkout re-capture p
 - **No typed Ritual arguments here.** They get a separate plan. This workflow is explicitly expected to evolve toward them.
 - **No implementation or code-review workflow.** They reuse the process/record ideas through their own plans.
 - **No new GIWRI review-round content domain.** Round files are ordinary files; their repository SHA-256 fingerprints and GIWRI file-content identities remain separate.
+- **No global ContentDigest redesign in this plan.** Canonical persisted digests remain domain/algorithm/hex; the 64-hex `ContentRef` is a concise local lookup surface backed by content metadata. A later decision to make bare IDs the canonical protocol identity would require its own architecture/migration review.
+- **No chunking algorithm selection here.** R1.5 establishes the representation lookup seam and versioned descriptor only; chunk sizing, CDC, packing, compression, and remote placement remain future empirical storage work.
 - **No GitHub scaffolding beyond CI verification.** The review evidence is repository data, not a board/template system.
 - **No review-quality score.** Citation integrity is not judgment quality.
 - **No agent-specific process definitions.** Tool-native wrappers may invoke the process; they may not redefine it.
@@ -821,7 +907,11 @@ Complete when all of the following are true:
 - `--require-converged` expresses convergence alone, while `--require-ci-verifiable` separately expresses whether repository CI can mechanically re-check the evidence;
 - repository evidence citations are mechanically checked against the exact reviewed snapshot wherever the verifier has authoritative access to those bytes;
 - a GIWRI-native round records `project.capture` as authoritative reviewed input provenance and never invents Git correspondence from later `HEAD` state; where a Git revision is attached, a pristine checkout of it re-captures to the same `tree:` digest;
-- Waking provenance is attached only when machine-readable GIWRI evidence proves the finalized candidate is the exact harvested value from that review Activation's declared `round` output slot;
+- Waking provenance is attached only when machine-readable GIWRI evidence identifies the exact harvested value from that review Activation's declared `round` output slot and finalization retrieves that value from GIWRI immutable storage rather than trusting unrelated local bytes;
+- the existing local `redb` metadata file contains a semantically separate content-index table that resolves a bare 64-hex `ContentRef` to its canonical logical digest/representation descriptor without weakening RecordRegistry authority boundaries;
+- safe Publish accepts content references to both immutable files and immutable trees, refuses non-filesystem content before mutation, and preserves the existing safe/create-only and ambiguity laws;
+- single-file Publish can materialize the exact harvested review candidate named by `why waking`, closing the Waking-output provenance path without shell-side digest reimplementation;
+- the initial content descriptor represents today's whole-object layout while leaving logical identity unchanged when a future representation becomes chunked, packed, compressed, local, or remote;
 - review-round/acceptance files, and only those intended immutable artifacts, are declared byte-exact in `.gitattributes` so raw-byte hashes survive checkout on supported hosts;
 - the latest converged round binds to a `review_content_hash` that tolerates only mechanical plan-execution bookkeeping and becomes stale on substantive plan changes;
 - a reconstructed historical fixture is labelled truthfully rather than presented as native Waking evidence;
