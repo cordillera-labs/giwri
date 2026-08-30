@@ -21,6 +21,11 @@
 //!
 //! Run with `--nocapture` to see which of the four states this host is in.
 
+#![cfg(target_os = "linux")]
+// This suite measures real kernel isolation and is meaningless off Linux, so
+// the whole binary is gated: a non-Linux `cargo check --all-targets` compiles
+// it to nothing rather than failing on the Linux-only sandbox API it uses.
+
 use giwri_definition::ViewPath;
 use giwri_sandbox::{
     Availability, LinuxNamespaceSandbox, OutputRouting, PACKAGED_HELPER_PATH, Sandbox,

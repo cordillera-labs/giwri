@@ -9,7 +9,9 @@
 //! degradation, and the two implementations are separately constructed by a
 //! caller who has decided which one it wants.
 
+#[cfg(target_os = "linux")]
 use crate::failure::SandboxError;
+#[cfg(target_os = "linux")]
 use crate::spec::SandboxSpec;
 use std::fmt;
 use std::time::Duration;
