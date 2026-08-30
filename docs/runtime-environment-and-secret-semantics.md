@@ -222,6 +222,7 @@ Required ordering laws:
 6. no Waking may be authorized without a successful RuntimeResolutionResult whose local realization is available to that Waking;
 7. every Waking records the exact RuntimeResolutionResult whose realization it actually used;
 8. the strength of the realization identity claim is provider-specific and must be recorded truthfully rather than upgraded by the engine.
+9. one RuntimeResolution has at most one RuntimeResolutionResult. Recording the same result identity twice converges to one result; a *distinct* second result for one resolution — resolved beside failed, two realizations, or even the same realization observed twice — is contradictory history. Recovery refuses such a history outright rather than projecting whichever result enumerates first, and no Waking may be authorized from it. The invariant is a read-time relational check, not a registry uniqueness constraint: admission stays local and lock-free, sibling continuations on different executors may each record a result for one operation, and evidence merge may surface those rivals — that is preserved divergence requiring explicit reconciliation, never recency collapse.
 
 #### Resolution cardinality and local reuse
 

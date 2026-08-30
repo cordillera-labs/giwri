@@ -451,6 +451,11 @@ where
 
 /// Records the known result of one authorized provider operation.
 ///
+/// One operation has one result. This records what the caller observed and
+/// does not look for a rival: the registry admits identities, not relations,
+/// and [`provider_operations`] refuses a history in which two distinct results
+/// claim one resolution, so a contradiction can never be read as either side.
+///
 /// # Errors
 ///
 /// Returns the storage failure that prevented the body from being preserved or
@@ -815,6 +820,17 @@ pub enum ProviderRecoveryError {
         /// The result that claims it.
         result: RecordId,
     },
+    /// One operation reports more than one result. A single provider
+    /// operation cannot truthfully be both resolved and failed, nor resolve
+    /// to two realizations, so a second distinct result for one
+    /// `RuntimeResolution` is contradictory history rather than a choice
+    /// recovery may make by enumeration order.
+    Contradictory {
+        /// The operation both results claim.
+        resolution: RecordId,
+        /// Every result that claims it, in enumeration order.
+        results: Vec<RecordId>,
+    },
     /// The ordinary recovery read failed, and the recovered history is not one
     /// this build may act on.
     Recovery(RecoveryFailure),
@@ -828,6 +844,21 @@ impl fmt::Display for ProviderRecoveryError {
                 "{result} reports {resolution}, which is not authoritative: provider work \
                  could have begun before its RuntimeResolution was durable"
             ),
+            Self::Contradictory {
+                resolution,
+                results,
+            } => {
+                write!(f, "{resolution} is reported by {} results (", results.len())?;
+                for (index, result) in results.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{result}")?;
+                }
+                f.write_str(
+                    "): one provider operation cannot truthfully report more than one result",
+                )
+            }
             Self::Recovery(failure) => failure.fmt(f),
         }
     }
@@ -836,7 +867,7 @@ impl fmt::Display for ProviderRecoveryError {
 impl std::error::Error for ProviderRecoveryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Unauthorized { .. } => None,
+            Self::Unauthorized { .. } | Self::Contradictory { .. } => None,
             Self::Recovery(failure) => Some(failure),
         }
     }
@@ -855,11 +886,24 @@ impl From<RecoveryFailure> for ProviderRecoveryError {
 /// verifies it against the identity that named it. There is no second
 /// traversal and no second decode table here, and nothing is written.
 ///
+/// At most one result may claim each operation. Two admissions of one result
+/// identity converge in the registry and are one result; a *distinct* second
+/// result for one `RuntimeResolution` — resolved beside failed, or two
+/// realizations — is contradictory history, and recovery refuses it rather
+/// than projecting whichever enumerates first. The invariant is enforced here,
+/// at every read, rather than by a registry uniqueness constraint: admission
+/// is local, sibling continuations may each record a result for one operation
+/// on different executors, and evidence merge may therefore surface rivals.
+/// That is preserved divergence requiring explicit reconciliation, never a
+/// recency collapse, which is exactly what refusing here guarantees.
+///
 /// # Errors
 ///
 /// Returns [`ProviderRecoveryError::Unauthorized`] for a result whose
-/// operation is not authoritative, and [`ProviderRecoveryError::Recovery`] when
-/// storage could not answer or a body would not decode.
+/// operation is not authoritative, [`ProviderRecoveryError::Contradictory`]
+/// when more than one result claims one operation, and
+/// [`ProviderRecoveryError::Recovery`] when storage could not answer or a body
+/// would not decode.
 pub fn provider_operations<P, R>(
     content: &ContentStore<P>,
     registry: &R,
@@ -889,6 +933,19 @@ where
             return Err(ProviderRecoveryError::Unauthorized {
                 resolution: result.resolution(),
                 result: result.id(),
+            });
+        }
+    }
+    for resolution in &resolutions {
+        let claimants: Vec<RecordId> = results
+            .iter()
+            .filter(|result| result.resolution() == resolution.id())
+            .map(RuntimeResolutionResult::id)
+            .collect();
+        if claimants.len() > 1 {
+            return Err(ProviderRecoveryError::Contradictory {
+                resolution: resolution.id(),
+                results: claimants,
             });
         }
     }
@@ -928,6 +985,7 @@ mod tests {
     use crate::runtime_realization::{RealizationIdentity, RealizationStrength};
     use giwri_core::{ClockQuality, DigestDomain, RecordKind};
     use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, FailPoint, MemoryObjectStore,
         MemoryRecordRegistry, RegistryFailPoint,
@@ -935,10 +993,10 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 
-    type Store = ContentStore<MemoryObjectStore>;
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
 
     fn store() -> Store {
-        ContentStore::new(MemoryObjectStore::new())
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
     /// One Ritual declaring one Runtime, so a test can hold the pinned
@@ -1625,6 +1683,113 @@ mod tests {
         assert!(std::error::Error::source(&refused).is_none());
     }
 
+    /// One operation, two distinct results: resolved beside failed, or two
+    /// realizations. Neither is history recovery may choose from, so the
+    /// whole history is refused rather than the first-enumerated result
+    /// winning silently.
+    #[test]
+    fn two_distinct_results_for_one_resolution_are_contradictory_history() {
+        type Make<'a> = &'a dyn Fn(RecordId) -> RuntimeResolutionResult;
+        let resolved = |resolution: RecordId| {
+            RuntimeResolutionResult::resolved(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                resolution,
+                RealizationFacts::of(&WholeTreeRuntime::exactly("sha256:aaa", "/local")),
+                observed(),
+            )
+        };
+        let other_realization = |resolution: RecordId| {
+            RuntimeResolutionResult::resolved(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                resolution,
+                RealizationFacts::of(&WholeTreeRuntime::exactly("sha256:bbb", "/local")),
+                observed(),
+            )
+        };
+        let failed = |resolution: RecordId| {
+            RuntimeResolutionResult::failed(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                resolution,
+                refusal("gone"),
+                observed(),
+            )
+        };
+        let pairs: [(&str, Make<'_>, Make<'_>); 3] = [
+            ("resolved beside failed", &resolved, &failed),
+            ("two distinct realizations", &resolved, &other_realization),
+            (
+                "the same realization twice, as two observations",
+                &resolved,
+                &resolved,
+            ),
+        ];
+        for (case, first, second) in pairs {
+            let store = store();
+            let registry = MemoryRecordRegistry::new();
+            let graph = graph("");
+            let provider = QueuedProvider::<WholeTreeRuntime>::answering("whole-tree-provider", []);
+            let (resolution, _authority) = record_runtime_resolution(
+                &store,
+                &registry,
+                &provider,
+                &request(&graph),
+                observed(),
+            )
+            .expect("the operation is authorized");
+            let first = first(resolution.id());
+            let second = second(resolution.id());
+            record_runtime_resolution_result(&store, &registry, &first).expect("recorded");
+            record_runtime_resolution_result(&store, &registry, &second).expect("recorded");
+
+            let refused = provider_operations(&store, &registry)
+                .expect_err(&format!("{case} is contradictory history"));
+            assert!(
+                matches!(
+                    &refused,
+                    ProviderRecoveryError::Contradictory { resolution: claimed, results }
+                        if *claimed == resolution.id()
+                            && results.len() == 2
+                            && results.contains(&first.id())
+                            && results.contains(&second.id())
+                ),
+                "{case}: expected both results named as contradictory, got {refused:?}"
+            );
+            let rendered = refused.to_string();
+            assert!(rendered.contains("2 results"), "{rendered}");
+            assert!(rendered.contains(&first.id().to_string()));
+            assert!(rendered.contains("cannot truthfully report more than one result"));
+            assert!(std::error::Error::source(&refused).is_none());
+        }
+    }
+
+    /// Recording one result twice is one result: the registry converges the
+    /// identity, and recovery sees exactly one claimant.
+    #[test]
+    fn the_same_result_recorded_twice_converges_to_one_result() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let graph = graph("");
+        let provider = QueuedProvider::<WholeTreeRuntime>::answering("whole-tree-provider", []);
+        let (resolution, _authority) =
+            record_runtime_resolution(&store, &registry, &provider, &request(&graph), observed())
+                .expect("authorized");
+        let result = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution.id(),
+            refusal("gone"),
+            observed(),
+        );
+        record_runtime_resolution_result(&store, &registry, &result).expect("recorded");
+        record_runtime_resolution_result(&store, &registry, &result).expect("converges");
+
+        let operations = provider_operations(&store, &registry).expect("one result is one result");
+        assert_eq!(operations.len(), 1);
+        assert!(matches!(
+            operations[0].state(),
+            ProviderOperationState::Failed { result: id, .. } if *id == result.id()
+        ));
+    }
+
     /// A record body that will not decode stops recovery rather than being
     /// interpreted generously — in either family.
     #[test]
@@ -1954,7 +2119,7 @@ mod tests {
         // exactly one stops the result's.
         let observer = StopAfterPreserves::allowing(1);
         let store = ContentStore::observed_by(
-            MemoryObjectStore::new(),
+            AssumedDurable::new(MemoryObjectStore::new()),
             DurabilityObservation::by(observer),
         );
         let registry = MemoryRecordRegistry::new();

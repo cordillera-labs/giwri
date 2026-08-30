@@ -370,6 +370,7 @@ impl EphemeralSecretDirectory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use giwri_store::AssumedDurable;
     use std::fs::File;
     use tempfile::tempdir;
 
@@ -596,7 +597,7 @@ mod tests {
         let engine = tempdir().unwrap();
         let elsewhere = tempdir().unwrap();
 
-        let store = ContentStore::new(MemoryObjectStore::new());
+        let store = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let cache = MaterializationCache::with_mechanism(project.path(), CopyMechanism::Cloning);
         let spec = ViewSpec::new([
             BoundScope::fresh(BindingKind::Create, ViewPath::new("/out").unwrap()),

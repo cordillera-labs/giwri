@@ -2211,6 +2211,10 @@ mod tests {
         assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
         assert!(failure.may_have_executed());
         assert!(failure.to_string().contains("may have executed"));
+        assert!(
+            std::error::Error::source(&failure).is_some(),
+            "the cause that left the attempt unobserved is reachable as the source"
+        );
         let waking = failure
             .ambiguous_waking()
             .expect("the process really ran under an authoritative Waking");

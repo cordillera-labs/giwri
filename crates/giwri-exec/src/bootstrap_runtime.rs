@@ -234,6 +234,7 @@ mod tests {
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     };
     use giwri_definition::{RitualDocument, ValidatedRitual, effective_runtime};
+    use giwri_store::AssumedDurable;
     use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
     use std::cell::Cell;
 
@@ -255,7 +256,7 @@ mod tests {
         provider: &BootstrapProvider<H>,
         graph: &'g ValidatedRitual,
     ) -> ProviderAuthority<'g> {
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
         let request = ResolutionRequest::new(
             effective_runtime(graph, &fixture_name("only")).expect("declared Summon"),

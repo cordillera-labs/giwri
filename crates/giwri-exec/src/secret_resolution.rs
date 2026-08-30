@@ -936,6 +936,7 @@ mod tests {
         RitualDocument, ValidatedRitual, effective_runtime, normalized_ritual_record,
         runtime_definition_identity,
     };
+    use giwri_store::AssumedDurable;
     use giwri_store::{
         ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry, RecordRegistry,
         RecordTransaction,
@@ -978,7 +979,7 @@ mod tests {
     /// [`SecretAuthority`], and a test that manufactured one would be testing
     /// something GIWRI cannot do.
     fn authorized(registry: &MemoryRecordRegistry, waking: RecordId) -> SecretAuthority {
-        let content = ContentStore::new(MemoryObjectStore::new());
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let preserved = content
             .preserve(Waking::DOMAIN, b"{\"schema\":1}")
             .expect("an available store");
