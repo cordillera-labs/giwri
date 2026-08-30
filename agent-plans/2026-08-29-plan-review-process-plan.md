@@ -5,7 +5,7 @@
 **Scope:** Define the first repo-owned development workflow: iterative adversarial review of an implementation plan, executable by a capable agent or a human from one plain-prose process definition, producing an append-only sequence of immutable review-round files. Land the process, round schema, verifier, and contribution convention first. Before the GIWRI-native review slice, land one narrow storage/Publish prerequisite: a content-index table in the existing embedded `redb` metadata file and generalized safe Publish that can resolve a simple bare-hex content reference and publish either a single immutable file or an immutable tree. After the accepted `giwri_schema = "0.3.0"` boundary work makes `project.capture` available to ordinary graph execution, ship the first GIWRI-native one-round review Ritual with the GIWRI project's captured files bound as immutable inputs and the reviewing agent realized through a selected Runtime. Keep the process independent of any one model or orchestration mechanism so later Vigils, bounded recurrence, Publish, and typed Ritual arguments can compose around it without changing what a review round means.
 **Consumes:** the repository planning rules in `CLAUDE.md` / future `AGENTS.md`; `docs/authored-surface-schema.md`; `docs/boundary-summon-semantics.md`; `docs/storage-and-execution-view-semantics.md`; `docs/record-registry-semantics.md`; `docs/storage-validation-and-verification.md`; `docs/persistence-schema-freeze-requirements.md`; `docs/control-execution-semantics.md`; the M2.1/M2.2 Runtime, secret-delivery, Waking, harvested-slot, and provenance surfaces; `scripts/architecture-check.test.sh` as the precedent for shell-tested repository scripts; the payload-identity review sequence as design evidence for the process.
 **Unblocks:** a checkable contribution requirement that plans carry evidence-grounded converged review; implementation and code-review workflows that can reuse the same review conventions; GIWRI self-hosting/dogfood in which an agent is a swappable payload rather than the orchestrator; later parameterized and recurrent review workflows once typed Ritual arguments, bounded recurrence, and Vigils exist.
-**Does not implement:** typed Ritual arguments; multi-round loop control inside a Ritual; Vigils/manual gates; the implementation or code-review workflows; new destructive Publish modes such as merge/force; model-quality scoring; GitHub project-management scaffolding; a new GIWRI semantic record family for review rounds; or a global replacement of the canonical `ContentDigest` representation. The plan does include one intentionally narrow Rust/storage prerequisite before R2: add content-reference lookup metadata and bring safe Publish into alignment with the already-accepted file-or-tree boundary semantics. The GIWRI-native Ritual slice is explicitly sequenced after the already-planned `0.3.0` `project.capture` support rather than inventing a temporary clone/token architecture for `0.2.3`.
+**Does not implement:** typed Ritual arguments; multi-round loop control inside a Ritual; Vigils/manual gates; authored cyclic/revenant Summon slot-reference syntax; the implementation or code-review workflows; new destructive Publish modes such as merge/force; model-quality scoring; GitHub project-management scaffolding; a new GIWRI semantic record family for review rounds; or a global replacement of the canonical `ContentDigest` representation. The plan does include one intentionally narrow Rust/storage prerequisite before R2: add content-reference lookup metadata and bring safe Publish into alignment with the already-accepted file-or-tree boundary semantics. The GIWRI-native Ritual slice is explicitly sequenced after the already-planned `0.3.0` `project.capture` support rather than inventing a temporary clone/token architecture for `0.2.3`. Cyclic/revenant slot syntax is an M8 recurrence-surface design question; this plan freezes only the semantic requirement that later visits receive exact immutable predecessor values rather than ambient "latest" state.
 
 ## 1. Why
 
@@ -98,7 +98,23 @@ review Activation R2
 ...
 ```
 
-A later round receives the **whole `.review/` directory** of finalized rounds as one immutable tree input, not merely the immediately prior file: §2 step 4 requires the reviewer to reconstruct finding state from *all* prior rounds, and a payload handed only the last file would have hash links it has no way to resolve. The directory is small and immutable, so this costs nothing and settles the question now. The exact authored recurrence shape waits for the bounded-recurrence/Vigil surface. The important architectural point is already settled: **review history flows forward by immutable value reference; each revenant review Activation resolves the exact prior round artifact(s) it is declared to consume.** Artifact causality remains acyclic even though control revisits the review Summon.
+The `current project state` input is always an **explicit immutable value**. Admission `project.capture` is produced exactly once at GraphInstance admission and never refreshes merely because control recurs. An automated revision/fix Activation produces a new immutable project tree/value, and the revenant review consumes that exact output. If recurrence stops at a Vigil and a human/operator edits the mutable host project, recurrence resumes only after an explicit Capture observes that revised host state and produces the next immutable project tree/value. No revenant review discovers mutable host state ambiently and no later visit silently reuses the name `project.capture` to mean "whatever the project looks like now."
+
+Conceptually:
+
+```text
+automated path
+    review(P1) -> revise -> immutable P2 -> revenant review(P2)
+
+Vigil/human path
+    review(P1) -> Vigil -> human edits mutable host project
+                       -> explicit Capture -> immutable P2
+                       -> revenant review(P2)
+```
+
+A later round receives the **whole `.review/` directory** of finalized rounds as one immutable tree input, not merely the immediately prior file: §2 step 4 requires the reviewer to reconstruct finding state from *all* prior rounds, and a payload handed only the last file would have hash links it has no way to resolve. The directory is small and immutable, so this costs nothing and settles the question now. The exact authored recurrence shape waits for the bounded-recurrence/Vigil surface. The important architectural point is already settled: **review history and revised project state flow forward by explicit immutable value reference; each revenant review Activation resolves the exact prior artifacts/state it is declared to consume.** Artifact causality remains acyclic even though control revisits the review Summon.
+
+The exact authored syntax by which a cyclic/revenant Summon refers to output slots or values produced on prior visits is **not** specified here. That belongs to M8, together with bounded recurrence and Vigils. M8 must define a syntax/typing model that makes the causal predecessor explicit and preserves the existing prohibition on ambient producer-name/path/"latest" discovery. This plan requires the semantic behavior above but intentionally does not invent cyclic slot syntax ahead of the recurrence architecture.
 
 The current file representation is intentionally compatible with that future. No separate architectural subsystem is required merely to carry round files from one review Activation to the next. The exact placement of automated finalization between review visits is implementation work over the planned recurrence/provenance surfaces, not a prerequisite for the current one-round workflow.
 
@@ -295,7 +311,7 @@ For a GIWRI-native round, `project_capture` is authoritative for what bytes the 
 
 A later `git_revision` may be attached only when a trusted mechanism proves that Git revision corresponds to the captured project state under the applicable project Capture envelope. **`HEAD` plus a clean worktree after the review is not proof**: HEAD can move between admission Capture and add-round while the worktree remains clean. Add-round must never attach the current `HEAD` merely because `git status` is empty.
 
-The correspondence mechanism is **re-capture of a pristine checkout**, and it needs no new adapter and no second encoder. To prove that commit `X` corresponds to a Waking's `project_capture`: check `X` out into a fresh, clean worktree (`git worktree add --detach`), run `giwri capture --json` there under the same project `[capture]` envelope, and compare the printed `tree:` digest with the round's `project_capture`. Equal digests are proof by construction — same captured state, same canonical encoder, same identity — and `giwri capture` is already deterministic for equal state (`crates/giwri-cli/src/capture_command.rs`, `two_captures_of_the_same_state_agree_on_the_tree`). Unequal digests establish non-correspondence; add-round then attaches no `git_revision`. The check is performed when the invocation *proposes* a commit, never by inferring one. It also gives add-round the captured bytes it needs to re-derive `plan.content_hash` and `plan.review_content_hash` for a Capture-backed round.
+The correspondence mechanism is **re-capture of a pristine checkout**, and it needs no new adapter and no second encoder. To prove that commit `X` corresponds to a Waking's `project.capture`: check `X` out into a fresh, clean worktree (`git worktree add --detach`), run `giwri capture --json` there under the same project `[capture]` envelope, and compare the printed `tree:` digest with the round's `project_capture`. Equal digests are proof by construction — same captured state, same canonical encoder, same identity — and `giwri capture` is already deterministic for equal state (`crates/giwri-cli/src/capture_command.rs`, `two_captures_of_the_same_state_agree_on_the_tree`). Unequal digests establish non-correspondence; add-round then attaches no `git_revision`. The check is performed when the invocation *proposes* a commit, never by inferring one. It also gives add-round the captured bytes it needs to re-derive `plan.content_hash` and `plan.review_content_hash` for a Capture-backed round.
 
 Until R2's admission-Capture/output-provenance prerequisites are available machine-readably, Capture-backed rounds remain valid local review evidence but cannot make stronger Waking/Git provenance claims than the available records support. A checked-in contribution claim uses Git-addressable rounds, or Capture-backed rounds whose correspondence was proven as above.
 
@@ -346,6 +362,7 @@ The repository under review is review **data**; it must not be able to redefine 
 - reviewer Runtime images contain the executable review harness and reviewer adapter version used for the Waking;
 - the review Summon invokes that Runtime-provided harness, not an executable script out of `/repo` merely because the reviewed project contains one;
 - CI validating a PR uses a verifier version pinned by trusted/base-branch workflow state (or equivalent trusted artifact), not blindly the verifier implementation supplied by the candidate PR. Concretely, on GitHub: the repository's CI currently runs on `pull_request`, which executes the workflow file *from the PR head*, so today a PR can rewrite the job that checks it. The trusted shape is the base-branch workflow (the `pull_request_target` event) with the PR head checked out into a subdirectory **as data only**, the base-branch verifier run over that directory, no PR-supplied script or workflow ever executed, and `permissions: contents: read`. Checking out the PR head and executing anything from it under `pull_request_target` is the well-known privilege escalation and is exactly the §3.5 violation this rule exists to prevent — the reviewed tree is data to CI as it is to the reviewer;
+- the trusted `pull_request_target` job uses `persist-credentials: false`; does not initialize PR-controlled submodules; does not fetch Git LFS content unless a separately reviewed requirement makes it necessary; pins third-party Actions to immutable commit SHAs rather than mutable tags; and does not restore PR-controlled executable caches, artifacts, generated tooling, or dependency outputs into the trusted verifier's execution path. If a future optimization introduces any such input, its trust and integrity rule must be explicit before adoption;
 - a PR intentionally changing the process/schema/verifier is bootstrapped and reviewed under the previously trusted version, then becomes eligible to be the trusted version for later changes.
 
 Round schema/process metadata must identify the governing review contract strongly enough that an old verifier never silently interprets a new process as if nothing changed. The exact packaging mechanism is implementation detail; the trust boundary is not.
@@ -577,7 +594,7 @@ The scripts operate on PR-controlled JSON, so tests must cover hostile path/revi
 - Git revisions accepted only as full commit SHAs for Git-backed rounds;
 - no execution of `command` evidence;
 - no command substitution or path interpretation from record strings;
-- deterministic diagnostics naming the offending round/id.
+- deterministic diagnostics naming the offending round/id).
 
 ### What the verifier deliberately cannot prove
 
@@ -715,18 +732,18 @@ For acceptance testing, run independent round candidates against the **same exac
 
 ### Eventual recurrent form
 
-Once bounded recurrence/Vigils exist, the same review operation may be revisited as new Activations. A finalized round file from one visit is ordinary immutable graph data and may be bound into the next visit alongside the project state to be reviewed. Nothing about the current file format has to change for this.
+Once bounded recurrence/Vigils exist, the same review operation may be revisited as new Activations. A finalized round file from one visit is ordinary immutable graph data and may be bound into the next visit alongside the exact immutable project state to be reviewed. Admission `project.capture` remains the instance-initial snapshot; automated revisions pass their new immutable project output forward directly, while human/Vigil edits to mutable host state require an explicit Capture before recurrence continues. Nothing about the current round-file format has to change for this.
 
 The eventual orchestration is approximately:
 
 ```text
-review -> finalize immutable round -> revise -> revenant review
-   |                                         ^
-   +-- converged -> complete                 |
-   +-- budget exhausted -> Vigil ------------+
+review -> finalize immutable round -> revise -> immutable project state -> revenant review
+   |                                                            ^
+   +-- converged -> complete                                    |
+   +-- budget exhausted -> Vigil -> [optional host edits] -> explicit Capture --+
 ```
 
-The exact in-graph placement of finalization/provenance projection waits for those planned surfaces. Failure to automate that placement before recurrence/Vigil/provenance support exists is unimplemented planned work, not evidence that the round-file architecture is deficient.
+The exact in-graph placement of finalization/provenance projection and the authored cyclic/revenant slot-reference syntax wait for M8's planned recurrence/Vigil surface. Failure to automate those placements before recurrence/Vigil/provenance support exists is unimplemented planned work, not evidence that the round-file architecture is deficient.
 
 ---
 
@@ -818,8 +835,10 @@ Every implementation slice is red-first. Shell scripts are tested by `.test.sh` 
 - [ ] Move generic repository instructions to `AGENTS.md` and retain `CLAUDE.md` as a compatibility symlink only after a test/architecture check establishes that supported checkout/packaging environments preserve it acceptably; otherwise keep a minimal generated/checked compatibility file rather than assuming symlink portability.
 - [ ] Add `workflows/plan-review/` to the repository instruction index.
 - [ ] Add review verification as its own CI job in the §3.5 trusted shape — not inside the existing `pull_request` quality job, whose workflow file the PR controls. Every checked-in review directory verifies structurally; plans a PR claims as reviewed must pass the equivalent of `--require-converged --require-ci-verifiable --require-current-plan` without allowing that PR to redefine the checker used for itself. Keep it on a GitHub-hosted runner: it checks out untrusted content.
+- [ ] Harden that `pull_request_target` job as part of its contract, not as optional CI cleanup: `persist-credentials: false`; no PR-controlled submodule initialization; no LFS fetch unless explicitly justified and reviewed; third-party Actions pinned to immutable commit SHAs; and no PR-controlled executable cache/artifact/generated-tooling/dependency restoration into the trusted verifier path.
 - [ ] Add the human-executable contribution requirement to `CONTRIBUTING.md`.
 - [ ] Record the future typed-Ritual-arguments dependency/direction, including tentative `max_review_rounds = 10`, in the workflow README or appropriate planning index without inventing its syntax here.
+- [ ] Record that M8 owns the authored cyclic/revenant slot-reference syntax needed to bind prior-visit outputs into later visits; this workflow only requires exact immutable predecessor-value semantics and must not preempt that design with ad hoc syntax.
 - [ ] Run architecture checks and changed shell tests.
 
 ### R1.5 — content lookup and generalized safe Publish substrate
@@ -865,18 +884,19 @@ Git correspondence needs nothing further: §3.3's pristine-checkout re-capture p
 - [ ] Verify that generalized safe Publish can create one new hashed round **file** directly from its recorded immutable content reference without changing the round format or mutating earlier files.
 - [ ] Verify that bare-hex `ContentRef` lookup remains storage/CLI addressing sugar over canonical domain-separated content identity rather than silently becoming a second semantic digest scheme.
 - [ ] Verify that the content-index table remains semantically distinct from RecordRegistry authority even when both inhabit the same `redb` file, and that the representation descriptor leaves a clean path to future chunked/packed content without changing logical identity.
-- [ ] Verify that a finalized round file can be bound as an ordinary immutable input to a later/revenant review Activation without any mutable review-history channel.
-- [ ] Verify that future bounded recurrence can use tentative default 10 automated rounds and hand off to a Vigil without changing round semantics; exact in-graph finalization placement remains planned recurrence/provenance implementation work rather than a new architecture dependency.
+- [ ] Verify that a finalized round file and the exact current immutable project state can be bound as ordinary immutable inputs to a later/revenant review Activation without any mutable review-history/project-state channel; admission `project.capture` remains instance-initial, automated revision outputs flow directly, and host edits after a Vigil require explicit Capture.
+- [ ] Verify that future bounded recurrence can use tentative default 10 automated rounds and hand off to a Vigil without changing round semantics; exact in-graph finalization placement and cyclic/revenant slot-reference syntax remain M8 recurrence/provenance implementation/design work rather than new blockers for the current one-round workflow.
 - [ ] Verify that the typed-Ritual-arguments direction remains a documented dependency rather than accidentally being approximated with Runtime `env` or definition edits.
 - [ ] Verify that no review-local hash is represented or documented as a GIWRI `ContentDigest`/canonical semantic identity.
-- [ ] Verify that automated review/CI enforcement uses a pinned trusted harness/verifier rather than executable validation logic supplied by the reviewed project revision itself.
+- [ ] Verify that automated review/CI enforcement uses a pinned trusted harness/verifier rather than executable validation logic supplied by the reviewed project revision itself, including the §3.5 credential/submodule/LFS/action-pin/cache hardening.
 - [ ] Run the full documentation/script validation gate and the full Rust gate because R1.5 intentionally changes Rust/storage behavior.
 
 ---
 
 ## 12. Non-goals and future boundary
 
-- **No multi-round loop inside this plan's Ritual.** One GIWRI-native round per Activation is enough to prove the process. Multi-round orchestration waits for bounded recurrence/Vigils; the tentative future automated budget is 10 rounds before Vigil. When that surface exists, finalized round files flow between revenant review Activations through ordinary immutable inputs.
+- **No multi-round loop inside this plan's Ritual.** One GIWRI-native round per Activation is enough to prove the process. Multi-round orchestration waits for bounded recurrence/Vigils; the tentative future automated budget is 10 rounds before Vigil. When that surface exists, finalized round files and explicit immutable project states flow between revenant review Activations through ordinary immutable inputs.
+- **No cyclic/revenant Summon slot syntax here.** M8 must define how authored recurrence refers to exact values/slots from prior visits while preserving causal explicitness and the prohibition on ambient "latest" lookup. This plan records the dataflow requirement only.
 - **No separate mutable review-history subsystem.** The current immutable round files are intended to be the artifacts later recurrence carries forward.
 - **No requirement to solve future in-graph finalization before the planned recurrence/Vigil/provenance surfaces exist.** The current operator-side finalizer proves the record shape; later automation may place an equivalent finalization step in the graph/control machinery without changing round semantics.
 - **No typed Ritual arguments here.** They get a separate plan. This workflow is explicitly expected to evolve toward them.
@@ -917,6 +937,7 @@ Complete when all of the following are true:
 - a reconstructed historical fixture is labelled truthfully rather than presented as native Waking evidence;
 - CI verifies checked-in review histories with a trusted/pinned verifier and requires converged, CI-verifiable, current-plan review where review is claimed;
 - a candidate PR cannot weaken the verifier/process and use that weaker version to validate itself; process/verifier evolution is bootstrapped under the prior trusted version;
+- the trusted `pull_request_target` verifier path uses no persisted checkout credential, PR-controlled submodule/LFS expansion, mutable third-party Action tag, or PR-controlled executable cache/artifact/generated-tooling/dependency restoration;
 - generic instructions are consumable as `AGENTS.md` with a tested compatibility path for Claude-specific discovery;
 - after `project.capture` lands, the GIWRI-native review Summon consumes the GIWRI project's immutable captured files directly rather than cloning the repository;
 - no repository token exists merely to read those project inputs;
@@ -924,7 +945,8 @@ Complete when all of the following are true:
 - at least two reviewer Runtimes can execute the same one-round process against the same captured project snapshot and emit independently valid candidates;
 - finalized Waking-produced rounds distinguish raw round-file hash, ordinary GIWRI harvested-file identity, Waking observation identity, project-Capture identity, optional verified Git provenance, and asserted reviewer/model metadata;
 - later safe Publish can add a new round file without rewriting existing review history;
-- later revenant review Activations can consume finalized prior-round files as ordinary immutable inputs, preserving acyclic artifact causality while control recurs;
+- later revenant review Activations consume both prior finalized review history and the exact current immutable project state through explicit value bindings; admission `project.capture` never refreshes, automated revisions produce the next immutable state directly, and host edits after a Vigil re-enter only through explicit Capture;
 - later bounded recurrence/Vigils can orchestrate repeated rounds with a tentative default ceiling of 10 automated rounds before Vigil without changing `PROCESS.md` or round semantics;
+- M8 owns the exact authored cyclic/revenant slot-reference syntax and must preserve explicit causal value selection rather than ambient "latest" discovery;
 - exact automation of the finalization step may wait for those planned recurrence/provenance surfaces and is not treated as a separate blocker for the current one-round workflow;
 - typed named Ritual arguments are explicitly recorded as the intended future parameterization mechanism for reviewer choice, prompts, worker counts, numeric computation inputs, and hard round budgets, without this plan inventing their syntax or identity rules.
