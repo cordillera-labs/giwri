@@ -19,8 +19,9 @@ giwri-definition = { path = "../giwri-definition" }
 # vocabulary — spec, protocol, stages, outcomes — without pretending the
 # mechanism exists there. The giwri-sandbox-helper binary honours the same
 # promise: its Linux-only body is `#[cfg(target_os = "linux")]` and a non-Linux
-# build gets a portable stub `main` that refuses at runtime, so
-# `cargo check --workspace --all-targets` compiles on a non-Linux host.
+# build gets a portable stub `main` that refuses at runtime. `scripts/portable-check.sh`
+# and a CI step enforce it with `cargo check --target aarch64-apple-darwin` (no
+# cross C toolchain: blake3 goes pure off Linux, see crates/giwri-core/Cargo.toml).
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 nix = { workspace = true }

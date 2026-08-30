@@ -29,7 +29,7 @@
 
 ### 2. Mechanical detectors
 - [x] `clippy.toml` `disallowed-methods` ban on `u32::saturating_add` citing ERE-F1.
-- [x] Manual non-Linux cross-check documented _(a CI job is not wired: the self-hosted runner has no cross C toolchain for blake3, so it would fail for infra reasons like `package-deb`; the fix plus the manifest promise are the deliverable, verified by `cargo check --target <non-linux>` where a cross toolchain exists)_.
+- [x] CI step and `scripts/portable-check.sh` cross-check `giwri-sandbox` for a non-Linux target (`aarch64-apple-darwin`). `cargo check` does not link, and blake3 uses its pure-Rust backend off Linux (`crates/giwri-core/Cargo.toml` per-target dependency), so no cross C toolchain is needed; the check is scoped to the sandbox crate to avoid the OCI provider's C crypto deps. The kernel integration tests are `#![cfg(target_os = "linux")]`-gated so `--all-targets` compiles them to nothing off Linux.
 - [x] `DEFERRED.md` entry for SHI-S2.
 
 ### 3. Validation and propagation
