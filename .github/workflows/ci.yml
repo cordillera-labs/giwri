@@ -60,12 +60,15 @@ jobs:
         run: ./scripts/coverage.sh
 
   package:
-    # Packaging never runs on the self-hosted runner: it installs tooling and
-    # must leave nothing behind, so it gets an ephemeral GitHub-hosted host.
-    # See docs/packaging-and-host-integration.md, "The packaging workflow must
-    # not run on the self-hosted runner" and "Linux libc and Rust target policy".
+    # This job only *constructs* the .deb (build + cargo-deb + upload); it does
+    # not install the package, load kernel policy, or change host-wide security
+    # config. docs/packaging-and-host-integration.md ("Privileged package
+    # validation requires a disposable clean host") reserves the ephemeral
+    # clean-host rule for privileged VALIDATION and states construction may run
+    # self-hosted, so it does. A future install/AppArmor/durability VALIDATION
+    # job is the one that must pin an ephemeral clean host.
     name: package-deb
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux]
     env:
       GIWRI_TARGET: x86_64-unknown-linux-gnu
     steps:
