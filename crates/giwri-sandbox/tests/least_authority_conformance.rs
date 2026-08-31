@@ -60,7 +60,7 @@ use std::time::Duration;
 const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
 
 fn sandbox() -> LinuxNamespaceSandbox {
-    LinuxNamespaceSandbox::at(HELPER)
+    LinuxNamespaceSandbox::unconfined_at(HELPER)
 }
 
 /// The one probe this test binary performs, on the real helper. Duplicated

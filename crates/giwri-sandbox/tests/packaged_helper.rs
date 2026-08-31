@@ -30,8 +30,9 @@
 
 use giwri_definition::ViewPath;
 use giwri_sandbox::{
-    Availability, LinuxNamespaceSandbox, OutputRouting, PACKAGED_HELPER_PATH, Sandbox,
-    SandboxHandle, SandboxSpec, ScopeGrant, TerminalOutcome, Writability, probe,
+    Availability, HelperOrigin, InstalledHelper, LinuxNamespaceSandbox, OutputRouting,
+    PACKAGED_HELPER_PATH, Sandbox, SandboxHandle, SandboxSpec, ScopeGrant, TerminalOutcome,
+    Writability, probe,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -107,7 +108,16 @@ fn packaged() -> Option<LinuxNamespaceSandbox> {
         return None;
     }
 
-    let sandbox = LinuxNamespaceSandbox::at(installed);
+    let sandbox = match LinuxNamespaceSandbox::confined(&InstalledHelper::new(
+        installed,
+        HelperOrigin::Packaged,
+    )) {
+        Ok(sandbox) => sandbox,
+        Err(refusal) => {
+            println!("SKIPPED: {refusal}");
+            return None;
+        }
+    };
     let workspace = tempfile::tempdir().unwrap();
     if let Availability::Unavailable(unavailability) =
         probe(&sandbox, workspace.path().join("sandbox-probe"))

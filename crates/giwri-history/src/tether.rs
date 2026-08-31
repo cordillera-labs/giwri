@@ -223,8 +223,8 @@ mod tests {
                 "record_kind_mismatch",
             ),
             (
-                r#""schema":1"#,
-                r#""bloodline":"x","schema":1"#,
+                r#""id":"tether_resolution:"#,
+                r#""bloodline":"x","id":"tether_resolution:"#,
                 "unknown_record_member",
             ),
         ];

@@ -90,6 +90,9 @@ pub enum HistoryErrorKind {
     /// Local authoring refused an advance whose observed frontier is not the
     /// Bloodline's complete current frontier.
     StaleObservedFrontier,
+    /// The establishing revision is not the new Grimoire's own affirmative
+    /// Root.
+    EstablishmentRevisionNotOwnRoot,
     /// One Grimoire holds several Bloodlines of this name after convergence.
     AmbiguousBloodlineName(String),
     /// No Bloodline of this name exists in the Grimoire.
@@ -132,6 +135,7 @@ impl HistoryErrorKind {
             Self::DerivationDestinationNotRoot => "derivation_destination_not_root",
             Self::DuplicateBloodlineName(_) => "duplicate_bloodline_name",
             Self::StaleObservedFrontier => "stale_observed_frontier",
+            Self::EstablishmentRevisionNotOwnRoot => "establishment_revision_not_own_root",
             Self::AmbiguousBloodlineName(_) => "ambiguous_bloodline_name",
             Self::UnknownBloodlineName(_) => "unknown_bloodline_name",
             Self::DivergentBloodline => "divergent_bloodline",
@@ -223,6 +227,9 @@ impl fmt::Display for HistoryErrorKind {
             ),
             Self::StaleObservedFrontier => f.write_str(
                 "this Bloodline's current frontier is not the frontier this selection observed",
+            ),
+            Self::EstablishmentRevisionNotOwnRoot => f.write_str(
+                "a Grimoire is established only with its own affirmative Root revision",
             ),
             Self::AmbiguousBloodlineName(name) => write!(
                 f,
@@ -333,6 +340,7 @@ mod tests {
             HistoryErrorKind::DerivationDestinationNotRoot,
             HistoryErrorKind::DuplicateBloodlineName("stable".to_owned()),
             HistoryErrorKind::StaleObservedFrontier,
+            HistoryErrorKind::EstablishmentRevisionNotOwnRoot,
             HistoryErrorKind::AmbiguousBloodlineName("stable".to_owned()),
             HistoryErrorKind::UnknownBloodlineName("stable".to_owned()),
             HistoryErrorKind::DivergentBloodline,
@@ -399,7 +407,7 @@ mod tests {
         assert!(rendered[14].contains("grimoire:"));
         assert!(rendered[15].contains("bloodline:"));
         assert!(rendered[26].contains("'stable'"));
-        assert!(rendered[28].contains("'stable'"));
         assert!(rendered[29].contains("'stable'"));
+        assert!(rendered[30].contains("'stable'"));
     }
 }

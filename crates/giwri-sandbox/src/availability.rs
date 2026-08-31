@@ -247,7 +247,7 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let absent = scratch.path().join("absent-helper");
         let missing = probe(
-            &LinuxNamespaceSandbox::at(&absent),
+            &LinuxNamespaceSandbox::unconfined_at(&absent),
             scratch.path().to_path_buf(),
         );
         assert!(
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn a_missing_helper_is_unavailability_carried_through_unchanged() {
         let scratch = tempfile::tempdir().unwrap();
-        let sandbox = LinuxNamespaceSandbox::at(scratch.path().join("absent"));
+        let sandbox = LinuxNamespaceSandbox::unconfined_at(scratch.path().join("absent"));
         let availability = probe(&sandbox, scratch.path().to_path_buf());
         assert_eq!(
             availability.unavailability().unwrap().reason(),
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(established, &Availability::Available);
 
         let second = tempfile::tempdir().unwrap();
-        let refusing = LinuxNamespaceSandbox::at(second.path().join("absent"));
+        let refusing = LinuxNamespaceSandbox::unconfined_at(second.path().join("absent"));
         assert_eq!(
             availability(&refusing, second.path().to_path_buf()),
             established,

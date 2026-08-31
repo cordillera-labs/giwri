@@ -2,11 +2,11 @@
 //!
 //! Two directions, one encoding. The engine writes stage 1 a request on its
 //! standard input; stage 1 writes the identical request, restaged, to the
-//! standard input of the stage-2 process it re-executes; stage 2 writes one
-//! report back on its standard output. Nothing else crosses the boundary — no
-//! shared file, no environment channel, no ambient inheritance — which is what
-//! makes the whole authorization inspectable as text and testable without a
-//! kernel.
+//! standard input of the stage-2 process it re-executes; stage 2 writes a
+//! payload-started marker the moment its payload exists, then one report back
+//! on its standard output. Nothing else crosses the boundary — no shared
+//! file, no environment channel, no ambient inheritance — which is what makes
+//! the whole authorization inspectable as text and testable without a kernel.
 //!
 //! # Why the request travels on a pipe rather than in `argv`
 //!
@@ -20,14 +20,14 @@
 //! the two ends that hold it, so version 2 moves the whole request there rather
 //! than carrying a second, differently-shaped channel beside the first.
 //!
-//! # Why the Runtime projection is a version-2 field rather than version 3
+//! # Why the Runtime projection claimed no protocol revision
 //!
 //! `runtime` names the resolved Runtime realization's userspace, and a request
 //! that carries none is byte-identical to the ones version 2 already carried —
 //! which every bootstrap-realization Waking still produces. The transport,
 //! the header, the escaping, and every other field are unchanged, so the
-//! version-2 → version-3 move version 1 → 2 made (a request that could no
-//! longer safely travel in `argv`) has no counterpart here.
+//! move version 1 → 2 made (a request that could no longer safely travel in
+//! `argv`) has no counterpart here.
 //!
 //! What makes adding it safe rather than merely convenient is the decoder's
 //! closed vocabulary: an unrecognized line is
@@ -37,6 +37,16 @@
 //! failure mode a version bump exists to prevent — a helper silently ignoring
 //! authority it does not understand and running the payload in a sandbox
 //! missing its whole base userspace — is unreachable by construction.
+//!
+//! # The payload-started marker
+//!
+//! The marker is a phase boundary rather than an outcome. A helper can die
+//! without reporting — killed, or ended by the engine's backstop — and the
+//! engine then has to decide whether what died was a running Waking or the
+//! setup that would have created one. The marker is the recorded fact that
+//! decides it: written and flushed immediately after a successful payload
+//! spawn, before supervision begins, so its absence means no payload ever
+//! started and no terminal fact may be fabricated for it.
 //!
 //! # Secret fields
 //!
@@ -75,13 +85,19 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// The protocol revision this build speaks.
-pub const PROTOCOL_VERSION: u32 = 2;
+///
+/// Revision 2 moved the request from `argv[1]` to the standard-input pipe so
+/// a delivered secret is never published through `/proc/<pid>/cmdline`;
+/// revision 3 added the payload-started marker between the request and the
+/// report.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
 const REQUEST_HEADER: &str = "GIWRI-SANDBOX-REQUEST";
 const REPORT_HEADER: &str = "GIWRI-SANDBOX-REPORT";
+const PAYLOAD_STARTED_HEADER: &str = "GIWRI-SANDBOX-PAYLOAD-STARTED";
 
 /// Why a message could not be read as the protocol this build speaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -572,6 +588,26 @@ impl HelperReport {
     }
 }
 
+/// Renders the marker stage 2 writes the moment its payload exists.
+///
+/// It carries the same version and build fingerprint every other message
+/// does, for the same defensive reason: a foreign helper's marker must not be
+/// believed as evidence that this build's payload started.
+#[must_use]
+pub fn encode_payload_started() -> String {
+    message(&[header_line(PAYLOAD_STARTED_HEADER)])
+}
+
+/// Whether the captured stream says a payload started.
+///
+/// This is what separates a sandbox that died mid-Waking, whose end is a
+/// terminal fact however ambiguous, from one that died during setup, which is
+/// no Waking at all. Only this build's own marker counts.
+#[must_use]
+pub fn payload_started(captured: &str) -> bool {
+    captured.lines().next() == Some(&header_line(PAYLOAD_STARTED_HEADER))
+}
+
 /// Renders a helper's terminal report.
 #[must_use]
 pub fn encode_report(report: &HelperReport) -> String {
@@ -603,6 +639,14 @@ pub fn encode_report(report: &HelperReport) -> String {
 /// Returns [`ProtocolError`] when the text is not a report this build speaks or
 /// carries no readable outcome.
 pub fn decode_report(text: &str) -> Result<HelperReport, ProtocolError> {
+    // A report ordinarily arrives behind the payload-started marker on the
+    // same captured stream; the marker is a phase fact, not part of the
+    // report, so it is stepped over here.
+    let text = if payload_started(text) {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        text
+    };
     let lines = read_header(text, REPORT_HEADER)?;
     for line in lines {
         if line.is_empty() {
@@ -911,7 +955,7 @@ mod tests {
         assert!(
             version
                 .to_string()
-                .contains("is not the 2 this build speaks")
+                .contains(&format!("is not the {PROTOCOL_VERSION} this build speaks"))
         );
 
         let missing_version = decode_failure(REQUEST_HEADER);
@@ -1128,6 +1172,57 @@ mod tests {
         assert_eq!(sample.clone(), sample);
         assert_ne!(sample, HelperReport::Exited { code: 1 });
         assert!(format!("{sample:?}").contains("Exited"));
+    }
+
+    /// The marker is the phase boundary the setup-death invariant needs:
+    /// whatever ends the helper after this line was written ended a running
+    /// payload, and whatever ends it before ended setup, never a Waking.
+    #[test]
+    fn a_payload_started_marker_round_trips_and_a_report_may_follow_it() {
+        let marker = encode_payload_started();
+        assert!(payload_started(&marker));
+        assert!(
+            payload_started(marker.trim_end_matches('\n')),
+            "the trailing newline belongs to the stream, not to the marker"
+        );
+        assert!(!payload_started(""));
+        assert!(!payload_started("not a marker\n"));
+        assert!(
+            !payload_started(&encode_report(&HelperReport::Exited { code: 0 })),
+            "a report is not a marker"
+        );
+        assert!(
+            !payload_started("GIWRI-SANDBOX-PAYLOAD-STARTED 99 giwri-sandbox/0.0.0-other\n"),
+            "a foreign build's marker is not believed, exactly as its report would not be"
+        );
+
+        let mut text = marker;
+        text.push_str(&encode_report(&HelperReport::Signalled { signal: 9 }));
+        assert_eq!(
+            decode_report(&text).unwrap(),
+            HelperReport::Signalled { signal: 9 },
+            "a report is read straight past the marker that preceded it"
+        );
+    }
+
+    /// The marker says a payload started; it never says how anything ended.
+    #[test]
+    fn a_marker_with_no_report_after_it_is_still_not_a_report() {
+        let marker = encode_payload_started();
+        assert!(matches!(
+            decode_report(&marker),
+            Err(ProtocolError::Header { .. })
+        ));
+        assert!(matches!(
+            decode_report(marker.trim_end_matches('\n')),
+            Err(ProtocolError::Header { .. })
+        ));
+        let mut text = marker;
+        text.push_str("static on the line\n");
+        assert!(matches!(
+            decode_report(&text),
+            Err(ProtocolError::Header { .. })
+        ));
     }
 
     /// A setup failure whose detail contains spaces and newlines must come

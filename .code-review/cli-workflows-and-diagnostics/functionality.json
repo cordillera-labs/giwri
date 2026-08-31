@@ -1,15 +1,31 @@
 {
   "subsystem": "CLI Workflows and Diagnostics",
   "specialization": "Functionality & Efficiency",
-  "summary": "The visible CLI composition is generally coherent, but the new event-stream path silently discards output failures, so an invocation can report success after failing to deliver its requested authoritative event stream.",
+  "summary": "The execution surface is generally well decomposed, but the awaken reporting and event-output paths contain correctness gaps: the payload can misstate automatically selected entries, configured Capture warnings are bypassed by execution commands, and event write failures are silently discarded.",
   "findings": [
     {
-      "claim_id": "CWD-F1",
-      "title": "Event-stream write failures are silently ignored",
-      "severity": "Major",
+      "claim_id": "CLI-F1",
+      "title": "Awaken payload reports invocation arguments instead of effective entries",
+      "severity": "Minor",
       "location": "crates/giwri-cli/src/awaken_command.rs",
-      "description": "The `--events` contract is implemented by `write_event`, but the function discards the result of `writeln!(out, ...)` with `let _ =`. If stdout is closed, full, or otherwise returns an I/O error (for example, a downstream consumer stops reading the NDJSON stream), the event is lost while traversal continues. The command can then emit a successful terminal payload and exit 0 even though the requested event stream was not delivered, and it may continue executing later Summons after the stream has already failed. This makes the streaming output an unreliable record of authoritative execution facts and hides a normal CLI failure from callers.",
-      "suggestion": "Make event rendering return `io::Result<()>` (or an `ExecError` carrying the write failure), propagate it from both `ActivationDecider::decide` and `skip`, and have the top-level renderer stop/report the command failure. If the intended policy is to tolerate a broken pipe, handle that explicitly and terminate with the platform's documented broken-pipe behavior rather than silently claiming success."
+      "description": "When the Ritual declares exactly one entry and the caller omits --entry, run_observed leaves the selected set empty and relies on traverse to auto-select that declared entry. The traversal therefore executes a real entry, but the terminal payload is constructed with payload(&entries, ...) where entries is entry.to_vec(), so its entries field is []. The same mismatch occurs for repeated duplicate --entry values because execution deduplicates through a BTreeSet while the payload preserves the duplicates. Consumers of the machine report cannot reliably tell which entries were actually selected or executed.",
+      "suggestion": "Construct the payload from the effective entry set used by traversal (or expose the traversal's resolved entry selection), preserving a separate field for raw command-line arguments only if that distinction is intentional. Add coverage for automatic single-entry selection and duplicate --entry values."
+    },
+    {
+      "claim_id": "CLI-F2",
+      "title": "Execution commands bypass configured Capture warnings",
+      "severity": "Minor",
+      "location": "crates/giwri-cli/src/execute.rs",
+      "description": "The shared capture_warnings path is invoked only in the document-analysis branch after FileArgs resolution. Awaken goes straight to report_awaken, which creates an empty warning vector; capture parses giwri.toml but never converts its capture warnings into warning lines or the machine envelope; publish likewise receives no warning collection. Consequently a valid project configuration containing an inert include/exclude narrowing is silent for the commands that operate on the project root, despite the CLI documentation describing such warnings as part of the command reporting contract and despite report_awaken explicitly supporting seeded warnings.",
+      "suggestion": "Load the project configuration for execution-surface commands according to their project-root semantics, call capture_warnings, and carry the resulting warnings through both success and error rendering. At minimum, capture_command should report the warnings from the configuration it already parses, and awaken/publish should use the same shared helper when their project configuration is available."
+    },
+    {
+      "claim_id": "CLI-F3",
+      "title": "Event-stream write failures are silently ignored",
+      "severity": "Minor",
+      "location": "crates/giwri-cli/src/awaken_command.rs",
+      "description": "write_event discards the result of writeln!(out, ...). If stdout is closed (for example, a downstream NDJSON consumer exits early) or an output sink reports an I/O error, the executor still continues and the command can return a successful or otherwise authoritative-looking result even though one or more event records were never delivered. This makes --events unreliable and prevents callers from distinguishing a complete event stream from a truncated one.",
+      "suggestion": "Return an io::Result from write_event and map failures into the CLI execution error returned by decide and skip. Propagate the error through the ActivationDecider path so an output failure makes the command fail rather than silently losing event records."
     }
   ]
 }

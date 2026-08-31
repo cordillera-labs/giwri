@@ -1,0 +1,7 @@
+{
+  "claim_id": "DSH-F3",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "verify_history reports only the first semantic fault",
+  "analysis": "The issue is present in crates/giwri-history/src/history_validation.rs. HistoryClosure::assemble processes records until a dependency-related UnknownReferent can be deferred, but returns immediately on any other semantic rejection. verify_history calls assemble once and, when it returns an error, constructs findings as vec![fault], so the report can contain only the first semantic fault encountered. The decoder does process all records before assembly succeeds, but independent semantic faults after the first rejection are never evaluated or reported. Consequently, HistoryVerificationReport::findings is not exhaustive despite its documentation and API description. This is appropriately minor: the report is not falsely clean and identifies a real problem, but it omits diagnostic coverage and may require repeated repair-and-verify cycles. Remediation should preserve decoding and dependency deferral while changing semantic validation to accumulate independent faults, continuing after semantic rejections and reserving early termination for storage failures or otherwise unrecoverable read errors."
+}

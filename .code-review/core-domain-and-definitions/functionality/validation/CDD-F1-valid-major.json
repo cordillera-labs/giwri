@@ -1,7 +1,0 @@
-{
-  "claim_id": "CDD-F1",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "Public canonical-object constructor permits duplicate members",
-  "analysis": "CanonicalJson::object_of_distinct_members is public in crates/giwri-definition/src/canonical_json.rs, accepts an arbitrary Vec<(String, Self)>, and only sorts the members; it does not check for duplicate names. The internal Value::Object can therefore contain repeated keys, and to_canonical_bytes() writes every pair verbatim. This violates the module's documented invariant that object member names are distinct and allows callers to produce bytes such as {\"a\":1,\"a\":2}, even though parse() rejects duplicate-key JSON through CanonicalJson::object. Because CanonicalJson is a foundational identity-bearing type and the public infallible constructor bypasses the invariant, major severity is appropriate. The constructor should remain crate-private/internal or become fallible and delegate to CanonicalJson::object; any infallible helper should not be exposed as a public construction boundary."
-}

@@ -770,7 +770,7 @@ fn copy_into(root: &Path, held: &Path, target: &Path) {
 // ---------------------------------------------------------------------------
 
 fn sandbox() -> LinuxNamespaceSandbox {
-    LinuxNamespaceSandbox::at(HELPER)
+    LinuxNamespaceSandbox::unconfined_at(HELPER)
 }
 
 /// The one probe this test binary performs, on the real helper.

@@ -106,7 +106,7 @@
 //! > continuations.**
 
 use crate::ambiguous::{AmbiguousWaking, ReplayDecision};
-use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts};
+use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::record_encoding::RecordDecodeError;
 use giwri_core::{ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind};
@@ -521,17 +521,58 @@ fn family<T>(
     kind: RecordKind,
     decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
 ) -> Result<Vec<T>, RecoveryFailure> {
+    Ok(admitted(history, kind, decode)?
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect())
+}
+
+/// Reads one record family, keeping the identity each body was admitted under
+/// beside the decoded value.
+fn admitted<T>(
+    history: &dyn RecordedHistory,
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+) -> Result<Vec<(RecordId, T)>, RecoveryFailure> {
     let mut decoded = Vec::new();
     for admission in history.admissions(kind)? {
         let bytes = history.body(&admission.digest())?;
-        decoded.push(
+        decoded.push((
+            admission.id(),
             decode(&bytes).map_err(|cause| RecoveryFailure::Undecodable {
                 record: admission.id(),
                 cause,
             })?,
-        );
+        ));
     }
     Ok(decoded)
+}
+
+/// Reads one record family and refuses an admission whose body states a
+/// different identity than the one it was admitted under.
+///
+/// The recording boundary admits every body under the identity the body
+/// itself states, so a mismatch is corrupted or forged history — an integrity
+/// fault the frontier fails closed on, never an entry to read past. Without
+/// this, a body admitted under a foreign identity would still authorize the
+/// attempt its members name.
+fn identified<T>(
+    history: &dyn RecordedHistory,
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+    identity: impl Fn(&T) -> RecordId,
+) -> Result<Vec<T>, RecoveryFailure> {
+    admitted(history, kind, decode)?
+        .into_iter()
+        .map(|(key, value)| {
+            let stated = identity(&value);
+            if stated == key {
+                Ok(value)
+            } else {
+                Err(RecoveryFailure::Storage(misadmitted(key, stated)))
+            }
+        })
+        .collect()
 }
 
 /// The one body of reconstruction, over erased backends.
@@ -544,22 +585,30 @@ fn frontier(
     }
 
     let recorded = Recorded {
-        wakings: family(history, RecordKind::Waking, Waking::decode)?,
-        results: family(history, RecordKind::WakingResult, WakingResultFacts::decode)?,
-        resolutions: family(
+        wakings: identified(history, RecordKind::Waking, Waking::decode, Waking::id)?,
+        results: identified(
+            history,
+            RecordKind::WakingResult,
+            WakingResultFacts::decode,
+            WakingResultFacts::id,
+        )?,
+        resolutions: identified(
             history,
             RecordKind::ActivationResolution,
             ActivationResolutionFacts::decode,
+            ActivationResolutionFacts::id,
         )?,
-        dispositions: family(
+        dispositions: identified(
             history,
             RecordKind::TerminalDisposition,
             TerminalDisposition::decode,
+            TerminalDisposition::id,
         )?,
-        conflicts: family(
+        conflicts: identified(
             history,
             RecordKind::InputConflict,
             InputConflictFacts::decode,
+            InputConflictFacts::id,
         )?,
     };
 
@@ -1567,6 +1616,48 @@ mod tests {
                 IntegrityFailureKind::AcknowledgedContentLost
             ))
         );
+    }
+
+    /// A valid `Waking` body admitted under a foreign record identity is an
+    /// integrity fault, not authorization: `record_waking` admits a body under
+    /// the identity the body itself states, so recovery refuses the admission
+    /// rather than letting it authorize the attempt its body names.
+    #[test]
+    fn a_waking_admitted_under_a_foreign_identity_fails_closed() {
+        let project = Project::new();
+        project.run(&shell("exit 0", "")).expect("the attempt ran");
+
+        let (admitted, stated) = project.with(|open| {
+            let admission = open
+                .registry()
+                .enumerate(Some(RecordKind::Waking))
+                .expect("the authority answers")
+                .into_iter()
+                .next()
+                .expect("the attempt recorded its Waking");
+            let body = open
+                .content()
+                .load(&admission.digest())
+                .expect("the body loads");
+            let preserved = open
+                .content()
+                .preserve(Waking::DOMAIN, &body)
+                .expect("preserves");
+            let foreign = RecordId::generate(RecordKind::Waking);
+            open.record(&[(foreign, preserved)]).expect("finalizes");
+            (foreign, admission.id())
+        });
+
+        let failure = project
+            .recovered(&Promised::nothing())
+            .expect_err("a misadmitted Waking is refused");
+        assert!(matches!(
+            &failure,
+            RecoveryFailure::Storage(error)
+                if matches!(error.kind(), giwri_store::StoreErrorKind::RecordIdentityConflict)
+        ));
+        assert!(failure.to_string().contains(&admitted.to_string()));
+        assert!(failure.to_string().contains(&stated.to_string()));
     }
 
     /// §9: evidence that user code executed before its required Waking became

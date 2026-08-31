@@ -189,9 +189,10 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             return report_rendered(rendered, cli.json, out, err);
         }
         Command::Capture => {
-            let rendered = crate::project_resolution::resolve_project(cli.project.as_deref())
-                .and_then(|root| crate::capture_command::run(cli.json, &root));
-            return report_rendered(rendered, cli.json, out, err);
+            return match crate::project_resolution::resolve_project(cli.project.as_deref()) {
+                Ok(root) => report_capture(cli.json, &root, out, err),
+                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+            };
         }
         Command::Publish { tree_digest, to } => {
             return dispatch_publish(&cli, tree_digest, to, out, err);
@@ -285,8 +286,19 @@ fn report_awaken(
     err: &mut dyn Write,
 ) -> ExitCode {
     let render_json = json || events;
-    let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
     let mut warnings = Vec::new();
+    // For the execution surface `--project` is the project root, not a
+    // configuration file — and a root only reaches here after resolution by
+    // its `giwri.toml` marker, so that file is read unconditionally: one
+    // that will not load fails the invocation exactly as `capture` refuses
+    // it, before any execution begins. When it loads, its useless Capture
+    // narrowings seed the warning channel [`crate::awaken_command::run`]
+    // appends to.
+    match load_project(&project_root.join("giwri.toml")) {
+        Ok(config) => warnings = capture_warnings(&config),
+        Err(error) => return report_error(&error, render_json, warnings, out, err),
+    }
+    let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
     let result = crate::awaken_command::run(
         project_root,
         path,
@@ -328,6 +340,33 @@ fn render_awaken_result(
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
         }
         Err(error) => report_error(&error, render_json, warnings, out, err),
+    }
+}
+
+/// Runs `giwri capture` and reports it, surfacing the Capture-configuration
+/// warnings the command itself derives from the project root's `giwri.toml`
+/// through the warning discipline this whole crate shares: `warning:` lines
+/// on stderr in human mode, and the envelope's `warnings` array — the error
+/// envelope's as much as the success envelope's — under `--json`.
+fn report_capture(
+    json: bool,
+    project_root: &Path,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let mut warnings = Vec::new();
+    let result = crate::capture_command::run(json, project_root, &mut warnings);
+    if !json {
+        for warning in &warnings {
+            let _ = writeln!(err, "{}", warning_line(warning));
+        }
+    }
+    match result {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, json, warnings, out, err),
     }
 }
 
@@ -1346,6 +1385,175 @@ mod tests {
         assert!(stderr.is_empty());
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["error"]["code"], "project_not_initialized");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    /// `capture` parses the very `giwri.toml` that carries a useless
+    /// narrowing, so the warning it implies must surface exactly the way the
+    /// static commands surface it: a `warning:` stderr line in human mode,
+    /// and the envelope's `warnings` array under `--json` — with the exit
+    /// code untouched either way.
+    #[test]
+    fn capture_surfaces_a_useless_narrowing_in_both_modes() {
+        let (project, _) = awaken_project();
+        std::fs::write(project.path().join("giwri.toml"), USELESS_NARROWING).unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "capture"]);
+        assert!(
+            stderr.starts_with("warning: capture.exclude[0]:"),
+            "human mode prints the warning ahead of the report: {stderr:?}"
+        );
+        assert!(stdout.starts_with("captured:"), "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let (json_stdout, json_stderr, json_status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture"]);
+        assert!(json_stderr.is_empty(), "--json reports on stdout only");
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
+        assert!(
+            value["payload"]["tree"]
+                .as_str()
+                .unwrap()
+                .starts_with("tree:")
+        );
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// `awaken` reads `--project` as the project root, and that root's
+    /// `giwri.toml` is the same configuration `capture` narrows by — so a
+    /// useless narrowing it carries is seeded into `awaken`'s own warning
+    /// channel and rides its envelope.
+    #[test]
+    fn awaken_seeds_capture_warnings_from_the_project_root_configuration() {
+        let (project, ritual) = awaken_project();
+        std::fs::write(project.path().join("giwri.toml"), USELESS_NARROWING).unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert!(
+            stderr.starts_with("warning: capture.exclude[0]:"),
+            "human mode prints the warning ahead of the report: {stderr:?}"
+        );
+        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let (json_stdout, json_stderr, json_status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert!(json_stderr.is_empty(), "--json reports on stdout only");
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["payload"]["visits"][0]["disposition"], "resolved");
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// A configuration that narrows nothing warns of nothing: an initialized
+    /// root whose `giwri.toml` carries no `[capture]` section runs `awaken`
+    /// with an empty warning channel. (A root with no `giwri.toml` at all is
+    /// not a quieter case of this — it is an uninitialized project, refused
+    /// as `project_not_initialized` and pinned by
+    /// [`project_commands_refuse_an_uninitialized_explicit_root`].)
+    #[test]
+    fn awaken_without_capture_narrowing_runs_with_no_warnings() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        let ritual = concat!(
+            "giwri_schema = \"0.2.3\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        );
+        let path = project.path().join("r.toml");
+        std::fs::write(&path, ritual).unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            path.to_str().unwrap(),
+            "--unsandboxed",
+        ]);
+        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(stderr.is_empty(), "no narrowing, nothing to warn about");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// A `giwri.toml` that resolves the project (the marker exists) but will
+    /// not load fails the Capture through the same reporting path that
+    /// carries its warnings, with the loader's own located code.
+    #[test]
+    fn capture_with_a_malformed_configuration_is_a_located_error_envelope() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "giwri_schema = ").unwrap();
+        let root = project.path().to_str().unwrap();
+        let (stdout, _, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture"]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "syntax", "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    /// A `giwri.toml` that is present but will not load fails the `awaken`
+    /// invocation the same way it fails `capture`: the existing load error
+    /// speaks, before any execution begins.
+    #[test]
+    fn awaken_refuses_a_project_configuration_that_will_not_load() {
+        let (project, ritual) = awaken_project();
+        std::fs::write(project.path().join("giwri.toml"), "giwri_schema = ").unwrap();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "syntax");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))

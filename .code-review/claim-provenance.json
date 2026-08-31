@@ -1,36 +1,66 @@
 {
   "auditors": {
-    "CDD-F1": {
-      "harness": "codex",
-      "mode": "merged-pre-read",
-      "model": "gpt-5.6-luna",
-      "role": "auditor"
-    },
-    "CDD-F2": {
-      "harness": "codex",
-      "mode": "merged-pre-read",
-      "model": "gpt-5.6-luna",
-      "role": "auditor"
-    },
-    "CDD-F3": {
-      "harness": "codex",
-      "mode": "merged-pre-read",
-      "model": "gpt-5.6-luna",
-      "role": "auditor"
-    },
     "CDD-M1": {
       "harness": "codex",
       "mode": "merged-pre-read",
       "model": "gpt-5.6-luna",
       "role": "auditor"
     },
-    "CWD-F1": {
+    "CDD-S1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CLI-F1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CLI-F2": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CLI-F3": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "CLI-M1": {
       "harness": "codex",
       "mode": "merged-pre-read",
       "model": "gpt-5.6-luna",
       "role": "auditor"
     },
     "DSH-F1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "DSH-F2": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "DSH-F3": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "DSH-S1": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "DSH-S2": {
       "harness": "codex",
       "mode": "merged-pre-read",
       "model": "gpt-5.6-luna",
@@ -109,6 +139,18 @@
       "role": "auditor"
     },
     "WPV-M3": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "WPV-M4": {
+      "harness": "codex",
+      "mode": "merged-pre-read",
+      "model": "gpt-5.6-luna",
+      "role": "auditor"
+    },
+    "WPV-M5": {
       "harness": "codex",
       "mode": "merged-pre-read",
       "model": "gpt-5.6-luna",
@@ -116,37 +158,67 @@
     }
   },
   "validators": {
-    "CDD-F1": {
-      "harness": "codex",
-      "mode": "optimized",
-      "model": "gpt-5.6-luna",
-      "role": "validator"
-    },
-    "CDD-F2": {
-      "harness": "codex",
-      "mode": "optimized",
-      "model": "gpt-5.6-luna",
-      "role": "validator"
-    },
-    "CDD-F3": {
-      "harness": "codex",
-      "mode": "optimized",
-      "model": "gpt-5.6-luna",
-      "role": "validator"
-    },
     "CDD-M1": {
       "harness": "codex",
       "mode": "optimized",
       "model": "gpt-5.6-luna",
       "role": "validator"
     },
-    "CWD-F1": {
+    "CDD-S1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CLI-F1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CLI-F2": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CLI-F3": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "CLI-M1": {
       "harness": "codex",
       "mode": "optimized",
       "model": "gpt-5.6-luna",
       "role": "validator"
     },
     "DSH-F1": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "DSH-F2": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "DSH-F3": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "DSH-S1": {
+      "harness": "codex",
+      "mode": "full-context",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "DSH-S2": {
       "harness": "codex",
       "mode": "optimized",
       "model": "gpt-5.6-luna",
@@ -184,13 +256,13 @@
     },
     "SHI-F1": {
       "harness": "codex",
-      "mode": "full-context",
+      "mode": "optimized",
       "model": "gpt-5.6-luna",
       "role": "validator"
     },
     "SHI-F2": {
       "harness": "codex",
-      "mode": "optimized",
+      "mode": "full-context",
       "model": "gpt-5.6-luna",
       "role": "validator"
     },
@@ -202,7 +274,7 @@
     },
     "SHI-S1": {
       "harness": "codex",
-      "mode": "full-context",
+      "mode": "optimized",
       "model": "gpt-5.6-luna",
       "role": "validator"
     },
@@ -214,7 +286,7 @@
     },
     "WPV-M1": {
       "harness": "codex",
-      "mode": "optimized",
+      "mode": "full-context",
       "model": "gpt-5.6-luna",
       "role": "validator"
     },
@@ -226,7 +298,19 @@
     },
     "WPV-M3": {
       "harness": "codex",
-      "mode": "full-context",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "WPV-M4": {
+      "harness": "codex",
+      "mode": "optimized",
+      "model": "gpt-5.6-luna",
+      "role": "validator"
+    },
+    "WPV-M5": {
+      "harness": "codex",
+      "mode": "optimized",
       "model": "gpt-5.6-luna",
       "role": "validator"
     }

@@ -1,0 +1,7 @@
+{
+  "claim_id": "CLI-F2",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "Execution commands bypass configured Capture warnings",
+  "analysis": "The concern is present in crates/giwri-cli/src/execute.rs. The shared project configuration path calls load_project followed by capture_warnings only after document-command resolution, so it applies to validate, inspect, and static why. The execution-surface branches return earlier: awaken initializes an empty warning vector and only receives warnings produced by awaken_command, while capture and publish call their command runners and pass Vec::new() to report_error on failure. Thus Capture-boundary warnings derived from giwri.toml, including inert include/exclude narrowing warnings, are not rendered or included in success or error envelopes for these commands. This is a minor diagnostics/reporting issue because execution and exit status remain unaffected, but configured warnings can be silently lost. The fix is to load the applicable project configuration for commands whose --project denotes the project root, derive capture_warnings, print them in human mode, and carry them through both success and error rendering where that configuration is part of the command contract."
+}

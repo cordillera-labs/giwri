@@ -52,7 +52,7 @@ const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
 const SYSTEM_SCOPES: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
 
 fn sandbox() -> LinuxNamespaceSandbox {
-    LinuxNamespaceSandbox::at(HELPER)
+    LinuxNamespaceSandbox::unconfined_at(HELPER)
 }
 
 /// The one probe this test binary performs, on the real helper.
@@ -255,7 +255,7 @@ fn criterion_2_availability_is_established_by_launching_a_real_sandbox() {
 #[test]
 fn criterion_2_unavailability_is_refusal_rather_than_degradation() {
     let fixture = Fixture::new();
-    let absent = LinuxNamespaceSandbox::at(fixture.at("no-helper-installed"));
+    let absent = LinuxNamespaceSandbox::unconfined_at(fixture.at("no-helper-installed"));
     let error = absent
         .launch(&fixture.running("true"))
         .expect_err("there is no helper");
@@ -449,6 +449,59 @@ fn criterion_4_declared_scopes_are_the_only_writable_places() {
         std::fs::read_to_string(fixture.at("in").join("input.txt")).unwrap(),
         "declared\n",
         "a read-only input is unchanged on the engine side too"
+    );
+}
+
+/// A writable scope authorized inside a read-only one. The read-only pass
+/// must confine the parent's own mount and nothing nested inside it: a
+/// recursive remount marked the child's bind read-only too, and Landlock
+/// cannot make a read-only mount writable again, so an authorized nested
+/// write failed with EROFS.
+#[test]
+fn criterion_4_a_writable_scope_nested_in_a_read_only_one_stays_writable() {
+    let Some(sandbox) = kernel_sandbox("criterion 4 (nested writable scope)") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.at("app").join("out")).unwrap();
+    let script = "
+        if printf nested > /app/out/result.txt 2>/dev/null
+        then printf 'child=OK '
+        else printf 'child=DENIED '
+        fi
+        if printf sneak > /app/sneak.txt 2>/dev/null
+        then printf 'parent=OK '
+        else printf 'parent=DENIED '
+        fi
+    ";
+    let mut scopes = fixture.running("true").scopes().to_vec();
+    scopes.push(ScopeGrant::new(
+        ViewPath::new("/app").unwrap(),
+        fixture.at("app"),
+        Writability::ReadOnly,
+    ));
+    scopes.push(ScopeGrant::new(
+        ViewPath::new("/app/out").unwrap(),
+        fixture.at("app").join("out"),
+        Writability::Writable,
+    ));
+
+    let outcome = run(&sandbox, &fixture.running(script).granting(scopes));
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+
+    let observed = fixture.said();
+    assert!(
+        observed.contains("child=OK"),
+        "an authorized nested write must not be flattened read-only: {observed}"
+    );
+    assert!(
+        observed.contains("parent=DENIED"),
+        "the parent scope itself stays read-only: {observed}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("app").join("out").join("result.txt")).unwrap(),
+        "nested",
+        "the nested writable scope really does land outside the sandbox"
     );
 }
 
