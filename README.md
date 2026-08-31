@@ -67,8 +67,8 @@ Nothing in this repository should currently be treated as a stable API, file for
 
 ## Design laws
 
-- **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
-- **GIWRI is semantically opaque to node purpose.** It governs inputs, outputs, resources, capabilities, effects, reuse, gates, notifications, scheduling, and provenance; workflow authors decide what nodes mean.
+- **Immutable state is shared. Mutable execution state is private. External authority is explicit.** Persistent filesystem state crosses through Capture/Publish; Waking effects such as network or device authority are modeled separately from filesystem bindings.
+- **GIWRI is semantically opaque to node purpose.** It governs inputs, outputs, private filesystem scopes, external-effect authority, resources, reuse, gates, notifications, scheduling, and provenance; workflow authors decide what nodes mean.
 - **Declared structure bounds runtime execution.** The pinned definition declares executable templates, expansion sites, and permitted connectivity. Runtime may traverse declared control and instantiate finite mapped activations at declared expansion sites from preserved finite collections; it may not introduce undeclared executable definitions or connectivity relations.
 - **The workflow is an experimental object.** Graph structure and policies should be measurable and, where practical, experimentally challengeable.
 - **Engine-private state is not a workflow capability.** Physical CAS internals, authoritative provenance, retention roots, and reclamation controls are never workflow-addressable.
@@ -174,7 +174,7 @@ Then run the same checks used by CI:
 ./scripts/check.sh
 ```
 
-The project requires **100% line, function, and region coverage** for executable Rust source. Pull requests are intended to require the `coverage-100` CI check before merge. Repository-specific architecture rules are also exercised locally and by the `quality` CI job.
+The project requires **100% line and function coverage** for executable Rust source; the region-coverage gate is currently held at 99% only because of a confirmed LLVM coverage-instrumentation artifact and will be restored to 100% once that artifact is resolved (see `scripts/coverage.sh`). Pull requests are intended to require the `coverage-100` CI check before merge. Repository-specific architecture rules are also exercised locally and by the `quality` CI job.
 
 The long-term contributor interface is `giwri-dev`: one discoverable repository-maintenance command surface over checks, coverage, rule inspection, hooks, and other development operations. The current scripts remain bootstrap plumbing until that interface is implemented.
 

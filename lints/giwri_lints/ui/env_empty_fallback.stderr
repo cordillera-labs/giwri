@@ -1,0 +1,51 @@
+error: an absent environment variable silently becomes an empty string
+  --> $DIR/env_empty_fallback.rs:3:14
+   |
+LL |     let _a = std::env::var("GIWRI_FIXTURE").unwrap_or_default();
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+   = note: `#[deny(env_empty_fallback)]` on by default
+
+error: an absent environment variable silently becomes an empty string
+  --> $DIR/env_empty_fallback.rs:6:14
+   |
+LL |     let _b = std::env::var("GIWRI_FIXTURE").unwrap_or(String::new());
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+
+error: an absent environment variable silently becomes an empty string
+  --> $DIR/env_empty_fallback.rs:9:14
+   |
+LL |     let _c = std::env::var("GIWRI_FIXTURE").unwrap_or("".to_string());
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+
+error: an absent environment variable silently becomes an empty string
+  --> $DIR/env_empty_fallback.rs:12:14
+   |
+LL |     let _d = std::env::var_os("GIWRI_FIXTURE").unwrap_or_default();
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+
+error: an absent environment variable silently becomes an empty string
+  --> $DIR/env_empty_fallback.rs:15:14
+   |
+LL |     let _h = std::env::var("GIWRI_FIXTURE").unwrap_or(Default::default());
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+
+error: an absent environment variable silently becomes an empty string
+  --> $DIR/env_empty_fallback.rs:18:14
+   |
+LL |     let _i = std::env::var_os("GIWRI_FIXTURE").unwrap_or(Default::default());
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+
+error: aborting due to 6 previous errors
+

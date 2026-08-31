@@ -18,7 +18,7 @@ The generic substrate is intentionally mundane: shell commands connected by a de
 
 GIWRI is deliberately **semantically opaque to node purpose**. Terms such as candidate, evaluator, scorer, worker, reviewer, or winner belong to workflow authors and higher-level systems, not the GIWRI execution ontology.
 
-GIWRI governs declared inputs, outputs, filesystem bindings, resources, capabilities, effects, reuse, scheduling, gates, attention, and provenance.
+GIWRI governs declared inputs, outputs, private filesystem bindings, resources, external-effect authority, reuse, scheduling, gates, attention, and provenance.
 
 Its runtime boundary is:
 
@@ -101,9 +101,9 @@ See [`history-identity-vocabulary.md`](history-identity-vocabulary.md), [`ritual
 
 ## Core state law
 
-> **Immutable state is shared. Mutable state is private. Shared mutable state is an explicit effect.**
+> **Immutable state is shared. Mutable execution state is private. External authority is explicit.**
 
-A source tree or prior workflow state normally enters execution as immutable content-addressed state. An action that edits existing state receives a private descendant. Sibling actions may edit the same parent concurrently without sharing writes. Mutable host state such as a live checkout, database, device, or external service is an explicit effect.
+A source tree or prior workflow state normally enters execution as immutable content-addressed state. An action that edits existing state receives a private descendant. Sibling actions may edit the same parent concurrently without sharing writes. Mutable host filesystem state enters through Capture and leaves through Publish. Other externally observable authority available to a Waking — such as network, hardware/device access, sockets, or service/process channels — is explicit Waking effect authority and is not part of the filesystem binding algebra.
 
 The filesystem binding algebra is defined by both origin and lifecycle:
 
@@ -113,9 +113,10 @@ The filesystem binding algebra is defined by both origin and lifecycle:
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
 | `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
-| `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
 
 `create` is therefore not "edit plus permission to create." Both are writable: `edit` begins from inherited immutable state, while `create` begins fresh. Scratch is also fresh and writable, but its content never becomes an artifact or retained failure evidence.
+
+Effects are not filesystem bindings. The closed filesystem algebra above describes only the Waking's private view. Waking external-effect authority is modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md); persistent host-filesystem mutation uses engine-side Capture/Publish rather than a writable host alias.
 
 ### Filesystem path scopes
 
@@ -536,7 +537,7 @@ GIWRI hashes what the workflow can name and records what it can observe. It does
 
 Reuse policy distinguishes exact substitution, evidence reuse, and never-reuse execution. Arbitrary shell actions should begin conservatively with `reuse = never` unless a stronger contract is deliberately declared.
 
-Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no external-effect authority is declared and `unsafe` when any external-effect authority is declared. That authority is the union of the Summon's `effect` bindings and the effect-capable capabilities of the Runtime it resolves to. See [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+Ambiguous recovery is separate from ordinary retry policy. A known terminal `WakingResult` follows the Summon's ordinary retry rules; a durably authorized Waking with no authoritative `WakingResult` follows `ambiguous_retry = safe | unsafe`, defaulting to `safe` when no Waking external-effect authority is granted and `unsafe` when any is granted. Today that authority is the effect-capable capability set of the resolved Runtime; future typed Waking-effect interfaces join the same set. Filesystem bindings do not participate. See [`effect-authority-semantics.md`](effect-authority-semantics.md) and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ### Runtime, environment, and secrets
 
@@ -551,6 +552,18 @@ Because the second may vary between Wakings wherever the pinned definition permi
 The process environment is **constructed, not inherited**: a payload receives what the Runtime's authored `env` and the provider's own contribution compose to, and nothing else. Secrets are ephemeral runtime injections rather than graph values: the Runtime names which engine-private credential it requires and through which adapter it arrives, resolution happens under Waking authority through an engine-private source, and durable provenance retains identity, delivery form, and outcome but never a value.
 
 Realization composes with the sandbox rather than replacing it. Kernel confinement is recorded separately on the Waking, so a weak realization inside a strong sandbox is described truthfully as exactly that. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md).
+
+### The hermetic provider layer
+
+Two providers sit behind the realization boundary, and which one runs is read off the pinned definition alone: a Runtime that declares no `source` is realized by the **bootstrap** provider against ambient host userspace, and a Runtime that declares `source = { oci = "<reference>" }` is realized by the **OCI** provider. The selection reads the source's tag and never its contents, which is the shape a second provider tag joins at.
+
+The OCI provider composes mature tooling at a narrow interface — a distribution client and a layer-application library — rather than reimplementing registry protocols, layer formats, whiteouts, or indexes, and it launches no container. What GIWRI owns around it is the part that makes the composition evidence-bearing:
+
+- **The cache is GIWRI's, not the tool's.** Blobs and materialized root filesystems live under an engine-private root, named by digest, published by writing a temporary file or directory beside the final name and renaming it into place, and trusted only after being re-hashed against the digest that names them. Interrupted residue is swept opportunistically at provider startup, because the composed tooling leaves partial files behind and never returns for them. Reclaiming *complete* entries is a retention question and is deferred rather than decided inside an adapter.
+- **The identity is the platform manifest's, always.** A multi-platform reference carries two immutable digests and they are different claims: honouring an authored digest means resolving to it or failing, while *identifying* what was obtained means naming the one manifest a specific host actually got. The index digest is retained beside the identity as provenance, never as the identity, because two architectures resolving one index did not run the same userspace. A platform that does not match the executing host is refused at resolution rather than adopted, and only a strong identity may support an equivalence claim between two Wakings.
+- **Resolution is replay-defensible without qualification.** Every write on the path is either content-addressed and verified or a local tree destroyed and rebuilt, so an interrupted `RuntimeResolution` is retried by re-running the identical operation. It never consults the Summon's `ambiguous_retry`, which governs Wakings and never provider work. Replay safety is not digest stability: retrying a mutable source may truthfully yield a different realization, and the Waking that follows records the one it used.
+- **Adoption of image metadata is deliberately narrow.** The image config's `Env` becomes the realization's provider-default environment contribution, composing beneath the Runtime's authored `env`. `Entrypoint`, `Cmd`, `Volumes`, `WorkingDir`, and `User` are read by nothing: GIWRI's authored command decides argv, the execution view decides the working directory, no mount is synthesized, and unprivileged extraction flattens image ownership anyway.
+- **Projection composes with the sandbox rather than replacing its root.** The realization's userspace is bound read-only beneath the engine-constructed private root before anything else, with GIWRI's own facilities excluded from the projection rather than mounted over it, and an arrangement that cannot be built is refused before launch rather than discovered halfway through. The development `Unsandboxed` implementation refuses a projection outright: running a hermetic Runtime against the host's own `/usr` would make the recorded realization a fiction.
 
 ## Dependency and control graphs
 

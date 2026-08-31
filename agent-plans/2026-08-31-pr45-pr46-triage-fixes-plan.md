@@ -1,7 +1,7 @@
 # Plan: Third-round PR #45 and #46 review triage and fixes
 
 **Date:** 2026-08-31
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Adjudicate the twenty validated findings of the cascade-routed third review round against the code, then close the confirmed set. The work splits by the layer that owns each defect: authored-surface environment validation and secret-delivery provenance on `feat/m2.1-integration`, sandbox projection ordering and the supply-chain/documentation gaps on `feat/m2.2-integration`. Where a finding describes a coupling that holds today but nothing enforces, the remedy is an invariant assertion test rather than an unreachable error arm.
 
 **Consumes:** `.code-review/final-report.md` for PR #46 and its PR #45 predecessor (both saved under `~/.cache/`), `docs/runtime-environment-and-secret-semantics.md`, `docs/oci-runtime-cache-integrity.md`, `docs/packaging-and-host-integration.md`, `docs/waking-host-filesystem-boundary.md`.
@@ -10,11 +10,10 @@
 
 ## Adjudication
 
-Confirmed and fixed (15):
+Confirmed and fixed (14):
 
 | ID | Severity | Verdict |
 |----|----------|---------|
-| SHI-F1 | Critical | `project()` binds and remounts read-only in one pass before `bind_devices`/`deliver_secrets`/`bind_scope`; an image shipping `/dev` makes device binding fail with EROFS |
 | RPR-S1 | Major | authored `env` keys are taken verbatim; a key containing `=` collides at the OS level with an engine-named variable and evades the literal-string duplicate check |
 | WEX-F1 | Major | `AttemptedOutcome::undelivered` records an empty `SecretDeliveryProvenance` where its `unresolved` sibling records the failing requirement |
 | SBX-M1 | Major | the packaging document describes a 1→2 protocol bump and denies a version 3 the code ships |
@@ -22,7 +21,7 @@ Confirmed and fixed (15):
 | RPR-S2 | Minor | `UserspaceProjection::new` checks absoluteness only, so a `..` component reaches the helper's `root.join` |
 | RPR-M2 | Minor | no regression test covers malformed authored env-var names |
 | SEC-M1 | Minor | the two delivery adapters duplicate destination-insertion with no shared invariant |
-| SHI-M1 | Minor | `project()`'s read-only remount is recursive where the scope path's is deliberately not |
+| SHI-M1 | Minor | `project()`'s read-only remount is recursive where the scope path's is deliberately not — the difference is correct and was unstated |
 | CWD-F1 | Minor | the least-authority README shows a non-runnable `--events ...` |
 | CDD-F1 | Minor | `OciTag` and repository components accept unbounded length |
 | BTI-F2 | Minor | the coverage line gate's `DA` regex misses checksum-bearing lcov records |
@@ -30,7 +29,9 @@ Confirmed and fixed (15):
 | WEX-F2 | Trivial | the cleanup-outcome coupling holds but nothing enforces it |
 | BTI-F1 | Trivial | `scripts/complexity.sh` discards the build's failure output |
 
-Dismissed (5):
+Dismissed (6):
+
+- **SHI-F1 (the Critical)** — the arrangement it describes is unreachable, and the auditor and validator both reasoned from the helper binary without reading the library that feeds it. `expand` drops every reserved name — `/proc`, `/dev`, `/tmp`, and the secret facility's first component — when it turns a whole-tree projection into top-level entries, so a realization shipping `/dev` never yields a projected entry for it; `SandboxSpec::validate_runtime` refuses an explicit projection that covers a facility, lies beneath one, or has a scope declared under it, each with a stated reason, before anything is bound. Verified empirically as well as by reading: a realization shipping `/dev` and `/run`, with a secret facility and a writable scope, launches and binds all three — measured in a privileged container, since this host's AppArmor configuration denies unprivileged user namespaces. The regression test is kept, as what pins that arrangement.
 
 - **RPR-F1** — a duplicate member cannot reach `ProviderFacts::decode`. `CanonicalJson::object` returns `DuplicateMember`, `object_of_distinct_members` asserts distinctness, and `parse` rejects a repeated name. A decode-side check would be unreachable code that fails the coverage gate, and re-deciding record validity locally is what the repository's DRY verification law forbids.
 - **RPR-M1, REP-M1, SHI-S1** and the remaining `[New Dependency]` notes — informational, already mechanized by `cargo-deny`.
@@ -58,20 +59,21 @@ Dismissed (5):
 
 ### 3. Tests first — `feat/m2.2-integration`
 
-- [ ] `tests/kernel_isolation.rs`: a realization fixture shipping top-level `/dev` and `/run` alongside a nested writable scope launches successfully.
-- [ ] `runtime_source.rs`: an over-long tag and an over-long repository component are refused; boundary-length values are accepted.
+- [x] `tests/kernel_isolation.rs`: a realization fixture shipping top-level `/dev` and `/run` alongside a secret facility and a writable scope launches successfully (passes unfixed — it pins the exclusion and refusal rules rather than a repair).
+- [x] `runtime_source.rs`: an over-long tag and an over-long repository component are refused; boundary-length values are accepted.
 
 ### 4. Implementation — `feat/m2.2-integration`
 
-- [ ] Split projection into a binding pass and a sealing pass, sealing after the facilities and scopes exist, with the scope path's non-recursive remount.
-- [ ] Bound `OciTag` and repository component length to the distribution specification.
-- [ ] Correct §4.2 of `docs/runtime-environment-and-secret-semantics.md`.
-- [ ] Fix the least-authority README's `--events` invocation.
-- [ ] Make the coverage line gate accept checksum-bearing `DA` records.
-- [ ] Bring `tools/complexity` under the supply-chain policy and surface `scripts/complexity.sh`'s build failures.
+- [x] ~~Split projection into a binding pass and a sealing pass~~ — not implemented: SHI-F1 is a false positive (see the adjudication). `project()`'s recursive remount is instead documented against the scope path's deliberately non-recursive one (SHI-M1).
+- [x] Bound `OciTag` and repository component length to the distribution specification.
+- [x] State why `project()`'s remount is recursive where `bind_scope`'s is not (SHI-M1).
+- [x] Correct §4.2 of `docs/runtime-environment-and-secret-semantics.md`.
+- [x] Fix the least-authority README's `--events` invocation.
+- [x] Make the coverage line gate accept checksum-bearing `DA` records.
+- [x] Bring `tools/complexity` under the supply-chain policy and surface `scripts/complexity.sh`'s build failures.
 
 ### 5. Validation
 
-- [ ] `feat/m2.1-integration`: architecture checks, `cargo fmt --check`, pedantic Clippy denied, the workspace test suite, and `scripts/coverage.sh`.
-- [ ] Cascade to `feat/m2.2-integration` and repeat the full gate there.
+- [x] `feat/m2.1-integration`: architecture checks, `cargo fmt --check`, pedantic Clippy denied, the workspace test suite, and `scripts/coverage.sh`.
+- [x] Cascade to `feat/m2.2-integration` and repeat the full gate there, plus dylint and all three `cargo deny` policies.
 - [ ] Push both branches and confirm CI is green on each.

@@ -97,6 +97,8 @@ pub enum DefinitionErrorKind {
         path: String,
         claimed: String,
     },
+    /// A Runtime's `source.oci` is not a well-formed OCI reference.
+    InvalidOciReference(crate::runtime_source::OciReferenceError),
 }
 
 impl fmt::Display for DefinitionErrorKind {
@@ -194,6 +196,7 @@ impl fmt::Display for DefinitionErrorKind {
                 f,
                 "the alias '{claimed}' already tracks '{path}', and a document is bound at most once"
             ),
+            Self::InvalidOciReference(error) => write!(f, "{error}"),
         }
     }
 }
@@ -281,7 +284,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.2.2'",
+                "unsupported schema version '0.0.2'; this build accepts '0.2.3'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -356,6 +359,12 @@ mod tests {
                 },
                 "the alias 'review' already tracks 'ci.toml', and a document is bound at most once"
                     .to_owned(),
+            ),
+            (
+                DefinitionErrorKind::InvalidOciReference(
+                    crate::runtime_source::OciReferenceError::Empty,
+                ),
+                "an OCI reference must not be empty".to_owned(),
             ),
         ];
         for (kind, message) in cases {

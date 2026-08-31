@@ -205,6 +205,15 @@ pub struct AwakenVisit {
     pub summon: String,
     pub disposition: String,
     pub attempted: bool,
+    /// The live reason a known-never-launched attempt gave, rendered for the
+    /// operator. An annotation, not a recorded fact: the durable `WakingResult`
+    /// carries the registered detail code, and this carries the prose the
+    /// engine still held when the attempt was decided — a refused sandbox
+    /// specification, an unstartable image, an undeliverable secret — which
+    /// would otherwise be invisible until someone re-derived it. Absent for
+    /// every attempt whose payload actually ran.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub diagnostic: Option<String>,
 }
 
 fn disposition_keyword(disposition: Disposition) -> &'static str {
@@ -226,7 +235,12 @@ pub struct AwakenPayload {
     pub visits: Vec<AwakenVisit>,
 }
 
-fn payload(entries: &[String], sandbox: SandboxKind, traversal: &Traversal) -> AwakenPayload {
+fn payload(
+    entries: &[String],
+    sandbox: SandboxKind,
+    traversal: &Traversal,
+    diagnostics: &BTreeMap<Name, String>,
+) -> AwakenPayload {
     AwakenPayload {
         entries: entries.to_vec(),
         sandbox: sandbox.keyword().to_owned(),
@@ -237,6 +251,7 @@ fn payload(entries: &[String], sandbox: SandboxKind, traversal: &Traversal) -> A
                 summon: visit.summon().as_str().to_owned(),
                 disposition: disposition_keyword(visit.disposition()).to_owned(),
                 attempted: visit.attempted(),
+                diagnostic: diagnostics.get(visit.summon()).cloned(),
             })
             .collect(),
     }
@@ -271,7 +286,12 @@ fn summary_line(payload: &AwakenPayload) -> String {
             .visits
             .iter()
             .filter(|visit| visit.attempted && visit.disposition != "resolved")
-            .map(|visit| format!("{} ({})", visit.summon, visit.disposition))
+            .map(|visit| match &visit.diagnostic {
+                Some(diagnostic) => {
+                    format!("{} ({}: {diagnostic})", visit.summon, visit.disposition)
+                }
+                None => format!("{} ({})", visit.summon, visit.disposition),
+            })
             .collect();
         format!(
             "awakened: {resolved}/{attempted} summon(s) resolved; not resolved: {}",
@@ -306,7 +326,10 @@ struct EventDetail {
     waking: Option<String>,
 }
 
-fn write_event(out: &mut dyn Write, fact: &EventFact) -> std::io::Result<()> {
+/// Writes one event line, whose failure is the caller's to report: the
+/// `--events` stream is a machine contract, and a consumer must be able to
+/// distinguish a complete stream from one truncated by a broken pipe.
+fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), ExecError> {
     let detail = EventDetail {
         summon: fact.summon.clone(),
         activation: fact.activation.to_string(),
@@ -315,14 +338,12 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) -> std::io::Result<()> {
     };
     let envelope = EventEnvelope::new(fact.kind, detail);
     let rendered = serde_json::to_string(&envelope).expect("an event envelope always serializes");
-    writeln!(out, "{rendered}")
-}
-
-/// Maps a refused NDJSON event write to this CLI's located rejection. The
-/// stream was asked for with `--events`, so that flag is where the failure
-/// is located.
-fn event_stream_error(error: &std::io::Error) -> ExecError {
-    ExecError::new("--events", ExecErrorKind::EventStream(error.to_string()))
+    writeln!(out, "{rendered}").map_err(|error| {
+        ExecError::new(
+            "--events",
+            crate::exec_error::ExecErrorKind::EventStream(error.to_string()),
+        )
+    })
 }
 
 /// Composes the settled dataflow, reuse, and Waking machinery into one
@@ -335,6 +356,9 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     content: &'engine ContentStore<LocalObjectStore>,
     registry: &'engine DurableRecordRegistry,
     events: Option<&'ev mut dyn Write>,
+    /// The live never-launched reason per Summon, kept for the operator
+    /// report. See [`AwakenVisit::diagnostic`] — annotation, never authority.
+    diagnostics: BTreeMap<Name, String>,
 }
 
 impl<S: Sandbox> Engine<'_, '_, S> {
@@ -568,6 +592,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
         let disposition = attempt.disposition();
         let waking = attempt.waking().waking();
+        if let giwri_exec::AttemptOutcome::NeverLaunched(failure) = attempt.result().outcome() {
+            // The durable record keeps the registered detail code; the prose
+            // reason is live-only, and this is its last chance to reach the
+            // operator instead of evaporating with this value.
+            self.diagnostics.insert(name.clone(), failure.to_string());
+        }
         if let Some(ActivationFate::Resolved(resolution)) = attempt.fate() {
             self.resolutions.insert(name.clone(), resolution.clone());
         }
@@ -594,8 +624,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     disposition,
                     waking,
                 },
-            )
-            .map_err(|error| event_stream_error(&error))?;
+            )?;
         }
         Ok(disposition)
     }
@@ -611,8 +640,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     disposition: Disposition::Skipped,
                     waking: None,
                 },
-            )
-            .map_err(|error| event_stream_error(&error))?;
+            )?;
         }
         Ok(())
     }
@@ -905,13 +933,14 @@ fn run_observed(
         content: content.as_ref(),
         registry: &registry,
         events: events_out,
+        diagnostics: BTreeMap::new(),
     };
 
     let traversal =
         traverse(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
 
     let entries = effective_entries(&loaded.graph, &selected);
-    let rendered_payload = payload(&entries, sandbox_kind, &traversal);
+    let rendered_payload = payload(&entries, sandbox_kind, &traversal, &engine.diagnostics);
     let sound = is_sound(&rendered_payload);
     // The completed path, stated rather than implied. Every early return above
     // removes the same directory through the same guard.
@@ -999,7 +1028,7 @@ mod tests {
     }
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         // Unsandboxed sets the payload's working directory to the view
         // root but does not remap `/`, so `/dist` here would be the real
@@ -1017,7 +1046,7 @@ mod tests {
     );
 
     const TWO_ENTRIES: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1054,7 +1083,7 @@ mod tests {
     /// One Runtime declaring a payload-secret requirement, delivered through
     /// the companion path variable rather than a plaintext environment merge.
     const DECLARES_A_SECRET: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.runtime.agent]\ncapabilities = []\n",
         "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -1093,6 +1122,28 @@ mod tests {
             .expect("the attempt itself is authorized and its known outcome is reported");
         assert!(!sound, "{payload:?}");
         assert_eq!(payload.visits[0].disposition, "execution_failed");
+
+        // The registered detail code is all the durable record keeps; the
+        // live reason must reach the operator instead of evaporating.
+        let diagnostic = payload.visits[0]
+            .diagnostic
+            .as_deref()
+            .expect("a known never-launched attempt explains itself");
+        assert!(
+            diagnostic.contains("could not be delivered"),
+            "the diagnostic carries the live prose reason: {diagnostic}"
+        );
+        assert!(
+            render_summary(&payload).contains(diagnostic),
+            "and the human summary repeats it beside the disposition"
+        );
+        assert!(
+            payload
+                .visits
+                .iter()
+                .all(|visit| visit.disposition != "resolved" || visit.diagnostic.is_none()),
+            "an attempt whose payload ran carries no diagnostic"
+        );
     }
 
     /// `--secret` must be `<reference>=<VARIABLE>`, and a malformed selection
@@ -1310,7 +1361,7 @@ mod tests {
     fn a_downstream_summon_may_read_a_file_kind_slot() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"produce\"]\n\n",
             "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
@@ -1339,7 +1390,7 @@ mod tests {
     fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1385,7 +1436,7 @@ mod tests {
     fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1479,7 +1530,7 @@ mod tests {
 
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
             "[ritual.summon.a]\n",
             "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
@@ -1696,7 +1747,7 @@ mod tests {
     fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"broken\"]\n\n",
             "[ritual.summon.broken]\ncommand = [\"true\"]\n",
             "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
@@ -1742,7 +1793,7 @@ mod tests {
     fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -1757,7 +1808,7 @@ mod tests {
     /// A two-Summon Ritual whose producer fails, so its downstream consumer
     /// is skipped by the ordinary AND-join.
     const PRODUCER_FAILS: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1942,7 +1993,7 @@ mod tests {
     fn an_evidence_from_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1963,7 +2014,7 @@ mod tests {
     fn a_project_capture_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
             "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
@@ -1980,7 +2031,7 @@ mod tests {
     fn a_collection_input_is_a_located_refusal() {
         let project = project();
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"sh\", \"-c\", \"echo '[]' > out/manifest.json\"]\n",
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -2261,7 +2312,7 @@ mod tests {
     fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -2345,7 +2396,7 @@ mod tests {
     fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -2425,7 +2476,7 @@ mod tests {
     fn a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved() {
         let project = project();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -2915,6 +2966,110 @@ mod tests {
     /// `Executor::execute` finished recording the Waking and its terminal
     /// group would write its first fragment at snapshot `0`, which this test
     /// would catch.
+    /// The `--events` contract: a consumer must be able to distinguish a
+    /// complete stream from one truncated by output failure, so a stream
+    /// write that fails must fail the command rather than let traversal
+    /// continue to a successful exit over a partial stream.
+    #[test]
+    fn a_failed_event_stream_write_fails_the_command() {
+        struct RefusingStream;
+        impl std::io::Write for RefusingStream {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "the consumer went away",
+                ))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        /// Succeeds for a budget of complete lines, then refuses: the shape a
+        /// consumer disappearing mid-stream leaves behind.
+        // Fails only on the write that carries the `activation_skipped` event,
+        // so the `skip` path's propagation is exercised deterministically —
+        // independent of the order in which the terminal and skip events reach
+        // the stream, which is not a stable property to count writes against.
+        struct FailOnSkip;
+        impl std::io::Write for FailOnSkip {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if buf
+                    .windows(b"activation_skipped".len())
+                    .any(|w| w == b"activation_skipped")
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "the consumer went away before the skip event",
+                    ));
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        // The machine code is unique to `ExecErrorKind::EventStream`, so it
+        // pins the variant; the rendered text pins the operator-facing
+        // explanation.
+        let expect_event_stream_refusal = |refused: &GiwriError| {
+            assert_eq!(crate::error_code::code(refused), "event_stream_unwritable");
+            let rendered = refused.to_string();
+            assert!(
+                rendered.contains("not the complete event stream"),
+                "expected the event-stream refusal rendering, got: {rendered}"
+            );
+        };
+
+        // A stream that fails on the very first event: the `decide` path.
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let mut sink = RefusingStream;
+        assert!(std::io::Write::flush(&mut sink).is_ok());
+
+        let refused = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            Some(&mut sink),
+            &mut Vec::new(),
+        )
+        .expect_err("a truncated event stream must not become a successful exit");
+        expect_event_stream_refusal(&refused);
+
+        // A stream that dies after the first event: the failing Summon's
+        // terminal event is written, and the skip event for its dependent is
+        // where the stream refuses — the `skip` path.
+        let project = self::project();
+        let text = concat!(
+            "giwri_schema = \"0.2.3\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"false\"]\n",
+            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n\n",
+            "[ritual.summon.report]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
+        );
+        let path = write_ritual(project.path(), text);
+        let mut sink = FailOnSkip;
+        assert!(std::io::Write::flush(&mut sink).is_ok());
+
+        let refused = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            Some(&mut sink),
+            &mut Vec::new(),
+        )
+        .expect_err("a skip event lost to the stream must not become a successful exit");
+        expect_event_stream_refusal(&refused);
+    }
+
     #[test]
     fn events_are_emitted_only_after_their_records_finalize() {
         let project = project();

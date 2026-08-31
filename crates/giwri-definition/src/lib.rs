@@ -34,6 +34,7 @@ mod project;
 mod reader;
 mod ritual;
 mod runtime_identity;
+mod runtime_source;
 mod scope;
 mod secret_requirement;
 mod static_plan;
@@ -74,6 +75,10 @@ pub use ritual::{
     Ritual, RuntimeDefinition, SlotKind, Summon, SummonSlot,
 };
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
+pub use runtime_source::{
+    OciDigest, OciImmutability, OciReference, OciReferenceError, OciRuntimeSource, OciTag,
+    RuntimeSource,
+};
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,
 };

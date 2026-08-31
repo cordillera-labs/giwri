@@ -1,0 +1,164 @@
+# Future Scaling Concerns
+
+Architectural decisions made for GIWRI's current local/V1 scale that have known migration paths if growth makes the present choice materially costly or unsafe. Each entry describes the current approach, why it is appropriate now, concrete trigger conditions, and a migration path that preserves the accepted semantic model.
+
+Consult this file before proposing architecture changes motivated primarily by scale. The current design may already reserve the seam needed for a later implementation change. Add a new entry whenever GIWRI deliberately chooses a "good enough at current scale" physical representation, topology, cache policy, or indexing strategy.
+
+This file is **not** a second `DEFERRED.md`:
+
+- `DEFERRED.md` tracks accepted implementation/surface work that remains to be done.
+- `FUTURE_SCALING_CONCERNS.md` tracks current implementations that are intentionally adequate now but may need replacement when measurable scale conditions appear.
+- Normative semantic commitments remain in `docs/`; a scaling migration must preserve them unless a separate architecture decision explicitly changes them.
+
+---
+
+## RecordRegistry Topology: Per-Project Embedded redb → Shared/Service-Backed Registry
+
+**Current approach:**
+The portable durable `RecordRegistry` is one embedded redb database at `.giwri/store/registry.giwri`. One open registry serves concurrent threads, but redb holds an exclusive lock on the file, so two independent processes do not simultaneously open authoritative writable views of the same project registry. Transactions stage independently in memory and serialize only at finalization. `admissions` (`RecordId -> ContentDigest`) is authoritative; discovery indexes such as `by-kind` are explicitly rebuildable.
+
+**Why this was chosen:**
+GIWRI is currently a local CLI-first engine. One embedded transactional file makes the durability boundary small and testable, moves with the project, requires no daemon or database service, and directly provides the small atomic admission groups the record model needs. The backend-neutral `RecordRegistry` contract already prevents the rest of the engine from depending on redb.
+
+**Trigger conditions:**
+- Multiple independent GIWRI processes need to execute or inspect one project concurrently and the exclusive file lock becomes an operational bottleneck.
+- A persistent daemon and separate CLI clients become the normal topology.
+- Remote executors need to finalize authoritative records without funneling through one local process.
+- Registry size or write concurrency makes one embedded file measurably dominate admission/recovery latency.
+
+**Migration path:**
+Implement a shared-machine or networked `RecordRegistry` adapter behind the existing contract. Preserve the same authority law (`RecordId -> ContentDigest`), Preserve-before-Record ordering, idempotent re-admission, integrity rejection, and atomic small record groups. Keep secondary discovery structures rebuildable rather than turning them into independent authority. A local daemon may be the first step; a later transactional service/database is a physical topology change, not a record-identity change.
+
+---
+
+## Local CAS Representation: One File per Storage Object → Packed/Indexed Physical Store
+
+**Current approach:**
+`LocalObjectStore` stores immutable physical objects as ordinary files beneath `.giwri/store/objects/<storage identity>`, with staged writes under `.giwri/store/incoming`. Publication uses durable staging plus create-if-absent installation; the logical content layer verifies content identity independently of the filesystem adapter.
+
+**Why this was chosen:**
+Loose objects are simple, inspectable, portable, crash-testable, and make no permanent commitment about physical representation. At current project sizes the filesystem is an adequate index and the implementation keeps the content-addressed semantics obvious.
+
+**Trigger conditions:**
+- Object counts create material inode pressure or directory/filesystem metadata overhead.
+- Enumeration, backup, filesystem traversal, or startup/reclamation time is dominated by millions of small loose files.
+- Per-object filesystem operations become a measurable share of Preserve/read latency.
+- A storage appliance or remote object service becomes the preferred physical home for most content.
+
+**Migration path:**
+Add a packed, embedded-database, or remote `PhysicalObjectStore` adapter while preserving logical `ContentDigest` identity. Pack indexes and compaction metadata remain physical mechanism. Existing loose objects can be migrated incrementally by reading through the logical content layer and writing the same storage identities into the new adapter; no Waking, history, tree, or semantic-value identity changes merely because the bytes are packed differently.
+
+**Seam built ahead of trigger (2026-08-30):** `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` adds a rebuildable content index (`giwri.content-by-id`: bare 64-hex → versioned representation descriptor carrying the self-describing canonical digest) before any of the triggers above, for two present reasons — bare-hex ergonomics on every operator surface, and a versioned descriptor the chunked representation below can extend additively. The triggers above still govern *when* a second physical representation is added; the descriptor is where it lands. Preserve acknowledgement does not depend on the index, and it is rebuildable from the objects, so the current loose-object approach remains the deliberate present-scale choice.
+
+---
+
+## Payload Residency: Local Project Store → Tiered/Remote Archive and Hydration
+
+**Current approach:**
+Minimal V1 keeps the authoritative content it needs in the local physical object store. The architecture already distinguishes logical liveness, retention obligation, local residency policy, and observed physical placement, but remote CAS, Archive/Hydrate, and Embalm/Exhume are not required for the current local execution path.
+
+**Why this was chosen:**
+A local project store is enough to prove GIWRI's execution, provenance, recovery, and reuse semantics without also building a distributed storage product. The accepted retention/residency model deliberately reserved remote placement without requiring it in minimal V1.
+
+**Trigger conditions:**
+- Retained evidence and artifacts materially consume workstation disk.
+- Projects routinely exceed the practical size of one developer machine.
+- Teams need a laboratory NAS/S3-compatible store to hold shared durable payloads.
+- Long-running experiments require stronger retention guarantees than one local copy.
+- Executor machines should hydrate inputs on demand rather than carry complete project payload history.
+
+**Migration path:**
+Implement additional `PhysicalObjectStore` adapters plus the already-reserved placement, retention-claim, Archive/Hydrate, and Evict/Reclaim semantics. Prove preservation on qualifying storage before evicting a required local copy. Remote payload storage must not be conflated with `AuthorityReplica`: an S3-like store may hold bytes without participating in project-history convergence. Hydration restores the same `ContentDigest`; it creates no new semantic artifact or Waking observation.
+
+---
+
+## Large Immutable Values: Whole-Object Storage → Chunked Physical Representation
+
+**Current approach:**
+V1 preserves immutable values through the logical CAS without requiring large-object content-defined chunking. Merkle-style tree identity already separates directory/state structure from the physical representation of leaf content, and the roadmap explicitly requires logical identity not to depend on whether a physical backend stores a value whole or chunked.
+
+**Why this was chosen:**
+Whole-object storage keeps the first CAS implementation small and makes durability/recovery behavior straightforward. Most early workflow metadata, source files, logs, and ordinary outputs do not justify a chunking subsystem before real large-artifact workloads exist.
+
+**Trigger conditions:**
+- Multi-gigabyte individual artifacts become common.
+- Repeated near-identical large files cause material duplicate storage or transfer cost.
+- Small edits to large values repeatedly rewrite/replicate most of the bytes.
+- Remote hydration or archival makes partial transfer/range reuse materially valuable.
+
+**Migration path:**
+Introduce a versioned chunked physical representation behind the logical content layer, potentially using content-defined chunks for large payloads. The semantic value's `ContentDigest` must continue to identify the same logical bytes/value independent of the representation selected by a physical store. Chunk manifests, pack files, compression, and transfer resumability are storage mechanics and must not leak into graph value identity or Waking provenance.
+
+**Seam built ahead of trigger (2026-08-30):** the representation descriptor introduced by `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` (`whole-v1` today) is the union a `chunked-v1` member joins, naming an immutable manifest object so the index stays rebuildable from objects alone. That plan explicitly implements no chunking; these triggers still decide when `chunked-v1` is worth building.
+
+---
+
+## Execution Topology: Local CLI Executor → Multi-Executor / Remote Worker Pool
+
+**Current approach:**
+GIWRI V1 is intentionally a local CLI-first execution engine. Runtime realization, sandbox construction, Waking launch, output observation, and local cache reuse happen on the current executor. Strong and weak runtime provenance is recorded per Waking through its `RuntimeResolutionResult`, so execution does not assume one graph instance has one permanent machine or one permanent runtime realization.
+
+**Why this was chosen:**
+The core thesis can be proved without a scheduler service, worker protocol, distributed leases, or cluster operations. Local execution keeps the authority and crash boundaries observable while the persisted semantics are still being hardened. The per-Waking Runtime provenance model already avoids baking one-host assumptions into execution identity.
+
+**Trigger conditions:**
+- One machine's CPU, memory, disk, or network becomes the limiting resource for realistic graphs.
+- Workflows need heterogeneous hardware such as GPUs, high-memory hosts, or platform-specific executors.
+- Fan-out parallelism regularly exceeds useful local concurrency.
+- Teams need long-lived workers or shared execution capacity independent of a developer's CLI process.
+
+**Migration path:**
+Introduce an executor/worker transport around the existing durable boundaries rather than redefining them. A remote executor must receive immutable inputs plus the pinned Runtime/Summon execution contract, obtain and record the Runtime realization it actually used, launch only under a durable Waking authority, and return/preserve outputs and attempt evidence under the same record model. Payload movement should use CAS hydration/replication rather than ad-hoc file copying. If workers require direct authoritative admission, pair this migration with a shared `RecordRegistry`; otherwise a coordinator may retain the authority boundary while workers remain execution mechanisms.
+
+Do **not** introduce a graph-instance-wide runtime pin merely to support distributed workers. Executor changes and mutable Runtime sources may legitimately produce different recorded realizations between Wakings; comparability is recovered from retained provenance.
+
+---
+
+## History Discovery: Minimal Rebuildable Indexes → Rich Derived Indexes / Materialized Views
+
+**Current approach:**
+The authoritative registry stores `RecordId -> ContentDigest` and currently maintains a small rebuildable `by-kind` index. Higher-level history and execution queries reconstruct meaning from immutable record bodies and domain validation rather than making a large mutable query database authoritative.
+
+**Why this was chosen:**
+At current scale, deriving history from retained evidence keeps the authority model simple and prevents convenient indexes from becoming hidden state that must participate in synchronization or durability semantics. It also forces the record bodies to remain sufficient for reconstruction.
+
+**Trigger conditions:**
+- Project startup or recovery requires scanning enough records to become user-visible.
+- `why`, lineage, continuation, GraphInstance, Activation, or Runtime provenance queries become dominated by repeated full-family scans.
+- Projects accumulate millions of durable observations and interactive history exploration needs bounded-latency queries.
+- Analytics workloads repeatedly derive the same joins/aggregations from immutable history.
+
+**Migration path:**
+Add rebuildable secondary indexes/materialized projections keyed by fields already present in authoritative record bodies: principal, time, continuation, GraphInstance, Activation, Runtime, lineage subject, etc. They may live in the registry backend or a separate local analytical store, but corruption/loss of an index must remain recoverable from the authoritative admissions + CAS record bodies. If a future analytical database becomes valuable, treat it as a derived read model unless an explicit architecture decision gives it authority.
+
+---
+
+## OCI Materialized Runtime Cache: Trusted Engine-Private Tree → Verified/Immutable Shared Cache
+
+**Current approach:**
+The OCI provider re-hashes cached OCI blobs against their provider digests. A root filesystem materialized from verified inputs is completely built in staging and atomically published into the engine-private Runtime cache; after publication GIWRI treats that tree as immutable and does not recursively re-hash it before every Waking. Workflow processes receive read-only projections and no mutable alias into the cache. Arbitrary out-of-band mutation of that engine-private cache is explicitly outside the V1 integrity model.
+
+**Why this was chosen:**
+The platform-manifest digest is not a byte-for-byte digest of an extracted root filesystem, so pretending it can verify the tree would be false. Recursive verification before every Waking would also impose substantial filesystem cost to defend against a threat that the current single-user engine-private topology does not claim to cover.
+
+**Trigger conditions:**
+- Runtime cache state becomes shared between users, projects, containers, or machines.
+- The cache moves onto storage where other processes or administrators routinely mutate its contents.
+- A security model requires detection of arbitrary local cache tampering rather than only preventing GIWRI/Waking-created mutable aliases.
+- Field evidence shows unexplained materialized-tree corruption is a meaningful reliability source.
+
+**Migration path:**
+Add an executor-local derived tree-integrity digest/manifest, verified immutable-filesystem mechanism, or a provider/cache implementation whose published realization is mechanically immutable. A shared cache may use copy-on-write snapshots or a content-addressed extracted-tree representation. This hardening verifies physical materialization only: it must **not** replace the provider-native OCI platform-manifest identity recorded in `RuntimeResolutionResult`, and it must not change the per-Waking provenance model.
+
+---
+
+## General rule for future entries
+
+A scaling concern belongs here when all of the following are true:
+
+1. the current implementation is deliberate and correct for the scale GIWRI is targeting now;
+2. a plausible larger scale changes the cost, topology, or threat model enough to justify another implementation;
+3. the migration can be stated without hand-waving about which semantic invariants survive; and
+4. there is no reason to pay the complexity cost before the trigger is observed.
+
+Prefer measurable triggers over predictions. If the trigger arrives, re-measure the problem before implementing the migration described here: the seam should remain useful even if the eventual backend/tool differs from today's guess.

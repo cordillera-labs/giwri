@@ -1,0 +1,21 @@
+giwri_schema = "0.2.3"
+
+[ritual]
+name = "secret-delivery"
+entries = ["greet"]
+default-runtime = "busybox"
+
+# A Runtime declares WHICH secret it requires and HOW it is delivered — never
+# the value. The value is resolved through engine-private authority only after
+# the Waking is durably authorized, and exists nowhere in any record.
+[ritual.runtime.busybox]
+source = { oci = "docker.io/library/busybox:latest" }
+secrets = [{ ref = "api", env = "API_KEY" }]
+
+[ritual.summon.greet]
+# The payload proves delivery without republishing the value: a harvested
+# artifact is durable history, and a secret written into one is a leak the
+# payload chose, not one GIWRI performed.
+command = ["/bin/sh", "-c", "test -n \"$API_KEY\" && echo delivered > /dist/witness.txt"]
+binding = [{ kind = "create", path = "/dist/" }]
+slots.witness = { path = "/dist/witness.txt", kind = "file" }

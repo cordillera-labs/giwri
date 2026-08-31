@@ -1,10 +1,12 @@
 # Execution sandbox isolation
 
-**Status:** **normative.** The isolation contract below is frozen. The Linux mechanism is implemented in `crates/giwri-sandbox` (M2 slice S12); it was selected by the bounded S11 spike, whose measured evidence is recorded in [`../agent-plans/2026-08-27-m2-sandbox-spike-report.md`](../agent-plans/2026-08-27-m2-sandbox-spike-report.md).  
+**Status:** **normative.** The isolation contract below is frozen. The Linux mechanism is implemented in `crates/giwri-sandbox` (M2 slice S12); it was selected by the bounded S11 spike, whose measured evidence is recorded in [`../agent-plans/2026-08-27-m2-sandbox-spike-report.md`](../agent-plans/2026-08-27-m2-sandbox-spike-report.md). Milestone 2.1 added the ephemeral secret facility and moved the helper protocol to version 2; Milestone 2.2 added Runtime-realization projection as a version-2 request field and measured the network model against a real hermetic realization. Neither reopened the frozen behaviour.  
 **Scope:** kernel-level process isolation for Waking execution; the frozen behaviour, the selected mechanism, and the boundary between them  
 **Non-goals:** choosing exact seccomp allowlists, designing GPU/accelerator partitioning, macOS-native isolation, remote execution sandboxing, or duplicating the execution-view materialization model frozen in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
 
-This document has two halves, and the separation is load-bearing. The **frozen behaviour** must hold regardless of mechanism, and replacing the mechanism does not reopen it. The **selected V1 mechanism** is one way to satisfy it on Linux, chosen on measured evidence and replaceable behind the `Sandbox` trait without the Waking lifecycle learning what a namespace is.
+This document has two halves, and the separation is load-bearing. **Implementation reconciliation note (2026-08-29).** The accepted effect-authority remodel removes generic `BindingKind::Effect` from the filesystem algebra. The current pre-alpha sandbox path still converts that legacy variant through generic `ScopeGrant` plumbing; this is now explicit implementation debt and must be removed before the reserved `0.3.0` authored surface is implemented. The measured network capability path remains valid and is the first real Waking-effect mechanism. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
+
+The **frozen behaviour** must hold regardless of mechanism, and replacing the mechanism does not reopen it. The **selected V1 mechanism** is one way to satisfy it on Linux, chosen on measured evidence and replaceable behind the `Sandbox` trait without the Waking lifecycle learning what a namespace is.
 
 ---
 
@@ -27,9 +29,9 @@ These ten behaviours must hold regardless of mechanism. They are not new require
 | # | Behaviour | V1 state |
 | --- | --- | --- |
 | 1 | Engine-private `.giwri`, CAS, and registry state are **invisible** to the Waking. Enforcement is absence from the view, not refusal of a request to reach it. | Enforced |
-| 2 | Process-visible scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write, declared `effect` paths as declared. | Enforced |
+| 2 | Process-visible filesystem scopes honour the declared read-only / private-writable split: `read` inputs read-only, `edit` working copies and `create`/`scratch` namespaces read-write. Waking external-effect authority is a separate dimension and may add only the typed process surface its adapter defines. | Filesystem half enforced; legacy generic-effect `ScopeGrant` plumbing pending removal. This row was corrected on 2026-08-29 on the evidence of `effect-authority-semantics.md` §1 and §5: the earlier "declared `effect` paths as declared" clause described a scope V1 never materialized. |
 | 3 | Sibling Wakings cannot observe, signal, or interfere with each other. | Enforced |
-| 4 | No ambient host filesystem access beyond the declared view. | Enforced |
+| 4 | No ambient host filesystem access beyond the declared private view. | Enforced |
 | 5 | Network is denied absent declared authority, and reachable when granted. | Deny half enforced exactly; the grant is coarse — see below |
 | 6 | No orphaned Waking survives engine death. | Enforced |
 | 7 | The wall-clock timeout and the resource ceilings V1 promises are enforced. | Timeout enforced; the ceiling seam exists but nothing populates it — see below |
@@ -41,7 +43,7 @@ Behaviour 1 is stated as absence rather than refusal deliberately. A denied requ
 
 Three of the ten hold with a caveat that this document states rather than rounds off:
 
-- **The network grant is coarse (5).** Denial is exact: an empty network namespace in which even loopback is unreachable and the failure is an immediate `ENETUNREACH` rather than a timeout. A grant, however, keeps the engine's own network namespace, which is all-or-nothing and does **not** meet "only to the extent declared". The graduated grant is deferred with its candidate mechanisms in `DEFERRED.md`.
+- **The network grant is coarse (5).** Denial is exact: an empty network namespace in which even loopback is unreachable and the failure is an immediate `ENETUNREACH` rather than a timeout. A grant, however, keeps the engine's own network namespace, which is all-or-nothing and does **not** meet "only to the extent declared". The graduated grant is deferred with its candidate mechanisms in `DEFERRED.md`. The exact model, and where a granted Waking's DNS and TLS facilities come from, is "The network model, and where DNS and TLS come from" below.
 - **Only the wall-clock ceiling is populated (7).** The sandbox specification carries per-Waking `setrlimit` ceilings — CPU, address space, file size, descriptors, processes, core — and the helper applies every one it is given. The executor currently gives it none, so in the product path the timeout is the only ceiling actually in force. The seam is real and the gap is one call site, not a redesign.
 - **Infrastructure failure is classified precisely and recorded coarsely (9).** The boundary distinguishes unavailability, refusal, per-step setup failure, and spawn failure, and every setup step is individually named. The `WakingResult` flattens all of them to one detail code with the boundary's rendered message as prose. A reader can see *that* the process never ran and read why; it cannot branch on the reason structurally.
 
@@ -60,7 +62,7 @@ Everything in this table is implemented and exercised. Components considered for
 | Component | Role |
 | --- | --- |
 | **`nix` crate** | Safe Rust wrappers for `unshare(2)` with `CLONE_NEWUSER \| CLONE_NEWNS \| CLONE_NEWPID \| CLONE_NEWIPC \| CLONE_NEWUTS` (plus `CLONE_NEWNET` when network authority is denied), `pivot_root(2)`, `mount(2)`, `umount2(2)`, `prctl(PR_SET_PDEATHSIG)`, `setrlimit(2)`, `sethostname(2)`, `kill(2)`, `waitpid(2)`. Provides the namespace and mount isolation that defines the sandbox boundary. Maintained by the `nix-rust` team; the S11 spike verified that every wrapper the composition needs is a safe `fn`. |
-| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each declared writable scope. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
+| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each materialized writable filesystem scope. Waking effects are not generic filesystem scopes; a typed effect adapter that needs a device/socket mount must add only that selected facility. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
 | **`setrlimit`** | The per-Waking resource-ceiling seam: CPU time, address space, file size, descriptors, processes, core size. The helper applies every ceiling the specification carries. As noted in the frozen behaviour, the executor does not yet populate it. |
 
 The layer is a few thousand lines of safe Rust across the crate and its helper binary. Each piece is individually testable and replaceable, and the whole of it sits behind one `Sandbox` trait so the mechanism can be replaced without the Waking lifecycle learning anything about namespaces.
@@ -70,7 +72,7 @@ The layer is a few thousand lines of safe Rust across the crate and its helper b
 | Alternative | Why not |
 | --- | --- |
 | **bubblewrap (bwrap)** | C binary, requires shelling out. GIWRI needs programmatic control over mount topology (materialized execution views are engine-constructed, not static bind-mount lists), and subprocess orchestration adds unnecessary failure modes. bwrap is a good reference implementation. |
-| **kern** | Rust container runtime, but brings OCI machinery, compose files, and SDK patterns that are more than GIWRI needs. GIWRI is not running container images — it is isolating individual process invocations against engine-constructed filesystem views. |
+| **kern** | Rust container runtime, but brings OCI machinery, compose files, and SDK patterns that are more than GIWRI needs. GIWRI is not running container images — it is isolating individual process invocations against engine-constructed filesystem views. Milestone 2.2 did not weaken this: GIWRI's OCI provider composes distribution and layer-application libraries to *produce* a root filesystem, and this layer then binds that tree read-only under a root it built itself. Nothing acquires a container runtime's lifecycle in the process. |
 | **hakoniwa** | Closest all-in-one Rust sandbox library. LGPL-3.0 for the library, small community (78 stars). The license constraint and community size are risks for a foundational dependency. |
 | **WASM/V8** | Different isolation model (language-level, not OS-level). GIWRI executes arbitrary shell commands and binaries, not language-sandboxed functions. |
 
@@ -99,7 +101,8 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
         |    open the routed output files  -> before the pivot, while paths resolve
         |    make the inherited mount tree private
         |    tmpfs over the engine-owned sandbox root
-        |    bind each declared scope; remount the read-only ones MS_RDONLY
+        |    project the Runtime realization's userspace, read-only
+        |    bind each materialized filesystem scope; remount read-only scopes MS_RDONLY
         |    tmpfs /tmp; minimal /dev (null, zero, full, random, urandom)
         |    tmpfs the secret facility (0700); write its files (0600)
         |    mount /proc                   <- BEFORE pivot_root
@@ -110,6 +113,8 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
 payload
 ```
 
+Waking external-effect authority is not a materialized filesystem scope. If a concrete typed effect adapter exposes a process-visible facility, that adapter must add the selected facility to the private root, descriptor table, namespace, or broker configuration explicitly and define its authority; the generic filesystem scope machinery does not manufacture an effect surface.
+
 Stage 2 doubles as the namespace's init: it reaps orphans reparented onto it, and it is the process from which the wall-clock ceiling's `kill(-1, SIGKILL)` is issued — a kill that reaches every process in the namespace, including anything the payload double-forked away, and cannot reach anything outside it.
 
 Three constraints in that ordering are not stylistic, and each was established by measurement:
@@ -118,7 +123,7 @@ Three constraints in that ordering are not stylistic, and each was established b
 - **`/proc` before `pivot_root`.** The kernel's `mount_too_revealing()` check refuses a fresh procfs when the mount namespace is owned by a non-initial user namespace and no fully visible procfs is already present. Detaching the old root removes the last one, so mounting afterwards fails with `EPERM`. The same constraint applies to `sysfs`.
 - **Read-only binds need an explicit remount.** A bind mount does not inherit read-only from the flags of the original `mount` call: `MS_BIND` first, then a second `MS_BIND | MS_REMOUNT | MS_RDONLY` on the same target. Omitting the second call yields a silently writable "read-only" input, which no test catches unless it specifically tries to write to a read-only scope.
 
-**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the declared writable scopes plus `/tmp` and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
+**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the materialized writable filesystem scopes plus `/tmp` and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
 
 **The request travels on a pipe, not in `argv`.** Protocol version 1 handed the
 request to stage 1 as `argv[1]`, which is world-readable through
@@ -132,6 +137,62 @@ stage 1 writes the restaged request to stage 2's — one private channel rather 
 second, differently shaped channel beside the first. A child that ends before
 reading is not diagnosed as unstartable; the truncated request is read as a protocol
 refusal at the far end, which is the truthful locus.
+
+**The Runtime realization is the base userspace, and it is projected before
+anything else.** A resolved Runtime realization
+([`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md))
+states where its executable userspace is held on this executor and where the
+realized process sees it, and the sandbox specification carries that statement
+verbatim. A provider whose userspace *is* a root filesystem states one projection
+at `/`; because the sandbox root is the engine-owned tmpfs the pivot is performed
+from, that form cannot be mounted there and is projected instead as the tree's own
+top-level entries — `/bin`, `/etc`, `/lib`, `/usr` — each bound read-only, with a
+top-level symlink reproduced *as a symlink* rather than bound, since `mount(2)`
+resolves its arguments and would attach whatever the link names. A provider whose
+userspace is not root-filesystem-shaped states its own targets and they are bound
+where it said. A realization that projects nothing — the bootstrap one, whose
+userspace is ambient host state — yields the specification the sandbox has always
+been given.
+
+Precedence follows the ordering: the realization first, then GIWRI's own `/proc`,
+`/dev`, `/tmp` and secret facility, then the materialized filesystem scopes. The
+facilities are excluded from a whole-tree projection outright rather than mounted
+over it, because GIWRI writes *into* `/dev` and into the secret facility while
+building the root and cannot write into a read-only bind of an image's own `./dev`;
+a materialized scope is not excluded, because binding it over its projected path
+is an ordinary overmount. Five arrangements are refused before anything is
+launched rather than discovered halfway through building a root: a projection
+that would cover a GIWRI facility, one that would sit beneath a facility and be
+hidden by it, a materialized filesystem scope declared *beneath* a projected
+path — whole-tree projections included, judged against the expanded top-level
+entries the realization actually ships — whose mount point would have to be
+created inside read-only userspace, two projections whose normalized targets
+stand in an ancestor/descendant relation and so could not both survive the
+mount ordering, and a projection carrying anything other than directories,
+regular files, and symlinks: a device node, FIFO, or socket anywhere in a
+projected tree — the walk inspects it entirely before accepting it — is host
+authority no read-only bind neutralizes, and is refused with the object's mode
+named. An effect-authority label that materializes no object does not enter
+that mount precedence relation.
+
+The projection is read-only without exception, and the second `MS_RDONLY` remount
+matters more here than anywhere else: the realization's tree is engine-private and
+shared by every Waking that resolved the same realization, so a writable
+"read-only" bind would let one payload edit the base userspace of all of them. The
+development implementation (`Unsandboxed`) **refuses** a specification carrying a
+projection rather than approximating it: everything else that implementation omits
+it omits upwards, and is recorded as `SandboxKind::Unsandboxed`, but running a
+payload against the host's own `/usr` while its Waking records a hermetic
+realization would make the recorded Runtime a fiction.
+
+`runtime` is an ordinary request field that claimed no protocol revision of its
+own. A request that carries none is byte-identical to one without the field, the
+transport and escaping are unchanged, and the decoder's vocabulary is closed — a
+helper of an older build handed a `runtime` line refuses at the `protocol-decode`
+step before creating a namespace, so the failure a version bump exists to prevent
+(a helper silently ignoring authority it does not understand) is unreachable.
+The protocol's actual revisions are the transport moves: the request onto the
+standard-input pipe, and the payload-started marker between request and report.
 
 **The ephemeral secret facility is a mount, not a copy.** A Waking whose Runtime
 declares a file-delivered secret gets one more GIWRI-created `tmpfs`, mounted
@@ -147,6 +208,75 @@ rest of `/` and no write access, because the helper writes it before
 `chroot` is not an alternative to `pivot_root`: it leaves the old root reachable through any retained descriptor, whereas `pivot_root` followed by a detaching unmount removes it from the mount namespace entirely.
 
 The engine monitors the sandbox via the ordinary Waking lifecycle: wait for the helper's report, harvest outputs from writable mounts, record `WakingResult`. If the engine exits first, `PDEATHSIG` collapses the whole namespace.
+
+### The network model, and where DNS and TLS come from
+
+Frozen behaviour 5 is two mechanisms with nothing in between, and this is the
+whole of what V1 implements.
+
+| Authority | Mechanism | What the payload observes |
+| --- | --- | --- |
+| Denied — no `network` capability | Stage 1 adds `CLONE_NEWNET` | An empty network namespace: `lo` exists, it is **down**, and every connection — loopback included — fails immediately with `ENETUNREACH` rather than hanging |
+| Granted — the `network` capability | Stage 1 omits `CLONE_NEWNET` | The engine's own network namespace, entire: the same interfaces, the same routes, the same reachability the engine has |
+
+There is no third state, no per-destination filter, and no partial grant. A
+granted Waking is as reachable as the engine that launched it, which is coarse,
+does **not** meet "only to the extent declared", and is recorded as coarse
+wherever the effective envelope is reported. `DEFERRED.md` carries the graduated
+grant and its candidate mechanisms.
+
+Two consequences follow that are easy to state wrongly, so they are stated here.
+
+**Denial is not a firewall; it is the absence of a network.** Nothing is
+consulted, nothing is refused, and no policy is evaluated. The payload has no
+usable interface, so there is nothing for a policy to be about. This is the same
+shape as behaviour 1: absence rather than refusal, so a payload cannot probe
+authority through the shape of its own failures.
+
+**A grant carries no configuration with it.** Reachability is a namespace; DNS
+and TLS are userspace, and GIWRI supplies neither.
+
+> **GIWRI never copies host resolver configuration, host name databases, or host
+> trust state into a sandbox. `/etc/resolv.conf`, `/etc/hosts`,
+> `/etc/nsswitch.conf`, and `/etc/ssl` inside a sandbox are whatever the
+> resolved Runtime realization projected there, or they do not exist.**
+
+That is a direct consequence of how the root is built rather than a rule applied
+on top of it. The private root is a `tmpfs`; the only things mounted into it are
+the realization's projected userspace, the materialized filesystem scopes, and
+GIWRI's own `/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among the
+facilities GIWRI reserves, so there is no path by which GIWRI could supply one. A
+Waking that needs to resolve names or validate certificates gets those facilities
+from provider-supplied userspace — which is exactly the M2.2 law that the OCI
+provider supplies executable userspace and GIWRI supplies authority.
+
+The practical reading for an author: a Runtime whose image ships no CA bundle
+will fail TLS verification inside the sandbox even with `network` granted, and
+that is correct behaviour rather than a sandbox defect. The fix is a realization
+that carries its own trust store, not an engine that lends the payload the
+host's.
+
+**How this is measured.** `crates/giwri-sandbox/tests/network_conformance.rs`
+holds the specimen, hermetically and on the loopback interface. A throwaway
+certificate authority is minted in the test process, signs a leaf for a name
+under RFC 6761's reserved `.test`, and is baked into a fixture realization's own
+`/etc/ssl/certs`; the same realization ships the `/etc/nsswitch.conf`,
+`/etc/hosts`, and `/etc/resolv.conf` that a name lookup reads. The payload —
+built by the same `cargo test`, not a checked-in artifact — resolves the name
+through `getaddrinfo(3)`, connects, loads the operating-system trust store the
+way any TLS client does, and completes a verified exchange. With `network`
+granted it succeeds and reports exactly one trust anchor; without it the
+endpoint is unreachable and the interface list is `lo` alone. That the same
+authority is rejected by *this host's* trust store is asserted unconditionally,
+so a passing granted case cannot be explained by ambient trust.
+
+Name resolution in that specimen goes through the realization's hosts database
+rather than over a wire, and the file says so rather than implying otherwise.
+The claim it measures is that every input to a payload's name resolution comes
+from the projected userspace; a resolver of GIWRI's own could not strengthen it,
+because `resolv.conf` names a server only on port 53, which an unprivileged test
+process cannot bind. A specimen that resolves over a socket it owns waits on the
+graduated network grant.
 
 ### Availability is established by launching, and unavailability is refusal
 
@@ -165,13 +295,17 @@ Because every setup step is individually named, classification is a match on the
 | `protocol-decode` | `helper_protocol_mismatch` |
 | the helper binary is missing or not executable | `helper_missing` |
 
+The `runtime-projection` step is deliberately absent from that table, and its absence is the table's scope rather than an omission. Binding a projected entry and remounting it read-only are the ordinary `bind` and `read-only-remount` steps, classified as `mount_denied` like every other mount; `runtime-projection` names only the part that reads the realization's own tree, which is a realization problem rather than a host-capability one. The probe carries no projection — it grants nothing and has no realization to project — so the step cannot arise there, which is why availability never depends on it.
+
 > **Sandbox unavailability is refusal, not degradation.** An engine that cannot establish kernel-enforced isolation must refuse to run Wakings by default, and must never silently fall back to unsandboxed execution.
 
 A refusal at startup is reported as `sandbox_unavailable`, carrying the classified reason, the diagnosis, and the remedy for that reason — never a bare failure. No Waking is created, because a Waking that exists is a Waking that was authorized to launch.
 
-Unsandboxed execution stays reachable only through a separate, explicitly constructed implementation, selected explicitly — never a default, never inferred from a failed probe, and never reachable by a host that merely happens to be misconfigured. Since Milestone 2.1 it is the **weak, unsandboxed bootstrap Runtime realization**, reached through the same Runtime selection and `RuntimeResolution` machinery as every other Waking rather than through a second execution system; `--unsandboxed` survives as explicitly deprecated migration sugar for selecting it, and operator-facing diagnostics name the realization rather than the flag. There is deliberately no third, "degraded" sandbox kind: a boundary that sometimes holds is one nobody can reason about, and naming it would invite exactly that. Every Waking records the sandbox kind it ran under, because comparing a sandboxed run against an unsandboxed one is comparing different execution envelopes and the recorded evidence has to say so.
+Unsandboxed execution stays reachable only through a separate, explicitly constructed implementation, selected explicitly — never a default, never inferred from a failed probe, and never reachable by a host that merely happens to be misconfigured. Since Milestone 2.1 it is the **weak, unsandboxed bootstrap Runtime realization**, reached through the same Runtime selection and `RuntimeResolution` machinery as every other Waking rather than through a second execution system; `--unsandboxed` survives as explicitly deprecated migration sugar for selecting it, and operator-facing diagnostics name the realization rather than the flag. Since Milestone 2.2 the flag is additionally confined to what it always honestly selected, though by refusal rather than by routing. The flag chooses the sandbox implementation and nothing else: a Runtime declaring a provider source is still resolved and realized by that provider, exactly as it would be otherwise, and the refusal comes afterwards when `Unsandboxed` is handed the resulting projection. The effect is that the flag can only *run* a Waking whose realization projects nothing — the bootstrap one — and cannot quietly run a hermetic Runtime against the host's own userspace. `DEFERRED.md` carries what removing it waits on. There is deliberately no third, "degraded" sandbox kind: a boundary that sometimes holds is one nobody can reason about, and naming it would invite exactly that. Every Waking records the sandbox kind it ran under, because comparing a sandboxed run against an unsandboxed one is comparing different execution envelopes and the recorded evidence has to say so.
 
-Sandbox kind and realization strength are independent facts, and a Waking records both. In Milestone 2.1 the only Runtime provider is the bootstrap one, so a **sandboxed** Waking is strongly confined and weakly realized: the isolation below is genuinely enforced, while the userspace inside it is still ambient host filesystem rather than something GIWRI obtained. That is a truthful pairing rather than a degraded sandbox — nothing here weakens the confinement contract, and the weakness is exclusively in what the payload was confined *around*. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §6.1.
+Sandbox kind and realization strength are independent facts, and a Waking records both. Milestone 2.1 shipped one weak value of the second alongside both values of the first: with only the bootstrap provider behind the realization boundary, a **sandboxed** Waking was strongly confined and weakly realized — the isolation genuinely enforced, the userspace inside it still ambient host filesystem rather than something GIWRI obtained. That was a truthful pairing rather than a degraded sandbox; nothing about it weakened the confinement contract, and the weakness was exclusively in what the payload was confined *around*.
+
+Milestone 2.2 replaced the provider without moving the seam, so both values of both facts now exist and a reader must not collapse them. A Runtime declaring an OCI source resolves to a **strong** realization, and a sandboxed Waking against one is strongly confined *and* strongly realized — the first composition GIWRI may describe as hermetic. A Runtime declaring no source still means the weak bootstrap realization, and the pairing above still describes it exactly. Which of the two a given attempt had is read off the Waking rather than assumed from the milestone. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §6.1.
 
 ### Host configuration on AppArmor-family Linux
 
@@ -249,7 +383,7 @@ This document specifies the **mechanism** for contracts established elsewhere:
 
 - **Execution views** ([`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §4–5): materialization produces ordinary files in a private directory. This document says that directory is inside a mount namespace, not merely a temporary directory on the host filesystem.
 - **Waking lifecycle** ([`control-execution-semantics.md`](control-execution-semantics.md)): the sandbox is prepared after input materialization and before user-process spawn. Sandbox preparation failure is an infrastructure failure, not a half-created Waking.
-- **Effect authority** ([`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md)): network and external-filesystem access are denied by default and enabled only when declared effect authority exists. The sandbox is the enforcement point.
+- **Effect authority** ([`effect-authority-semantics.md`](effect-authority-semantics.md), [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md), [`waking-host-filesystem-boundary.md`](waking-host-filesystem-boundary.md)): Waking effects are a separate semantic authority dimension, not filesystem bindings. Network authority is enforced here through the network namespace; future typed device/socket/channel adapters own their specific delivery mechanisms. Persistent external filesystem mutation crosses the engine-side Capture/Publish boundary. A future direct-host-filesystem capability requires its own explicit authority and sandbox design.
 - **Fault locus** ([`control-execution-semantics.md`](control-execution-semantics.md) §"Effective Waking fault locus"): the sandbox contract is part of the effective execution envelope. Filesystem bindings, network permissions, and resource ceilings participate in the fault locus.
 - **Storage integrity** ([`storage-validation-and-verification.md`](storage-validation-and-verification.md)): user processes cannot reach engine-private CAS, authority store, or definition-history namespaces. The sandbox is the enforcement boundary that makes storage-integrity assumptions hold without trusting user code.
 
@@ -262,4 +396,4 @@ This document specifies the **mechanism** for contracts established elsewhere:
 - **Language-level sandboxing.** GIWRI runs arbitrary shell commands and binaries. The isolation boundary is the OS process, not a language VM.
 - **macOS-native isolation.** No current macOS API provides equivalent namespace isolation. The managed-VM strategy avoids platform-specific sandbox code; Seatbelt/App Sandbox profiles are not maintained.
 - **Exact seccomp allowlists.** Seccomp is optional hardening rather than part of the contract, and the specific syscall set will be determined empirically if and when it is adopted. This document establishes the posture, never the policy.
-- **Container image management.** GIWRI does not run OCI container images. The sandbox isolates a single process invocation against an engine-constructed execution view, not a packaged application.
+- **Container image management.** GIWRI does not run OCI container images, and Milestone 2.2 did not change that. A Runtime provider may *supply* a root filesystem obtained from an image, which this document's projection mechanics then bind read-only beneath an engine-constructed root — but no container is launched, no runtime spec is honoured, no image `Entrypoint`, `Cmd`, `Volumes`, `WorkingDir`, or `User` is adopted, and no container lifecycle, restart policy, or container networking enters GIWRI semantics. The sandbox still isolates a single process invocation against an engine-constructed execution view, not a packaged application. Acquiring and identifying that userspace belongs to [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §4.2, not here; this document's interest ends at what a resolved realization states it projects.

@@ -33,8 +33,12 @@
 //! from an immutable dependency graph supplies many; a provider that needs
 //! neither supplies none. No ecosystem's physical model — none of its formats,
 //! its distribution protocols, or its store layout — appears in this vocabulary
-//! or anywhere else in this crate, and a test in this module enforces that by
-//! scanning the crate's own identifiers.
+//! or anywhere else in this crate's generic executor code, and a test in this
+//! module enforces that by scanning the crate's own identifiers. The one
+//! deliberate exception is a narrow provider adapter module
+//! (`crate::hermetic_provider`, Milestone 2.2 O1) whose whole point is to
+//! speak one ecosystem's name on the generic executor's behalf; the scan
+//! excludes it by an explicit, tested allowlist rather than by missing it.
 //!
 //! # Honest strength, never upgraded
 //!
@@ -920,7 +924,10 @@ mod tests {
     /// The provider ecosystems GIWRI composes must not become GIWRI
     /// vocabulary. This scans the crate that owns the executor, the Waking
     /// lifecycle, and the realization boundary, and asserts that no identifier
-    /// in any of it names one ecosystem's physical model.
+    /// in any of it names one ecosystem's physical model — except inside
+    /// [`PROVIDER_ADAPTER_FILES`], whose whole point is to speak that
+    /// vocabulary on the generic executor's behalf (`crate::hermetic_provider`,
+    /// Milestone 2.2 O1).
     ///
     /// Comments and string literals are stripped first, deliberately: the rule
     /// is about the API a caller programs against, and prose that explains why
@@ -935,6 +942,21 @@ mod tests {
             occurrences.is_empty(),
             "a provider ecosystem's physical model reached the generic executor: {occurrences:?}"
         );
+
+        // The exemption is narrow by construction, not merely by the constant
+        // being short today: the adapter module genuinely contains the
+        // vocabulary this scan forbids everywhere else, so an exemption that
+        // silently stopped applying — a rename, a moved file — would make the
+        // assertion above fail loudly rather than the exemption quietly
+        // widening.
+        for adapter in PROVIDER_ADAPTER_FILES {
+            let adapter_text = std::fs::read_to_string(source.join(adapter))
+                .expect("every exempted provider adapter module exists in this crate's sources");
+            assert!(
+                adapter_text.contains("oci"),
+                "the exemption is only interesting if {adapter} uses what it exempts"
+            );
+        }
 
         // The scanner is the load-bearing half of this test, so it is aimed at
         // a tree that does contain what the rule forbids — nested, mixed with
@@ -991,11 +1013,37 @@ mod tests {
         );
     }
 
+    /// Provider adapter modules whose whole point is to speak one ecosystem's
+    /// vocabulary. `crate::hermetic_provider` is the one place this crate
+    /// selects among providers by name — see that module's own doc comment —
+    /// and the modules beside it are the adapter's own interior: the
+    /// resolution path, the cache it owns, the registry its tests run
+    /// against, those tests, and the M2.2 O6 least-authority specimen that
+    /// exercises the adapter under real provider realization. All are exempt
+    /// from this scan by design rather than by oversight, and this constant
+    /// is the one place that exemption is stated.
+    ///
+    /// Every name here is checked below to genuinely contain the vocabulary it
+    /// exempts, so an exemption that silently stopped applying — a rename, a
+    /// moved file — fails this test loudly rather than widening quietly.
+    const PROVIDER_ADAPTER_FILES: [&str; 6] = [
+        "hermetic_blob_cache.rs",
+        "hermetic_conformance.rs",
+        "hermetic_least_authority_conformance.rs",
+        "hermetic_provider.rs",
+        "hermetic_registry_fixture.rs",
+        "hermetic_resolution.rs",
+    ];
+
     /// Every identifier under `root` that names one provider ecosystem's
     /// physical model, with the number of Rust sources actually read.
     fn excluded_vocabulary(root: &Path) -> (usize, Vec<String>) {
-        const EXCLUDED: [&str; 7] = [
-            "rootfs", "oci", "image", "layer", "closure", "nix", "whiteout",
+        // "registry" is deliberately not excluded: `RecordRegistry` is this
+        // crate's own generic storage vocabulary throughout, unrelated to an
+        // OCI registry, and excluding the word would flag load-bearing
+        // generic code rather than provider-ecosystem creep.
+        const EXCLUDED: [&str; 8] = [
+            "rootfs", "oci", "image", "layer", "closure", "nix", "whiteout", "manifest",
         ];
 
         let mut occurrences = Vec::new();
@@ -1009,6 +1057,13 @@ mod tests {
                     continue;
                 }
                 if path.extension().is_none_or(|extension| extension != "rs") {
+                    continue;
+                }
+                if path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| PROVIDER_ADAPTER_FILES.contains(&name))
+                {
                     continue;
                 }
                 scanned += 1;

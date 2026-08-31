@@ -198,6 +198,18 @@ change is backward compatible, and deliberately so: a compatibility shim for the
 first would have to keep the `argv` path reachable, and one for the second would
 have to guess the fact the marker exists to state.
 
+Milestone 2.2 added the `runtime` request field, which names the resolved Runtime
+realization's userspace, and deliberately did **not** move to version 3. Nothing
+about the transport, the header, or the escaping changed; a request from a Waking
+whose realization projects no userspace is byte-identical to what version 2 already
+carried; and the decoder's field vocabulary is closed, so a helper that predates the
+field refuses the whole request at the `protocol-decode` step rather than running a
+payload without the base userspace it was authorized to have. The operator-visible
+outcome is the same `helper_protocol_mismatch` refusal a version bump would have
+produced, reached by the mechanism that was already there. Note the practical
+consequence: the build fingerprint, not the version number, is what catches a
+package built from a pre-2.2 tree at the same crate version.
+
 The consequence for anyone with the package installed is therefore concrete: a
 `.deb`-installed helper built before either change speaks an older version than
 the engine, so the packaged helper at `/usr/lib/giwri/giwri-sandbox-helper`
@@ -276,25 +288,82 @@ generally permit unprivileged user namespaces and need neither remedy; check
 
 ## Building the package
 
+### Linux libc and Rust target policy
+
+Supported GIWRI Linux packages use Rust's ordinary GNU targets and **glibc**.
+This is a deliberate conservative compatibility choice, not merely the current
+Cargo default. For the architectures GIWRI packages, the intended target shape
+is therefore the corresponding `*-unknown-linux-gnu` target, for example
+`x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`.
+
+The target triple selects the GNU ABI family; it does **not** by itself pin a
+minimum glibc version. A dynamically linked binary may use symbols provided by
+the userspace on which the package is built. The initial `.deb` binary-build
+baseline is therefore explicit: **x86-64, `x86_64-unknown-linux-gnu`, built on an
+Ubuntu 24.04 userspace.** GIWRI does not claim that such a package runs on an
+older glibc userspace until that compatibility has been tested and promoted to a
+supported floor. This is a binary-package build/compatibility baseline, not a
+claim that GIWRI source builds or the Linux sandbox architecture are
+Ubuntu-only; other GNU/Linux hosts remain valid targets when their required
+kernel and integration contracts are satisfied.
+
+GIWRI does not reject musl in principle, but musl is **not a supported packaging
+target by default** and static-libc packaging is not itself sufficient reason to
+adopt it. Moving a supported package away from glibc requires a concrete
+deployment or operational benefit and GIWRI-specific evidence that the change is
+acceptable. At minimum that evidence must cover:
+
+- performance on representative GIWRI work such as CAS/hash/copy paths, tree
+  traversal and materialization, Capture/Publish, and OCI realization;
+- sandbox/helper behavior, process and credential semantics, Landlock and host
+  integration;
+- DNS/TLS and other libc-adjacent runtime behavior used by the engine/provider
+  stack; and
+- packaging/install conformance on the supported hosts.
+
+Until such evidence establishes a reason to change, the boring battle-tested GNU
+/glibc target is the supported Linux packaging baseline. Experimental musl builds
+may exist for measurement, but they do not acquire support status or redefine the
+packaging contract merely because they compile.
+
+Packaging automation should name the GNU target explicitly rather than rely
+forever on whatever native target a runner happens to use.
+
 ```sh
-cargo build --release --workspace
-cargo deb -p giwri-cli --no-build
+cargo build --release --workspace --target x86_64-unknown-linux-gnu
+cargo deb -p giwri-cli --no-build --target x86_64-unknown-linux-gnu
 ```
 
 `--no-build` is used because the workspace build above produces both binaries,
 and cargo-deb's own build step would only produce the one belonging to the crate
-it is packaging.
+it is packaging. `--target` is passed to both commands: the explicit triple puts
+the binaries under `target/x86_64-unknown-linux-gnu/release/`, and cargo-deb
+rewrites the `target/release/` asset paths declared in `crates/giwri-cli/Cargo.toml`
+to that directory when it is given the same `--target`. Omitting it from either
+command leaves the two looking in different places.
 
-### The packaging workflow must not run on the self-hosted runner
+Package **construction** is ordinary unprivileged build work. It may run on a
+self-hosted or ephemeral runner as long as that runner provides the declared
+build baseline and the job does not install the resulting package, load kernel
+policy, or modify host-wide security configuration. The runner choice for this
+archive-construction step is operational, not part of GIWRI's execution
+semantics.
 
-This repository's CI currently runs on `[self-hosted, linux]`. **The packaging
-workflow must run on GitHub-hosted ephemeral runners instead, never on the
-self-hosted runner.** Packaging work installs system packages, loads kernel
-policy, and — for the validation this document says is still outstanding —
-deliberately changes a host-wide security sysctl. None of that is acceptable on a
-persistent machine shared across jobs: an ephemeral runner is destroyed after the
-job, and a self-hosted one carries every side effect forward into whatever runs
-next.
+### Privileged package validation requires a disposable clean host
+
+Package installation and host-integration validation are different from package
+construction. Installing the `.deb` executes maintainer scripts; validating the
+AppArmor path/profile requires loading kernel policy; the development fallback
+may deliberately change `kernel.apparmor_restrict_unprivileged_userns`. Those
+operations **must run on a disposable clean host or VM, never on a persistent
+self-hosted runner shared across jobs.** An ephemeral validation host is destroyed
+after the job, so package-manager state, loaded policy, and sysctl changes cannot
+leak into later work.
+
+The clean-host validation should exercise the exact package produced by the
+ordinary build step rather than rebuilding it under a second, privileged path.
+That keeps binary construction reproducible and makes the privileged job a test
+of installation and kernel integration only.
 
 ## What is still unvalidated
 
@@ -314,5 +383,15 @@ actually stacked into the stripped subprofile. Those are kernel behaviours and
 require loading the profile as root on a clean host.
 
 That validation remains the outstanding half of the `DEFERRED.md` entry
-"GIWRI AppArmor profile for Ubuntu-family hosts", and belongs to the fresh-VM
+"Clean-host validation of the GIWRI AppArmor profile", and belongs to the fresh-VM
 workflow.
+
+Milestone 2.2 did not add to what is unvalidated here. Projecting a Runtime
+realization is more bind mounts and more read-only remounts of the same kind the
+profile already permits — it grants `mount` and `umount` unqualified rather than
+enumerating targets — so no new rule was needed and none was added. A projected
+bind the kernel refuses is reported at the same `bind` and `read-only-remount`
+steps as every other mount in the root-building sequence, and classifies as
+`mount_denied` identically. The separate `runtime-projection` step covers reading
+the realization's own tree rather than mounting anything, so a failure there is a
+realization problem rather than a host-policy one.

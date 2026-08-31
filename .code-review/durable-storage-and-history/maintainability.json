@@ -1,6 +1,0 @@
-{
-  "subsystem": "Durable Storage and History",
-  "specialization": "Maintainability & Patterns",
-  "summary": "The supplied history implementation is consistently organized around shared identity, encoding, absorption, and query helpers. I found no maintainability or pattern concern in the supplied content that is strong enough to report separately from the functional and security issues.",
-  "findings": []
-}

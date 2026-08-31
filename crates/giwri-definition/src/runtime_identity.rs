@@ -114,10 +114,16 @@ pub fn runtime_definition_identity(definition: &RuntimeDefinition) -> ContentDig
     // adds no way to smuggle a value in, and excluding it would let a
     // realization obtained for a Runtime requiring no credential be reused for
     // one that requires a publishing token.
+    // `source` (Milestone 2.2 O1) is deliberately included: which provider
+    // realizes this Runtime, and that provider's own reference, is exactly the
+    // kind of execution-relevant, non-secret fact `capabilities`, `env`, and
+    // `secrets` already are. A realization obtained for one declared source —
+    // or for no declared source at all — must never be reused for another.
     let RuntimeDefinition {
         capabilities: _,
         env: _,
         secrets: _,
+        source: _,
     } = definition;
 
     ContentDigest::compute(
@@ -166,7 +172,7 @@ mod tests {
     /// One Summon, one Runtime table, everything else held still.
     fn ritual(runtimes: &str, default: &str, selection: &str) -> String {
         format!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
+            "giwri_schema = \"0.2.3\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n\
              command = [\"make\"]\n{selection}"
         )
@@ -312,6 +318,47 @@ mod tests {
             identity_of(&empty),
             identity_of(&ritual("runtime.local = {}\n", "local", "")),
             "an empty requirement list and an omitted one are one contract"
+        );
+    }
+
+    /// Two Runtime definitions differing only in declared `source` are two
+    /// environment contracts (Milestone 2.2 O1): a realization obtained for
+    /// one declared source, or for none at all, must never be reused for
+    /// another.
+    #[test]
+    fn runtime_definitions_differing_only_in_source_have_different_identities() {
+        let bare = ritual("runtime.local.capabilities = []\n", "local", "");
+        let sourced = ritual(
+            "runtime.local = { source = { oci = \"example.test/base:v1\" } }\n",
+            "local",
+            "",
+        );
+        let other_repository = ritual(
+            "runtime.local = { source = { oci = \"example.test/other:v1\" } }\n",
+            "local",
+            "",
+        );
+        let digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let by_digest = ritual(
+            &format!("runtime.local = {{ source = {{ oci = \"example.test/base@{digest}\" }} }}\n"),
+            "local",
+            "",
+        );
+
+        assert_ne!(
+            identity_of(&bare),
+            identity_of(&sourced),
+            "a declared source is a different environment contract than none at all"
+        );
+        assert_ne!(
+            identity_of(&sourced),
+            identity_of(&other_repository),
+            "two different repositories are two different contracts"
+        );
+        assert_ne!(
+            identity_of(&sourced),
+            identity_of(&by_digest),
+            "a tag and a digest of the same repository are two different contracts"
         );
     }
 

@@ -1,11 +1,11 @@
 {
-  "total_claims": 26,
-  "validated": 26,
-  "fallback_redispatched": 4,
+  "total_claims": 10,
+  "validated": 10,
+  "fallback_redispatched": 1,
   "failed": 0,
   "mode": "optimized",
   "verification": {
-    "auditor_json_fixes": 21,
+    "auditor_json_fixes": 7,
     "deterministic_fixes": 0,
     "recovery_fixes": 0,
     "redispatched": 0,
@@ -20,12 +20,12 @@
     "non_conforming_artifacts": []
   },
   "routing": {
-    "routing_mode": "default-pre-read",
+    "routing_mode": "cascade-routing",
     "selected_branches": {
-      "merged-pre-read": 6
+      "planner-sharded": 7
     },
-    "planner_attempts": 0,
-    "planner_failures": 0,
+    "planner_attempts": 9,
+    "planner_failures": 2,
     "planner_terminal_failures": 0
   },
   "merged_rod_confidence_counts": {
@@ -34,12 +34,8 @@
     "low": 0
   },
   "review_limitations": {
-    "count": 6,
-    "by_kind": {
-      "default-pre-read-truncated": 6
-    },
-    "recommendations": [
-      "Rerun with --cascade-routing for broader auditor context"
-    ]
+    "count": 0,
+    "by_kind": {},
+    "recommendations": []
   }
 }

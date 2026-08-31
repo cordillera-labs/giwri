@@ -88,13 +88,13 @@
 //! the effective ceiling all already are.
 
 use crate::activation::{ActivationPlan, plan_reuse};
-use crate::bootstrap_runtime::BootstrapProvider;
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CleanupOutcome, EnvelopeSummary, EvidenceRetention,
     ExecutionRecordError, HarvestEvidenceError, HarvestedValue, ObtainedRuntimeReference, Waking,
     WakingResult, harvest_evidence, record_terminal, record_waking,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
+use crate::hermetic_provider::select_provider;
 use crate::input_conflict::TerminalDisposition;
 use crate::materialization_cache::MaterializationCache;
 use crate::process_environment::EffectiveEnvironment;
@@ -115,8 +115,8 @@ use giwri_core::{
 };
 use giwri_definition::{Disposition, EffectiveRuntime, Name};
 use giwri_sandbox::{
-    DeliveredSecret, NetworkAuthority, Sandbox, SandboxHandle, SandboxKind, SandboxSpec,
-    ScopeGrant, SecretDelivery as SandboxSecretDelivery, TerminalOutcome, Writability,
+    DeliveredSecret, NetworkAuthority, RuntimeProjection, Sandbox, SandboxHandle, SandboxKind,
+    SandboxSpec, ScopeGrant, SecretDelivery as SandboxSecretDelivery, TerminalOutcome, Writability,
 };
 use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::collections::BTreeMap;
@@ -137,6 +137,70 @@ pub fn scope_grant(scope: &ResolvedScope) -> ScopeGrant {
         scope.host_path().to_path_buf(),
         Writability::of_binding(scope.kind()),
     )
+}
+
+/// The per-scope companion variables this attempt's payload is told —
+/// [`crate::process_environment::scope_path_variable`] per declared scope,
+/// valued with the absolute path that scope has in the payload's own world —
+/// or the ambiguity that makes them untellable.
+///
+/// Two authored view paths that mangle to one variable name would leave the
+/// payload's anchor for one of them silently pointing at the other, so the
+/// collision is a refusal naming both paths rather than an arbitrary winner.
+fn scope_path_variables(
+    view: &ExecutionView,
+    sandboxed: bool,
+) -> Result<Vec<(String, String)>, giwri_sandbox::SandboxError> {
+    let mut named: std::collections::BTreeMap<String, &ResolvedScope> =
+        std::collections::BTreeMap::new();
+    let mut variables = Vec::new();
+    for scope in view.scopes() {
+        let variable =
+            crate::process_environment::scope_path_variable(&scope.view_path().to_authored());
+        if let Some(earlier) = named.insert(variable, scope) {
+            return Err(giwri_sandbox::SandboxError::Refused(format!(
+                "scopes '{}' and '{}' would share one companion variable '{}'; rename one so \
+                 each scope keeps its own anchor",
+                earlier.view_path(),
+                scope.view_path(),
+                crate::process_environment::scope_path_variable(&scope.view_path().to_authored()),
+            )));
+        }
+        let effective = if sandboxed {
+            scope.view_path().to_authored()
+        } else {
+            scope.host_path().display().to_string()
+        };
+        variables.push((scope.view_path().to_authored(), effective));
+    }
+    Ok(variables)
+}
+
+/// Every region of the resolved realization's userspace, as the sandbox
+/// projects it.
+///
+/// This is the whole of the translation, and its shortness is the point: a
+/// provider states where it is holding its userspace and where the realized
+/// process sees it, and the sandbox decides what a mount namespace has to do
+/// about that. Nothing here knows what a layer, a rootfs, or a store path is,
+/// which is what keeps the boundary M2.3 has to cross with Nix from being
+/// quietly rootfs-shaped.
+///
+/// A realization that projects nothing — the bootstrap one, whose userspace is
+/// the ambient host — yields nothing, and the specification is exactly the one
+/// the sandbox has always been given.
+#[must_use]
+pub fn runtime_projections(realization: &dyn RuntimeRealization) -> Vec<RuntimeProjection> {
+    realization
+        .userspace()
+        .iter()
+        .map(|projection| {
+            RuntimeProjection::new(
+                projection.source().to_path_buf(),
+                projection.target().to_path_buf(),
+            )
+        })
+        .collect()
 }
 
 /// The sandbox specification one attempt runs under.
@@ -165,6 +229,7 @@ pub fn sandbox_spec(
     view: &ExecutionView,
     plan: &ActivationPlan,
     sandbox_root: PathBuf,
+    projections: Vec<RuntimeProjection>,
     environment: &EffectiveEnvironment,
     secrets: SandboxSecretDelivery,
 ) -> SandboxSpec {
@@ -173,6 +238,7 @@ pub fn sandbox_spec(
         plan.command().to_vec(),
         plan.effective_ceiling(),
     )
+    .projecting(projections)
     .granting(view.scopes().iter().map(scope_grant).collect())
     .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
     .told(environment.as_process_environment())
@@ -281,12 +347,16 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// to (R0/R1). Every attempt — sandboxed or not — obtains a
     /// `RuntimeResolutionResult` through the provider boundary before its
     /// Waking is authorized, and the Waking records exactly the successful
-    /// result it used. M2.1's only provider is the deliberately weak bootstrap
-    /// one (R3), whose realization is ambient host userspace and which
-    /// [`crate::BootstrapProvider::available`] never offers for reuse, so every
-    /// Waking here names a fresh honest observation rather than one result
-    /// reused as if the host were immutable (§6). A hermetic provider replaces
-    /// the provider without moving this seam.
+    /// result it used. Which provider that is depends only on `runtime`'s own
+    /// declared source (Milestone 2.2 O1): a Runtime with no declared source
+    /// still routes to the deliberately weak bootstrap provider (R3), whose
+    /// realization is ambient host userspace and which
+    /// [`crate::BootstrapProvider::available`] never offers for reuse, so
+    /// every Waking under it names a fresh honest observation rather than one
+    /// result reused as if the host were immutable (§6). A Runtime that
+    /// declares a source routes to that provider's adapter instead — this
+    /// generic method never learns which one, or whether it succeeded for a
+    /// reason other than "the pinned definition asked for it".
     ///
     /// # Errors
     ///
@@ -315,14 +385,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // refusal here must stop before a Waking exists rather than after an
         // execution view has been built for one that will not happen.
         let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
-        let obtained = resolve_runtime(
-            self.content,
-            self.registry,
-            &BootstrapProvider::new(),
-            &request,
-            self.clock,
-        )
-        .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
+        let provider = select_provider(
+            runtime.definition(),
+            &self.cache.engine_root().join("runtime"),
+        );
+        let obtained =
+            resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
+                .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
 
         let attempt_root = self.workspace.join(plan.activation().to_string());
         let view_root = attempt_root.join("view");
@@ -338,6 +407,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         );
 
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
+        let projections = runtime_projections(obtained.realization());
         let envelope = EnvelopeSummary::of_view(
             &view,
             NetworkAuthority::of_capabilities(plan.capabilities()),
@@ -377,6 +447,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             &admitted,
             environment,
             sandbox_root,
+            projections,
         );
         let elapsed = ObservationDuration::since(started);
         let observed_at = ObservationTimestamp::observe(self.clock);
@@ -418,6 +489,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         admitted: &Finalized,
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
     ) -> AttemptedOutcome {
         let authority = SecretAuthority::granted(admitted, waking.id());
         let resolved = match resolve_runtime_secrets(
@@ -431,11 +503,16 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         match self.sandbox.kind() {
             SandboxKind::LinuxNamespaces => {
-                self.launch_sandboxed(plan, view, environment, sandbox_root, resolved)
+                self.launch_sandboxed(plan, view, environment, sandbox_root, projections, resolved)
             }
-            SandboxKind::Unsandboxed => {
-                self.launch_unsandboxed(plan, view, environment, sandbox_root, resolved)
-            }
+            SandboxKind::Unsandboxed => self.launch_unsandboxed(
+                plan,
+                view,
+                environment,
+                sandbox_root,
+                projections,
+                resolved,
+            ),
         }
     }
 
@@ -447,23 +524,40 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         resolved: ResolvedSecrets,
     ) -> AttemptedOutcome {
         let delivered = match deliver_secrets_into_sandbox(resolved) {
             Ok(delivered) => delivered,
             Err(refusal) => return AttemptedOutcome::undelivered(&refusal),
         };
-        let environment = environment.telling_secret_paths(
-            delivered
-                .paths()
-                .iter()
-                .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
-        );
+        let scope_paths = match scope_path_variables(view, true) {
+            Ok(scope_paths) => scope_paths,
+            Err(refusal) => {
+                return AttemptedOutcome {
+                    outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
+                    secrets: delivered.provenance().clone(),
+                };
+            }
+        };
+        let environment = environment
+            .telling_scope_paths(
+                scope_paths
+                    .iter()
+                    .map(|(view_path, effective)| (view_path.as_str(), effective.clone())),
+            )
+            .telling_secret_paths(
+                delivered
+                    .paths()
+                    .iter()
+                    .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
+            );
         AttemptedOutcome {
             outcome: self.run(
                 view,
                 plan,
                 sandbox_root,
+                projections,
                 &environment,
                 delivered.delivery().clone(),
             ),
@@ -479,6 +573,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         resolved: ResolvedSecrets,
     ) -> AttemptedOutcome {
         let placement = if resolved.needs_ephemeral_directory() {
@@ -508,12 +603,29 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             }
         };
 
-        let environment = environment.telling_secret_paths(
-            delivered
-                .files()
-                .iter()
-                .map(|(reference, path)| (reference.as_str(), path.display().to_string())),
-        );
+        let scope_paths = match scope_path_variables(view, false) {
+            Ok(scope_paths) => scope_paths,
+            Err(refusal) => {
+                let cleanup =
+                    placement.map_or(CleanupOutcome::Removed, EphemeralSecretDirectory::discard);
+                return AttemptedOutcome {
+                    outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
+                    secrets: delivered.provenance().clone().with_cleanup(cleanup),
+                };
+            }
+        };
+        let environment = environment
+            .telling_scope_paths(
+                scope_paths
+                    .iter()
+                    .map(|(view_path, effective)| (view_path.as_str(), effective.clone())),
+            )
+            .telling_secret_paths(
+                delivered
+                    .files()
+                    .iter()
+                    .map(|(reference, path)| (reference.as_str(), path.display().to_string())),
+            );
         let secrets = SandboxSecretDelivery::none().telling(
             delivered
                 .process_environment_contribution()
@@ -521,7 +633,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 .map(|(name, value)| (name.clone(), DeliveredSecret::new(value)))
                 .collect(),
         );
-        let outcome = self.run(view, plan, sandbox_root, &environment, secrets);
+        let outcome = self.run(view, plan, sandbox_root, projections, &environment, secrets);
 
         // Removal is part of the recorded terminal fact, and it happens as soon
         // as the payload is finished with it rather than being deferred to a
@@ -571,6 +683,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         plan: &ActivationPlan,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         environment: &EffectiveEnvironment,
         secrets: SandboxSecretDelivery,
     ) -> AttemptOutcome {
@@ -582,7 +695,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // separating them here would only invite them to be handled
         // differently for no reason the record can express.
         match self
-            .started(view, plan, sandbox_root, environment, secrets)
+            .started(view, plan, sandbox_root, projections, environment, secrets)
             .and_then(Self::waited)
         {
             Ok(outcome) => AttemptOutcome::Ended(outcome),
@@ -602,6 +715,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         view: &ExecutionView,
         plan: &ActivationPlan,
         sandbox_root: PathBuf,
+        projections: Vec<RuntimeProjection>,
         environment: &EffectiveEnvironment,
         secrets: SandboxSecretDelivery,
     ) -> Result<SandboxHandle, giwri_sandbox::SandboxError> {
@@ -609,6 +723,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             view,
             plan,
             sandbox_root,
+            projections,
             environment,
             secrets,
         ))
@@ -785,7 +900,14 @@ impl AttemptedOutcome {
 static NO_SECRET_SOURCE: InvocationSecretSource = InvocationSecretSource::empty();
 
 /// The non-secret environment one realization contributes, as a map.
-fn provider_default(realization: &impl RuntimeRealization) -> BTreeMap<String, String> {
+///
+/// Takes a trait object rather than `impl RuntimeRealization`: this is a
+/// small, non-perf-critical helper called from exactly one seam (below), and
+/// a generic here would monomorphize separately per calling crate for the
+/// concrete realization type each one routes through, which is a known
+/// source-coverage instrumentation gap for cross-crate generics rather than
+/// a difference in what actually runs.
+fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
     realization
         .environment()
         .iter()
@@ -912,8 +1034,10 @@ pub enum ExecutionFailure {
     /// this is an infrastructure/staging failure rather than a declared input
     /// the workflow did not provide.
     Staging(Box<AssemblyError>),
-    /// The bootstrap Runtime this unsandboxed attempt would run under could
-    /// not be durably resolved (R3). No Waking exists: this is checked
+    /// The provider selected for this attempt's pinned Runtime — the
+    /// bootstrap provider (R3) when it declares no source, or a hermetic
+    /// provider such as OCI's (Milestone 2.2 O1) when it does — could not
+    /// durably resolve a realization. No Waking exists: this is checked
     /// before authorization, exactly as a staging failure is.
     RuntimeUnavailable(Box<RuntimeResolutionError>),
     /// The Waking could not be made authoritative. No process was started,
@@ -961,7 +1085,7 @@ impl fmt::Display for ExecutionFailure {
             ),
             Self::RuntimeUnavailable(error) => write!(
                 f,
-                "the bootstrap Runtime could not be durably resolved, so no Waking was \
+                "the Runtime could not be durably resolved, so no Waking was \
                  authorized: {error}"
             ),
             Self::Authorization(error) => write!(
@@ -1217,7 +1341,7 @@ mod tests {
     /// `script`.
     fn secret_fixture(secrets: &str, script: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.2.3\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"build\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"{script}\"]\n\
              ambiguous_retry = \"unsafe\"\n"
@@ -1286,7 +1410,7 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
         let ritual = RitualDocument::parse(&document)
@@ -1380,7 +1504,7 @@ mod tests {
         assert!(
             failure
                 .to_string()
-                .contains("the bootstrap Runtime could not be durably resolved")
+                .contains("the Runtime could not be durably resolved")
         );
         assert!(std::error::Error::source(&failure).is_some());
 
@@ -1404,6 +1528,65 @@ mod tests {
                 .iter()
                 .any(|entry| entry.starts_with("launch:")),
             "the same sandbox is reached the moment authorization finalizes"
+        );
+    }
+
+    /// A Runtime declaring a provider source (Milestone 2.2 O1) routes to
+    /// that provider's adapter rather than silently executing against host
+    /// userspace. The one landed adapter is a truthful skeleton that always
+    /// refuses today, so this attempt yields exactly the same shape of
+    /// failure R3's bootstrap unavailability does —
+    /// `ExecutionFailure::RuntimeUnavailable`, no Waking, and the sandbox
+    /// never reached — proving the zero-Waking law holds for a
+    /// provider-routed Runtime and not only for the bootstrap one.
+    #[test]
+    fn a_runtime_declaring_a_provider_source_routes_away_from_the_host_and_yields_zero_wakings() {
+        let engine = engine();
+        let timeline: Timeline = Arc::default();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Watched::refusing(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let document = concat!(
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
+            "runtime.hermetic = { source = { oci = \"example.test/base:v1\" } }\n",
+            "default-runtime = \"hermetic\"\nname = \"r\"\nentries = [\"only\"]\n\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        let ritual = RitualDocument::parse(document)
+            .expect("the document parses")
+            .ritual;
+        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let runtime = giwri_definition::effective_runtime(&graph, &name("only"))
+            .expect("the fixture declares this Summon");
+
+        let plan = shell("printf ran > /dev/null", "");
+        let failure = executor
+            .execute(&plan, runtime)
+            .expect_err("the OCI adapter is a truthful skeleton that always refuses today");
+
+        assert!(matches!(failure, ExecutionFailure::RuntimeUnavailable(_)));
+        assert!(
+            entries(&timeline).is_empty(),
+            "the refusal happens before the sandbox is ever reached, so nothing is logged to it"
+        );
+        assert_eq!(
+            failure.ambiguous_waking(),
+            None,
+            "nothing was authorized, so nothing can have run"
+        );
+        assert!(!failure.may_have_executed());
+        assert!(
+            failure
+                .to_string()
+                .contains("the Runtime could not be durably resolved")
         );
     }
 
@@ -1891,13 +2074,15 @@ mod tests {
         assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
 
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
             "command = [\"/bin/sh\", \"-c\", ",
-            "\"printf '%s|%s' $GREETING $CARGO_PKG_NAME > dist/report.txt\"]\n",
+            "\"printf '%s|%s' $GREETING $CARGO_PKG_NAME > dist/report.txt; ",
+            "cd / && printf anchored > \\\"$GIWRI_SCOPE_DIST/anchor.txt\\\"\"]\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
+            "slots.anchor = { path = \"/dist/anchor.txt\", kind = \"file\" }\n",
         );
         let ritual = RitualDocument::parse(document)
             .expect("the document parses")
@@ -1943,6 +2128,123 @@ mod tests {
             "nothing ambient -- not even a variable this test process itself carries -- \
              crossed into the payload"
         );
+
+        // The scope anchor survives a payload that changed directory: the
+        // companion variable names the scope's absolute location in the
+        // payload's own world, under this realization the assembled host path.
+        let anchor = observed_slots(&attempt)
+            .iter()
+            .find(|observation| observation.slot() == &name("anchor"))
+            .expect("the anchor slot was observed");
+        let value = anchor.candidate().expect("the slot is satisfied").value();
+        assert_eq!(engine.store.load(&value).unwrap(), b"anchored");
+    }
+
+    /// Under a kernel-sandboxed realization the same companion variables name
+    /// the view paths themselves: one authored command is portable across
+    /// realizations because its anchors move with the world it runs in.
+    #[test]
+    fn sandboxed_scope_anchors_are_the_view_paths_themselves() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::claiming_isolation(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let plan = shell(
+            "true",
+            "slots.out = { path = \"/dist\", kind = \"tree\" }\n",
+        );
+        let attempt = executor
+            .execute(&plan, any_effective_runtime())
+            .expect("the refusal is a recorded attempt");
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+
+        let told = sandbox.last();
+        let environment = told.environment();
+        assert_eq!(
+            environment["GIWRI_SCOPE_DIST"], "/dist",
+            "inside the namespace the scope is exactly its authored view path"
+        );
+        assert_eq!(
+            environment["GIWRI_SCOPE_DIST_TMP"], "/dist/tmp",
+            "and a nested scratch scope is anchored the same way"
+        );
+    }
+
+    /// Two authored paths that mangle to one companion variable would leave
+    /// one scope's anchor silently pointing at the other, so the attempt is a
+    /// known non-launch naming both paths — under either realization.
+    #[test]
+    fn colliding_scope_anchors_are_a_known_non_launch_naming_both_paths() {
+        for sandboxed in [false, true] {
+            let engine = engine();
+            let registry = MemoryRecordRegistry::new();
+            let timeline: Timeline = Arc::default();
+            let sandbox = if sandboxed {
+                Watched::claiming_isolation(&timeline)
+            } else {
+                Watched::running(&timeline)
+            };
+            let executor = Executor::new(
+                &engine.store,
+                &registry,
+                &sandbox,
+                &engine.cache,
+                engine.workspace(),
+                ExecutorInstanceId::generate(),
+            );
+
+            let graph = fixture(
+                "command = [\"/bin/sh\", \"-c\", \"true\"]\n\
+                 binding = [\n\
+                   { kind = \"create\", path = \"/a-b\" },\n\
+                   { kind = \"create\", path = \"/a_b\" },\n\
+                 ]\n",
+            );
+            let summon = graph.ritual().summons[&name("build")].clone();
+            let runtime = graph
+                .runtime(&name("build"))
+                .expect("the Summon resolves to the declared Runtime")
+                .clone();
+            let plan = ActivationPlan::of_summon(
+                ActivationId::generate(),
+                ExecutionContinuationId::generate(),
+                name("build"),
+                &summon,
+                &runtime,
+                RecordId::generate(RecordKind::ResolvedInputSet),
+                ViewSpec::new([
+                    BoundScope::fresh(BindingKind::Create, view_path("/a-b")),
+                    BoundScope::fresh(BindingKind::Create, view_path("/a_b")),
+                ]),
+            );
+
+            let attempt = executor
+                .execute(&plan, any_effective_runtime())
+                .expect("the refusal is a recorded attempt");
+            assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+            // A debug-rendered discriminant rather than `matches!`: the
+            // macro's untaken arm is an untaken branch this always-matching
+            // fixture could never cover, and the rendering carries the same
+            // fact.
+            let rendered = format!("{:?}", attempt.result().outcome());
+            assert!(
+                rendered.starts_with("NeverLaunched(Sandbox(Refused("),
+                "a colliding anchor is a refusal: {rendered}"
+            );
+            assert!(
+                rendered.contains("/a-b") && rendered.contains("/a_b"),
+                "the refusal names both colliding paths: {rendered}"
+            );
+        }
     }
 
     /// A retryable failure records its terminal attempt fact and nothing else,
@@ -2396,6 +2698,7 @@ mod tests {
             &view,
             &plan,
             engine.root.join("sandbox"),
+            Vec::new(),
             &composed(&plan),
             SandboxSecretDelivery::none(),
         );
@@ -2433,7 +2736,7 @@ mod tests {
     fn the_specification_is_told_the_selected_runtimes_authored_environment() {
         let engine = engine();
         let document = concat!(
-            "giwri_schema = \"0.2.2\"\n\n[ritual]\n",
+            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
@@ -2468,6 +2771,7 @@ mod tests {
             &view,
             &plan,
             engine.root.join("sandbox"),
+            Vec::new(),
             &composed(&plan),
             SandboxSecretDelivery::none(),
         );
@@ -2557,7 +2861,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.2\"\n\n",
+                "giwri_schema = \"0.2.3\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\n",
                 "command = [\"/bin/sh\", \"-c\", \"printf hello > dist/report.txt\"]\n",
@@ -2654,7 +2958,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.2\"\n\n",
+                "giwri_schema = \"0.2.3\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"exit 4\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
@@ -2722,7 +3026,7 @@ mod tests {
 
         let graph = ValidatedRitual::validate(
             RitualDocument::parse(concat!(
-                "giwri_schema = \"0.2.2\"\n\n",
+                "giwri_schema = \"0.2.3\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
                 "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
@@ -3474,6 +3778,62 @@ mod tests {
             composed.source_of("PATH"),
             Some(crate::EnvironmentVariableSource::Authored)
         );
+    }
+
+    /// §9's law, at the seam this crate owns: what a sandboxed Waking sees as
+    /// base userspace is exactly what its resolved realization projects, and
+    /// the translation adds nothing, drops nothing, and reorders nothing.
+    #[test]
+    fn a_specification_projects_exactly_the_userspace_its_realization_states() {
+        use crate::runtime_fixture::{ScatteredPathsRuntime, WholeTreeRuntime};
+
+        let whole = runtime_projections(&WholeTreeRuntime::exactly("sha256:aaaa", "/held/one"));
+        assert_eq!(
+            whole,
+            [giwri_sandbox::RuntimeProjection::new(
+                PathBuf::from("/held/one"),
+                PathBuf::from("/"),
+            )],
+            "a rootfs-shaped provider states one tree at the process root"
+        );
+        assert!(whole[0].is_whole_tree());
+
+        let scattered = runtime_projections(&ScatteredPathsRuntime::weakly_from(&[
+            "/nix/store",
+            "/etc/static",
+        ]));
+        assert_eq!(
+            scattered
+                .iter()
+                .map(|projection| projection.target().display().to_string())
+                .collect::<Vec<_>>(),
+            ["/nix/store", "/etc/static"],
+            "a provider that is not rootfs-shaped is carried across unchanged and in order"
+        );
+        assert_eq!(
+            scattered[0].source(),
+            Path::new("/executor/local/nix/store")
+        );
+
+        let engine = engine();
+        let plan = shell("exit 0", "");
+        let view = assemble(
+            plan.view(),
+            &engine.store,
+            &engine.cache,
+            &engine.root.join("view"),
+        )
+        .unwrap();
+        let spec = sandbox_spec(
+            &view,
+            &plan,
+            engine.root.join("sandbox"),
+            whole.clone(),
+            &composed(&plan),
+            SandboxSecretDelivery::none(),
+        );
+        assert_eq!(spec.runtime(), whole.as_slice());
+        drop(view.discard());
     }
 
     /// The bootstrap realization's delivery is a real write to a real

@@ -1,0 +1,78 @@
+# Supply-chain gate for the dylint lint library, which lives outside the
+# stable root workspace (see this directory's Cargo.toml `[workspace]` note
+# and the root deny.toml). The root `cargo deny check` never walks this
+# graph, yet CI builds it (scripts/dylint.sh), so it needs its own gate.
+#
+# This mirrors the root policy's shape and stays as close to it as possible;
+# it diverges only where this graph actually requires it: an explicit
+# allowance for the pinned rust-clippy git source (`clippy_utils`, required
+# by dylint to reach internal clippy APIs) and the license set this graph
+# actually carries.
+#
+# Run: `cargo deny --manifest-path lints/giwri_lints/Cargo.toml check`
+# (needs the nightly toolchain pinned by this directory's rust-toolchain.toml
+# — install it first with `rustup toolchain install`, or the default active
+# toolchain resolution used to run `cargo` will not match the pin).
+
+[advisories]
+# Fail on any RustSec advisory, yanked crate, or unmaintained crate in the
+# graph, same as the root policy — with one reviewed, documented exception.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+ignore = [
+    # `paste`, pulled in transitively by dylint_linting (the dylint 6.0
+    # tooling itself, not GIWRI code), is flagged unmaintained upstream
+    # (RUSTSEC-2024-0436: archived by its author, no safe replacement drop-in
+    # yet adopted by dylint). There is no upgrade path reachable from this
+    # workspace alone. Reviewed 2026-08-31 alongside the dylint version pin
+    # in ../../.github/workflows/ci.yml; revisit when dylint_linting drops or
+    # replaces it.
+    "RUSTSEC-2024-0436",
+]
+
+[licenses]
+# Same allow-list as the root policy, widened only for a license this graph
+# actually carries and the root graph never needs.
+version = 2
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "Unlicense",
+    "bzip2-1.0.6",
+    "CDLA-Permissive-2.0",
+    # rustc_apfloat, transitive via clippy_utils, carries this license; the
+    # root graph has no dependency that needs it.
+    "Apache-2.0 WITH LLVM-exception",
+]
+confidence-threshold = 0.9
+
+# `giwri_lints` itself is `publish = false` and carries no `license` field
+# (it is never distributed; only its compiled cdylib is loaded by dylint).
+# Do not require a license declaration from our own unpublished crate.
+private = { ignore = true }
+
+[bans]
+# Duplicate versions are a review signal, not an automatic failure, same as
+# the root policy.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    # clippy_utils has no crates.io release; dylint-based lints must depend
+    # on it directly from the rust-lang/rust-clippy repository. Cargo.toml
+    # pins an exact revision, so this is a reviewed, fixed source rather than
+    # a moving target.
+    "https://github.com/rust-lang/rust-clippy",
+]

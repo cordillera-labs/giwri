@@ -21,6 +21,11 @@
 //! Run with `--nocapture` to see which criteria skipped and why.
 
 #![cfg(target_os = "linux")]
+// justification: this file measures host state with best-effort reads — the
+// contents of /proc, /etc, and a payload's captured stdout/stderr — where a
+// missing or unreadable file is a valid empty observation rather than a
+// failure to propagate. The swallow is the measurement contract here.
+#![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
 // This suite measures real kernel isolation and is meaningless off Linux, so
 // the whole binary is gated: a non-Linux `cargo check --all-targets` compiles
 // it to nothing rather than failing on the Linux-only sandbox API it uses.
@@ -28,8 +33,9 @@
 use giwri_definition::ViewPath;
 use giwri_sandbox::{
     Availability, DeliveredSecret, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
-    ResourceCeiling, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
-    SecretDelivery, SetupStage, SetupStep, TerminalOutcome, UnavailableReason, Writability, probe,
+    ResourceCeiling, RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind,
+    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
+    UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -773,5 +779,370 @@ fn criterion_10_a_sandboxed_launch_costs_a_bounded_amount_more_than_a_direct_one
     assert!(
         median < Duration::from_millis(500),
         "a Waking's isolation should cost milliseconds, not seconds: {median:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// M2.2 §9 — the Runtime realization is the base userspace, and nothing else is
+// ---------------------------------------------------------------------------
+
+/// A materialized Runtime realization, of exactly the shape the OCI provider's
+/// blob cache produces: an ordinary engine-private directory tree that many
+/// Wakings share, holding a dynamically linked executable, the loader and
+/// libraries it needs at the absolute paths it looks for them, a top-level
+/// symlink, and a file whose bytes prove which tree the payload actually read.
+///
+/// It is assembled from this host's own `/bin/sh` because the alternative — an
+/// image pulled from a registry — is not something a hermetic test suite may
+/// reach for. What is being measured is not where the tree came from: it is
+/// that the payload's `/usr`, `/lib`, and loader come from *the tree* and from
+/// nothing ambient, which is measurable precisely because a sandbox binds only
+/// what its specification names.
+struct Realization {
+    directory: tempfile::TempDir,
+}
+
+impl Realization {
+    /// The realization, or `None` with a printed reason when this host cannot
+    /// say what its own shell is dynamically linked against.
+    fn assemble(criterion: &str) -> Option<Self> {
+        let held = tempfile::tempdir().unwrap();
+        let root = held.path();
+        // The shell alone is not a userspace: the scripts these specimens run
+        // lean on real external utilities, and a realization missing one would
+        // let a refusal assertion pass because the tool was absent rather than
+        // because the kernel refused — exactly the false positive this fixture
+        // exists to rule out.
+        let mut programs = vec![PathBuf::from("/bin/sh")];
+        for utility in ["ls", "sort", "tr", "cat", "rm"] {
+            let Some(found) = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|directory| Path::new(directory).join(utility))
+                .find(|candidate| candidate.is_file())
+            else {
+                println!(
+                    "SKIPPED {criterion}: this host has no {utility} in /usr/bin or /bin, so \
+                     the specimen userspace cannot be assembled"
+                );
+                return None;
+            };
+            programs.push(found);
+        }
+        for program in programs {
+            let Some(dependencies) = dynamic_dependencies(&program) else {
+                println!(
+                    "SKIPPED {criterion}: this host's ldd could not report what {} needs, so \
+                     there is no dynamically linked userspace to project",
+                    program.display()
+                );
+                return None;
+            };
+            for held_path in std::iter::once(program).chain(dependencies) {
+                copy_into(root, &held_path);
+            }
+        }
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::write(root.join("etc").join("marker"), b"from the realization\n").unwrap();
+        // The O0 spike's `lib64 -> lib`, in the one shape a test can rely on
+        // whatever this host's own library layout turns out to be.
+        std::os::unix::fs::symlink("etc", root.join("etc-alias")).unwrap();
+        Some(Self { directory: held })
+    }
+
+    fn root(&self) -> &Path {
+        self.directory.path()
+    }
+
+    /// Every top-level name the realization projects, which is every top-level
+    /// name it has: nothing here collides with a GIWRI facility.
+    fn projected(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.root())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+/// The absolute paths `program` is dynamically linked against, or `None` when
+/// this host cannot answer.
+fn dynamic_dependencies(program: &Path) -> Option<Vec<PathBuf>> {
+    let output = std::process::Command::new("ldd")
+        .arg(program)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut paths = Vec::new();
+    for line in text.lines() {
+        let candidate = line.rsplit(" => ").next().unwrap_or(line);
+        let candidate = candidate.split(" (").next().unwrap_or(candidate).trim();
+        let path = Path::new(candidate);
+        if path.is_absolute() && path.is_file() {
+            paths.push(path.to_path_buf());
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
+/// Reproduces one host file inside the realization at the same absolute path,
+/// with its mode, because a loader that is not executable is not a loader.
+fn copy_into(root: &Path, held: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let target = root.join(held.strip_prefix("/").unwrap());
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(held, &target).unwrap();
+    let mode = std::fs::metadata(held).unwrap().permissions().mode();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// The whole of §9's composition: the realization's userspace, the declared
+/// execution view, GIWRI's own facilities, and nothing else. No host scope is
+/// granted — the payload's shell, its loader, and its libraries either come out
+/// of the realization or the payload never starts.
+fn realized(fixture: &Fixture, realization: &Realization, script: &str) -> SandboxSpec {
+    SandboxSpec::new(
+        fixture.at("root"),
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+        Duration::from_secs(30),
+    )
+    .projecting(vec![RuntimeProjection::new(
+        realization.root().to_path_buf(),
+        PathBuf::from("/"),
+    )])
+    .granting(vec![
+        ScopeGrant::new(
+            ViewPath::new("/in").unwrap(),
+            fixture.at("in"),
+            Writability::ReadOnly,
+        ),
+        ScopeGrant::new(
+            ViewPath::new("/out").unwrap(),
+            fixture.at("out"),
+            Writability::Writable,
+        ),
+    ])
+    .told(BTreeMap::from([(
+        // Where the realization's own utilities live — stated rather than
+        // left to whichever default an sh with no PATH improvises.
+        "PATH".to_owned(),
+        "/usr/bin:/bin".to_owned(),
+    )]))
+    .routing(
+        OutputRouting::File(fixture.at("stdout")),
+        OutputRouting::File(fixture.at("stderr")),
+    )
+}
+
+/// §9's acceptance case: a dynamically linked payload runs with no host `/usr`
+/// and no host `/lib` anywhere in its namespace, and what it sees at the root
+/// is exactly the realization plus the facilities GIWRI creates plus the scopes
+/// it declared.
+#[test]
+fn a_sandboxed_waking_sees_its_realization_its_view_and_giwris_facilities_and_nothing_else() {
+    let Some(sandbox) = kernel_sandbox("m2.2 realization projection") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("m2.2 realization projection") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let spec = realized(
+        &fixture,
+        &realization,
+        "ls -A / | sort | tr '\\n' ' '; echo; cat /etc/marker; \
+         test -L /etc-alias && echo 'link kept'; cat /etc-alias/marker; \
+         test -e /usr/bin/env && echo 'HOST USR REACHED'; \
+         cat /in/input.txt; echo written > /out/made.txt",
+    );
+    assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
+
+    let said = fixture.said();
+    let mut expected: Vec<String> = realization.projected();
+    expected.extend(["dev", "proc", "tmp", "in", "out"].map(str::to_owned));
+    expected.sort();
+    assert_eq!(
+        said.lines().next().unwrap_or_default().trim(),
+        expected.join(" "),
+        "the root holds the realization, the facilities, and the declared view — nothing else"
+    );
+    assert!(
+        said.contains("from the realization"),
+        "the payload read the realization's own /etc rather than this host's: {said}"
+    );
+    assert!(
+        said.contains("link kept"),
+        "a top-level symlink is reproduced as a symlink, not followed into what it names: {said}"
+    );
+    assert_eq!(
+        said.matches("from the realization").count(),
+        2,
+        "and the link resolves inside the sandbox, as the O0 spike measured: {said}"
+    );
+    assert!(
+        !said.contains("HOST USR REACHED"),
+        "the base userspace comes only from the realization: {said}"
+    );
+    assert!(
+        said.contains("declared"),
+        "an ordinary read scope still reads, over projected userspace: {said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("out").join("made.txt")).unwrap(),
+        "written\n",
+        "and an ordinary write scope still writes"
+    );
+}
+
+/// A realization that ships the ordinary top-level directories a real image
+/// ships still launches, with GIWRI's own facilities inside them.
+///
+/// This is the common case rather than a corner: an OCI base image carries
+/// `/dev` and `/run` as part of its layer tree. The helper binds and seals each
+/// projected entry read-only in one pass, before it binds the device nodes and
+/// mounts the secret facility — so if a projection could ever reproduce a
+/// facility directory, the facility would land inside a read-only mount and the
+/// launch would fail with `EROFS` on the ordinary path.
+///
+/// It cannot, and this measures that end to end rather than trusting the two
+/// places that arrange it: `expand` drops every reserved name — GIWRI's own
+/// `/proc`, `/dev`, `/tmp`, and the first component of the declared secret
+/// facility — when it turns a whole-tree projection into top-level entries, and
+/// `SandboxSpec::validate_runtime` refuses an explicit projection that covers a
+/// facility, lies beneath one, or has a declared scope nested under it. Both
+/// refuse before anything is bound, with a stated reason rather than a mount
+/// failure several steps later. That is the arrangement this test pins: change
+/// either and a real payload stops launching.
+#[test]
+fn a_realization_shipping_giwris_own_facility_directories_still_launches() {
+    let Some(sandbox) = kernel_sandbox("m2.2 facility directories in the realization") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("m2.2 facility directories in the realization")
+    else {
+        return;
+    };
+    // What a base image ships and what GIWRI must build inside it are the same
+    // two paths.
+    for facility in ["dev", "run"] {
+        std::fs::create_dir_all(realization.root().join(facility)).unwrap();
+    }
+    let fixture = Fixture::new();
+
+    let spec = realized(
+        &fixture,
+        &realization,
+        "cat /dev/null && echo 'device nodes bound'; \
+         cat /run/giwri-secrets/token; \
+         echo written > /out/made.txt && echo 'nested scope writable'",
+    )
+    .delivering(SecretDelivery::none().into_facility(
+        ViewPath::new("/run/giwri-secrets").unwrap(),
+        BTreeMap::from([("token".to_owned(), DeliveredSecret::new("ghp_measured"))]),
+    ));
+
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    assert!(
+        said.contains("device nodes bound"),
+        "a projected /dev is still where GIWRI binds the device nodes: {said}"
+    );
+    assert!(
+        said.contains("ghp_measured"),
+        "a projected /run is still where the secret facility is mounted: {said}"
+    );
+    assert!(
+        said.contains("nested scope writable"),
+        "and a declared writable scope is still writable: {said}"
+    );
+}
+
+/// §9's other two acceptance cases, which are one fact: the realization is a
+/// read-only base, and it is engine-private state many Wakings share, so a
+/// payload that could write through it would be editing every later Waking's
+/// userspace. The host tree is read back afterwards rather than trusted.
+#[test]
+fn the_projected_realization_is_read_only_and_is_no_alias_to_engine_private_state() {
+    let Some(sandbox) = kernel_sandbox("m2.2 read-only realization base") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("m2.2 read-only realization base") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let spec = realized(
+        &fixture,
+        &realization,
+        "echo tampered > /etc/marker || echo 'edit refused'; \
+         echo x > /etc/added || echo 'create refused'; \
+         rm -f /bin/sh || echo 'removal refused'",
+    );
+    assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
+
+    let said = fixture.said();
+    for refusal in ["edit refused", "create refused", "removal refused"] {
+        assert!(
+            said.contains(refusal),
+            "{refusal} was not: {said} {}",
+            fixture.complained()
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(realization.root().join("etc").join("marker")).unwrap(),
+        "from the realization\n",
+        "the shared realization on this executor's disk is byte-for-byte what it was"
+    );
+    assert!(
+        !realization.root().join("etc").join("added").exists(),
+        "and nothing was added to it"
+    );
+    assert!(
+        realization.root().join("bin").join("sh").is_file(),
+        "and nothing was removed from it"
+    );
+}
+
+/// Refusal rather than downgrade, at the projection: a realization whose tree
+/// is not there is a setup failure naming the step, never a sandbox that
+/// quietly starts the payload without the userspace it was authorized to have.
+#[test]
+fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_without_it() {
+    let Some(sandbox) = kernel_sandbox("m2.2 projection refusal") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = SandboxSpec::new(
+        fixture.at("root"),
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
+        Duration::from_secs(30),
+    )
+    .projecting(vec![RuntimeProjection::new(
+        fixture.at("no-such-realization"),
+        PathBuf::from("/"),
+    )]);
+
+    let error = sandbox
+        .launch(&spec)
+        .and_then(SandboxHandle::wait)
+        .expect_err("there is no realization to project");
+    assert!(
+        matches!(
+            &error,
+            SandboxError::SetupFailed { stage, step, .. }
+                if *stage == SetupStage::RootConstruction
+                    && *step == SetupStep::RuntimeProjection
+        ),
+        "a realization that cannot be projected is a named staging failure: {error}"
     );
 }

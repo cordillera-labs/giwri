@@ -22,7 +22,7 @@ The existing execution view answers questions such as:
 - which filesystem regions are read-only;
 - which inherited regions are privately editable;
 - which namespaces begin fresh;
-- which external mutable paths are explicit effects.
+- what Waking external-effect authority is granted; this is separate from the filesystem view.
 
 It does not answer:
 
@@ -47,8 +47,11 @@ Runtime realization
               +
 Waking execution view
     semantic inputs
-    private edit/create/scratch state
-    explicit effect bindings
+    private read/edit/create/scratch filesystem state
+              +
+Waking external-effect authority
+    effect-capable Runtime capabilities
+    future typed devices/sockets/service channels
               +
 GIWRI sandbox controls
     process isolation
@@ -62,6 +65,8 @@ Effective Waking envelope
 The runtime supplies executable machinery and ambient authority. Workflow inputs supply semantic values being computed over.
 
 > **Runtime machinery is not workflow input merely because the process depends on it.**
+
+The same separation now applies to effects: a Runtime may grant ambient external authority such as `network`, but that authority is not a filesystem binding even when Linux exposes a future device/socket effect through a path or file descriptor. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
 
 ---
 
@@ -280,7 +285,7 @@ GIWRI owns:
 - exact effective Runtime definition and realization provenance available to each Waking;
 - semantic inputs and outputs;
 - private execution-view construction;
-- capabilities and effect authority;
+- Runtime capabilities and Waking external-effect authority;
 - secret selection and injection;
 - network/isolation/resource policy;
 - Waking authorization, retry/recovery, evidence, and causality;
@@ -298,11 +303,19 @@ Nix-shaped runtimes may remain Nix-shaped when that is the simplest correct exec
 
 ### 4.2 OCI provider
 
-GIWRI should ask established OCI/container tooling to resolve, fetch, verify, and unpack or snapshot an image into an executable userspace realization.
+**Landed in Milestone 2.2.** GIWRI asks established OCI tooling to resolve, fetch, verify, and unpack an image into an executable userspace realization: a distribution client for the registry side and a layer-application library for the filesystem side, composed at a narrow interface. GIWRI does not make OCI layer formats, registry protocols, whiteout handling, image indexes, or container orchestration into workflow semantics, and no container is launched. OCI is a runtime source/provider ecosystem; the Waking still runs under GIWRI's own execution lifecycle and sandbox policy.
 
-GIWRI must not make OCI layer formats, registry protocols, whiteout handling, image indexes, or container orchestration into workflow semantics.
+Three things about the landed adapter are semantics rather than implementation detail, and belong here rather than in a plan.
 
-OCI is a runtime source/provider ecosystem. The Waking still runs under GIWRI's own execution lifecycle and sandbox policy.
+**The cache is GIWRI's.** Acquired blobs and materialized root filesystems live under an engine-private cache root that GIWRI owns rather than in provider-native storage — precisely so its behaviour is answerable to this document and its reclamation to [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md) §7.3. Entries are named by digest and published by renaming a temporary file or directory into place. What verification then means differs by what the entry is, and [`oci-runtime-cache-integrity.md`](oci-runtime-cache-integrity.md) states it in full: an acquired blob is trusted only after being re-hashed against the digest that names it, so a corrupted blob is refetched rather than used, while a materialized root filesystem is checked for presence rather than re-hashed — a platform-manifest digest names the manifest and the userspace it selects, not a byte-for-byte hash of an extracted tree, so there is no digest of the tree to re-hash it against. Interrupted residue is swept opportunistically at provider startup. None of it is durable identity: §3.1's rule that executor-local paths are not Runtime identity applies to this cache exactly as it applies to any other physical handle.
+
+**The realization identity is the platform manifest digest, never the index digest.** This is the concrete form the eighth ordering law takes for OCI, and getting it wrong would be the engine upgrading a claim on the provider's behalf. A multi-platform reference carries two immutable digests, and they answer different questions: the index's answers *what did the author pin*, the platform manifest's answers *what userspace did this host actually obtain*. Two Wakings on different architectures that resolved one index hold the same index digest and entirely different filesystems, so an identity built on the index would assert an equivalence that is false. Honouring an authored immutable reference and identifying a realization are therefore separate obligations, both discharged: an authored digest must resolve to that digest or fail truthfully, at whichever level the author pinned it, while the identity recorded is the platform manifest either way, with the resolved index digest retained beside it as provenance. Platform selection is load-bearing on the identity, so the selected platform is recorded on every successful result, and an image whose declared platform does not match the executing host is refused at resolution rather than adopted.
+
+**Its resolution is replay-defensible without qualification**, which discharges §3.1's fifth ordering law for this provider by argument rather than by assertion. Every write on the path is either content-addressed and verified or a local tree destroyed and rebuilt, so an interrupted RuntimeResolution is retried by re-running the identical provider operation; it never consults Summon `ambiguous_retry`, and it never requires explicit provider reconciliation. The adapter is confined to replay-defensible operations — reference metadata reads, authenticated read-only acquisition, cache population, verification, and local materialization — and performs no image publication and no workflow-authored mutation. What replay safety does **not** mean is digest stability: re-resolving a deliberately mutable reference may return a different manifest than the interrupted attempt was acquiring, which is the ordinary retained variation of §3.1 arriving through the retry path rather than through resume on another executor.
+
+Registry credentials, where a reference needs them, are engine authority under §8.1 like any other provider credential: they are resolved after RuntimeResolution authority, never reach a payload surface or any durable record, and are never read from ambient host credential locations — a payload's least authority would be worthless if the engine's own registry login were sitting in the sandbox's home directory.
+
+Milestone 2.2 O4 landed the narrow metadata policy this admits: the image config's `Env` entries become the OCI realization's provider-default environment contribution, composing beneath the Runtime's authored `env` under §9's rule below (authored wins a collision). A config/manifest platform that does not match the executing host is refused at resolution rather than adopted. `Entrypoint`, `Cmd`, `Volumes`, `WorkingDir`, and `User` are read by nothing: GIWRI's authored `command` alone decides argv, `giwri-sandbox`'s own view semantics alone decide the working directory, no mount is synthesized from `Volumes`, and unprivileged layer extraction already flattens image `uid`/`gid` onto the extracting user, which is the mechanical reason `User` stays unhonoured rather than merely unimplemented.
 
 ### 4.3 Future providers
 
@@ -356,21 +369,30 @@ Bootstrap execution is suitable for early development and tests. It is not a her
 
 GIWRI may still choose not to inject a credential into a Waking realized this way, but it cannot claim that the process lacks access to equivalent host credentials through ambient filesystem/process access. Least-authority guarantees therefore require a Runtime realization with a userspace of its own.
 
-### 6.1 In Milestone 2.1 the bootstrap provider serves sandboxed Wakings too
+### 6.1 Which provider serves a Waking, and what each may claim
 
-**[Settled 2026-08-28]** The realization strength and the kernel confinement are two independent facts, and M2.1 deliberately ships one weak value of the first alongside both values of the second.
+**[Settled 2026-08-28; extended by Milestone 2.2]** Realization strength and kernel confinement are two independent facts, and a Waking records both. What changed across the two milestones is which values of the first are reachable, not where the seam is.
 
-Milestone 2.1 landed the provider-neutral realization boundary and exactly one provider behind it. Every attempt — sandboxed or not — therefore obtains its `RuntimeResolutionResult` from the bootstrap provider before its Waking is authorized. A sandboxed payload gets real kernel-enforced isolation: private mount, PID, user, IPC, and UTS namespaces, a pivoted root, a Landlock ruleset, and an empty network namespace where authority is denied. What it does **not** get is a userspace GIWRI obtained: it still executes against whatever the host's filesystem happens to provide, because until a hermetic provider exists there is nothing else for a realization to be made of.
+**Provider routing is read off the pinned Runtime definition alone.** There is one rule and it consults nothing else:
 
-The consequence is stated rather than smoothed over:
+```text
+Runtime declares source = { oci = "…" }   -> the OCI provider, hermetic path
+Runtime declares no source                -> the bootstrap provider, ambient host userspace
+```
 
-> **A sandboxed Milestone 2.1 Waking is strongly confined and weakly realized. The confinement is enforced; the userspace is ambient.**
+The selection reads which provider the source *names* and never the reference's contents, so a second provider's tag joins this rule rather than replacing it. It happens before any staging and before the execution view is assembled, so a provider refusal stops before any Waking exists. It is also independent of kernel confinement: whether a Waking is sandboxed does not change which provider realizes it, and a provider asked to realize a Runtime it does not serve refuses rather than inventing a source nobody authored.
 
-Both halves are recorded separately, which is the whole reason they are separate facts. The realization identity on the Waking's `RuntimeResolutionResult` is `Weak` — there is no code path that could make a bootstrap realization `Strong` — so no result is offered for reuse and each Waking names a fresh honest observation rather than a claim that two temporally separated host environments were equivalent. The sandbox kind is recorded on the Waking independently, so a reader can always tell which of the two a given attempt had.
+**Milestone 2.1 had one provider, so it shipped one weak value of strength alongside both values of confinement.** Every attempt — sandboxed or not — obtained its `RuntimeResolutionResult` from the bootstrap provider. A sandboxed payload got real kernel-enforced isolation: private mount, PID, user, IPC, and UTS namespaces, a pivoted root, a Landlock ruleset, and an empty network namespace where authority is denied. What it did **not** get was a userspace GIWRI obtained; it executed against whatever the host's filesystem happened to provide, because until a hermetic provider existed there was nothing else for a realization to be made of. The consequence was stated rather than smoothed over:
 
-This composition is not a degraded sandbox. Sandbox unavailability remains refusal rather than degradation, and nothing here weakens the confinement contract; the weakness is exclusively in what the payload was confined *around*. Milestone 2.2 replaces the provider without moving the seam, and is the first milestone that may claim hermeticity or cross-Waking userspace equivalence.
+> **A sandboxed Waking realized by the bootstrap provider is strongly confined and weakly realized. The confinement is enforced; the userspace is ambient.**
 
-The `--unsandboxed` CLI flag survives as explicitly deprecated migration sugar for selecting this realization without kernel confinement. It remains functional and is not removed before a later milestone, but operator-facing diagnostics no longer name it: they name the weak, unsandboxed bootstrap Runtime realization, because that is what is being selected.
+That sentence still describes a sourceless Runtime exactly, and it is why the two facts are recorded separately. A bootstrap realization's identity is `Weak` — no code path can make it `Strong` — so no result is offered for reuse and each Waking names a fresh honest observation rather than a claim that two temporally separated host environments were equivalent.
+
+**Milestone 2.2 replaced the provider without moving the seam.** A Runtime declaring an OCI source now obtains a realization with a strong identity, and a sandboxed Waking against one is strongly confined *and* strongly realized — the first composition GIWRI may describe as hermetic, and the first that supports least-authority claims about filesystem and credential visibility, because a least-authority guarantee needs a userspace of its own to be a guarantee about. Both values of both facts therefore now exist, and neither may be inferred from the other or from the milestone: a reader learns which a given attempt had by reading the Waking.
+
+Neither composition is a degraded sandbox. Sandbox unavailability remains refusal rather than degradation, and the weakness in the bootstrap pairing is exclusively in what the payload was confined *around*.
+
+The `--unsandboxed` CLI flag survives as explicitly deprecated migration sugar for running without kernel confinement. It remains functional, and operator-facing diagnostics name the weak, unsandboxed bootstrap Runtime realization rather than the flag. It selects the sandbox implementation and nothing else — it does not reroute a provider, so an OCI-sourced Runtime is still resolved and realized authoritatively — but the unsandboxed implementation refuses the projection that realization carries rather than running the payload against this host's own userspace and recording a realization it never used. The flag can therefore only run a Waking whose realization projects nothing, which is the bootstrap one. `DEFERRED.md` records what its removal waits on.
 
 ---
 
@@ -409,7 +431,7 @@ The frozen `0.1.0` surface derives a Summon's effective `ambiguous_retry` policy
 Restated:
 
 1. Elaboration resolves the Summon's Runtime reference first — default or explicit — so every executable Summon has an exact pinned Runtime definition before any authority is derived.
-2. External-effect authority is then derived from the union of two declarations: any `effect` binding on the Summon, and any capability on the **resolved** Runtime definition whose class is effect-capable.
+2. Waking external-effect authority is then derived from the effect-capable capabilities of the **resolved** Runtime definition. Future typed Waking-effect interfaces join that same effective-authority set when they exist; filesystem bindings do not.
 3. The effective policy follows unchanged: an explicit authored `ambiguous_retry` on the Summon wins; otherwise the default is `unsafe` when external-effect authority is present and `safe` when it is not.
 
 This remains **one derivation with one implementation**. The Runtime reference is resolved before the derivation runs; the derivation itself does not grow a second branch, and no caller may recompute effective authority for itself.
@@ -627,7 +649,9 @@ For future exact reuse, GIWRI can conservatively compare the historical successf
 
 The same per-Waking realization is part of the effective Waking execution envelope where runtime identity can affect execution. Consequently, if a resumed Waking truly runs under a different realization, its deterministic fault locus may also differ. That does not violate the continuation rule that restart identity alone must not reshuffle synthetic weather: the execution environment itself changed.
 
-Milestone 2.1 therefore precedes the authoritative exact-reuse work in Milestone 3.
+Milestone 2.1 therefore precedes the authoritative exact-reuse work in Milestone 3, and Milestone 2.2 supplied the first identity that comparison can actually be made of: an OCI realization named by its exact platform manifest, over which "the same userspace" is a checkable claim rather than an assumption. Two constraints on how M3 may use it follow from how it is built, and neither is negotiable. It compares equal only against another **strong** identity — a weak identity establishes nothing, including against another weak one — so a bootstrap-realized Waking remains outside exact reuse rather than being generously admitted to it. And M3 never re-resolves a historical Waking's authored source to decide what that Waking used: the retained result names the realization, and re-resolving a mutable reference would answer a question about today rather than about the run being reasoned over.
+
+Generic reuse code must also not assume the identity is image-shaped. Milestone 2.3 supplies a strong realization whose physical form is a store closure rather than a root filesystem, and it is the conformance test for exactly this.
 
 ---
 
@@ -767,7 +791,7 @@ These statements are framing, not additional kernel semantics, but they explain 
 - Every executable Summon resolves to one pinned Runtime definition, directly or by Ritual default.
 - Capabilities live exclusively on named Runtime definitions. A Summon selects a Runtime and may not narrow or extend its authority; a Summon needing less authority selects a smaller Runtime.
 - `timeout` remains an authored Summon-level key. The per-Summon `[ritual.summon.<x>.runtime]` block is retired, and that retirement is a ritual-domain schema bump under which every normalized-Ritual and elaborated-graph identity changes.
-- The effective `ambiguous_retry` derivation resolves the Summon's Runtime reference first, then derives external-effect authority from any `effect` binding or any effect-capable capability on the resolved Runtime — one derivation, one implementation, with the authored-versus-effective recording rules unchanged.
+- The effective `ambiguous_retry` derivation resolves the Summon's Runtime reference first, then derives Waking external-effect authority from the resolved Runtime's effect-capable capabilities; future typed Waking-effect interfaces join that same set — one derivation, one implementation, with the authored-versus-effective recording rules unchanged.
 - Runtime definition and Runtime realization are distinct.
 - A GraphInstance pins the selected Runtime definition, not one universal physical realization for all Wakings.
 - Runtime provider activity is an empirically retained authoritative operation: a durable RuntimeResolution precedes provider activity and RuntimeResolutionResult records its known result.

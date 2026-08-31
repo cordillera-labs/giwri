@@ -112,7 +112,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n",
+        "giwri_schema = \"0.2.3\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn an_unrepresentable_domain_surfaces_as_a_normalization_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         ));
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn a_graph_error_surfaces_as_a_graph_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn an_unsatisfiable_routing_error_surfaces_through_the_cli_loader() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "policy.contract_failed = [\"b\"]\n",
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[fault_overlay]\n",
             "root_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
@@ -240,11 +240,11 @@ mod tests {
 
     #[test]
     fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
-        let file = write_fixture("giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n");
+        let file = write_fixture("giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n");
         let config = load_project(file.path()).unwrap();
         assert_eq!(config.project.name, "p");
 
-        let broken = write_fixture("giwri_schema = \"0.2.2\"\n");
+        let broken = write_fixture("giwri_schema = \"0.2.3\"\n");
         let error = load_project(broken.path()).unwrap_err();
         assert_eq!(layer(&error), "definition");
 
@@ -283,5 +283,71 @@ mod tests {
             file: Some(PathBuf::from("b")),
         };
         assert_eq!(flagged.resolve().unwrap(), PathBuf::from("b"));
+    }
+
+    /// The shipped examples are operator-facing documentation, and a schema
+    /// bump that regenerates every test fixture would otherwise rot them
+    /// silently: nothing else in the workspace reads them. Every
+    /// `examples/*/ritual.toml` must load — parse, carry canonical domain
+    /// identities, and validate as a graph — at the current schema.
+    #[test]
+    fn every_shipped_example_loads_at_the_current_schema() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("examples");
+        let mut loaded = 0;
+        for entry in fs::read_dir(&examples).expect("the examples directory ships with the repo") {
+            let ritual = entry
+                .expect("a readable directory entry")
+                .path()
+                .join("ritual.toml");
+            if !ritual.is_file() {
+                continue;
+            }
+            let outcome = load(&ritual);
+            let description = format!(
+                "{} must load at the current schema: {outcome:?}",
+                ritual.display()
+            );
+            assert!(outcome.is_ok(), "{description}");
+            // Each example ships as an initialized project, and its marker
+            // must stay a configuration the current schema accepts.
+            let configuration = ritual.with_file_name("giwri.toml");
+            let text = fs::read_to_string(&configuration);
+            let shipped = format!(
+                "{} ships with its example: {text:?}",
+                configuration.display()
+            );
+            assert!(text.is_ok(), "{shipped}");
+            let parsed = giwri_definition::ProjectConfig::parse(text.as_deref().expect(&shipped));
+            let described = format!(
+                "{} must parse at the current schema: {parsed:?}",
+                configuration.display()
+            );
+            assert!(parsed.is_ok(), "{described}");
+            // The examples sit inside this repository, and the repository
+            // itself may one day be an initialized giwri project. Each
+            // example must still resolve to ITSELF from anywhere within it —
+            // its own marker shadows every enclosing root — or a run inside
+            // an example would silently operate on the repository's project.
+            let example = configuration.parent().expect("the example directory");
+            assert_eq!(
+                crate::project_resolution::nearest_root(example).as_deref(),
+                Some(example),
+                "the example is its own nearest initialized root"
+            );
+            assert_eq!(
+                crate::project_resolution::nearest_root(&example.join("anywhere").join("below"))
+                    .as_deref(),
+                Some(example),
+                "and it shadows every enclosing project from any depth within it"
+            );
+            loaded += 1;
+        }
+        assert!(
+            loaded >= 3,
+            "the shipped examples were found and loaded, not silently skipped: {loaded}"
+        );
     }
 }

@@ -1,23 +1,82 @@
 {
-  "routing_mode": "default-pre-read",
+  "routing_mode": "cascade-routing",
   "selected_branch_counts": {
-    "merged-pre-read": 6
+    "planner-sharded": 7
   },
-  "planner_attempts": 0,
-  "planner_failures": 0,
+  "planner_attempts": 9,
+  "planner_failures": 2,
   "planner_terminal_failures": 0,
   "subsystems": [
     {
-      "routing_mode": "default-pre-read",
-      "subsystem": "CLI Workflows and Diagnostics",
-      "selected_branch": "merged-pre-read",
-      "planner_first_override": false,
-      "planner_attempts": 0,
+      "routing_mode": "cascade-routing",
+      "subsystem": "Build Tooling, Lints & Repo Infrastructure",
+      "selected_branch": "planner-sharded",
+      "planner_first_override": true,
+      "planner_attempts": 1,
       "planner_failures": 0,
-      "planner_retry_count": 0,
+      "planner_retry_count": 1,
       "planner_failed": false,
-      "shard_plan": null,
-      "estimated_review_tokens": 172942,
+      "shard_plan": {
+        "status": "ok",
+        "reason": "Grouped by cohesive review unit: root CI/workspace/supply-chain config plus packaging metadata, the self-contained giwri_lints Dylint crate with its UI fixtures, and shell scripts alongside the complexity tool they invoke.",
+        "shards": [
+          {
+            "name": "ci-workspace-supply-chain",
+            "files": [
+              ".codex/config.toml",
+              ".github/workflows/ci.yml",
+              ".gitignore",
+              "Cargo.lock",
+              "Cargo.toml",
+              "deny.toml",
+              "packaging/about/about.hbs",
+              "packaging/about/about.toml"
+            ],
+            "estimated_input_tokens": 39410
+          },
+          {
+            "name": "giwri-lints-dylint-crate",
+            "files": [
+              "lints/giwri_lints/.cargo/config.toml",
+              "lints/giwri_lints/.gitignore",
+              "lints/giwri_lints/Cargo.lock",
+              "lints/giwri_lints/Cargo.toml",
+              "lints/giwri_lints/README.md",
+              "lints/giwri_lints/deny.toml",
+              "lints/giwri_lints/rust-toolchain.toml",
+              "lints/giwri_lints/src/lib.rs",
+              "lints/giwri_lints/ui/auxiliary/giwri_store.rs",
+              "lints/giwri_lints/ui/discarded_storage_result.rs",
+              "lints/giwri_lints/ui/discarded_storage_result.stderr",
+              "lints/giwri_lints/ui/dropped_verification_report.rs",
+              "lints/giwri_lints/ui/dropped_verification_report.stderr",
+              "lints/giwri_lints/ui/effect_result_swallowed.rs",
+              "lints/giwri_lints/ui/effect_result_swallowed.stderr",
+              "lints/giwri_lints/ui/env_empty_fallback.rs",
+              "lints/giwri_lints/ui/env_empty_fallback.stderr"
+            ],
+            "estimated_input_tokens": 34176
+          },
+          {
+            "name": "scripts-and-complexity-tool",
+            "files": [
+              "scripts/architecture-check.sh",
+              "scripts/architecture-check.test.sh",
+              "scripts/attributions.sh",
+              "scripts/complexity.sh",
+              "scripts/coverage.sh",
+              "scripts/dylint.sh",
+              "scripts/portable-check.sh",
+              "tools/complexity/.gitignore",
+              "tools/complexity/Cargo.lock",
+              "tools/complexity/Cargo.toml",
+              "tools/complexity/src/main.rs"
+            ],
+            "estimated_input_tokens": 22290
+          }
+        ]
+      },
+      "estimated_review_tokens": 84636,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -28,96 +87,139 @@
         "fanout_hub_file_threshold": 2
       },
       "fanout": {
-        "changed_file_count": 25,
-        "distinct_top_level_directory_count": 2,
-        "hub_file_count": 0,
-        "hub_files": []
-      },
-      "fallback_history": []
-    },
-    {
-      "routing_mode": "default-pre-read",
-      "subsystem": "Core Domain and Definitions",
-      "selected_branch": "merged-pre-read",
-      "planner_first_override": false,
-      "planner_attempts": 0,
-      "planner_failures": 0,
-      "planner_retry_count": 0,
-      "planner_failed": false,
-      "shard_plan": null,
-      "estimated_review_tokens": 197867,
-      "thresholds": {
-        "pre_read_max_tokens": 65620,
-        "rod_max_tokens": 100000,
-        "shard_min_tokens": 75000,
-        "max_shards": 3,
-        "fanout_file_count_threshold": 12,
-        "fanout_directory_span_threshold": 5,
-        "fanout_hub_file_threshold": 2
-      },
-      "fanout": {
-        "changed_file_count": 39,
-        "distinct_top_level_directory_count": 3,
-        "hub_file_count": 3,
+        "changed_file_count": 36,
+        "distinct_top_level_directory_count": 7,
+        "hub_file_count": 12,
         "hub_files": [
           {
-            "filepath": "crates/giwri-core/Cargo.toml",
-            "fan_in_count": 4,
-            "directory_span": 2
+            "filepath": "lints/giwri_lints/.gitignore",
+            "fan_in_count": 20,
+            "directory_span": 4
           },
           {
-            "filepath": "crates/giwri-definition/Cargo.toml",
-            "fan_in_count": 4,
-            "directory_span": 2
+            "filepath": "lints/giwri_lints/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 5
           },
           {
-            "filepath": "docs/authored-surface-schema.md",
+            "filepath": "tools/complexity/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 5
+          },
+          {
+            "filepath": "Cargo.toml",
+            "fan_in_count": 6,
+            "directory_span": 4
+          },
+          {
+            "filepath": "tools/complexity/.gitignore",
+            "fan_in_count": 6,
+            "directory_span": 4
+          },
+          {
+            "filepath": "lints/giwri_lints/Cargo.lock",
+            "fan_in_count": 5,
+            "directory_span": 4
+          },
+          {
+            "filepath": "deny.toml",
             "fan_in_count": 4,
-            "directory_span": 1
+            "directory_span": 4
+          },
+          {
+            "filepath": "lints/giwri_lints/deny.toml",
+            "fan_in_count": 4,
+            "directory_span": 4
+          },
+          {
+            "filepath": "tools/complexity/Cargo.lock",
+            "fan_in_count": 4,
+            "directory_span": 4
+          },
+          {
+            "filepath": "scripts/architecture-check.sh",
+            "fan_in_count": 4,
+            "directory_span": 3
+          },
+          {
+            "filepath": "scripts/attributions.sh",
+            "fan_in_count": 3,
+            "directory_span": 3
+          },
+          {
+            "filepath": "scripts/dylint.sh",
+            "fan_in_count": 3,
+            "directory_span": 3
           }
         ]
       },
       "fallback_history": []
     },
     {
-      "routing_mode": "default-pre-read",
-      "subsystem": "Durable Storage and History",
-      "selected_branch": "merged-pre-read",
+      "routing_mode": "cascade-routing",
+      "subsystem": "CLI Workflows & Diagnostics",
+      "selected_branch": "planner-sharded",
       "planner_first_override": false,
-      "planner_attempts": 0,
-      "planner_failures": 0,
-      "planner_retry_count": 0,
+      "planner_attempts": 2,
+      "planner_failures": 1,
+      "planner_retry_count": 1,
       "planner_failed": false,
-      "shard_plan": null,
-      "estimated_review_tokens": 420802,
-      "thresholds": {
-        "pre_read_max_tokens": 65620,
-        "rod_max_tokens": 100000,
-        "shard_min_tokens": 75000,
-        "max_shards": 3,
-        "fanout_file_count_threshold": 12,
-        "fanout_directory_span_threshold": 5,
-        "fanout_hub_file_threshold": 2
+      "shard_plan": {
+        "status": "ok",
+        "reason": "Grouped the primary CLI command/execution/error-mapping graph component together (in original input order), split the remaining standalone command modules into a second shard, and kept the interconnected example workflow docs/configs as a third shard.",
+        "shards": [
+          {
+            "name": "cli-core-and-project-execution",
+            "files": [
+              "crates/giwri-cli/Cargo.toml",
+              "crates/giwri-cli/src/capture_command.rs",
+              "crates/giwri-cli/src/cli.rs",
+              "crates/giwri-cli/src/cli_error.rs",
+              "crates/giwri-cli/src/document_loading.rs",
+              "crates/giwri-cli/src/error_code.rs",
+              "crates/giwri-cli/src/exec_error.rs",
+              "crates/giwri-cli/src/execute.rs",
+              "crates/giwri-cli/src/init_command.rs",
+              "crates/giwri-cli/src/lib.rs",
+              "crates/giwri-cli/src/project_resolution.rs",
+              "crates/giwri-cli/src/publish_command.rs",
+              "crates/giwri-cli/src/ritual_command.rs",
+              "crates/giwri-cli/src/why_execution_command.rs",
+              "crates/giwri-cli/tests/symlink_paths.rs"
+            ],
+            "estimated_input_tokens": 109960
+          },
+          {
+            "name": "cli-standalone-commands",
+            "files": [
+              "crates/giwri-cli/src/awaken_command.rs",
+              "crates/giwri-cli/src/capture_warning_report.rs",
+              "crates/giwri-cli/src/identity_payload.rs",
+              "crates/giwri-cli/src/inspect_command.rs",
+              "crates/giwri-cli/src/validate_command.rs",
+              "crates/giwri-cli/src/why_command.rs"
+            ],
+            "estimated_input_tokens": 39119
+          },
+          {
+            "name": "example-workflows",
+            "files": [
+              "examples/README.md",
+              "examples/hermetic-hello/README.md",
+              "examples/hermetic-hello/giwri.toml",
+              "examples/hermetic-hello/ritual.toml",
+              "examples/least-authority/README.md",
+              "examples/least-authority/giwri.toml",
+              "examples/least-authority/ritual.toml",
+              "examples/secret-delivery/README.md",
+              "examples/secret-delivery/giwri.toml",
+              "examples/secret-delivery/ritual.toml"
+            ],
+            "estimated_input_tokens": 12313
+          }
+        ]
       },
-      "fanout": {
-        "changed_file_count": 49,
-        "distinct_top_level_directory_count": 3,
-        "hub_file_count": 0,
-        "hub_files": []
-      },
-      "fallback_history": []
-    },
-    {
-      "routing_mode": "default-pre-read",
-      "subsystem": "Execution and Recovery Engine",
-      "selected_branch": "merged-pre-read",
-      "planner_first_override": false,
-      "planner_attempts": 0,
-      "planner_failures": 0,
-      "planner_retry_count": 0,
-      "planner_failed": false,
-      "shard_plan": null,
-      "estimated_review_tokens": 333740,
+      "estimated_review_tokens": 150152,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -130,33 +232,104 @@
       "fanout": {
         "changed_file_count": 31,
         "distinct_top_level_directory_count": 2,
-        "hub_file_count": 2,
+        "hub_file_count": 6,
         "hub_files": [
           {
-            "filepath": "crates/giwri-exec/src/exec_records.rs",
-            "fan_in_count": 4,
-            "directory_span": 1
+            "filepath": "examples/hermetic-hello/giwri.toml",
+            "fan_in_count": 16,
+            "directory_span": 2
           },
           {
-            "filepath": "crates/giwri-exec/src/lib.rs",
-            "fan_in_count": 4,
-            "directory_span": 1
+            "filepath": "examples/least-authority/giwri.toml",
+            "fan_in_count": 16,
+            "directory_span": 2
+          },
+          {
+            "filepath": "examples/secret-delivery/giwri.toml",
+            "fan_in_count": 16,
+            "directory_span": 2
+          },
+          {
+            "filepath": "examples/hermetic-hello/ritual.toml",
+            "fan_in_count": 8,
+            "directory_span": 2
+          },
+          {
+            "filepath": "examples/least-authority/ritual.toml",
+            "fan_in_count": 8,
+            "directory_span": 2
+          },
+          {
+            "filepath": "examples/secret-delivery/ritual.toml",
+            "fan_in_count": 8,
+            "directory_span": 2
           }
         ]
       },
       "fallback_history": []
     },
     {
-      "routing_mode": "default-pre-read",
-      "subsystem": "Sandbox and Host Integration",
-      "selected_branch": "merged-pre-read",
+      "routing_mode": "cascade-routing",
+      "subsystem": "Core Domain, Definitions & Supporting Crates",
+      "selected_branch": "planner-sharded",
       "planner_first_override": false,
-      "planner_attempts": 0,
+      "planner_attempts": 1,
       "planner_failures": 0,
-      "planner_retry_count": 0,
+      "planner_retry_count": 1,
       "planner_failed": false,
-      "shard_plan": null,
-      "estimated_review_tokens": 160528,
+      "shard_plan": {
+        "status": "ok",
+        "reason": "Grouped by usage-graph clusters: build manifests plus untouched-crate bumps and core digest/record primitives together, the document/graph/JSON structural cluster together, and the standalone ritual/project/runtime-identity/secret-requirement types together, preserving original file order within each shard.",
+        "shards": [
+          {
+            "name": "core-primitives-and-manifests",
+            "files": [
+              "crates/giwri-core/Cargo.toml",
+              "crates/giwri-core/src/digest.rs",
+              "crates/giwri-core/src/record.rs",
+              "crates/giwri-definition/Cargo.toml",
+              "crates/giwri-fault/Cargo.toml",
+              "crates/giwri-history/Cargo.toml",
+              "crates/giwri-lore/Cargo.toml",
+              "crates/giwri-lore/src/history_probe.rs",
+              "crates/giwri-protocol/Cargo.toml",
+              "crates/giwri-store/Cargo.toml"
+            ],
+            "estimated_input_tokens": 20891
+          },
+          {
+            "name": "document-and-graph-model",
+            "files": [
+              "crates/giwri-definition/src/canonical_json.rs",
+              "crates/giwri-definition/src/document.rs",
+              "crates/giwri-definition/src/document_identity.rs",
+              "crates/giwri-definition/src/document_normalization.rs",
+              "crates/giwri-definition/src/elaborated_graph.rs",
+              "crates/giwri-definition/src/error.rs",
+              "crates/giwri-definition/src/fault_overlay.rs",
+              "crates/giwri-definition/src/graph.rs",
+              "crates/giwri-definition/src/graph_error.rs",
+              "crates/giwri-definition/src/graph_structural.rs",
+              "crates/giwri-definition/src/lib.rs"
+            ],
+            "estimated_input_tokens": 74081
+          },
+          {
+            "name": "ritual-project-runtime-types",
+            "files": [
+              "crates/giwri-definition/src/project.rs",
+              "crates/giwri-definition/src/ritual.rs",
+              "crates/giwri-definition/src/runtime_identity.rs",
+              "crates/giwri-definition/src/runtime_source.rs",
+              "crates/giwri-definition/src/secret_requirement.rs",
+              "crates/giwri-definition/src/static_plan.rs",
+              "crates/giwri-definition/src/worked_example.rs"
+            ],
+            "estimated_input_tokens": 63955
+          }
+        ]
+      },
+      "estimated_review_tokens": 147687,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -167,106 +340,641 @@
         "fanout_hub_file_threshold": 2
       },
       "fanout": {
-        "changed_file_count": 30,
-        "distinct_top_level_directory_count": 6,
-        "hub_file_count": 2,
+        "changed_file_count": 28,
+        "distinct_top_level_directory_count": 1,
+        "hub_file_count": 7,
         "hub_files": [
           {
-            "filepath": "crates/giwri-sandbox/Cargo.toml",
-            "fan_in_count": 6,
+            "filepath": "crates/giwri-core/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 1
+          },
+          {
+            "filepath": "crates/giwri-definition/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 1
+          },
+          {
+            "filepath": "crates/giwri-fault/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 1
+          },
+          {
+            "filepath": "crates/giwri-history/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 1
+          },
+          {
+            "filepath": "crates/giwri-lore/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 1
+          },
+          {
+            "filepath": "crates/giwri-protocol/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 1
+          },
+          {
+            "filepath": "crates/giwri-store/Cargo.toml",
+            "fan_in_count": 7,
+            "directory_span": 1
+          }
+        ]
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "cascade-routing",
+      "subsystem": "Documentation, Roadmap & Planning",
+      "selected_branch": "planner-sharded",
+      "planner_first_override": false,
+      "planner_attempts": 1,
+      "planner_failures": 0,
+      "planner_retry_count": 1,
+      "planner_failed": false,
+      "shard_plan": {
+        "status": "ok",
+        "reason": "Root/meta files and dated agent-plans grouped separately; docs split by concern into execution/control/storage semantics vs. history/persistence/tooling docs, following the reference usage graph's dense cross-links within each cluster.",
+        "shards": [
+          {
+            "name": "root-and-agent-plans",
+            "files": [
+              "CLAUDE.md",
+              "DEFERRED.md",
+              "FUTURE_SCALING_CONCERNS.md",
+              "README.md",
+              "agent-plans/2026-08-27-m2.1-runtime-implementation-plan.md",
+              "agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md",
+              "agent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md",
+              "agent-plans/2026-08-28-m2.1-r7-inspection-cli.md",
+              "agent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md",
+              "agent-plans/2026-08-29-boundary-summons-plan.md",
+              "agent-plans/2026-08-29-payload-user-identity-plan.md",
+              "agent-plans/2026-08-29-plan-review-process-plan.md",
+              "agent-plans/2026-08-30-content-index-and-file-publish-plan.md",
+              "agent-plans/2026-08-30-dylint-seed-corpus-plan.md",
+              "agent-plans/2026-08-30-pr40-triage-fixes-plan.md",
+              "agent-plans/2026-08-30-property-testing-and-fuzzing-design.md",
+              "agent-plans/2026-08-30-supply-chain-and-lint-expansion-plan.md"
+            ],
+            "estimated_input_tokens": 175928
+          },
+          {
+            "name": "execution-control-and-storage-semantics",
+            "files": [
+              "docs/architecture-freeze-synthesis.md",
+              "docs/authored-surface-schema.md",
+              "docs/boundary-summon-semantics.md",
+              "docs/control-execution-semantics.md",
+              "docs/effect-ambiguity-and-retry-semantics.md",
+              "docs/effect-authority-semantics.md",
+              "docs/engineering-rules.md",
+              "docs/execution-identity-and-environment.md",
+              "docs/execution-sandbox-isolation.md",
+              "docs/fault-injection-semantics-and-conformance.md",
+              "docs/gather-population-record-encoding.md",
+              "docs/portable-tree-and-effect-semantics.md",
+              "docs/state-transition-and-dataflow-semantics.md",
+              "docs/storage-and-execution-view-semantics.md",
+              "docs/technical-spec.md",
+              "docs/waking-host-filesystem-boundary.md"
+            ],
+            "estimated_input_tokens": 164998
+          },
+          {
+            "name": "history-persistence-and-tooling-docs",
+            "files": [
+              "docs/git-interoperability-and-lifecycle-hooks.md",
+              "docs/history-identity-vocabulary.md",
+              "docs/observation-timing-semantics.md",
+              "docs/oci-runtime-cache-integrity.md",
+              "docs/operation-message-semantics.md",
+              "docs/packaging-and-host-integration.md",
+              "docs/persistence-schema-freeze-requirements.md",
+              "docs/principal-and-invocation-provenance.md",
+              "docs/record-registry-semantics.md",
+              "docs/retention-residency-and-archive-semantics.md",
+              "docs/roadmap.md",
+              "docs/runtime-environment-and-secret-semantics.md",
+              "docs/runtime-provider-milestone-sequencing.md",
+              "docs/terminology-design-principle.md",
+              "docs/workflow-tooling-failure-matrix-research.md",
+              "docs/workflow-tooling-failure-matrix.md"
+            ],
+            "estimated_input_tokens": 132501
+          }
+        ]
+      },
+      "estimated_review_tokens": 462187,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 49,
+        "distinct_top_level_directory_count": 3,
+        "hub_file_count": 29,
+        "hub_files": [
+          {
+            "filepath": "DEFERRED.md",
+            "fan_in_count": 18,
             "directory_span": 3
           },
           {
-            "filepath": "crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs",
-            "fan_in_count": 5,
-            "directory_span": 2
-          }
-        ]
-      },
-      "fallback_history": []
-    },
-    {
-      "routing_mode": "default-pre-read",
-      "subsystem": "Workspace Plans and Verification",
-      "selected_branch": "merged-pre-read",
-      "planner_first_override": false,
-      "planner_attempts": 0,
-      "planner_failures": 0,
-      "planner_retry_count": 0,
-      "planner_failed": false,
-      "shard_plan": null,
-      "estimated_review_tokens": 212787,
-      "thresholds": {
-        "pre_read_max_tokens": 65620,
-        "rod_max_tokens": 100000,
-        "shard_min_tokens": 75000,
-        "max_shards": 3,
-        "fanout_file_count_threshold": 12,
-        "fanout_directory_span_threshold": 5,
-        "fanout_hub_file_threshold": 2
-      },
-      "fanout": {
-        "changed_file_count": 44,
-        "distinct_top_level_directory_count": 7,
-        "hub_file_count": 12,
-        "hub_files": [
-          {
-            "filepath": "scripts/architecture-check.sh",
-            "fan_in_count": 19,
-            "directory_span": 4
+            "filepath": "docs/effect-authority-semantics.md",
+            "fan_in_count": 18,
+            "directory_span": 3
           },
           {
-            "filepath": "DEFERRED.md",
-            "fan_in_count": 17,
-            "directory_span": 5
+            "filepath": "docs/runtime-environment-and-secret-semantics.md",
+            "fan_in_count": 16,
+            "directory_span": 3
           },
           {
-            "filepath": "scripts/architecture-check.test.sh",
+            "filepath": "docs/boundary-summon-semantics.md",
+            "fan_in_count": 13,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/state-transition-and-dataflow-semantics.md",
+            "fan_in_count": 12,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/storage-and-execution-view-semantics.md",
             "fan_in_count": 11,
-            "directory_span": 2
+            "directory_span": 3
           },
           {
-            "filepath": "Cargo.toml",
+            "filepath": "docs/control-execution-semantics.md",
             "fan_in_count": 9,
-            "directory_span": 2
+            "directory_span": 3
           },
           {
-            "filepath": "docs/roadmap.md",
+            "filepath": "docs/effect-ambiguity-and-retry-semantics.md",
             "fan_in_count": 8,
             "directory_span": 3
           },
           {
-            "filepath": "agent-plans/2026-08-27-m2-sandbox-spike-report.md",
+            "filepath": "docs/authored-surface-schema.md",
             "fan_in_count": 7,
             "directory_span": 3
           },
           {
-            "filepath": "agent-plans/2026-08-27-m2-durability-conformance-report.md",
+            "filepath": "docs/history-identity-vocabulary.md",
+            "fan_in_count": 7,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/persistence-schema-freeze-requirements.md",
+            "fan_in_count": 7,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/portable-tree-and-effect-semantics.md",
+            "fan_in_count": 7,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/record-registry-semantics.md",
+            "fan_in_count": 7,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/retention-residency-and-archive-semantics.md",
+            "fan_in_count": 7,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/technical-spec.md",
+            "fan_in_count": 7,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/execution-identity-and-environment.md",
+            "fan_in_count": 6,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/execution-sandbox-isolation.md",
+            "fan_in_count": 6,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/gather-population-record-encoding.md",
+            "fan_in_count": 6,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/principal-and-invocation-provenance.md",
+            "fan_in_count": 6,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/roadmap.md",
+            "fan_in_count": 6,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/waking-host-filesystem-boundary.md",
+            "fan_in_count": 6,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/fault-injection-semantics-and-conformance.md",
+            "fan_in_count": 5,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/packaging-and-host-integration.md",
+            "fan_in_count": 5,
+            "directory_span": 3
+          },
+          {
+            "filepath": "FUTURE_SCALING_CONCERNS.md",
+            "fan_in_count": 5,
+            "directory_span": 2
+          },
+          {
+            "filepath": "agent-plans/2026-08-29-boundary-summons-plan.md",
             "fan_in_count": 4,
             "directory_span": 3
           },
           {
             "filepath": "docs/engineering-rules.md",
             "fan_in_count": 4,
-            "directory_span": 3
+            "directory_span": 2
           },
           {
-            "filepath": "docs/technical-spec.md",
-            "fan_in_count": 4,
-            "directory_span": 3
-          },
-          {
-            "filepath": "CLAUDE.md",
+            "filepath": "docs/operation-message-semantics.md",
             "fan_in_count": 4,
             "directory_span": 2
           },
           {
+            "filepath": "agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md",
+            "fan_in_count": 3,
+            "directory_span": 3
+          },
+          {
+            "filepath": "agent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md",
+            "fan_in_count": 3,
+            "directory_span": 3
+          }
+        ]
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "cascade-routing",
+      "subsystem": "Review Pipeline Artifacts",
+      "selected_branch": "planner-sharded",
+      "planner_first_override": true,
+      "planner_attempts": 1,
+      "planner_failures": 0,
+      "planner_retry_count": 1,
+      "planner_failed": false,
+      "shard_plan": {
+        "status": "ok",
+        "reason": "Grouped by subsystem directory clusters in input order: cli/core-domain/storage, execution-engine plus root review meta files, and sandbox/workspace-plans plus root usage-stats files, keeping each subsystem's functionality/maintainability/security and their validation children together.",
+        "shards": [
+          {
+            "name": "cli-core-domain-storage",
+            "files": [
+              ".code-review/claim-provenance.json",
+              ".code-review/cli-workflows-and-diagnostics/functionality.json",
+              ".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F1-valid-minor.json",
+              ".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F2-valid-minor.json",
+              ".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F3-valid-minor.json",
+              ".code-review/cli-workflows-and-diagnostics/maintainability.json",
+              ".code-review/cli-workflows-and-diagnostics/maintainability/validation/CLI-M1-valid-minor.json",
+              ".code-review/cli-workflows-and-diagnostics/security.json",
+              ".code-review/core-domain-and-definitions/functionality.json",
+              ".code-review/core-domain-and-definitions/maintainability.json",
+              ".code-review/core-domain-and-definitions/maintainability/validation/CDD-M1-valid-minor.json",
+              ".code-review/core-domain-and-definitions/security.json",
+              ".code-review/core-domain-and-definitions/security/validation/CDD-S1-valid-major.json",
+              ".code-review/dismissed-claims.md",
+              ".code-review/durable-storage-and-history/functionality.json",
+              ".code-review/durable-storage-and-history/functionality/validation/DSH-F1-valid-major.json",
+              ".code-review/durable-storage-and-history/functionality/validation/DSH-F2-valid-major.json",
+              ".code-review/durable-storage-and-history/functionality/validation/DSH-F3-valid-minor.json",
+              ".code-review/durable-storage-and-history/maintainability.json",
+              ".code-review/durable-storage-and-history/security.json",
+              ".code-review/durable-storage-and-history/security/validation/DSH-S1-valid-major.json",
+              ".code-review/durable-storage-and-history/security/validation/DSH-S2-valid-minor.json"
+            ],
+            "estimated_input_tokens": 13236
+          },
+          {
+            "name": "execution-engine-and-review-meta",
+            "files": [
+              ".code-review/execution-and-recovery-engine/functionality.json",
+              ".code-review/execution-and-recovery-engine/functionality/validation/ERE-F1-valid-major.json",
+              ".code-review/execution-and-recovery-engine/functionality/validation/ERE-F2-valid-major.json",
+              ".code-review/execution-and-recovery-engine/functionality/validation/ERE-F3-valid-major.json",
+              ".code-review/execution-and-recovery-engine/maintainability.json",
+              ".code-review/execution-and-recovery-engine/maintainability/validation/ERE-M1-valid-minor.json",
+              ".code-review/execution-and-recovery-engine/security.json",
+              ".code-review/execution-and-recovery-engine/security/validation/ERE-S1-valid-major.json",
+              ".code-review/final-report.md",
+              ".code-review/review-limitations.json",
+              ".code-review/review-metadata.json",
+              ".code-review/review-routing.json",
+              ".code-review/review.log"
+            ],
+            "estimated_input_tokens": 61975
+          },
+          {
+            "name": "sandbox-workspace-and-usage-stats",
+            "files": [
+              ".code-review/sandbox-and-host-integration/functionality.json",
+              ".code-review/sandbox-and-host-integration/functionality/validation/SHI-F1-valid-major.json",
+              ".code-review/sandbox-and-host-integration/functionality/validation/SHI-F2-valid-major.json",
+              ".code-review/sandbox-and-host-integration/maintainability.json",
+              ".code-review/sandbox-and-host-integration/maintainability/validation/SHI-M1-valid-minor.json",
+              ".code-review/sandbox-and-host-integration/security.json",
+              ".code-review/sandbox-and-host-integration/security/validation/SHI-S1-valid-critical.json",
+              ".code-review/sandbox-and-host-integration/security/validation/SHI-S2-valid-major.json",
+              ".code-review/subsystems.json",
+              ".code-review/token-usage.json",
+              ".code-review/validation-summary.json",
+              ".code-review/validator-usage.json",
+              ".code-review/workspace-plans-and-verification/functionality.json",
+              ".code-review/workspace-plans-and-verification/maintainability.json",
+              ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M1-invalid-minor.json",
+              ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M2-valid-major.json",
+              ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M3-invalid-major.json",
+              ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M4-valid-major.json",
+              ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M5-valid-major.json",
+              ".code-review/workspace-plans-and-verification/security.json"
+            ],
+            "estimated_input_tokens": 16403
+          }
+        ]
+      },
+      "estimated_review_tokens": 80374,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 55,
+        "distinct_top_level_directory_count": 1,
+        "hub_file_count": 19,
+        "hub_files": [
+          {
             "filepath": ".code-review/workspace-plans-and-verification/maintainability.json",
-            "fan_in_count": 4,
+            "fan_in_count": 14,
             "directory_span": 1
           },
           {
-            "filepath": "Cargo.lock",
+            "filepath": ".code-review/cli-workflows-and-diagnostics/functionality.json",
+            "fan_in_count": 11,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/durable-storage-and-history/functionality.json",
+            "fan_in_count": 11,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/execution-and-recovery-engine/functionality.json",
+            "fan_in_count": 11,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/cli-workflows-and-diagnostics/maintainability.json",
+            "fan_in_count": 10,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/core-domain-and-definitions/maintainability.json",
+            "fan_in_count": 10,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/durable-storage-and-history/security.json",
+            "fan_in_count": 10,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/execution-and-recovery-engine/maintainability.json",
+            "fan_in_count": 10,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/sandbox-and-host-integration/functionality.json",
+            "fan_in_count": 10,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/sandbox-and-host-integration/maintainability.json",
+            "fan_in_count": 10,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/sandbox-and-host-integration/security.json",
+            "fan_in_count": 10,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/core-domain-and-definitions/security.json",
+            "fan_in_count": 9,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/durable-storage-and-history/maintainability.json",
+            "fan_in_count": 9,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/execution-and-recovery-engine/security.json",
+            "fan_in_count": 9,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/cli-workflows-and-diagnostics/security.json",
+            "fan_in_count": 8,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/core-domain-and-definitions/functionality.json",
+            "fan_in_count": 8,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/workspace-plans-and-verification/functionality.json",
+            "fan_in_count": 8,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/workspace-plans-and-verification/security.json",
+            "fan_in_count": 8,
+            "directory_span": 1
+          },
+          {
+            "filepath": ".code-review/review.log",
+            "fan_in_count": 4,
+            "directory_span": 1
+          }
+        ]
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "cascade-routing",
+      "subsystem": "Runtime Execution & Hermetic Providers",
+      "selected_branch": "planner-sharded",
+      "planner_first_override": false,
+      "planner_attempts": 1,
+      "planner_failures": 0,
+      "planner_retry_count": 1,
+      "planner_failed": false,
+      "shard_plan": {
+        "status": "ok",
+        "reason": "Grouped by usage-graph clusters: hermetic provider/runtime resolution+realization, capture/publish/waking lifecycle plumbing rooted at lib.rs, and process-environment/secret/record encoding utilities.",
+        "shards": [
+          {
+            "name": "hermetic-runtime-realization",
+            "files": [
+              "crates/giwri-exec/src/bootstrap_runtime.rs",
+              "crates/giwri-exec/src/hermetic_blob_cache.rs",
+              "crates/giwri-exec/src/hermetic_conformance.rs",
+              "crates/giwri-exec/src/hermetic_least_authority_conformance.rs",
+              "crates/giwri-exec/src/hermetic_provider.rs",
+              "crates/giwri-exec/src/hermetic_registry_fixture.rs",
+              "crates/giwri-exec/src/hermetic_resolution.rs",
+              "crates/giwri-exec/src/runtime_conformance.rs",
+              "crates/giwri-exec/src/runtime_fixture.rs",
+              "crates/giwri-exec/src/runtime_realization.rs",
+              "crates/giwri-exec/src/runtime_resolution.rs",
+              "crates/giwri-exec/tests/public_registry.rs"
+            ],
+            "estimated_input_tokens": 159824
+          },
+          {
+            "name": "capture-publish-waking-lifecycle",
+            "files": [
+              "crates/giwri-exec/Cargo.toml",
+              "crates/giwri-exec/src/activation.rs",
+              "crates/giwri-exec/src/ambiguous.rs",
+              "crates/giwri-exec/src/capture.rs",
+              "crates/giwri-exec/src/capture_walk.rs",
+              "crates/giwri-exec/src/instance_recovery.rs",
+              "crates/giwri-exec/src/lib.rs",
+              "crates/giwri-exec/src/publish.rs",
+              "crates/giwri-exec/src/scheduler.rs",
+              "crates/giwri-exec/src/terminal.rs",
+              "crates/giwri-exec/src/waking.rs"
+            ],
+            "estimated_input_tokens": 97364
+          },
+          {
+            "name": "process-env-secrets-records",
+            "files": [
+              "crates/giwri-exec/src/exec_records.rs",
+              "crates/giwri-exec/src/process_environment.rs",
+              "crates/giwri-exec/src/record_encoding.rs",
+              "crates/giwri-exec/src/secret_placement.rs",
+              "crates/giwri-exec/src/secret_resolution.rs",
+              "crates/giwri-exec/tests/environment_text_conformance.rs"
+            ],
+            "estimated_input_tokens": 69928
+          }
+        ]
+      },
+      "estimated_review_tokens": 315876,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 29,
+        "distinct_top_level_directory_count": 1,
+        "hub_file_count": 0,
+        "hub_files": []
+      },
+      "fallback_history": []
+    },
+    {
+      "routing_mode": "cascade-routing",
+      "subsystem": "Sandbox & Host Isolation",
+      "selected_branch": "planner-sharded",
+      "planner_first_override": false,
+      "planner_attempts": 2,
+      "planner_failures": 1,
+      "planner_retry_count": 1,
+      "planner_failed": false,
+      "shard_plan": {
+        "status": "ok",
+        "reason": "Kept the helper binary with its direct kernel-isolation/packaged-helper test consumers per usage graph; grouped the two new conformance suites with the protocol/failure types they exercise, in input order; consolidated remaining core library modules into one bucket. All file orderings are subsequences of the planner input order.",
+        "shards": [
+          {
+            "name": "helper-binary-and-tests",
+            "files": [
+              "crates/giwri-sandbox/Cargo.toml",
+              "crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs",
+              "crates/giwri-sandbox/tests/kernel_isolation.rs",
+              "crates/giwri-sandbox/tests/packaged_helper.rs"
+            ],
+            "estimated_input_tokens": 27017
+          },
+          {
+            "name": "conformance-and-protocol",
+            "files": [
+              "crates/giwri-sandbox/src/failure.rs",
+              "crates/giwri-sandbox/src/protocol.rs",
+              "crates/giwri-sandbox/tests/least_authority_conformance.rs",
+              "crates/giwri-sandbox/tests/network_conformance.rs"
+            ],
+            "estimated_input_tokens": 46545
+          },
+          {
+            "name": "core-lib-and-projection",
+            "files": [
+              "crates/giwri-sandbox/src/lib.rs",
+              "crates/giwri-sandbox/src/linux_namespaces.rs",
+              "crates/giwri-sandbox/src/runtime_projection.rs",
+              "crates/giwri-sandbox/src/spec.rs",
+              "crates/giwri-sandbox/src/supervision.rs",
+              "crates/giwri-sandbox/src/unsandboxed.rs"
+            ],
+            "estimated_input_tokens": 55017
+          }
+        ]
+      },
+      "estimated_review_tokens": 117339,
+      "thresholds": {
+        "pre_read_max_tokens": 65620,
+        "rod_max_tokens": 100000,
+        "shard_min_tokens": 75000,
+        "max_shards": 3,
+        "fanout_file_count_threshold": 12,
+        "fanout_directory_span_threshold": 5,
+        "fanout_hub_file_threshold": 2
+      },
+      "fanout": {
+        "changed_file_count": 14,
+        "distinct_top_level_directory_count": 1,
+        "hub_file_count": 1,
+        "hub_files": [
+          {
+            "filepath": "crates/giwri-sandbox/tests/kernel_isolation.rs",
             "fan_in_count": 4,
             "directory_span": 1
           }

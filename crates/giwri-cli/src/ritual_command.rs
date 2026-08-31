@@ -697,16 +697,12 @@ fn invocation_authority(note: Option<&str>) -> Result<AuthorityContext, GiwriErr
 
 /// The project's declared bindings, or none when it declares no configuration.
 ///
-/// A project with no `giwri.toml` consumes no Grimoire, which is an ordinary
-/// state: `status` on such a path reports content correspondence rather than
-/// failing.
-fn project_bindings(project_root: &Path) -> Result<Option<ProjectConfig>, GiwriError> {
-    let path = project_root.join("giwri.toml");
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let text = read_text(&path)?;
-    Ok(Some(ProjectConfig::parse(&text)?))
+/// The project's declared configuration. Every resolved project root is
+/// initialized, so the marker is present to read; a project that declares no
+/// `[rituals]` bindings consumes no Grimoire, which is an ordinary state.
+fn project_bindings(project_root: &Path) -> Result<ProjectConfig, GiwriError> {
+    let text = read_text(&project_root.join("giwri.toml"))?;
+    Ok(ProjectConfig::parse(&text)?)
 }
 
 fn binding_for<'a>(
@@ -758,17 +754,6 @@ impl RitualReport {
     }
 }
 
-fn require_project_root(project_root: &Path) -> Result<(), GiwriError> {
-    if project_root.is_dir() {
-        Ok(())
-    } else {
-        Err(GiwriError::from(CliError::new(
-            project_root.display().to_string(),
-            CliErrorKind::ProjectRootMissing,
-        )))
-    }
-}
-
 /// Runs one `ritual` action and returns its already-rendered report.
 ///
 /// # Errors
@@ -780,8 +765,7 @@ pub fn run(
     project: Option<&Path>,
     action: &RitualCommand,
 ) -> Result<RitualReport, GiwriError> {
-    let root = project.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    require_project_root(&root)?;
+    let root = crate::project_resolution::resolve_project(project)?;
     match action {
         RitualCommand::Track { path, name, note } => {
             run_track(json, &root, path, name, note.as_deref())
@@ -850,7 +834,7 @@ fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualRepo
     let config = project_bindings(project_root)?;
     let store = LoreStore::open(project_root)?;
     let status = store.status(
-        binding_for(config.as_ref(), &tracked_path),
+        binding_for(Some(&config), &tracked_path),
         tracked_path.as_str(),
         &text,
     )?;
@@ -878,7 +862,7 @@ fn run_record(
     let authority = invocation_authority(note)?;
     let config = project_bindings(project_root)?;
     let mut store = LoreStore::open(project_root)?;
-    let bound = require_bound(&store, config.as_ref(), &tracked_path)?;
+    let bound = require_bound(&store, Some(&config), &tracked_path)?;
     let outcome = store.record(
         &authority,
         &bound,
@@ -919,7 +903,7 @@ fn run_snapshot(
     let authority = invocation_authority(note)?;
     let config = project_bindings(project_root)?;
     let mut store = LoreStore::open(project_root)?;
-    let (alias, binding) = require_binding(config.as_ref(), &tracked_path)?;
+    let (alias, binding) = require_binding(Some(&config), &tracked_path)?;
     let grimoire = store.resolve_grimoire(alias, binding)?;
     let revision = store.snapshot_unresolved(&authority, grimoire, tracked_path.as_str(), &text)?;
     let payload = snapshot_payload(&revision);
@@ -1000,17 +984,17 @@ mod tests {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1057,7 +1041,7 @@ mod tests {
             write(
                 directory.path(),
                 "giwri.toml",
-                "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
             );
             Self { directory }
         }
@@ -1104,7 +1088,7 @@ mod tests {
             write(
                 self.directory.path(),
                 "giwri.toml",
-                &format!("giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
+                &format!("giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
             );
         }
     }
@@ -1344,7 +1328,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
         );
         for action in [
             vec!["record", file.as_str()],
@@ -1502,9 +1486,15 @@ mod tests {
         .0;
         assert_eq!(json(&error)["error"]["code"], "project_root_missing");
 
-        // A project root with no substrate has nothing to report on or verify.
+        // An initialized project root with no substrate has nothing to report
+        // on or verify.
         let bare = TempDir::new().unwrap();
         write(bare.path(), "ci.toml", BASE);
+        write(
+            bare.path(),
+            "giwri.toml",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+        );
         for action in ["status", "verify"] {
             let mut args = vec![
                 "giwri",
@@ -1586,7 +1576,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n\n[ritual.ci]\npath = 3\n",
         );
         assert_eq!(
             project.ritual_json(&["status", &file])["error"]["code"],
@@ -1676,7 +1666,7 @@ mod tests {
             lore.join("revisions").join(format!("{revision}.json")),
             format!(
                 concat!(
-                    "{{\"binding\":\"bound\",\"definition_schema_version\":\"0.2.2\",",
+                    "{{\"binding\":\"bound\",\"definition_schema_version\":\"0.2.3\",",
                     "\"definition_text\":\"{}\",\"lineage\":\"{}\",",
                     "\"normalized_definition\":\"{}\",\"origin\":\"registered\",",
                     "\"parents\":[],\"record_schema\":\"giwri.lore.definition-revision/v1\",",
@@ -1852,12 +1842,13 @@ mod tests {
     /// `--project` is optional: omitting it means the current directory, which
     /// is where an author standing in their project already is.
     #[test]
-    fn omitting_the_project_root_means_the_current_directory() {
-        // The crate directory this test runs in is a directory but holds no
-        // substrate, so the default resolves and the operation says so.
+    fn omitting_the_project_root_means_the_nearest_initialized_ancestor() {
+        // This test process runs somewhere inside the repository, and no
+        // directory on that ancestry is an initialized giwri project — so the
+        // default resolves by walking, finds nothing, and says exactly that.
         let error = run(false, None, &RitualCommand::Verify)
-            .expect_err("this directory holds no Ritual history");
-        assert_eq!(error_code::code(&error), "store_not_initialized");
+            .expect_err("no enclosing directory is an initialized project");
+        assert_eq!(error_code::code(&error), "no_enclosing_project");
     }
 
     #[test]

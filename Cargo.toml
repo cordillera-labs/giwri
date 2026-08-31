@@ -12,9 +12,17 @@ members = [
     "crates/giwri-cli",
 ]
 resolver = "3"
+# The dylint lint library builds under its own pinned nightly and is its own
+# workspace; see lints/giwri_lints and scripts/dylint.sh.
+exclude = ["lints/giwri_lints"]
 
 [workspace.package]
 version = "0.1.0"
+# These are the crates of one application workspace, never published to a
+# registry. Declaring it lets cargo-deny's allow-wildcard-paths apply to the
+# internal path dependencies (crates.io would disallow them, but this workspace
+# is not crates.io) while the external-wildcard ban stays meaningful.
+publish = false
 edition = "2024"
 # 1.88 stabilized let-chains in the 2024 edition, which the shared history
 # validation path uses (crates/giwri-history/src/history_validation.rs). The
@@ -31,6 +39,42 @@ assert_cmd = "2"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
 landlock = "0.4"
+# The OCI runtime provider composes established tooling rather than
+# reimplementing distribution or layer application
+# (`agent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md` §1). `oci-client` owns
+# the registry protocol, token exchange, manifest/index resolution, platform
+# selection, and sha256-verified blob transfer; `ocirender` owns decompression,
+# overlay merge, whiteouts, and hardlink promotion. Default features are off
+# deliberately: they pull in `test-registry`, and the spike measured
+# `native-tls` at 216 transitive crates against `rustls-tls`'s 175.
+oci-client = { version = "0.17", default-features = false, features = [
+    "rustls-tls",
+] }
+ocirender = "0.2.2"
+# Test-only, and only in `giwri-sandbox`'s dev-dependencies. The M2.2 §10
+# network conformance specimen needs a TLS endpoint and a certificate authority
+# it can bake into a fixture realization's own trust store, and it must reach
+# neither the internet nor this host's trust state to get them. `rustls` and
+# `rustls-native-certs` are already in the graph beneath `oci-client`;
+# `rcgen` adds the authority, and rides the same `aws-lc-rs` provider `rustls`
+# already selected rather than pulling a second cryptographic backend in.
+rcgen = { version = "0.14", default-features = false, features = [
+    "crypto",
+    "pem",
+    "aws_lc_rs",
+] }
+rustls = "0.23"
+rustls-native-certs = "0.8"
+# GIWRI owns its provider blob cache, so GIWRI verifies it: a cached blob is
+# trusted only after being re-hashed against the digest that names it
+# (the spike §6.2 proved a corrupted entry must be caught rather than used).
+# `oci-client` already brings this crate transitively, so naming it here adds
+# no crate to the dependency graph.
+sha2 = "0.10"
+tar = "0.4"
+# `RuntimeProvider::realize` is synchronous over an async client, so the
+# provider owns one long-lived runtime rather than building one per call.
+tokio = { version = "1", features = ["rt-multi-thread"] }
 nix = { version = "0.31", features = [
     "sched",
     "mount",
@@ -51,7 +95,16 @@ uuid = { version = "1", features = ["serde", "v7"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# `dylint_lib` is the cfg the dylint driver sets so sanctioned lint exceptions
+# (`#[cfg_attr(dylint_lib = "giwri_lints", allow(..))]`) stay inert and
+# warning-free under ordinary builds.
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(dylint_lib, values(any()))'] }
 
 [workspace.lints.clippy]
 all = "deny"
 pedantic = "deny"
+
+# Repository-specific lints that need type information; scripts/dylint.sh runs
+# them and CI enforces them beside clippy. See lints/giwri_lints/src/lib.rs.
+[workspace.metadata.dylint]
+libraries = [{ path = "lints/giwri_lints" }]

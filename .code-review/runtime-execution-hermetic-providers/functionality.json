@@ -1,0 +1,6 @@
+{
+  "subsystem": "Runtime Execution & Hermetic Providers",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The capture-publish-waking-lifecycle slice (activation.rs, ambiguous.rs, instance_recovery.rs, lib.rs, terminal.rs, waking.rs, scheduler.rs, capture.rs, capture_walk.rs, publish.rs) implements the R2-R6 ordering (resolve Runtime -> stage view -> record Waking -> resolve secrets -> launch) exactly as documented in the module-level doc comments, and the new PreLaunchFailure/SecretUnresolved classification is wired consistently through terminal.rs's registry. The crate builds cleanly with `cargo check -p giwri-exec --tests`. No functional defects were found in this shard's changed files.",
+  "findings": []
+}

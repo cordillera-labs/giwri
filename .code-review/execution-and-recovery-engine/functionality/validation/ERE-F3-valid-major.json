@@ -1,7 +1,0 @@
-{
-  "claim_id": "ERE-F3",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "The recorded execution envelope drops resolved-view semantics",
-  "analysis": "EnvelopeScope stores only a ViewPath and BindingKind. EnvelopeSummary::of_view maps each ExecutionView scope to those two fields and discards the scope's resolved content identity and provenance, while canonical encoding and decoding preserve only path and binding kind. Consequently, two executions with identical paths and binding kinds but different inherited content or materialized values produce indistinguishable envelope data. The envelope therefore cannot establish what content was visible at a scope or whether it was inherited versus freshly created, despite the documented resolved-view contract. This is a durable-record correctness gap affecting recovery, inspection, and any reuse decision that depends on the execution envelope. The severity is major because the missing semantics undermine the identity and auditability of the recorded execution contract. EnvelopeScope and its canonical representation should include the required semantic identity, visibility/mutability, and origin fields populated from ExecutionView, while continuing to exclude host materialization paths."
-}

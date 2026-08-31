@@ -11,7 +11,7 @@ mod unix {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
@@ -34,6 +34,11 @@ mod unix {
         std::os::unix::fs::symlink(real_project.path(), &link).unwrap();
 
         write_file(real_project.path(), "ci.toml", BASE);
+        write_file(
+            real_project.path(),
+            "giwri.toml",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+        );
         let file_via_link = link.join("ci.toml");
 
         // Track through the symlinked root.
@@ -63,7 +68,7 @@ mod unix {
         write_file(
             real_project.path(),
             "giwri.toml",
-            &format!("giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
+            &format!("giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
         );
 
         // Status via the real (non-symlinked) path against the symlinked root.
@@ -92,6 +97,11 @@ mod unix {
         let elsewhere = TempDir::new().unwrap();
 
         write_file(project.path(), "ci.toml", BASE);
+        write_file(
+            project.path(),
+            "giwri.toml",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+        );
         // Put the file where sub/../ci.toml will actually land after the
         // symlink is resolved: elsewhere's parent directory.
         let target_parent = elsewhere.path().parent().unwrap();

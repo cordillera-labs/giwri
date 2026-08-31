@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n",
+        "giwri_schema = \"0.2.3\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n",
+        "giwri_schema = \"0.2.3\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -353,8 +353,8 @@ mod tests {
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
     ///
-    /// The `giwri_schema` `0.2.0`, `0.2.1`, and `0.2.2` bumps were such
-    /// decisions, and
+    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, and `0.2.3` bumps were
+    /// such decisions, and
     /// their shape is visible here: the definition text changed each time (the
     /// document declares a new constant) and the normalized Ritual changed
     /// each time (its row moved the `ritual` domain version, which is inside
@@ -367,11 +367,11 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:343ecbbf0a37e2dd98bafe774f2b6f30eb7edbf4f26ec981d3e4c7d4fc753ff8"
+            "definition-text:b3:bfc39047c8c66e93b0571d2e366601095d7accee6c07358a8647458cd419a4c3"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:b3352287f1740ed60607ca9e9b2c2d2babda0bf47846519bf7fce1fa25dcee28"
+            "normalized-definition:b3:e0c39ef14ce9abc89854b918db6ccd1cd63df5b097eb12566d1cca7d93cbb877"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),

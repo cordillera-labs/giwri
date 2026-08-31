@@ -1,0 +1,15 @@
+{
+  "subsystem": "Build Tooling, Lints & Repo Infrastructure",
+  "specialization": "Maintainability & Patterns",
+  "summary": "The new tooling follows the existing conventions in this area well (shell scripts cd to repo root, use set -euo pipefail, document rationale inline; tools/complexity mirrors lints/giwri_lints as a deliberately standalone workspace). The one notable item is that tools/complexity's new dependency tree sits outside the root workspace and therefore outside deny.toml's supply-chain policy scope.",
+  "findings": [
+    {
+      "claim_id": "BTI-M1",
+      "title": "[New Dependency] tools/complexity's dependencies are outside the root workspace's supply-chain policy",
+      "severity": "Minor",
+      "location": "tools/complexity/Cargo.toml:17",
+      "description": "tools/complexity/Cargo.toml declares `syn`, `proc-macro2`, and `walkdir` as new dependencies (pulling in `quote`, `unicode-ident`, `same-file`, `winapi-util`, `windows-link`, and `windows-sys` transitively per the lockfile), and deliberately opts out of the root workspace with its own empty `[workspace]` table, matching the precedent set by lints/giwri_lints per the comment on line 382-383. That precedent means this new dependency graph is not a member of the root Cargo workspace and therefore, like giwri_lints, is not covered by a `cargo deny check` invoked against the root manifest/deny.toml. All of these crates are well-known, widely-used, and not exotic, so the risk here is low, but it's worth confirming (outside this shard's file list) that CI runs cargo-deny \u2014 or an equivalent check \u2014 against tools/complexity/Cargo.lock too, the same way it presumably already does for lints/giwri_lints, so this second standalone workspace doesn't become a supply-chain blind spot.",
+      "suggestion": "If not already done for lints/giwri_lints, add tools/complexity to whatever CI step runs cargo-deny (or a lighter `cargo audit`) for the root workspace, so both standalone dev-tool workspaces get supply-chain review."
+    }
+  ]
+}

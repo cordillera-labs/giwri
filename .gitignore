@@ -1,4 +1,8 @@
 /target/
+# Throwaway spike packages under spike/ are detached from the workspace and
+# build into their own target directory. The sources are tracked as evidence;
+# their build output is not.
+/spike/*/target/
 /.idea/
 /.vscode/
 *.swp
@@ -13,6 +17,20 @@ coverage.json
 # Configuration under .claude/ stays trackable.
 .claude/worktrees/
 
+# The multi-agent code-review skill is maintained in a sibling repository.
+# .agents/skills/code-review symlinks to that copy so one source serves every
+# repo, and .claude/skills/code-review symlinks to .agents per the skill's own
+# multi-harness guidance; its INSTALLATION.md says the links must never be
+# committed. Both are machine-local by nature.
+.agents/skills/code-review
+.claude/skills/code-review
+
+# The review pipeline's working directory and bootstrap log at the repo root.
+# Review artifacts are run output, not tree content.
+.code-review/
+.code-review-backup-*/
+.code-review-bootstrap.log
+
 # Coverage instrumentation normally writes under target/, but a manual
 # instrument-coverage run drops profile data in the crate root.
 *.profraw
@@ -25,3 +43,12 @@ coverage.json
 # copied here when the target directory is about to be cleaned; the artifact is
 # a build output either way and belongs to a release, not to the tree.
 /packaging/dist/
+
+# Engine substrate an example run roots under its own directory
+examples/*/.giwri/
+
+# The third-party license attribution bundle is generated from the dependency
+# graph by scripts/attributions.sh (cargo-about) and regenerated fresh in the
+# packaging CI job before the .deb is built. It is not committed; run the script
+# before `cargo deb` locally.
+/THIRD-PARTY-LICENSES.txt

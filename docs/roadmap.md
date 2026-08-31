@@ -14,7 +14,7 @@ V1 must include:
 
 - declared acyclic artifact causality and stable identities, with finite runtime mapped activation multiplicity only at declared expansion sites;
 - generic local shell actions and a small set of deterministic convenience actions;
-- `read` / `edit` / `create` / `scratch` / `effect` semantics;
+- `read` / `edit` / `create` / `scratch` private-filesystem semantics plus explicit Waking external-effect authority;
 - per-activation private execution views;
 - immutable local CAS/Merkle directory representation with logical identity separated from physical representation;
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
@@ -81,6 +81,8 @@ This prevents a static-only persistence model from hardening into the implementa
 
 ### Milestone 2: V1 transactional shell execution and private state
 
+**Effect-model correction (2026-08-29).** The pre-alpha path-shaped `effect` binding is retired. Filesystem bindings are the closed four-kind private-view algebra `read` / `edit` / `create` / `scratch`; Waking external-effect authority is modeled separately, with Runtime `network` as the first implemented member. Persistent filesystem mutation is an engine-side Publish transition. The next breaking Ritual surface implementing this correction is reserved as `giwri_schema = "0.3.0"`; current `0.2.3` implementation plumbing is not a compatibility constraint. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
+
 **Sequencing correction (2026-08-27).** The original split between Milestones 2 and 3 was impossible as written. M2 required immutable source trees, a private execution view, and a transactional authoritative result record, and every one of those needs the content-addressed substrate — the logical CAS, Merkle-style trees, and a durable authority store — that M3 was to provide. Storage therefore moved down into M2, where the things built on it already were. M3 keeps the work that genuinely sits *above* a working substrate: reuse, provenance analytics, telemetry, and reclamation.
 
 The following moved into M2 from M3 and are **implemented on this branch**:
@@ -104,7 +106,7 @@ Implemented code is not the same as a validated guarantee, and three M2/V1 commi
 These gaps are recorded in `DEFERRED.md`; treat M2 as implemented-and-unit-covered rather than fully validated until they are closed or explicitly removed from scope.
 
 - Freeze/import source state as immutable trees rather than mutating the live checkout by default.
-- Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` / `effect` bindings.
+- Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` bindings. Waking effects are a separate authority dimension; persistent filesystem mutation leaves through Capture/Publish.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
 - Implement Waking authorization, scratch cleanup, transactional result record, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.
@@ -134,11 +136,24 @@ As landed:
 
 M2.1 deliberately did **not** supply a hermetic provider, and claims no hermeticity, no filesystem/process least authority beyond what the kernel sandbox itself enforces, and no cross-Waking userspace equivalence for its bootstrap realization.
 
-### Milestone 2.2: OCI hermetic Runtime provider — next
+### Milestone 2.2: OCI hermetic Runtime provider — **delivered**
 
-The first strongly identified sandboxable userspace provider, inside the M2.1 resolution authority/result lifecycle. This is the milestone that must demonstrate full sandboxed least-authority separation and supply realization identity strong enough for later exact-reuse reasoning. Scope and constraints are in [`runtime-provider-milestone-sequencing.md`](runtime-provider-milestone-sequencing.md).
+The first strongly identified sandboxable userspace provider, inside the M2.1 resolution authority/result lifecycle, and the first milestone that may claim hermeticity and full sandboxed least-authority separation. Scope and constraints are in [`runtime-provider-milestone-sequencing.md`](runtime-provider-milestone-sequencing.md); the implementation sequence and its evidence are in `agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md` and the tooling spike `agent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md`.
 
-### Milestone 2.3: Nix Runtime provider and provider-neutrality proof
+As landed:
+
+- **An authored provider source.** A named Runtime may declare `source = { oci = "<reference>" }` (`giwri_schema` `0.2.3`), following the ordinary `registry/repository[:tag][@sha256:<digest>]` grammar, with a malformed reference refused as a located validation error. `source` joins Runtime-definition identity exactly as `capabilities`, `env`, and `secrets` do. A Runtime with no `source` still means the weak bootstrap/host realization, so nothing authored before this milestone changed meaning.
+- **A real provider**, composed rather than reimplemented: `oci-client` for distribution (rustls only), `ocirender` for layer application, and a GIWRI-owned digest-named blob cache with temp-file-plus-atomic-rename publication, re-hashing on read, and opportunistic `.partial` reclamation at provider startup. No registry request, acquisition, cache write, or unpack begins before its `RuntimeResolution` is durable, and no Waking exists without a successful `RuntimeResolutionResult`.
+- **Strong realization identity.** The realization identity is always the **platform manifest** digest, never an index digest — two hosts that resolved one index did not obtain the same userspace — and the resolved index digest is retained as provenance when the authored reference went through one. An authored digest is honoured at whichever level the author pinned it. A platform that does not match the executing host is refused at resolution rather than adopted.
+- **Replay-defensible resolution.** Every write on the provider path is content-addressed and verified or a local tree destroyed and rebuilt, so an interrupted resolution is retried by re-running the identical operation. It never consults Summon `ambiguous_retry`, which governs Wakings alone. Replay safety is not digest stability: re-resolving a mutable tag may truthfully return a different manifest, and both historical results are retained.
+- **Rootfs projection into the sandbox.** The realization's userspace is projected read-only as the tree's own top-level entries before anything else in the private root, with GIWRI's own facilities excluded rather than overmounted and three unbuildable arrangements refused before launch. It travels as a version-2 `runtime` request field rather than a version-3 protocol; a helper that predates the field refuses at `protocol-decode`. `Unsandboxed` refuses a projection rather than approximating it against the host's own `/usr`.
+- **A narrow image-metadata policy.** The image config's `Env` becomes the realization's provider-default environment contribution, beneath the Runtime's authored `env`. `Entrypoint`, `Cmd`, `Volumes`, `WorkingDir`, and `User` are read by nothing.
+- **Conformance under real isolation.** DNS, TLS, and the two network states are measured against a hermetic loopback specimen whose trust store and name databases come from projected userspace alone; the least-authority specimen proves credential separation between Runtimes, that registry credentials never reach a payload surface or a durable record, and that no ambient host credential file is visible.
+- **Inspection**: `giwri why` renders the resolution, the source, the exact realization and platform, the provider class, and the Waking linkage, explains why a failed resolution produced no Waking, and shows two Wakings of one graph instance truthfully reporting different digests under a mutable source.
+
+M2.2 proves hermetic Runtime execution. It does **not** prove provider representation neutrality; M2.3 does that.
+
+### Milestone 2.3: Nix Runtime provider and provider-neutrality proof — next
 
 Nix through the same `RuntimeRealization`→Waking contract. Its natural physical shape differs from OCI's, which is exactly why it is the conformance test that the abstraction is genuinely provider-neutral rather than "container image" under a generic name.
 

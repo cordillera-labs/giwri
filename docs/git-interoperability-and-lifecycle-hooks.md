@@ -165,7 +165,7 @@ Git has an exemption here that GIWRI does not. A private execution view hands `g
 
 > **Enforcement is absence, not refusal. The engine state is not in the view, so there is nothing to check, unset, or spoof.**
 
-`effect` scope is already the declared channel for anything that crosses out of a view, so a Capture or Publish effect, and therefore a hook, is an `effect` binding rather than a new kind of grant.
+Capture and Publish are engine-side external filesystem transitions, not Waking effect bindings. A hook attached to one of those transitions inherits that operation's explicit authority and provenance boundary; it does not gain a filesystem scope or a generic Waking-effect grant merely because it can interact with external tooling. Waking effects such as network, selected devices, sockets, or service/process channels are modeled separately under [`effect-authority-semantics.md`](effect-authority-semantics.md).
 
 **The command-line surface still rejects the invocation with a clear message.** Absence alone produces a poor failure shape, because a command that finds no `.giwri/` may try to bootstrap one, which inside a `scratch` namespace would silently create a throwaway instance that appears to work and then evaporates. The rejection is a diagnostic that names the reason and points at declared effects. Materialization remains the mechanism.
 

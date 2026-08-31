@@ -1,0 +1,84 @@
+{
+  "attempt": 1,
+  "plan": {
+    "reason": "Grouped by subsystem directory clusters in input order: cli/core-domain/storage, execution-engine plus root review meta files, and sandbox/workspace-plans plus root usage-stats files, keeping each subsystem's functionality/maintainability/security and their validation children together.",
+    "shards": [
+      {
+        "estimated_input_tokens": 13236,
+        "files": [
+          ".code-review/claim-provenance.json",
+          ".code-review/cli-workflows-and-diagnostics/functionality.json",
+          ".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F1-valid-minor.json",
+          ".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F2-valid-minor.json",
+          ".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F3-valid-minor.json",
+          ".code-review/cli-workflows-and-diagnostics/maintainability.json",
+          ".code-review/cli-workflows-and-diagnostics/maintainability/validation/CLI-M1-valid-minor.json",
+          ".code-review/cli-workflows-and-diagnostics/security.json",
+          ".code-review/core-domain-and-definitions/functionality.json",
+          ".code-review/core-domain-and-definitions/maintainability.json",
+          ".code-review/core-domain-and-definitions/maintainability/validation/CDD-M1-valid-minor.json",
+          ".code-review/core-domain-and-definitions/security.json",
+          ".code-review/core-domain-and-definitions/security/validation/CDD-S1-valid-major.json",
+          ".code-review/dismissed-claims.md",
+          ".code-review/durable-storage-and-history/functionality.json",
+          ".code-review/durable-storage-and-history/functionality/validation/DSH-F1-valid-major.json",
+          ".code-review/durable-storage-and-history/functionality/validation/DSH-F2-valid-major.json",
+          ".code-review/durable-storage-and-history/functionality/validation/DSH-F3-valid-minor.json",
+          ".code-review/durable-storage-and-history/maintainability.json",
+          ".code-review/durable-storage-and-history/security.json",
+          ".code-review/durable-storage-and-history/security/validation/DSH-S1-valid-major.json",
+          ".code-review/durable-storage-and-history/security/validation/DSH-S2-valid-minor.json"
+        ],
+        "name": "cli-core-domain-storage"
+      },
+      {
+        "estimated_input_tokens": 61975,
+        "files": [
+          ".code-review/execution-and-recovery-engine/functionality.json",
+          ".code-review/execution-and-recovery-engine/functionality/validation/ERE-F1-valid-major.json",
+          ".code-review/execution-and-recovery-engine/functionality/validation/ERE-F2-valid-major.json",
+          ".code-review/execution-and-recovery-engine/functionality/validation/ERE-F3-valid-major.json",
+          ".code-review/execution-and-recovery-engine/maintainability.json",
+          ".code-review/execution-and-recovery-engine/maintainability/validation/ERE-M1-valid-minor.json",
+          ".code-review/execution-and-recovery-engine/security.json",
+          ".code-review/execution-and-recovery-engine/security/validation/ERE-S1-valid-major.json",
+          ".code-review/final-report.md",
+          ".code-review/review-limitations.json",
+          ".code-review/review-metadata.json",
+          ".code-review/review-routing.json",
+          ".code-review/review.log"
+        ],
+        "name": "execution-engine-and-review-meta"
+      },
+      {
+        "estimated_input_tokens": 16403,
+        "files": [
+          ".code-review/sandbox-and-host-integration/functionality.json",
+          ".code-review/sandbox-and-host-integration/functionality/validation/SHI-F1-valid-major.json",
+          ".code-review/sandbox-and-host-integration/functionality/validation/SHI-F2-valid-major.json",
+          ".code-review/sandbox-and-host-integration/maintainability.json",
+          ".code-review/sandbox-and-host-integration/maintainability/validation/SHI-M1-valid-minor.json",
+          ".code-review/sandbox-and-host-integration/security.json",
+          ".code-review/sandbox-and-host-integration/security/validation/SHI-S1-valid-critical.json",
+          ".code-review/sandbox-and-host-integration/security/validation/SHI-S2-valid-major.json",
+          ".code-review/subsystems.json",
+          ".code-review/token-usage.json",
+          ".code-review/validation-summary.json",
+          ".code-review/validator-usage.json",
+          ".code-review/workspace-plans-and-verification/functionality.json",
+          ".code-review/workspace-plans-and-verification/maintainability.json",
+          ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M1-invalid-minor.json",
+          ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M2-valid-major.json",
+          ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M3-invalid-major.json",
+          ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M4-valid-major.json",
+          ".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M5-valid-major.json",
+          ".code-review/workspace-plans-and-verification/security.json"
+        ],
+        "name": "sandbox-workspace-and-usage-stats"
+      }
+    ],
+    "status": "ok"
+  },
+  "raw_output": "{\"duration_api_ms\":22394,\"stop_reason\":\"end_turn\",\"session_id\":\"21f83b9e-1fa0-45c4-99f6-59265cd21d80\",\"total_cost_usd\":0.3045814,\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":54583,\"cache_read_input_tokens\":102212,\"output_tokens\":2879,\"output_tokens_details\":{\"thinking_tokens\":1103},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":54583,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":1725,\"cache_read_input_tokens\":77798,\"cache_creation_input_tokens\":1199,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1199},\"type\":\"message\"}],\"speed\":\"standard\"},\"modelUsage\":{\"claude-haiku-4-5-20251001\":{\"inputTokens\":36939,\"outputTokens\":14,\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":0,\"webSearchRequests\":0,\"costUSD\":0.037009,\"contextWindow\":200000,\"maxOutputTokens\":32000,\"canonicalModel\":\"claude-haiku-4-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"},\"claude-sonnet-5\":{\"inputTokens\":4,\"outputTokens\":2879,\"cacheReadInputTokens\":102212,\"cacheCreationInputTokens\":54583,\"webSearchRequests\":0,\"costUSD\":0.2675724,\"contextWindow\":1000000,\"maxOutputTokens\":64000,\"canonicalModel\":\"claude-sonnet-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"status\\\":\\\"ok\\\",\\\"shards\\\":[{\\\"name\\\":\\\"cli-core-domain-storage\\\",\\\"files\\\":[\\\".code-review/claim-provenance.json\\\",\\\".code-review/cli-workflows-and-diagnostics/functionality.json\\\",\\\".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F1-valid-minor.json\\\",\\\".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F2-valid-minor.json\\\",\\\".code-review/cli-workflows-and-diagnostics/functionality/validation/CLI-F3-valid-minor.json\\\",\\\".code-review/cli-workflows-and-diagnostics/maintainability.json\\\",\\\".code-review/cli-workflows-and-diagnostics/maintainability/validation/CLI-M1-valid-minor.json\\\",\\\".code-review/cli-workflows-and-diagnostics/security.json\\\",\\\".code-review/core-domain-and-definitions/functionality.json\\\",\\\".code-review/core-domain-and-definitions/maintainability.json\\\",\\\".code-review/core-domain-and-definitions/maintainability/validation/CDD-M1-valid-minor.json\\\",\\\".code-review/core-domain-and-definitions/security.json\\\",\\\".code-review/core-domain-and-definitions/security/validation/CDD-S1-valid-major.json\\\",\\\".code-review/dismissed-claims.md\\\",\\\".code-review/durable-storage-and-history/functionality.json\\\",\\\".code-review/durable-storage-and-history/functionality/validation/DSH-F1-valid-major.json\\\",\\\".code-review/durable-storage-and-history/functionality/validation/DSH-F2-valid-major.json\\\",\\\".code-review/durable-storage-and-history/functionality/validation/DSH-F3-valid-minor.json\\\",\\\".code-review/durable-storage-and-history/maintainability.json\\\",\\\".code-review/durable-storage-and-history/security.json\\\",\\\".code-review/durable-storage-and-history/security/validation/DSH-S1-valid-major.json\\\",\\\".code-review/durable-storage-and-history/security/validation/DSH-S2-valid-minor.json\\\"]},{\\\"name\\\":\\\"execution-engine-and-review-meta\\\",\\\"files\\\":[\\\".code-review/execution-and-recovery-engine/functionality.json\\\",\\\".code-review/execution-and-recovery-engine/functionality/validation/ERE-F1-valid-major.json\\\",\\\".code-review/execution-and-recovery-engine/functionality/validation/ERE-F2-valid-major.json\\\",\\\".code-review/execution-and-recovery-engine/functionality/validation/ERE-F3-valid-major.json\\\",\\\".code-review/execution-and-recovery-engine/maintainability.json\\\",\\\".code-review/execution-and-recovery-engine/maintainability/validation/ERE-M1-valid-minor.json\\\",\\\".code-review/execution-and-recovery-engine/security.json\\\",\\\".code-review/execution-and-recovery-engine/security/validation/ERE-S1-valid-major.json\\\",\\\".code-review/final-report.md\\\",\\\".code-review/review-limitations.json\\\",\\\".code-review/review-metadata.json\\\",\\\".code-review/review-routing.json\\\",\\\".code-review/review.log\\\"]},{\\\"name\\\":\\\"sandbox-workspace-and-usage-stats\\\",\\\"files\\\":[\\\".code-review/sandbox-and-host-integration/functionality.json\\\",\\\".code-review/sandbox-and-host-integration/functionality/validation/SHI-F1-valid-major.json\\\",\\\".code-review/sandbox-and-host-integration/functionality/validation/SHI-F2-valid-major.json\\\",\\\".code-review/sandbox-and-host-integration/maintainability.json\\\",\\\".code-review/sandbox-and-host-integration/maintainability/validation/SHI-M1-valid-minor.json\\\",\\\".code-review/sandbox-and-host-integration/security.json\\\",\\\".code-review/sandbox-and-host-integration/security/validation/SHI-S1-valid-critical.json\\\",\\\".code-review/sandbox-and-host-integration/security/validation/SHI-S2-valid-major.json\\\",\\\".code-review/subsystems.json\\\",\\\".code-review/token-usage.json\\\",\\\".code-review/validation-summary.json\\\",\\\".code-review/validator-usage.json\\\",\\\".code-review/workspace-plans-and-verification/functionality.json\\\",\\\".code-review/workspace-plans-and-verification/maintainability.json\\\",\\\".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M1-invalid-minor.json\\\",\\\".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M2-valid-major.json\\\",\\\".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M3-invalid-major.json\\\",\\\".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M4-valid-major.json\\\",\\\".code-review/workspace-plans-and-verification/maintainability/validation/WPV-M5-valid-major.json\\\",\\\".code-review/workspace-plans-and-verification/security.json\\\"]}],\\\"reason\\\":\\\"Grouped by subsystem directory clusters in input order: cli/core-domain/storage, execution-engine plus root review meta files, and sandbox/workspace-plans plus root usage-stats files, keeping each subsystem's functionality/maintainability/security and their validation children together.\\\"}\",\"ttft_ms\":9631,\"type\":\"result\",\"duration_ms\":21438,\"uuid\":\"11330bfb-4521-4bef-b038-e49dc0cbc635\",\"ttft_stream_ms\":1185,\"time_to_request_ms\":110,\"queued_turn_count\":0}\n",
+  "raw_output_truncated": false
+}

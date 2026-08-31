@@ -1,107 +1,122 @@
 [review] Marked pre-existing .code-review/review.log as stale before setup
 [review] Phase 0: Running setup...
-[review] PR #40 → branch 'feat/m2-integration'
-Fetching PR #40 head...
-Branch 'origin/code-review-pr-40' resolved to 4402b023ea (remote mode)
-Backed up incomplete prior review to .code-review-backup-incomplete-20260830-225952
+[review] PR #46 → branch 'feat/m2.2-integration'
+Fetching PR #46 head...
+Branch 'origin/code-review-pr-46' is the current HEAD, using local mode
+Backed up prior review to .code-review-backup-20260831-123300
 [review] Logging to /home/sonic/Projects/Alex/giwri/.code-review/review.log
 [review] Logging to /home/sonic/Projects/Alex/giwri/.code-review/review.log
-[review] Remote mode: reviewing branch 'code-review-pr-40' at 4402b023ea without checkout
-[review] Remote mode: reviewing branch 'code-review-pr-40' at 4402b023ea without checkout
 [review] Phase 1: Dispatching Surveyor...
 [review] Phase 1: Dispatching Surveyor...
-[review] Surveyor identified 6 subsystem(s)
-[review] Surveyor identified 6 subsystem(s)
-[review] Wrote subsystems.json with 6 subsystem(s)
-[review] Wrote subsystems.json with 6 subsystem(s)
-[review] Phase 2: Routing subsystems through default pre-read review...
-[review] Phase 2: Routing subsystems through default pre-read review...
-[review] Phase 2: Dispatching 6 Auditor(s) across 6 subsystem(s) (default-pre-read mode)...
-[review] Phase 2: Dispatching 6 Auditor(s) across 6 subsystem(s) (default-pre-read mode)...
-[review]   Auditor CLI Workflows and Diagnostics/merged-pre-read: 4 finding(s)
-[review]   Auditor CLI Workflows and Diagnostics/merged-pre-read: 4 finding(s)
-[review]   Auditor Core Domain and Definitions/merged-pre-read: 2 finding(s)
-[review]   Auditor Core Domain and Definitions/merged-pre-read: 2 finding(s)
-[review]   Auditor Execution and Recovery Engine/merged-pre-read: 5 finding(s)
-[review]   Auditor Execution and Recovery Engine/merged-pre-read: 5 finding(s)
-[review]   Auditor Durable Storage and History/merged-pre-read: 5 finding(s)
-[review]   Auditor Durable Storage and History/merged-pre-read: 5 finding(s)
-[review]   Auditor Sandbox and Host Integration/merged-pre-read: 5 finding(s)
-[review]   Auditor Sandbox and Host Integration/merged-pre-read: 5 finding(s)
-[review]   Auditor Workspace Plans and Verification/merged-pre-read: 5 finding(s)
-[review]   Auditor Workspace Plans and Verification/merged-pre-read: 5 finding(s)
-[review] Phase 2 complete: 26 claim(s) to validate
-[review] Phase 2 complete: 26 claim(s) to validate
+[review] Surveyor identified 7 subsystem(s)
+[review] Surveyor identified 7 subsystem(s)
+[review] Wrote subsystems.json with 7 subsystem(s)
+[review] Wrote subsystems.json with 7 subsystem(s)
+[review] Phase 2: Routing subsystems through review cascade...
+[review] Phase 2: Routing subsystems through review cascade...
+[review] Phase 2: Dispatching 21 Auditor(s) across 7 subsystem(s) (cascade-routing mode)...
+[review] Phase 2: Dispatching 21 Auditor(s) across 7 subsystem(s) (cascade-routing mode)...
+[review]   Debug Documentation, Roadmap & Planning/planner-shard:root-and-agent-plans: no claim IDs found. Preview: Findings reported and artifact JSON files written to `.code-review/documentation-roadmap-planning/`.
+[review]   Debug Documentation, Roadmap & Planning/planner-shard:root-and-agent-plans: no claim IDs found. Preview: Findings reported and artifact JSON files written to `.code-review/documentation-roadmap-planning/`.
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:hermetic-runtime-realization: 10 finding(s)
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:hermetic-runtime-realization: 10 finding(s)
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:capture-publish-waking-lifecycle failed: exit code 1: stdout: {"duration_api_ms":222264,"stop_reason":"tool_use","session_id":"7064fb58-42a8-4dae-8ea9-b0c67371575c","total_cost_usd":1.2986467999999995,"usage":{"input_tokens":60,"cache_creation_input_tokens":126093,"cache_read_input_tokens":3016929,"output_tokens":18164,"output_tokens_details":{"thinking_tokens":9498},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"service_tier":"standard","cache_creation":{"ephemeral_1h_input_tokens":126093,"ephemeral_5m_input_tokens":0},"inference_geo":"not_available","iterations":[{"input_tokens":2,"output_tokens":587,"cache_read_input_tokens":151418,"cache_creation_input_tokens":788,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":788},"type":"message"}],"speed":"standard"},"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":9049,"outputTokens":16,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"webSearchRequests":0,"costUSD":0.009129,"contextWindow":200000,"maxOutputTokens":32000,"canonicalModel":"claude-haiku-4-5","provider":"firstParty","costBasis":"list"},"claude-sonnet-5":{"inputTokens":60,"outputTokens":18164,"cacheReadInputTokens":3016929,"cacheCreationInputTokens":126093,"webSearchRequests":0,"costUSD":1.2895177999999996,"contextWindow":1000000,"maxOutputTokens":64000,"canonicalModel":"claude-sonnet-5","provider":"firstParty","costBasis":"list"}},"permission_denials":[{"tool_name":"Edit","tool_use_id":"toolu_01CpgDaj7vV9e5LiuoBAedVG","tool_input":{"file_path":"/home/sonic/Projects/Alex/giwri/.code-review/runtime-execution-hermetic-providers/functionality.json","old_string":"  \"summary\": \"The secret-resolution/placement/delivery pipeline in secret_resolution.rs and secret_placement.rs is careful and well-tested against its stated invariants (no plaintext or digest leakage, owner-only permissions, no-overwrite file creation, placement-boundary refusal in both overlap directions). The one real functionality gap found is that the engine-supplied GIWRI_SCOPE_* companion variabl...
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:capture-publish-waking-lifecycle failed: exit code 1: stdout: {"duration_api_ms":222264,"stop_reason":"tool_use","session_id":"7064fb58-42a8-4dae-8ea9-b0c67371575c","total_cost_usd":1.2986467999999995,"usage":{"input_tokens":60,"cache_creation_input_tokens":126093,"cache_read_input_tokens":3016929,"output_tokens":18164,"output_tokens_details":{"thinking_tokens":9498},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"service_tier":"standard","cache_creation":{"ephemeral_1h_input_tokens":126093,"ephemeral_5m_input_tokens":0},"inference_geo":"not_available","iterations":[{"input_tokens":2,"output_tokens":587,"cache_read_input_tokens":151418,"cache_creation_input_tokens":788,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":788},"type":"message"}],"speed":"standard"},"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":9049,"outputTokens":16,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"webSearchRequests":0,"costUSD":0.009129,"contextWindow":200000,"maxOutputTokens":32000,"canonicalModel":"claude-haiku-4-5","provider":"firstParty","costBasis":"list"},"claude-sonnet-5":{"inputTokens":60,"outputTokens":18164,"cacheReadInputTokens":3016929,"cacheCreationInputTokens":126093,"webSearchRequests":0,"costUSD":1.2895177999999996,"contextWindow":1000000,"maxOutputTokens":64000,"canonicalModel":"claude-sonnet-5","provider":"firstParty","costBasis":"list"}},"permission_denials":[{"tool_name":"Edit","tool_use_id":"toolu_01CpgDaj7vV9e5LiuoBAedVG","tool_input":{"file_path":"/home/sonic/Projects/Alex/giwri/.code-review/runtime-execution-hermetic-providers/functionality.json","old_string":"  \"summary\": \"The secret-resolution/placement/delivery pipeline in secret_resolution.rs and secret_placement.rs is careful and well-tested against its stated invariants (no plaintext or digest leakage, owner-only permissions, no-overwrite file creation, placement-boundary refusal in both overlap directions). The one real functionality gap found is that the engine-supplied GIWRI_SCOPE_* companion variabl...
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:process-env-secrets-records: 2 finding(s)
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:process-env-secrets-records: 2 finding(s)
+[review]   Auditor Sandbox & Host Isolation/planner-shard:helper-binary-and-tests: 3 finding(s)
+[review]   Auditor Sandbox & Host Isolation/planner-shard:helper-binary-and-tests: 3 finding(s)
+[review]   Auditor Sandbox & Host Isolation/planner-shard:conformance-and-protocol: 2 finding(s)
+[review]   Auditor Sandbox & Host Isolation/planner-shard:conformance-and-protocol: 2 finding(s)
+[review]   Auditor Sandbox & Host Isolation/planner-shard:core-lib-and-projection: 2 finding(s)
+[review]   Auditor Sandbox & Host Isolation/planner-shard:core-lib-and-projection: 2 finding(s)
+[review]   Auditor CLI Workflows & Diagnostics/planner-shard:cli-core-and-project-execution: 1 finding(s)
+[review]   Auditor CLI Workflows & Diagnostics/planner-shard:cli-core-and-project-execution: 1 finding(s)
+[review]   Auditor CLI Workflows & Diagnostics/planner-shard:cli-standalone-commands: 1 finding(s)
+[review]   Auditor CLI Workflows & Diagnostics/planner-shard:cli-standalone-commands: 1 finding(s)
+[review]   Auditor CLI Workflows & Diagnostics/planner-shard:example-workflows: 2 finding(s)
+[review]   Auditor CLI Workflows & Diagnostics/planner-shard:example-workflows: 2 finding(s)
+[review]   Auditor Core Domain, Definitions & Supporting Crates/planner-shard:core-primitives-and-manifests: no findings
+[review]   Auditor Core Domain, Definitions & Supporting Crates/planner-shard:core-primitives-and-manifests: no findings
+[review]   Auditor Core Domain, Definitions & Supporting Crates/planner-shard:document-and-graph-model: 1 finding(s)
+[review]   Auditor Core Domain, Definitions & Supporting Crates/planner-shard:document-and-graph-model: 1 finding(s)
+[review]   Auditor Core Domain, Definitions & Supporting Crates/planner-shard:ritual-project-runtime-types: 1 finding(s)
+[review]   Auditor Core Domain, Definitions & Supporting Crates/planner-shard:ritual-project-runtime-types: 1 finding(s)
+[review]   Auditor Documentation, Roadmap & Planning/planner-shard:execution-control-and-storage-semantics: 1 finding(s)
+[review]   Auditor Documentation, Roadmap & Planning/planner-shard:execution-control-and-storage-semantics: 1 finding(s)
+[review]   Auditor Documentation, Roadmap & Planning/planner-shard:history-persistence-and-tooling-docs: 1 finding(s)
+[review]   Auditor Documentation, Roadmap & Planning/planner-shard:history-persistence-and-tooling-docs: 1 finding(s)
+[review]   Auditor Build Tooling, Lints & Repo Infrastructure/planner-shard:ci-workspace-supply-chain: 2 finding(s)
+[review]   Auditor Build Tooling, Lints & Repo Infrastructure/planner-shard:ci-workspace-supply-chain: 2 finding(s)
+[review]   Auditor Build Tooling, Lints & Repo Infrastructure/planner-shard:giwri-lints-dylint-crate: 2 finding(s)
+[review]   Auditor Build Tooling, Lints & Repo Infrastructure/planner-shard:giwri-lints-dylint-crate: 2 finding(s)
+[review]   Auditor Build Tooling, Lints & Repo Infrastructure/planner-shard:scripts-and-complexity-tool: 4 finding(s)
+[review]   Auditor Build Tooling, Lints & Repo Infrastructure/planner-shard:scripts-and-complexity-tool: 4 finding(s)
+[review]   Auditor Review Pipeline Artifacts/planner-shard:cli-core-domain-storage: no findings
+[review]   Auditor Review Pipeline Artifacts/planner-shard:cli-core-domain-storage: no findings
+[review]   Auditor Review Pipeline Artifacts/planner-shard:execution-engine-and-review-meta: 5 finding(s)
+[review]   Auditor Review Pipeline Artifacts/planner-shard:execution-engine-and-review-meta: 5 finding(s)
+[review]   Auditor Review Pipeline Artifacts/planner-shard:sandbox-workspace-and-usage-stats: no findings
+[review]   Auditor Review Pipeline Artifacts/planner-shard:sandbox-workspace-and-usage-stats: no findings
+[review] Troubleshooting 1 auditor(s) with unparseable output...
+[review] Troubleshooting 1 auditor(s) with unparseable output...
+[troubleshooter]   Recovered 1 claim ID(s) from disk for Documentation, Roadmap & Planning/planner-shard:root-and-agent-plans
+[review]   Auditor Documentation, Roadmap & Planning/planner-shard:root-and-agent-plans: recovered 1 finding(s)
+[review]   Auditor Documentation, Roadmap & Planning/planner-shard:root-and-agent-plans: recovered 1 finding(s)
+[review] Retrying 1 failed Auditor(s)...
+[review] Retrying 1 failed Auditor(s)...
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:capture-publish-waking-lifecycle retry: 1 finding(s)
+[review]   Auditor Runtime Execution & Hermetic Providers/planner-shard:capture-publish-waking-lifecycle retry: 1 finding(s)
+[review] Phase 2 complete: 29 claim(s) to validate
+[review] Phase 2 complete: 29 claim(s) to validate
+[review] Skipping validation for 2 Trivial claim(s)
+[review] Skipping validation for 2 Trivial claim(s)
 [review] Phase 3: Dispatching Validation Coordinator (optimized mode)...
 [review] Phase 3: Dispatching Validation Coordinator (optimized mode)...
 [coordinator] Validation mode: optimized
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/cli-workflows-and-diagnostics/functionality.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/core-domain-and-definitions/maintainability.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/core-domain-and-definitions/security.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/execution-and-recovery-engine/functionality.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/execution-and-recovery-engine/maintainability.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/execution-and-recovery-engine/security.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/durable-storage-and-history/functionality.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/durable-storage-and-history/security.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-and-host-integration/functionality.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-and-host-integration/maintainability.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-and-host-integration/security.json
-[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/workspace-plans-and-verification/maintainability.json
-[coordinator] Normalized 21 field(s) in auditor JSON
-[coordinator] Pre-reading file context for 26 claim(s)...
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/runtime-execution-hermetic-providers/maintainability.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-host-isolation/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/sandbox-host-isolation/maintainability.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/cli-workflows-diagnostics/maintainability.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/core-domain-definitions-supporting-crates/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/build-tooling-lints-repo-infrastructure/functionality.json
+[coordinator]   Normalized auditor JSON: /home/sonic/Projects/Alex/giwri/.code-review/build-tooling-lints-repo-infrastructure/maintainability.json
+[coordinator] Normalized 7 field(s) in auditor JSON
+[coordinator] Pre-reading file context for 10 claim(s)...
 [coordinator] Pre-reading complete
-[coordinator] Dispatching 26 validator(s)...
-[coordinator]   Wave 1/3: 10 validator(s)
-[coordinator]     CLI-F1: CLI-F1: STAGED
-[coordinator]     CLI-F2: CLI-F2: STAGED
-[coordinator]     CLI-F3: CLI-F3: STAGED
-[coordinator]     CLI-M1: CLI-M1: STAGED
-[coordinator]     CDD-M1: CDD-M1: STAGED
-[coordinator]     CDD-S1: CDD-S1: STAGED
-[coordinator]     ERE-F1: ERE-F1: STAGED
-[coordinator]     ERE-F2: ERE-F2: STAGED
-[coordinator]     ERE-F3: ERE-F3: STAGED
-[coordinator]     ERE-M1: ERE-M1: STAGED
-[coordinator]   Wave 2/3: 10 validator(s)
-[coordinator]     ERE-S1: NEEDS_INVESTIGATION
-[coordinator]     DSH-F1: DSH-F1: STAGED
-[coordinator]     DSH-F2: DSH-F2: STAGED
-[coordinator]     DSH-F3: DSH-F3: STAGED
-[coordinator]     DSH-S1: NEEDS_INVESTIGATION
-[coordinator]     DSH-S2: DSH-S2: STAGED
+[coordinator] Dispatching 10 validator(s)...
+[coordinator]   Wave 1/1: 10 validator(s)
+[coordinator]     REP-M1: REP-M1: STAGED
 [coordinator]     SHI-F1: SHI-F1: STAGED
-[coordinator]     SHI-F2: NEEDS_INVESTIGATION
 [coordinator]     SHI-M1: SHI-M1: STAGED
 [coordinator]     SHI-S1: SHI-S1: STAGED
-[coordinator]   Wave 3/3: 6 validator(s)
-[coordinator]     SHI-S2: SHI-S2: STAGED
-[coordinator]     WPV-M1: NEEDS_INVESTIGATION
-[coordinator]     WPV-M2: WPV-M2: STAGED
-[coordinator]     WPV-M3: WPV-M3: STAGED
-[coordinator]     WPV-M4: WPV-M4: STAGED
-[coordinator]     WPV-M5: WPV-M5: STAGED
-[coordinator] Re-dispatching 4 NEEDS_INVESTIGATION claim(s) with full context...
-[coordinator]   Wave 1/1: 4 validator(s)
-[coordinator]     ERE-S1: ERE-S1: STAGED
-[coordinator]     DSH-S1: DSH-S1: STAGED
-[coordinator]     SHI-F2: SHI-F2: STAGED
-[coordinator]     WPV-M1: WPV-M1: STAGED
-[coordinator] Parsing 26 staged validator verdict artifact(s)...
-[coordinator] Validator usage: $0.00, 5,086,905 input / 47,111 output, 30 agents
+[coordinator]     CWD-F1: CWD-F1: STAGED
+[coordinator]     CDD-F1: CDD-F1: STAGED
+[coordinator]     DPE-F1: DPE-F1: STAGED
+[coordinator]     BTI-F1: BTI-F1: STAGED
+[coordinator]     BTI-F2: BTI-F2: STAGED
+[coordinator]     BTI-M1: NEEDS_INVESTIGATION
+[coordinator] Re-dispatching 1 NEEDS_INVESTIGATION claim(s) with full context...
+[coordinator]   Wave 1/1: 1 validator(s)
+[coordinator]     BTI-M1: BTI-M1: STAGED
+[coordinator] Parsing 10 staged validator verdict artifact(s)...
+[coordinator] Validator usage: $1.89, 50 input / 15,998 output, 11 agents
 [coordinator] Wrote /home/sonic/Projects/Alex/giwri/.code-review/validation-summary.json
-[coordinator] Validation complete: 26 validated, 4 fallback, 0 failed
-[review] Phase 3 complete: 26 validated, 4 fallback, 0 failed (optimized mode)
-[review] Phase 3 complete: 26 validated, 4 fallback, 0 failed (optimized mode)
-[review] Token usage: $0.00 total, 7,497,971 input / 115,097 output tokens, 37 agents — details in /home/sonic/Projects/Alex/giwri/.code-review/token-usage.json
-[review] Token usage: $0.00 total, 7,497,971 input / 115,097 output tokens, 37 agents — details in /home/sonic/Projects/Alex/giwri/.code-review/token-usage.json
+[coordinator] Validation complete: 10 validated, 1 fallback, 0 failed
+[review] Phase 3 complete: 10 validated, 1 fallback, 0 failed (optimized mode)
+[review] Phase 3 complete: 10 validated, 1 fallback, 0 failed (optimized mode)
+[review] Token usage: $19.12 total, 762 input / 303,842 output tokens, 34 agents — details in /home/sonic/Projects/Alex/giwri/.code-review/token-usage.json
+[review] Token usage: $19.12 total, 762 input / 303,842 output tokens, 34 agents — details in /home/sonic/Projects/Alex/giwri/.code-review/token-usage.json
 [review] Phase 4: Assembling report...
 [review] Phase 4: Assembling report...
-[review] Reports written to /home/sonic/Projects/Alex/giwri/.code-review/final-report.md, /home/sonic/Projects/Alex/giwri/.code-review/dismissed-claims.md
-  Valid claims: 24
-  Invalid claims: 2
-[review] Reports written to /home/sonic/Projects/Alex/giwri/.code-review/final-report.md, /home/sonic/Projects/Alex/giwri/.code-review/dismissed-claims.md
-  Valid claims: 24
-  Invalid claims: 2
+[review] Reports written to /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
+  Valid claims: 10
+  Invalid claims: 0
+  Unvalidated trivial claims: 2
+[review] Reports written to /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
+  Valid claims: 10
+  Invalid claims: 0
+  Unvalidated trivial claims: 2
 [review] Final report: /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
 [review] Final report: /home/sonic/Projects/Alex/giwri/.code-review/final-report.md
 [review] Review complete

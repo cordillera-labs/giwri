@@ -4,6 +4,8 @@
 
 Treat the current repository as authoritative for GIWRI architecture and implementation. Before changing architecture, persistence semantics, workflow-definition history, execution semantics, or terminology, read the current relevant repository documents first and reconcile changes against them rather than re-deriving the model from prior chat context.
 
+Before proposing architecture changes motivated primarily by scale, read `FUTURE_SCALING_CONCERNS.md`. Treat its current approaches as deliberate present-scale choices unless their stated trigger conditions have actually appeared; preserve the listed semantic invariants when following or revising a migration path.
+
 Keep implementation, tests, and documentation consistent. Preserve the repository quality gate: 100% line and function coverage, plus the documented region threshold in `scripts/coverage.sh`. The region gate is currently 99% only because of a confirmed LLVM coverage-instrumentation artifact; do not lower it further or use that exception to excuse genuinely uncovered code, and restore 100% regions when the toolchain artifact is resolved.
 
 ## Authoritative documents
@@ -19,15 +21,19 @@ Read the relevant documents below before changing architecture, semantics, termi
 **Graph model and execution:**
 - `docs/control-execution-semantics.md` — control flow, Waking lifecycle, sandbox contract, retry
 - `docs/state-transition-and-dataflow-semantics.md` — dataflow, bindings, state transitions
+- `docs/boundary-summon-semantics.md` — GraphInstance admission Capture, explicit Capture/Publish Summons, project Capture authority, `publish_ambiguous`, preservation-first Publish
 - `docs/execution-identity-and-environment.md` — run identity, environment cohorts, UUIDv7 law
-- `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety, ambiguous Waking policy
+- `docs/effect-authority-semantics.md` — Waking external-effect authority; effects are not filesystem bindings; Capture/Publish own persistent filesystem crossings
+- `docs/effect-ambiguity-and-retry-semantics.md` — external-effect safety and ambiguous Waking policy
 - `docs/execution-sandbox-isolation.md` — kernel-level Waking isolation: namespaces, Landlock, seccomp, composition strategy
+- `docs/waking-host-filesystem-boundary.md` — ordinary Wakings receive engine-constructed private views; Capture/Publish are the normal mutable-filesystem crossings; effect authority does not imply a raw host-path bind
 - `docs/fault-injection-semantics-and-conformance.md` — fault families, injection, conformance
 - `docs/authored-surface-schema.md` — V1 authored workflow surface
 
 **Storage and persistence:**
 - `docs/storage-and-execution-view-semantics.md` — CAS, execution views, storage boundaries
 - `docs/storage-validation-and-verification.md` — DRY verification law, shared-primitive architecture
+- `docs/portable-tree-and-effect-semantics.md` — tree identity carries OS-agnostic intent flags only; per-OS Capture/Publish codecs; mutation adjusts only flag-governed bits
 - `docs/persistence-schema-freeze-requirements.md` — schema freeze criteria and policy
 - `docs/definition-revision-store.md` — `giwri-lore` Ritual-history facade: project binding, derived selection, verify, one-way migration
 
@@ -69,6 +75,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 
 **Other project-root files:**
 - `DEFERRED.md` — explicitly deferred work with context and prerequisites
+- `FUTURE_SCALING_CONCERNS.md` — deliberate current-scale tradeoffs, measurable migration triggers, and invariant-preserving migration paths; consult before scale-driven redesign
 - `agent-plans/` — dated implementation plans (see Planning section below)
 
 ## Planning

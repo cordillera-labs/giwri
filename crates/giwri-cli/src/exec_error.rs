@@ -52,10 +52,10 @@ pub enum ExecErrorKind {
     ExecutionAuthorization(String),
     /// An authorized Waking's outcome could not be observed.
     ExecutionUnobserved(String),
-    /// An NDJSON event could not be written to the requested `--events`
-    /// stream. A streamed invocation promises every authoritative fact as a
-    /// line, so a sink that will not take one fails the invocation rather
-    /// than letting it report success over a truncated stream.
+    /// The `--events` stream could not be written. The stream is a machine
+    /// contract: a consumer must be able to distinguish a complete stream
+    /// from one truncated by a broken pipe, so a failed write fails the
+    /// command rather than silently producing success over a partial stream.
     EventStream(String),
     /// Kernel-enforced isolation is unavailable on this host and
     /// `--unsandboxed` was not given.
@@ -174,7 +174,11 @@ impl fmt::Display for ExecErrorKind {
             Self::InputConflicted(message) => {
                 write!(f, "the declared inputs contradict: {message}")
             }
-            Self::EventStream(message) => write!(f, "could not write an NDJSON event: {message}"),
+            Self::EventStream(message) => write!(
+                f,
+                "the --events stream could not be written: {message}; the emitted lines are \
+                 not the complete event stream"
+            ),
             Self::SandboxUnavailable(message) => write!(
                 f,
                 "kernel-enforced isolation is unavailable on this host: {message}; run under the \
@@ -370,8 +374,9 @@ mod tests {
             ),
             (ExecErrorKind::ExecutionUnobserved("bad".to_owned()), "bad"),
             (
-                ExecErrorKind::EventStream("bad".to_owned()),
-                "could not write an NDJSON event: bad",
+                ExecErrorKind::EventStream("broken pipe".to_owned()),
+                "the --events stream could not be written: broken pipe; the emitted lines \
+                 are not the complete event stream",
             ),
             (
                 ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
@@ -517,6 +522,7 @@ mod tests {
             ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
             ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
             ExecErrorKind::ExecutionUnobserved("bad".to_owned()),
+            ExecErrorKind::EventStream("bad".to_owned()),
             ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
             ExecErrorKind::CaptureObservation("bad".to_owned()),
             ExecErrorKind::CaptureEncoding("bad".to_owned()),

@@ -1,0 +1,47 @@
+# Supply-chain gate for the complexity report tool, which lives outside the
+# stable root workspace (see this directory's Cargo.toml `[workspace]` note).
+# The root `cargo deny check` never walks this graph, yet CI builds and runs
+# it (scripts/complexity.sh), so it needs its own gate for the same reason
+# lints/giwri_lints does: a dependency graph the workspace builds is a
+# dependency graph the workspace is answerable for, report-only or not.
+#
+# Run: `cargo deny --manifest-path tools/complexity/Cargo.toml check`
+
+[advisories]
+# Fail on any RustSec advisory, yanked crate, or unmaintained crate in the
+# graph, same as the root policy. This graph needs no exception: it is `syn`,
+# `proc-macro2`, `walkdir`, and what they pull.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+ignore = []
+
+[licenses]
+# A subset of the root policy's allow-list: every license this graph actually
+# carries, and nothing it does not. Listing licenses no crate here uses would
+# make the policy read as permission granted rather than as the set reviewed,
+# and cargo-deny reports each unmatched allowance for exactly that reason.
+version = 2
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+]
+confidence-threshold = 0.9
+
+# `giwri-complexity` is `publish = false` and carries no `license` field: it
+# is a report-only development tool, never distributed.
+private = { ignore = true }
+
+[bans]
+# Duplicate versions are a review signal, not an automatic failure, same as
+# the root policy.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

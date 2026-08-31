@@ -2,6 +2,7 @@
 name = "giwri-store"
 description = "Logical content-addressed storage and physical object adapters for GIWRI"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

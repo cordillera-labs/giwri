@@ -108,11 +108,28 @@ pub enum EnvironmentVariableSource {
     /// as engine-supplied so nobody later mistakes it for something the author
     /// wrote.
     SecretFilePath,
+    /// Named by GIWRI itself, as the companion variable that tells a payload
+    /// where one of its declared scopes actually is.
+    ///
+    /// Authored view paths are addressed relative to the payload's initial
+    /// working directory in every realization, but a payload that changes
+    /// directory — real tools do — loses that anchor, and the absolute
+    /// spelling differs by realization: the view path itself inside a kernel
+    /// sandbox, the assembled host location under the bootstrap. So the
+    /// engine tells the payload, per scope, the absolute path that scope has
+    /// in the payload's own world, exactly as it already tells it where a
+    /// file-delivered secret was placed.
+    ScopePath,
 }
 
 impl EnvironmentVariableSource {
     /// Every source, in the order they are documented.
-    pub const ALL: [Self; 3] = [Self::ProviderDefault, Self::Authored, Self::SecretFilePath];
+    pub const ALL: [Self; 4] = [
+        Self::ProviderDefault,
+        Self::Authored,
+        Self::SecretFilePath,
+        Self::ScopePath,
+    ];
 
     /// The stable keyword this source is recorded as.
     #[must_use]
@@ -121,6 +138,7 @@ impl EnvironmentVariableSource {
             Self::ProviderDefault => "provider_default",
             Self::Authored => "authored",
             Self::SecretFilePath => "secret_file_path",
+            Self::ScopePath => "scope_path",
         }
     }
 
@@ -269,6 +287,32 @@ impl EffectiveEnvironment {
         self
     }
 
+    /// The same environment, additionally telling the payload where each of
+    /// its declared scopes actually is.
+    ///
+    /// One variable per scope, named [`scope_path_variable`] from the authored
+    /// view path, valued with the absolute path that scope has in the
+    /// payload's own world: the view path itself inside a kernel sandbox, the
+    /// assembled host location under the bootstrap realization. This is what
+    /// makes one authored command portable across realizations, and what
+    /// gives a payload that changes directory a stable anchor.
+    #[must_use]
+    pub fn telling_scope_paths<'path>(
+        mut self,
+        paths: impl IntoIterator<Item = (&'path str, String)>,
+    ) -> Self {
+        for (view_path, effective) in paths {
+            self.variables.insert(
+                scope_path_variable(view_path),
+                EffectiveVariable {
+                    value: effective,
+                    source: EnvironmentVariableSource::ScopePath,
+                },
+            );
+        }
+        self
+    }
+
     /// Where each effective variable came from, without any of their values.
     ///
     /// This is what a durable Waking body retains (§8.3): the explanation, not
@@ -295,6 +339,31 @@ impl EffectiveEnvironment {
             .map(|(name, variable)| (name.clone(), variable.value.clone()))
             .collect()
     }
+}
+
+/// The companion variable that tells a payload where the scope declared at
+/// `view_path` actually is.
+///
+/// The authored path is upper-cased with every character that cannot appear
+/// in a variable name replaced by `_`, exactly as [`secret_path_variable`]
+/// mangles a requirement's name; enclosing slashes contribute nothing, so
+/// `/work/` and `/work` name one variable. A root scope, which no slash
+/// survives, is named `GIWRI_SCOPE_ROOT`.
+#[must_use]
+pub fn scope_path_variable(view_path: &str) -> String {
+    let trimmed = view_path.trim_matches('/');
+    if trimmed.is_empty() {
+        return String::from("GIWRI_SCOPE_ROOT");
+    }
+    let mut name = String::from("GIWRI_SCOPE_");
+    for character in trimmed.chars() {
+        if character.is_ascii_alphanumeric() {
+            name.extend(character.to_uppercase());
+        } else {
+            name.push('_');
+        }
+    }
+    name
 }
 
 /// A declared, engine-private read of exactly one named value from the
@@ -478,6 +547,7 @@ mod tests {
                 EnvironmentVariableSource::SecretFilePath,
                 "secret_file_path",
             ),
+            (EnvironmentVariableSource::ScopePath, "scope_path"),
         ];
         assert_eq!(expected.len(), EnvironmentVariableSource::ALL.len());
         for (index, (source, keyword)) in expected.into_iter().enumerate() {
@@ -486,6 +556,40 @@ mod tests {
             assert_eq!(EnvironmentVariableSource::of_keyword(keyword), Some(source));
         }
         assert_eq!(EnvironmentVariableSource::of_keyword("ambient"), None);
+    }
+
+    /// The scope companion variable mirrors the secret-path convention: the
+    /// authored view path, upper-cased, non-variable characters to `_`,
+    /// enclosing slashes contributing nothing.
+    #[test]
+    fn a_scope_companion_variable_is_named_from_the_authored_view_path() {
+        assert_eq!(scope_path_variable("/work"), "GIWRI_SCOPE_WORK");
+        assert_eq!(
+            scope_path_variable("/work/"),
+            "GIWRI_SCOPE_WORK",
+            "an enclosing slash is spelling, not identity"
+        );
+        assert_eq!(
+            scope_path_variable("/results/report.json"),
+            "GIWRI_SCOPE_RESULTS_REPORT_JSON"
+        );
+        assert_eq!(scope_path_variable("/"), "GIWRI_SCOPE_ROOT");
+    }
+
+    /// A told scope path is recorded as engine-supplied, exactly as a secret
+    /// file path is: nobody later mistakes it for something the author wrote.
+    #[test]
+    fn a_told_scope_path_is_recorded_as_engine_supplied() {
+        let environment = EffectiveEnvironment::compose(&BTreeMap::new(), &BTreeMap::new())
+            .telling_scope_paths([("/work", String::from("/somewhere/view/work"))]);
+        assert_eq!(
+            environment.source_of("GIWRI_SCOPE_WORK"),
+            Some(EnvironmentVariableSource::ScopePath)
+        );
+        assert_eq!(
+            environment.as_process_environment()["GIWRI_SCOPE_WORK"],
+            "/somewhere/view/work"
+        );
     }
 
     /// §8.0 makes the placement GIWRI's decision, so a payload has to be told

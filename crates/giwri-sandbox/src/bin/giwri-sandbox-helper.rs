@@ -21,9 +21,10 @@
 //!   unshare(user, mount, pid, ipc,       open the routed output files
 //!           uts [, net])                 make the mount tree private
 //!   setgroups=deny                       tmpfs over the sandbox root
-//!   uid_map, gid_map                     bind each scope; remount ro
-//!   re-exec self as stage 2  ----------> tmpfs /tmp; minimal /dev
-//!   wait, exit with its status           mount /proc  (before the pivot)
+//!   uid_map, gid_map                     project the Runtime userspace
+//!   re-exec self as stage 2  ----------> bind each scope; remount ro
+//!   wait, exit with its status           tmpfs /tmp; minimal /dev
+//!                                        mount /proc  (before the pivot)
 //!                                        pivot_root; detach the old root
 //!                                        Landlock; setrlimit; host name
 //!                                        spawn the payload as PID 2
@@ -53,9 +54,10 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 mod linux {
     use giwri_sandbox::{
-        HelperReport, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
-        SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_payload_started,
-        encode_report, encode_request,
+        HelperReport, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
+        ResourceCeiling, SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep,
+        Writability, decode_request, encode_payload_started, encode_report, encode_request,
+        projected_entries,
     };
     use std::fs::{self, File};
     use std::io::{Read as _, Write as _};
@@ -74,9 +76,6 @@ mod linux {
 
     /// The host name every sandbox reports, so a payload cannot read the engine's.
     const SANDBOX_HOST_NAME: &str = "giwri-waking";
-
-    /// Where the old root is parked between the pivot and its detachment.
-    const OLD_ROOT: &str = "oldroot";
 
     /// How often stage 2 asks whether the payload has ended.
     const REAP_INTERVAL: Duration = Duration::from_millis(2);
@@ -135,7 +134,13 @@ mod linux {
 
     fn report(report: &HelperReport) -> ExitCode {
         let mut out = std::io::stdout().lock();
+        // justification: the report write is the helper's last act on its only
+        // channel; a failure here leaves the engine reading an absent or truncated
+        // report, which it already classifies as staging ambiguity, and there is
+        // no second channel on which the helper could report the write failure.
+        #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
         let _ = out.write_all(encode_report(report).as_bytes());
+        #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
         let _ = out.flush();
         // A setup failure is a staging failure rather than a Waking, so the exit
         // status is deliberately uninformative: the report is the fact.
@@ -309,6 +314,14 @@ mod linux {
             ),
         )?;
 
+        // The realization's base userspace first, so that everything below —
+        // GIWRI's own facilities and the workflow's declared scopes — is applied
+        // over it rather than under it. What a payload finally sees at a path is
+        // whatever was mounted there last.
+        for entry in at(SetupStep::RuntimeProjection, projected_entries(spec))? {
+            project(root, &entry)?;
+        }
+
         // Two passes, and the order is load-bearing. A nested read-only scope such
         // as `/app/out` inside `/app` must have its mount point created through the
         // parent's bind while that bind is still writable; remounting the parent
@@ -355,6 +368,85 @@ mod linux {
         pivot(root)?;
         confine(spec)?;
         Ok(streams)
+    }
+
+    /// Reproduces one region of the resolved Runtime realization inside the
+    /// private root, read-only and without exception.
+    ///
+    /// The classification was made in the library, against the realization's own
+    /// tree, and this only carries it out: a directory and a file get a mount point
+    /// of their own kind and a read-only bind, and a symlink is recreated as the
+    /// link it is. Binding a symlink would follow it — `mount(2)` resolves its
+    /// arguments — and attach whatever it points at, which is exactly the
+    /// indirection a rootfs's `lib64 -> lib` depends on keeping.
+    fn project(root: &Path, entry: &ProjectedEntry) -> Staged<()> {
+        let inside = |target: &Path| root.join(target.to_string_lossy().trim_start_matches('/'));
+        match entry {
+            ProjectedEntry::Link { target, link } => {
+                let target = inside(target);
+                if let Some(parent) = target.parent() {
+                    at(SetupStep::RuntimeProjection, fs::create_dir_all(parent))?;
+                }
+                at(
+                    SetupStep::RuntimeProjection,
+                    std::os::unix::fs::symlink(link, &target),
+                )
+            }
+            ProjectedEntry::Directory { source, target }
+            | ProjectedEntry::File { source, target } => {
+                let mount_point = inside(target);
+                if let Some(parent) = mount_point.parent() {
+                    at(SetupStep::RuntimeProjection, fs::create_dir_all(parent))?;
+                }
+                if matches!(entry, ProjectedEntry::Directory { .. }) {
+                    at(
+                        SetupStep::RuntimeProjection,
+                        fs::create_dir_all(&mount_point),
+                    )?;
+                } else {
+                    at(SetupStep::RuntimeProjection, File::create(&mount_point))?;
+                }
+                at(
+                    SetupStep::Bind,
+                    mount::<Path, Path, str, str>(
+                        Some(source),
+                        &mount_point,
+                        None,
+                        MsFlags::MS_BIND | MsFlags::MS_REC,
+                        None,
+                    ),
+                )?;
+                // Sealed in the same call that bound it, and recursively, which
+                // is where this deliberately parts company with `bind_scope`.
+                // A scope needs two passes and a non-recursive remount because a
+                // writable scope may be authorized *inside* a read-only one, and
+                // flattening the child would deny a granted authorization.
+                // Nothing may be authorized inside projected userspace at all:
+                // `projected_entries` drops every GIWRI facility from a
+                // whole-tree expansion and refuses a scope nested under a
+                // projected directory, and `SandboxSpec::validate` refuses an
+                // explicit projection that covers a facility or holds a scope —
+                // all before this runs. So there is no nested writable mount to
+                // preserve here, and a submount the recursive bind carried over
+                // is part of the same engine-private tree: this tree is shared
+                // by every Waking that resolves the same realization, so a
+                // writable "read-only" bind here would let one payload edit the
+                // base userspace of all of them.
+                at(
+                    SetupStep::ReadOnlyRemount,
+                    mount::<str, Path, str, str>(
+                        None,
+                        &mount_point,
+                        None,
+                        MsFlags::MS_BIND
+                            | MsFlags::MS_REC
+                            | MsFlags::MS_REMOUNT
+                            | MsFlags::MS_RDONLY,
+                        None,
+                    ),
+                )
+            }
+        }
     }
 
     fn bind_scope(root: &Path, scope: &ScopeGrant) -> Staged<()> {
@@ -503,12 +595,12 @@ mod linux {
     /// `pivot_root` followed by a detaching unmount does not: after this there is
     /// no mount in the namespace through which the engine's filesystem exists.
     fn pivot(root: &Path) -> Staged<()> {
-        let parked = root.join(OLD_ROOT);
+        let parked = root.join(PIVOT_PARKING);
         at(SetupStep::PivotRoot, fs::create_dir_all(&parked))?;
         at(SetupStep::PivotRoot, pivot_root(root, &parked))?;
         at(SetupStep::PivotRoot, chdir("/"))?;
 
-        let parked = PathBuf::from("/").join(OLD_ROOT);
+        let parked = PathBuf::from("/").join(PIVOT_PARKING);
         at(
             SetupStep::DetachOldRoot,
             umount2(&parked, MntFlags::MNT_DETACH),
@@ -639,6 +731,12 @@ mod linux {
         // backstop — the marker is what lets the engine record the ambiguous
         // end of a running Waking rather than fabricate one for a Waking that
         // never started.
+        //
+        // The discards are deliberate: the payload is already running, and a
+        // broken engine pipe must not abort the supervision duty this stage
+        // owes it — the report write would fail the same way, and the
+        // engine's backstop already classifies a helper it cannot hear.
+        #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
         {
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(encode_payload_started().as_bytes());

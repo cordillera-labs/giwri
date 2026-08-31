@@ -49,7 +49,11 @@ lcov_export="$(mktemp)"
 trap 'rm -f "$lcov_export"' EXIT
 cargo llvm-cov report --lcov >"$lcov_export"
 
-uncovered="$(awk -F: '/^SF:/ { file = $2 } /^DA:[0-9]+,0$/ { split($2, hit, ","); print file ":" hit[1] }' "$lcov_export")"
+# `DA:<line>,<count>` may carry a third field — lcov writes a checksum there
+# when the exporter is asked for one — so the count is matched as its own field
+# rather than as the end of the record. Anchoring on the end would make a
+# checksum-bearing export report zero uncovered lines whatever it held.
+uncovered="$(awk -F: '/^SF:/ { file = $2 } /^DA:[0-9]+,0(,|$)/ { split($2, hit, ","); print file ":" hit[1] }' "$lcov_export")"
 if [ -n "$uncovered" ]; then
   echo "LINE GATE FAILED: uncovered line(s) in the lcov export:" >&2
   echo "$uncovered" >&2

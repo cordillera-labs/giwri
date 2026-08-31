@@ -742,6 +742,29 @@ pub fn explain_runtime_resolution(
     Ok(answer)
 }
 
+/// Renders every stated fact under `heading`, one indented line each, in the
+/// stable name order [`ProviderFacts`] already iterates in.
+///
+/// Shared between `why waking` and `why runtime-resolution` so a provider's
+/// platform requirements and provenance — including every OCI-realized fact
+/// `crate::hermetic_provider`/`crate::hermetic_resolution` state, under their
+/// own stable field names (`source`, `config-digest`, `layer-count`,
+/// `distribution-tool`, `application-tool`, `image-env-count`,
+/// `resolved-index-digest`, `image-env-malformed-count`, `provider`,
+/// `detail`) — render identically for either question, from the one
+/// [`facts_map`] decode this module already performs. No second decode path
+/// is invented here: this only formats what `facts_map` already produced.
+fn render_facts(indent: &str, heading: &str, facts: &BTreeMap<String, String>) -> Vec<String> {
+    if facts.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!("{indent}{heading}:")];
+    for (fact, value) in facts {
+        lines.push(format!("{indent}  {fact}: {value}"));
+    }
+    lines
+}
+
 /// Renders the human-readable answer to `why runtime-resolution`.
 #[must_use]
 pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
@@ -749,12 +772,15 @@ pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
     if let Some(result) = &answer.result {
         lines.push(format!("  result {result}"));
     }
+    lines.push(format!("  provider: {}", answer.provider));
     if let Some(identity) = &answer.identity {
         lines.push(match &identity.identity {
             Some(text) => format!("  identity: {} {text}", identity.strength),
             None => format!("  identity: {} (no comparable identity)", identity.strength),
         });
     }
+    lines.extend(render_facts("  ", "platform", &answer.platform));
+    lines.extend(render_facts("  ", "provenance", &answer.provenance));
     lines.join("\n")
 }
 
@@ -1158,6 +1184,9 @@ pub fn render_waking(answer: &WhyWaking) -> String {
             answer.runtime.runtime_definition.as_deref().unwrap_or("?")
         ));
     }
+    if let Some(provider) = &answer.runtime.provider {
+        lines.push(format!("    provider: {provider}"));
+    }
     if let Some(class) = &answer.runtime.realization_class {
         let identity = answer.runtime.identity.as_ref();
         lines.push(
@@ -1169,11 +1198,22 @@ pub fn render_waking(answer: &WhyWaking) -> String {
                 ),
             },
         );
+        lines.extend(render_facts("    ", "platform", &answer.runtime.platform));
+        lines.extend(render_facts(
+            "    ",
+            "provenance",
+            &answer.runtime.provenance,
+        ));
     }
     if let Some(code) = &answer.runtime.failure_code {
         lines.push(format!(
             "    RuntimeResolution failed ({code}): provider setup produced no Waking's \
              realization"
+        ));
+        lines.extend(render_facts(
+            "    ",
+            "provenance",
+            &answer.runtime.provenance,
         ));
     }
     if let Some(warning) = &answer.weak_warning {
@@ -1371,7 +1411,7 @@ mod tests {
     use tempfile::TempDir;
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1387,7 +1427,7 @@ mod tests {
     /// One Summon whose declared contract is only half satisfied: the attempt
     /// writes one declared slot and not the other.
     const PARTIAL_CONTRACT: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"partial\"]\n\n",
         "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1397,7 +1437,7 @@ mod tests {
 
     /// A payload that outlives its authored ceiling.
     const TIMES_OUT: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"slow\"]\n\n",
         "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
         "timeout = \"1s\"\n",
@@ -1406,7 +1446,7 @@ mod tests {
     /// Two independent contradictions at once: two file values asserted at one
     /// node, and a file asserted inside a tree that holds nothing there.
     const CONTRADICTS: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1436,7 +1476,7 @@ mod tests {
 
     /// One Summon whose author refuses automatic replay of an unknown outcome.
     const UNSAFE_REPLAY: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n\n",
+        "giwri_schema = \"0.2.3\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
@@ -1448,7 +1488,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let path = directory.path().join("r.toml");
@@ -1807,7 +1847,7 @@ mod tests {
     #[test]
     fn a_waking_reports_its_secret_requirements_without_values() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -1859,7 +1899,7 @@ mod tests {
     #[test]
     fn an_unconfigured_secret_renders_as_never_launched() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -2228,6 +2268,595 @@ mod tests {
         assert!(
             rendered.contains("RuntimeResolution failed (busy)"),
             "{rendered}"
+        );
+    }
+
+    /// Admits `bytes` under `domain` as `id`: the two-step preserve-then-admit
+    /// every hand-built fixture record in this module performs.
+    fn admit(
+        content: &ContentStore<LocalObjectStore>,
+        registry: &DurableRecordRegistry,
+        domain: giwri_core::DigestDomain,
+        id: RecordId,
+        bytes: &[u8],
+    ) {
+        let preserved = content.preserve(domain, bytes).unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(id, preserved).unwrap();
+        transaction.finalize().unwrap();
+    }
+
+    /// A bounded, non-empty [`giwri_exec::ProviderText`] -- the only shape a
+    /// durable record can carry, and the one every provider-stated value in
+    /// this module's OCI fixtures is built from.
+    fn oci_text(value: &str) -> giwri_exec::ProviderText {
+        giwri_exec::ProviderText::new(value).unwrap()
+    }
+
+    fn oci_name(value: &str) -> giwri_definition::Name {
+        giwri_definition::Name::new(value).unwrap()
+    }
+
+    /// A fixture realization stating exactly the class, identity, platform,
+    /// and provenance field names the real OCI adapter states
+    /// (`crate::hermetic_provider::OciRealization::of`,
+    /// `crate::hermetic_resolution::ResolvedUserspace`) -- `oci-rootfs`,
+    /// `os`/`architecture`, and `source`/`config-digest`/`layer-count`/
+    /// `distribution-tool`/`application-tool`/`image-env-count`/
+    /// `resolved-index-digest`. That adapter is private to `giwri-exec`
+    /// (`runtime_realization`'s own architecture test confines "oci" and
+    /// friends to a narrow, tested allowlist of adapter modules), so this is
+    /// the only way this crate's inspection surface can be proven against the
+    /// real vocabulary without importing an OCI client of its own.
+    /// [`giwri_exec::RealizationFacts::of`] is the one route from a live
+    /// realization to the durable facts a result records, and this fixture is
+    /// read back through the identical decode path a real OCI result would
+    /// be -- nothing here reimplements that decode.
+    struct OciShapedRealization {
+        class: giwri_definition::Name,
+        identity: RealizationIdentity,
+        platform: ProviderFacts,
+        provenance: ProviderFacts,
+    }
+
+    impl giwri_exec::RuntimeRealization for OciShapedRealization {
+        fn class(&self) -> &giwri_definition::Name {
+            &self.class
+        }
+
+        fn identity(&self) -> &RealizationIdentity {
+            &self.identity
+        }
+
+        fn userspace(&self) -> &[giwri_exec::UserspaceProjection] {
+            &[]
+        }
+
+        fn environment(&self) -> &[giwri_exec::EnvironmentContribution] {
+            &[]
+        }
+
+        fn platform(&self) -> &ProviderFacts {
+            &self.platform
+        }
+
+        fn provenance(&self) -> &ProviderFacts {
+            &self.provenance
+        }
+    }
+
+    /// The durable facts a real OCI resolution of `source` to `manifest`
+    /// would record, honouring `index` when the reference went through one --
+    /// the real field names, real values shaped as the adapter states them.
+    fn oci_realization_facts(
+        manifest: &str,
+        source: &str,
+        index: Option<&str>,
+    ) -> giwri_exec::RealizationFacts {
+        use giwri_exec::RuntimeRealization as _;
+
+        let mut provenance = vec![
+            (oci_name("source"), oci_text(source)),
+            (
+                oci_name("config-digest"),
+                oci_text("sha256:cfg0000000000000000000000000000000000000000000000000000000000"),
+            ),
+            (oci_name("layer-count"), oci_text("3")),
+            (oci_name("distribution-tool"), oci_text("oci-client 0.17")),
+            (oci_name("application-tool"), oci_text("ocirender 0.2.2")),
+            (oci_name("image-env-count"), oci_text("2")),
+        ];
+        if let Some(index) = index {
+            provenance.push((oci_name("resolved-index-digest"), oci_text(index)));
+        }
+        let realization = OciShapedRealization {
+            class: oci_name("oci-rootfs"),
+            identity: RealizationIdentity::Strong(oci_text(manifest)),
+            platform: ProviderFacts::stating([
+                (oci_name("os"), oci_text("linux")),
+                (oci_name("architecture"), oci_text("amd64")),
+            ]),
+            provenance: ProviderFacts::stating(provenance),
+        };
+        // `RealizationFacts::of` only ever reads `class`/`identity`/
+        // `platform`/`provenance`, but `RuntimeRealization` still declares
+        // `userspace`/`environment`, and this is the only proof they were
+        // wired up correctly rather than left as an unreachable stub of the
+        // trait -- the same reasoning `StrongFixtureRealization`'s own test
+        // states.
+        assert!(realization.userspace().is_empty());
+        assert!(realization.environment().is_empty());
+        giwri_exec::RealizationFacts::of(&realization)
+    }
+
+    /// Builds and admits one authoritative `RuntimeResolution` naming
+    /// `provider` over `runtime`, plus the resolved `RuntimeResolutionResult`
+    /// recording `facts` against it.
+    fn admit_resolved_runtime_resolution(
+        content: &ContentStore<LocalObjectStore>,
+        registry: &DurableRecordRegistry,
+        runtime: giwri_definition::EffectiveRuntime<'_>,
+        provider: &str,
+        facts: giwri_exec::RealizationFacts,
+        observed_at: ObservationTimestamp,
+    ) -> (RuntimeResolution, RuntimeResolutionResult) {
+        let request = giwri_exec::ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        );
+        let resolution = RuntimeResolution::new(
+            RecordId::generate(RecordKind::RuntimeResolution),
+            &request,
+            giwri_definition::Name::new(provider).unwrap(),
+            observed_at,
+        );
+        admit(
+            content,
+            registry,
+            RuntimeResolution::DOMAIN,
+            resolution.id(),
+            &resolution.to_canonical_bytes(),
+        );
+
+        let result = RuntimeResolutionResult::resolved(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution.id(),
+            facts,
+            observed_at,
+        );
+        admit(
+            content,
+            registry,
+            RuntimeResolutionResult::DOMAIN,
+            result.id(),
+            &result.to_canonical_bytes(),
+        );
+        (resolution, result)
+    }
+
+    /// O7: a real OCI realization's provenance renders under the real
+    /// adapter's own stable field names, reused rather than re-decoded, and
+    /// carries no credential text -- matching `crate::hermetic_provider`'s
+    /// structural guarantee that a registry credential never reaches
+    /// `RealizationFacts` (module doc: "Credentials are unreachable from
+    /// anything durable"), checked here at the one seam an operator actually
+    /// reads.
+    #[test]
+    fn oci_realization_provenance_renders_with_the_real_field_names_and_no_credential_text() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let manifest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let index = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let source = "registry.example.test/base:v1";
+        let facts = oci_realization_facts(manifest, source, Some(index));
+        let (resolution, result) = admit_resolved_runtime_resolution(
+            &content,
+            &registry,
+            runtime,
+            "oci",
+            facts,
+            observed_at,
+        );
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        let answer = explain_runtime_resolution(&recorded, &resolution.id().to_string()).unwrap();
+        assert_eq!(answer.status, "resolved");
+        assert_eq!(answer.provider, "oci");
+        assert_eq!(answer.realization_class.as_deref(), Some("oci-rootfs"));
+        assert_eq!(answer.platform.get("os").map(String::as_str), Some("linux"));
+        assert_eq!(
+            answer.platform.get("architecture").map(String::as_str),
+            Some("amd64")
+        );
+        assert_eq!(
+            answer.provenance.get("source").map(String::as_str),
+            Some(source)
+        );
+        assert_eq!(
+            answer.provenance.get("layer-count").map(String::as_str),
+            Some("3")
+        );
+        assert_eq!(
+            answer
+                .provenance
+                .get("resolved-index-digest")
+                .map(String::as_str),
+            Some(index)
+        );
+
+        let rendered = render_runtime_resolution(&answer);
+        assert!(rendered.contains("provider: oci"), "{rendered}");
+        assert!(rendered.contains("  platform:"), "{rendered}");
+        assert!(rendered.contains("    os: linux"), "{rendered}");
+        assert!(rendered.contains("    architecture: amd64"), "{rendered}");
+        assert!(rendered.contains("  provenance:"), "{rendered}");
+        assert!(
+            rendered.contains(&format!("    source: {source}")),
+            "{rendered}"
+        );
+        assert!(rendered.contains("    config-digest:"), "{rendered}");
+        assert!(rendered.contains("    layer-count: 3"), "{rendered}");
+        assert!(
+            rendered.contains(&format!("    resolved-index-digest: {index}")),
+            "{rendered}"
+        );
+
+        let json = serde_json::to_string(&answer).unwrap();
+        for forbidden in ["Basic ", "Authorization", "password", "username", "token"] {
+            assert!(!rendered.contains(forbidden), "{rendered}");
+            assert!(!json.contains(forbidden), "{json}");
+        }
+
+        // The same facts also render through `why waking`, not only through
+        // `why runtime-resolution`.
+        let waking_id = record_further_waking_with_result(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+            result.id(),
+        );
+        let recorded = reopen(root.path());
+        let waking_answer = explain_waking(&recorded, &waking_id.to_string()).unwrap();
+        let rendered_waking = render_waking(&waking_answer);
+        assert!(
+            rendered_waking.contains("provider: oci"),
+            "{rendered_waking}"
+        );
+        assert!(
+            rendered_waking.contains("realization: class oci-rootfs"),
+            "{rendered_waking}"
+        );
+        assert!(
+            rendered_waking.contains(&format!("source: {source}")),
+            "{rendered_waking}"
+        );
+        let waking_json = serde_json::to_string(&waking_answer).unwrap();
+        for forbidden in ["Basic ", "Authorization", "password", "username", "token"] {
+            assert!(!rendered_waking.contains(forbidden), "{rendered_waking}");
+            assert!(!waking_json.contains(forbidden), "{waking_json}");
+        }
+    }
+
+    /// Each refusal code `crate::hermetic_resolution` and
+    /// `crate::hermetic_provider` can produce -- including
+    /// `oci_reference_unresolvable`, the code deliberately conflating a
+    /// registry's "absent" and "unauthorized" answers -- renders a useful
+    /// explanation of why no Waking exists: the code and the provider-stated
+    /// provenance that explains it, never a distinction the registry itself
+    /// did not draw.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn each_oci_refusal_code_renders_a_useful_explanation() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let source = "registry.example.test/base:v1";
+        let codes: &[(&str, &[(&str, &str)])] = &[
+            (
+                "oci_reference_unresolvable",
+                &[
+                    ("provider", "oci"),
+                    ("source", source),
+                    ("detail", "registry answered: unauthorized"),
+                ],
+            ),
+            (
+                "oci_registry_unreachable",
+                &[
+                    ("provider", "oci"),
+                    ("source", source),
+                    ("detail", "no registry answered"),
+                ],
+            ),
+            (
+                "oci_reference_drifted",
+                &[
+                    ("provider", "oci"),
+                    ("source", "registry.example.test/base@sha256:aaaa"),
+                    (
+                        "detail",
+                        "resolved to sha256:cccc, which is neither the authored digest nor an \
+                         index carrying it",
+                    ),
+                ],
+            ),
+            (
+                "oci_userspace_unusable",
+                &[
+                    ("provider", "oci"),
+                    ("source", source),
+                    ("detail", "an image with no layers realizes no userspace"),
+                ],
+            ),
+            (
+                "oci_content_unavailable",
+                &[
+                    ("provider", "oci"),
+                    ("source", source),
+                    (
+                        "detail",
+                        "a layer blob did not agree with the digest naming it",
+                    ),
+                ],
+            ),
+            (
+                "oci_materialization_failed",
+                &[
+                    ("provider", "oci"),
+                    ("source", source),
+                    ("detail", "the staging tree could not be written"),
+                ],
+            ),
+            (
+                "oci_source_absent",
+                &[
+                    ("provider", "oci"),
+                    ("detail", "the pinned Runtime declares no source"),
+                ],
+            ),
+            (
+                "oci_platform_unsupported",
+                &[
+                    ("provider", "oci"),
+                    ("source", source),
+                    (
+                        "detail",
+                        "image declares linux/arm64, this host executes linux/amd64",
+                    ),
+                ],
+            ),
+        ];
+
+        let mut resolutions = Vec::new();
+        for (code, facts) in codes {
+            let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+            let request = giwri_exec::ResolutionRequest::new(
+                runtime,
+                ExecutionContinuationId::generate(),
+                ExecutorInstanceId::generate(),
+            );
+            let resolution = RuntimeResolution::new(
+                RecordId::generate(RecordKind::RuntimeResolution),
+                &request,
+                giwri_definition::Name::new("oci").unwrap(),
+                observed_at,
+            );
+            admit(
+                &content,
+                &registry,
+                RuntimeResolution::DOMAIN,
+                resolution.id(),
+                &resolution.to_canonical_bytes(),
+            );
+
+            let refusal = giwri_exec::ProviderRefusal::new(
+                giwri_definition::Name::new(*code).unwrap(),
+                ProviderFacts::stating(facts.iter().map(|(k, v)| (oci_name(k), oci_text(v)))),
+            );
+            let result = RuntimeResolutionResult::failed(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                resolution.id(),
+                refusal,
+                observed_at,
+            );
+            admit(
+                &content,
+                &registry,
+                RuntimeResolutionResult::DOMAIN,
+                result.id(),
+                &result.to_canonical_bytes(),
+            );
+            resolutions.push((*code, *facts, resolution.id()));
+        }
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        for (code, facts, resolution_id) in resolutions {
+            let answer = explain_runtime_resolution(&recorded, &resolution_id.to_string()).unwrap();
+            assert_eq!(answer.status, "failed");
+            assert_eq!(answer.failure_code.as_deref(), Some(code));
+            assert_eq!(
+                answer.provenance.get("provider").map(String::as_str),
+                Some("oci")
+            );
+
+            let rendered = render_runtime_resolution(&answer);
+            assert!(rendered.contains(code), "{rendered}");
+            assert!(
+                rendered.contains("no workflow payload may have run"),
+                "{rendered}"
+            );
+            assert!(rendered.contains("  provenance:"), "{rendered}");
+            for (fact, value) in facts {
+                assert!(
+                    rendered.contains(&format!("    {fact}: {value}")),
+                    "{rendered}"
+                );
+            }
+        }
+    }
+
+    /// M2.2's M3 seam, made operator-visible: two Wakings backed by two
+    /// separate authoritative resolutions of the *same* mutable authored
+    /// source render two different manifest digests, while the authored
+    /// source renders identically on both -- the AAA/BBB law
+    /// `agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md` §5 states,
+    /// and `crate::hermetic_conformance::
+    /// a_mutable_tag_may_resolve_differently_and_both_results_are_retained`
+    /// measures end to end through the real registry fixture. This proves
+    /// the rendering half: an operator inspecting two Wakings sees the
+    /// digests differ and the source does not.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn two_wakings_render_different_oci_digests_for_one_mutable_authored_source() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let source = "registry.example.test/base:latest";
+        let aaa = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let bbb = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let (first_resolution, first_result) = admit_resolved_runtime_resolution(
+            &content,
+            &registry,
+            runtime,
+            "oci",
+            oci_realization_facts(aaa, source, None),
+            observed_at,
+        );
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let (second_resolution, second_result) = admit_resolved_runtime_resolution(
+            &content,
+            &registry,
+            runtime,
+            "oci",
+            oci_realization_facts(bbb, source, None),
+            observed_at,
+        );
+
+        // The same pinned Runtime definition backed both authoritative
+        // operations -- the "authored source is unchanged" half of the claim,
+        // at the identity `RuntimeResolution::runtime_definition` states --
+        // even though each is its own distinct authoritative operation.
+        assert_eq!(
+            first_resolution.runtime_definition(),
+            second_resolution.runtime_definition()
+        );
+        assert_ne!(
+            first_resolution.id(),
+            second_resolution.id(),
+            "each authoritative operation is its own record"
+        );
+        drop(registry);
+        drop(content);
+
+        let first_waking = record_further_waking_with_result(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+            first_result.id(),
+        );
+        let second_waking = record_further_waking_with_result(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+            second_result.id(),
+        );
+
+        let recorded = reopen(root.path());
+        let first_answer = explain_waking(&recorded, &first_waking.to_string()).unwrap();
+        let second_answer = explain_waking(&recorded, &second_waking.to_string()).unwrap();
+
+        assert_eq!(
+            first_answer
+                .runtime
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.identity.as_deref()),
+            Some(aaa)
+        );
+        assert_eq!(
+            second_answer
+                .runtime
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.identity.as_deref()),
+            Some(bbb)
+        );
+        assert_ne!(
+            first_answer.runtime.identity, second_answer.runtime.identity,
+            "the two Wakings recorded two different realizations"
+        );
+        assert_eq!(
+            first_answer.runtime.provenance.get("source"),
+            second_answer.runtime.provenance.get("source"),
+            "the same mutable authored source is retained identically on both"
+        );
+        assert_eq!(
+            first_answer.runtime.runtime_definition,
+            second_answer.runtime.runtime_definition
+        );
+
+        let rendered_first = render_waking(&first_answer);
+        let rendered_second = render_waking(&second_answer);
+        assert!(
+            rendered_first.contains(&format!("identity {aaa}")),
+            "{rendered_first}"
+        );
+        assert!(
+            rendered_second.contains(&format!("identity {bbb}")),
+            "{rendered_second}"
+        );
+        assert!(!rendered_first.contains(bbb), "{rendered_first}");
+        assert!(!rendered_second.contains(aaa), "{rendered_second}");
+        assert!(
+            rendered_first.contains(&format!("source: {source}")),
+            "{rendered_first}"
+        );
+        assert!(
+            rendered_second.contains(&format!("source: {source}")),
+            "{rendered_second}"
         );
     }
 

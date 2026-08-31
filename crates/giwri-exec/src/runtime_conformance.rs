@@ -142,7 +142,7 @@ fn specimen_graph() -> ValidatedRitual {
 /// under.
 fn graph_with_repair(repair: &str) -> ValidatedRitual {
     let document = format!(
-        r#"giwri_schema = "0.2.2"
+        r#"giwri_schema = "0.2.3"
 
 [ritual]
 name = "least-authority"
@@ -534,6 +534,10 @@ fn every_file(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
             if path.is_dir() {
                 pending.push(path);
             } else {
+                // justification: a conformance harness reading a file it just
+                // enumerated; an unreadable one contributes empty bytes to the
+                // comparison rather than aborting the whole walk.
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
                 found.push((path.clone(), std::fs::read(&path).unwrap_or_default()));
             }
         }

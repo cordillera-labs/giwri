@@ -1,7 +1,0 @@
-{
-  "claim_id": "CLI-M1",
-  "verdict": "valid",
-  "severity": "minor",
-  "title": "[New Dependency] tempfile is promoted to a runtime dependency",
-  "analysis": "The change removes tempfile from [dev-dependencies] and adds it to [dependencies] in crates/giwri-cli/Cargo.toml. This is a real production dependency change: the accompanying comment states that awaken uses TempDir to stage a private execution workspace and relies on its drop behavior for cleanup, so the dependency is needed by runtime code rather than tests alone. Promoting it increases the CLI's resolved and shipped dependency/supply-chain surface and should be treated as an intentional packaging and reproducibility decision. The concern is minor because the dependency is directly justified by the runtime cleanup requirement; retain it if TempDir is the required guarantee, and document or validate the production dependency as part of package review."
-}

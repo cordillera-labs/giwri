@@ -91,6 +91,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MalformedRecordReference(_) => "malformed_record_reference",
         DefinitionErrorKind::UnexpectedRecordKind { .. } => "unexpected_record_kind",
         DefinitionErrorKind::DuplicateTrackedPath { .. } => "duplicate_tracked_path",
+        DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",
     }
 }
 
@@ -162,6 +163,10 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
         CliErrorKind::InvalidRitualName(_) => "invalid_ritual_name",
         CliErrorKind::InvalidProvenanceNote(_) => "invalid_provenance_note",
+        CliErrorKind::ProjectAlreadyInitialized => "project_already_initialized",
+        CliErrorKind::UnwritableProjectConfiguration(_) => "unwritable_project_configuration",
+        CliErrorKind::ProjectNotInitialized => "project_not_initialized",
+        CliErrorKind::NoEnclosingProject => "no_enclosing_project",
     }
 }
 
@@ -411,6 +416,20 @@ mod tests {
         }
     }
 
+    /// A Runtime's declared `source.oci` malformed-reference error (Milestone
+    /// 2.2 O1).
+    #[test]
+    fn every_runtime_source_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[(
+            DefinitionErrorKind::InvalidOciReference(giwri_definition::OciReferenceError::Empty),
+            "invalid_oci_reference",
+        )];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
     /// The V0.0.1 authored Gather surface's document-shape errors.
     #[test]
     fn every_gather_shape_error_kind_has_a_stable_code() {
@@ -631,7 +650,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -698,6 +717,19 @@ mod tests {
                 ),
                 "invalid_provenance_note",
             ),
+            (
+                CliErrorKind::ProjectAlreadyInitialized,
+                "project_already_initialized",
+            ),
+            (
+                CliErrorKind::UnwritableProjectConfiguration(String::new()),
+                "unwritable_project_configuration",
+            ),
+            (
+                CliErrorKind::ProjectNotInitialized,
+                "project_not_initialized",
+            ),
+            (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Cli(CliError::new("x", kind.clone()));

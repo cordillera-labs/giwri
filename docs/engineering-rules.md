@@ -35,6 +35,73 @@ Names such as `common`, `shared`, or `misc` may deserve scrutiny for the same re
 
 The current rule is enforced by `scripts/architecture-check.sh`.
 
+## Typed lints: the dylint seed corpus
+
+Rules that need type information live one tier above the textual architecture
+check, in the dylint library `lints/giwri_lints`, run by `scripts/dylint.sh`
+and enforced in CI beside clippy. Each lint is the mechanized residue of a
+review finding and cites its motivating incident in its own documentation. The
+corpus: `discarded_storage_result` (a storage, effect, or verification outcome
+discarded with `let _ =`; PR #40 finding CWD-F1); `env_empty_fallback` (absent
+environment variables collapsing into empty strings); `effect_result_swallowed`
+(a storage or effect `Result` swallowed into a fallback by `unwrap_or_default`
+/`unwrap_or`, or dropped by a bare `.ok()` statement; the swallow sibling of the
+first rule); and `dropped_verification_report` (a verification report computed
+as a bare statement and never consulted). The last three are ported from the
+corpbook ESLint corpus. A sanctioned exception is
+spelled beside the code it excuses —
+`#[cfg_attr(dylint_lib = "giwri_lints", allow(<lint>))]` with a justification
+comment — inert under ordinary builds and greppable. New lints follow the same
+loop the architecture check uses: incident, rule citing the incident, valid
+and forbidden fixtures under `lints/giwri_lints/ui/`.
+
+## Supply-chain gate
+
+Dependency additions are reviewed mechanically rather than by an honour-system
+sentence. `deny.toml` at the repository root drives `cargo deny check` (locally
+and in CI, beside clippy and dylint): it fails on RustSec advisories and yanked
+crates, restricts licenses to an explicit allow-list, bans external wildcard
+version requirements and unknown sources, and warns on duplicate versions. A new
+or changed dependency that trips any of these is a deliberate decision — widen
+the allow-list, or record an exception — not a silent inclusion. This mechanizes
+the PR #40 dependency-surface review findings (the `[New Dependency]` notes).
+
+`lints/giwri_lints` is excluded from the root workspace (its own
+`[workspace]`, pinned to a separate nightly toolchain) and so is invisible to
+the root `cargo deny check`, yet CI builds it and it carries its own
+dependency graph — including a git dependency on rust-clippy's
+`clippy_utils` at a pinned revision, needed for dylint to reach internal
+clippy APIs. `lints/giwri_lints/deny.toml` gates that graph separately,
+mirroring the root policy's advisories/bans/licenses/sources shape and
+diverging only where that graph actually requires it (the pinned
+rust-clippy git source under `[sources]`, and the small set of additional
+licenses that graph carries); the quality CI job runs
+`cargo deny --manifest-path lints/giwri_lints/Cargo.toml check` beside the
+root gate.
+
+`tools/complexity` is outside the root workspace for the same reason and is
+gated the same way. It is a report-only development tool, which does not make
+its dependency graph exempt: CI builds and runs it, so `tools/complexity/deny.toml`
+holds it to the root policy's shape with an allow-list narrowed to the licenses
+that graph actually carries, and the quality job runs
+`cargo deny --manifest-path tools/complexity/Cargo.toml check` beside the other
+two. The rule this states, once, for any future out-of-workspace member: a
+dependency graph the repository builds is a dependency graph it answers for, and
+excluding a crate from the root workspace excludes it from the root gate rather
+than from the policy.
+
+The permissive licenses those dependencies carry impose one obligation:
+attribution. `scripts/attributions.sh` (cargo-about, config in
+`packaging/about/`) generates `THIRD-PARTY-LICENSES.txt` — every shipped crate
+and its license text — from the same accepted-license set as `deny.toml`. The
+packaging CI job regenerates it fresh and the `.deb` installs it under
+`usr/share/doc/giwri/`, so a distributed build carries its attributions. The
+accepted-license set in `packaging/about/about.toml` is kept in lockstep with
+`deny.toml`'s `allow` (plus the `OR`-alternatives cargo-about needs to resolve
+dual-licensed crates — every identifier in `about.toml` must be either in
+`deny.toml`'s `allow` list or an OR-alternative of a license that is, as
+`about.toml` documents inline).
+
 ## The banned VCS persistence verb has one narrow exemption
 
 `scripts/architecture-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.
@@ -109,6 +176,10 @@ Longitudinal evidence should distinguish at least synthetic challenge witnesses,
 ## Future ratchets
 
 Potential later measured checks include duplication, cyclomatic/cognitive complexity, module size, dependency direction, dependency centrality, and architectural carrying cost. Their thresholds are deliberately not specified before GIWRI has enough code to measure.
+
+Complexity is now **measured** — as a report, not a gate — in three metrics side by side. `scripts/complexity.sh` computes **modified** and **classic** cyclomatic complexity per function with the in-repo `tools/complexity` (a small `syn` tool) and merges in **cognitive** complexity from `rust-code-analysis`; a report-only CI step (`continue-on-error`, never blocking) prints the distribution and the hotspots on every run. Report-only is not the same as silent about its own failures: the measuring tool exits non-zero when it could not read, parse, walk, or emit something, and the script surfaces that as a `WARNING` banner above the distribution so an incomplete dataset is never read as a complete one. The report itself still always exits 0. This is the "measure before setting a threshold" step the paragraph above prescribes.
+
+Classic cyclomatic alone is a size proxy: it charges one decision per `match` arm, so a flat dispatch table (an error-code map, a `Display`, a decoder's tag `match`) scores as high as deeply nested code. **Modified** cyclomatic — McCabe's variant, the same one adopted elsewhere in the org's tooling — counts a whole `match` as a single decision, which is the difference between measuring difficulty and measuring line count (`definition_code` drops from 38 to 2). **Cognitive** complexity penalises nesting rather than counting branches. Reading the report, the two to watch are modified cyclomatic and cognitive; a function high on both (for example `parse` in `ritual.rs`) is genuinely dense, while one high on classic alone is usually reasonable dispatch. No threshold is enforced yet; adopting one is a separate decision made against the report, and would be set from the measured distribution rather than a style-guide number.
 
 When persisted schema/store migrations arrive, transformations that claim reversibility or state preservation should be exercised against representative non-empty fixtures and compared after round trips. Destructive transformations should be explicit rather than smuggled into ordinary shape changes.
 

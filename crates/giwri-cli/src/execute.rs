@@ -28,6 +28,13 @@
 //! as much as the success envelope's, so that a warning about the invocation
 //! stays visible however the command it preceded turns out.
 
+// The rendering convention this module owns: reports and diagnostics written
+// to stdout/stderr tolerate a closed pipe — `giwri ... | head` must not turn a
+// completed command into a failure — so their write results are deliberately
+// discarded. Machine-consumed streams (`--events`) live elsewhere and do NOT
+// share this exemption: their writes propagate.
+#![cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+
 use crate::capture_warning_report::{capture_warnings, warning_line};
 use crate::cli::{Cli, Command, StaticQuestion, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
@@ -160,7 +167,10 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 let _ = writeln!(err, "--json and --events cannot both be given");
                 return ExitCode::from(EXIT_USAGE);
             }
-            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            let project_root = match resolved_project(&cli, out, err) {
+                Ok(root) => root,
+                Err(reported) => return reported,
+            };
             return report_awaken(
                 cli.json,
                 &project_root,
@@ -173,19 +183,19 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 err,
             );
         }
-        Command::Capture => {
+        Command::Init => {
             let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
-            return report_capture(cli.json, &project_root, out, err);
+            let rendered = crate::init_command::run(cli.json, &project_root);
+            return report_rendered(rendered, cli.json, out, err);
         }
-        Command::Publish { tree_digest, to } => {
-            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
-            return match crate::publish_command::run(cli.json, &project_root, tree_digest, to) {
-                Ok((rendered, sound)) => {
-                    let _ = writeln!(out, "{rendered}");
-                    ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
-                }
+        Command::Capture => {
+            return match crate::project_resolution::resolve_project(cli.project.as_deref()) {
+                Ok(root) => report_capture(cli.json, &root, out, err),
                 Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
             };
+        }
+        Command::Publish { tree_digest, to } => {
+            return dispatch_publish(&cli, tree_digest, to, out, err);
         }
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
@@ -198,7 +208,10 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         // either is resolved.
         Command::Why { file, question } => match question.target() {
             WhyTarget::Recorded(recorded, id) => {
-                let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+                let project_root = match resolved_project(&cli, out, err) {
+                    Ok(root) => root,
+                    Err(reported) => return reported,
+                };
                 return report_recorded_why(cli.json, &project_root, recorded, id, out, err);
             }
             WhyTarget::Static(question) => (file, DocumentCommand::Why(question)),
@@ -275,18 +288,15 @@ fn report_awaken(
     let render_json = json || events;
     let mut warnings = Vec::new();
     // For the execution surface `--project` is the project root, not a
-    // configuration file, and the root's `giwri.toml` is optional here: an
-    // absent configuration means no Capture boundary and nothing to warn
-    // about, while one that is present but will not load fails the
-    // invocation exactly as `capture` refuses it — before any execution
-    // begins. When it does load, its useless Capture narrowings seed the
-    // warning channel [`crate::awaken_command::run`] appends to.
-    let config_path = project_root.join("giwri.toml");
-    if config_path.exists() {
-        match load_project(&config_path) {
-            Ok(config) => warnings = capture_warnings(&config),
-            Err(error) => return report_error(&error, render_json, warnings, out, err),
-        }
+    // configuration file — and a root only reaches here after resolution by
+    // its `giwri.toml` marker, so that file is read unconditionally: one
+    // that will not load fails the invocation exactly as `capture` refuses
+    // it, before any execution begins. When it loads, its useless Capture
+    // narrowings seed the warning channel [`crate::awaken_command::run`]
+    // appends to.
+    match load_project(&project_root.join("giwri.toml")) {
+        Ok(config) => warnings = capture_warnings(&config),
+        Err(error) => return report_error(&error, render_json, warnings, out, err),
     }
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
     let result = crate::awaken_command::run(
@@ -426,6 +436,57 @@ fn report_error(
 /// `warnings` rides along only in the machine envelope; the human report has
 /// already had them printed to stderr, so that they are visible even when the
 /// command that follows goes on to fail.
+/// Resolves the project and publishes `tree_digest` to `to`, reporting as
+/// every command reports.
+fn dispatch_publish(
+    cli: &Cli,
+    tree_digest: &str,
+    to: &Path,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let project_root = match resolved_project(cli, out, err) {
+        Ok(root) => root,
+        Err(reported) => return reported,
+    };
+    match crate::publish_command::run(cli.json, &project_root, tree_digest, to) {
+        Ok((rendered, sound)) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+/// The initialized project root this invocation operates on, or the exit
+/// code its refusal was already reported as.
+fn resolved_project(
+    cli: &Cli,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<PathBuf, ExitCode> {
+    crate::project_resolution::resolve_project(cli.project.as_deref())
+        .map_err(|error| report_error(&error, cli.json, Vec::new(), out, err))
+}
+
+/// Reports a project command whose success is one rendered line: the
+/// rendering on stdout and success, or the located error as every command
+/// reports one.
+fn report_rendered(
+    rendered: Result<String, GiwriError>,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match rendered {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, json, Vec::new(), out, err),
+    }
+}
+
 pub(crate) fn render_success<T: Serialize>(
     json: bool,
     warnings: Vec<MachineWarning>,
@@ -614,7 +675,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.2.2\"\n");
+        let broken_project = fixture("giwri_schema = \"0.2.3\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -629,7 +690,7 @@ mod tests {
     #[test]
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let project = fixture("giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n");
+        let project = fixture("giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -644,7 +705,7 @@ mod tests {
     /// A `giwri.toml` whose `exclude` entry refines none of its `include`
     /// entries: valid path-scope algebra that narrows nothing.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n",
+        "giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n",
         "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
     );
 
@@ -739,7 +800,7 @@ mod tests {
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -750,7 +811,7 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -898,11 +959,11 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -1074,11 +1135,11 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -1217,6 +1278,83 @@ mod tests {
         );
     }
 
+    /// Every project-state command requires an initialized root: an explicit
+    /// `--project` naming a directory with no `giwri.toml` is one refusal,
+    /// spelled identically across the commands that resolve a project.
+    #[test]
+    fn project_commands_refuse_an_uninitialized_explicit_root() {
+        let bare = tempfile::TempDir::new().unwrap();
+        let root = bare.path().to_str().unwrap().to_owned();
+        let ritual = bare.path().join("r.toml");
+        std::fs::write(&ritual, "").unwrap();
+        let ritual = ritual.to_str().unwrap().to_owned();
+        let waking = "01a04a1b-7343-71c2-8e05-21e9e50ed142";
+        let commands: [&[&str]; 3] = [
+            &["giwri", "--json", "--project", &root, "awaken", &ritual],
+            &[
+                "giwri",
+                "--json",
+                "--project",
+                &root,
+                "why",
+                "waking",
+                waking,
+            ],
+            &[
+                "giwri",
+                "--json",
+                "--project",
+                &root,
+                "publish",
+                "b3:00",
+                "--to",
+                "/tmp/x",
+            ],
+        ];
+        for args in commands {
+            let (stdout, _, status) = run_args_with_status(args);
+            let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(
+                value["error"]["code"], "project_not_initialized",
+                "{args:?}: {stdout}"
+            );
+            assert_eq!(
+                format!("{status:?}"),
+                format!("{:?}", ExitCode::from(EXIT_FAILURE))
+            );
+        }
+    }
+
+    #[test]
+    fn init_writes_a_starter_and_reports_it_and_refuses_a_second_time() {
+        let project = tempfile::TempDir::new().unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "init",
+        ]);
+        assert!(stdout.starts_with("initialized project '"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "init",
+        ]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("never overwrites"), "{stderr}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
     #[test]
     fn capture_reports_a_human_summary_and_exits_success() {
         let (project, _) = awaken_project();
@@ -1235,7 +1373,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_reports_a_machine_error_envelope_when_the_project_configuration_is_unreadable() {
+    fn capture_reports_a_machine_error_envelope_when_the_project_is_not_initialized() {
         let project = tempfile::TempDir::new().unwrap();
         let (stdout, stderr, status) = run_args_with_status(&[
             "giwri",
@@ -1246,7 +1384,7 @@ mod tests {
         ]);
         assert!(stderr.is_empty());
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(value["error"]["code"], "unreadable_file");
+        assert_eq!(value["error"]["code"], "project_not_initialized");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))
@@ -1343,14 +1481,22 @@ mod tests {
         );
     }
 
-    /// The execution surface treats a project root's `giwri.toml` as
-    /// optional: an absent configuration means no Capture narrowing and no
-    /// warnings, never a refusal — `awaken` needs no configuration at all.
+    /// A configuration that narrows nothing warns of nothing: an initialized
+    /// root whose `giwri.toml` carries no `[capture]` section runs `awaken`
+    /// with an empty warning channel. (A root with no `giwri.toml` at all is
+    /// not a quieter case of this — it is an uninitialized project, refused
+    /// as `project_not_initialized` and pinned by
+    /// [`project_commands_refuse_an_uninitialized_explicit_root`].)
     #[test]
-    fn awaken_without_a_project_configuration_runs_with_no_warnings() {
+    fn awaken_without_capture_narrowing_runs_with_no_warnings() {
         let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
+            "giwri_schema = \"0.2.3\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -1365,13 +1511,28 @@ mod tests {
             "--unsandboxed",
         ]);
         assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
-        assert!(
-            stderr.is_empty(),
-            "an absent configuration warns of nothing"
-        );
+        assert!(stderr.is_empty(), "no narrowing, nothing to warn about");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// A `giwri.toml` that resolves the project (the marker exists) but will
+    /// not load fails the Capture through the same reporting path that
+    /// carries its warnings, with the loader's own located code.
+    #[test]
+    fn capture_with_a_malformed_configuration_is_a_located_error_envelope() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "giwri_schema = ").unwrap();
+        let root = project.path().to_str().unwrap();
+        let (stdout, _, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture"]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "syntax", "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
         );
     }
 

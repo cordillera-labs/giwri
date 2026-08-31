@@ -22,7 +22,7 @@ In particular:
 - the machine that executed an operation does not identify the person or agent that requested it;
 - the CLI or API used to request an operation is not itself normally the principal;
 - the principal that records or imports existing content is not thereby proven to be the author of that content;
-- a workflow Waking that immediately causes an effect is causal provenance, not proof that the human or agent that originally started the graph personally performed the effect;
+- a workflow operation's immediate causal fact — a Waking for payload execution or a boundary Activation for engine-side Capture/Publish — is causal provenance, not proof that the human or agent that originally started the graph personally performed every downstream operation;
 - preserved immutable content does not acquire an author merely because one principal happened to preserve it.
 
 ## Principal identity
@@ -150,7 +150,7 @@ DirectInvocation
 WorkflowInvocation
     graph_instance: GraphInstanceId
     activation: ActivationId
-    waking: WakingId
+    waking?: WakingId    # present for Waking-caused operations; absent for boundary Activation operations
 
 ServiceInvocation
     service/request context where represented
@@ -158,13 +158,13 @@ ServiceInvocation
 
 Exact record shapes and interface vocabulary remain open.
 
-For workflow-caused actions, the Waking is the immediate causal fact. GIWRI should retain that causal chain rather than flattening the event into a claim that the principal which originally started the graph personally performed every downstream action.
+For workflow-caused actions, the immediate causal fact is the closest authoritative execution obligation that actually caused the operation. For payload-mediated activity that is a Waking; for an engine-side boundary Summon there is no Waking, so the boundary Activation is the immediate cause. GIWRI should retain that causal chain rather than flattening the event into a claim that the principal which originally started the graph personally performed every downstream action.
 
 For example:
 
 ```text
 Publish P9
-    immediate cause = Waking W17
+    immediate cause = Activation A17 (Publish boundary Summon)
     executor = E8
 
 GraphInstance G4
@@ -175,7 +175,7 @@ A query can then answer separately:
 
 ```text
 why did P9 happen?
-    -> Waking W17 in GraphInstance G4
+    -> Publish Activation A17 in GraphInstance G4
 
 who initiated the authority chain, where known?
     -> human H3
@@ -184,11 +184,11 @@ where was P9 performed?
     -> ExecutorInstance E8
 ```
 
-This does not grant a Waking ambient authority over GIWRI administrative/history operations. Existing capability rules remain authoritative: workflow execution may exercise only authority explicitly granted by the workflow/host boundary.
+This does not grant a Waking or boundary Activation ambient authority over GIWRI administrative/history operations. Existing capability and boundary-operation rules remain authoritative: workflow execution may exercise only authority explicitly granted by the workflow/host boundary.
 
 ## Preserve, Record, Capture, and Publish
 
-Principal evidence attaches to historical operations where an authority-bearing observation or effect is meaningful. It does not contaminate immutable value identity.
+Principal evidence attaches to historical operations where an authority-bearing observation or external transition is meaningful. It does not contaminate immutable value identity.
 
 ### Preserve
 
@@ -210,22 +210,23 @@ For example, a human may record an imported RitualRevision whose source author r
 
 **Capture** observes external mutable state, preserves the resulting immutable content, and records the observation.
 
-The Capture observation should carry the principal that initiated or authorized the observation where known, plus its invocation/cause and executor as applicable. The external source/root/scope being observed is separate source provenance.
+The Capture observation should carry the principal that initiated or authorized the observation where known, plus its invocation/cause and executor as applicable. The GraphInstance-admission Capture is caused by instance admission; an explicit Capture Summon is caused by its boundary Activation. The external source/root/scope being observed is separate source provenance.
 
 Two independent Captures may therefore have different principals and observation identities while referring to the same captured immutable tree.
 
 ### Publish
 
-**Publish** applies selected immutable state to external mutable state and is an explicit effect.
+**Publish** applies selected immutable state to external mutable state as an engine-side external transition. It is not Waking effect authority.
 
-A Publish/effect-attempt record should distinguish:
+A Publish-attempt record should distinguish:
 
-- the principal that authorized/requested the effect, where known;
-- the immediate invocation/causal context;
+- the principal that authorized/requested the transition, where known;
+- the immediate invocation/causal context, including the boundary Activation for a Publish Summon;
 - the `ExecutorInstanceId` that physically performed the attempt;
-- the immutable source and captured destination/pre-state evidence required by Publish semantics.
+- the immutable source and captured destination/pre-state evidence required by the active Publish mode;
+- the confirmed, failed, or `publish_ambiguous` outcome and any established progress evidence required by [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
 
-Principal identity does not replace effect causality or executor identity. An optional Publish message is additional explanatory provenance under [`operation-message-semantics.md`](operation-message-semantics.md); its source must remain distinguishable between direct invocation and a message authored in the pinned Ritual definition.
+Principal identity does not replace Publish causality or executor identity. An optional Publish message is additional explanatory provenance under [`operation-message-semantics.md`](operation-message-semantics.md); its source must remain distinguishable between direct invocation and a message authored in the pinned Ritual definition.
 
 ## Authorship and imported content
 

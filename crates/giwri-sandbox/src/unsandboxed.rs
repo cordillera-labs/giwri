@@ -58,6 +58,22 @@ impl Sandbox for Unsandboxed {
 
     fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
         spec.validate()?;
+        if !spec.runtime().is_empty() {
+            // The one authorization this implementation must not approximate.
+            // Everything else it omits it omits *downwards*: an unbound scope
+            // leaves the payload seeing more host than it should, which is
+            // recorded on the Waking as `SandboxKind::Unsandboxed` and compared
+            // against nothing. A Runtime realization is not like that. Ignoring
+            // it would run the payload against this host's `/usr` and `/lib`
+            // while the Waking records the realization it never used, which is
+            // the one thing a hermetic Runtime exists to make impossible.
+            return Err(SandboxError::Refused(
+                "a Runtime realization projects userspace that only a private mount namespace can \
+                 supply: the development implementation would run the payload against this host's \
+                 own userspace instead, and record a realization it never used"
+                    .to_owned(),
+            ));
+        }
         let Some((program, arguments)) = spec.argv().split_first() else {
             return Err(SandboxError::Refused(
                 "the development implementation has no payload to run: the no-payload form \
@@ -274,6 +290,35 @@ mod tests {
             Unsandboxed::new().launch(&unwritable_error),
             Err(SandboxError::Refused(_))
         ));
+    }
+
+    /// The one thing this implementation refuses rather than omits. Everything
+    /// else it leaves out leaves the payload with *more* than a sandbox would
+    /// give it, recorded as [`SandboxKind::Unsandboxed`]. Running a payload
+    /// against this host's userspace while its Waking records a hermetic
+    /// realization is not that: it is a Waking whose recorded Runtime is a
+    /// fiction.
+    #[test]
+    fn a_runtime_realization_is_refused_rather_than_run_against_the_hosts_own_userspace() {
+        let scratch = tempfile::tempdir().unwrap();
+        let projected =
+            spec(scratch.path(), "true").projecting(vec![crate::spec::RuntimeProjection::new(
+                scratch.path().join("rootfs"),
+                PathBuf::from("/"),
+            )]);
+        let refused = refusal(&projected);
+        assert!(
+            refused.contains("only a private mount namespace can supply"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("record a realization it never used"),
+            "{refused}"
+        );
+
+        spec(scratch.path(), "true")
+            .validate()
+            .expect("a bootstrap realization projects nothing and is unaffected");
     }
 
     #[test]

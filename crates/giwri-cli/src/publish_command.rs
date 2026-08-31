@@ -163,7 +163,7 @@ mod tests {
         let registry =
             DurableRecordRegistry::observed_by(project_root, content.clone(), observation).unwrap();
         let config =
-            ProjectConfig::parse("giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n").unwrap();
+            ProjectConfig::parse("giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n").unwrap();
         let outcome = capture(
             project_root,
             &config,

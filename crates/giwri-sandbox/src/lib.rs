@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! engine
-//!   |  Command::spawn, one text request piped to standard input
+//!   |  Command::spawn, one text request written on its standard input
 //!   v
 //! stage 1  (giwri-sandbox-helper)
 //!   |    PR_SET_PDEATHSIG(SIGKILL)        -> dies with the engine
@@ -23,7 +23,8 @@
 //! stage 2  (the same binary, PID 1 of the new PID namespace)
 //!   |    PR_SET_PDEATHSIG(SIGKILL)        -> its death collapses the namespace
 //!   |    make the inherited mount tree private
-//!   |    tmpfs root; binds; read-only remount pass; tmpfs /tmp; minimal /dev
+//!   |    tmpfs root; the Runtime realization's userspace, read-only
+//!   |    binds; read-only remount pass; tmpfs /tmp; minimal /dev
 //!   |    mount /proc  <- BEFORE pivot_root
 //!   |    pivot_root; detach the old root
 //!   |    Landlock ruleset; setrlimit; host name
@@ -82,6 +83,7 @@ mod boundary;
 mod failure;
 mod installation;
 mod protocol;
+mod runtime_projection;
 mod spec;
 
 #[cfg(target_os = "linux")]
@@ -103,9 +105,10 @@ pub use protocol::{
     BUILD_FINGERPRINT, HelperReport, PROTOCOL_VERSION, ProtocolError, decode_report,
     decode_request, encode_payload_started, encode_report, encode_request, payload_started,
 };
+pub use runtime_projection::{PIVOT_PARKING, ProjectedEntry, ProjectionFailure, projected_entries};
 pub use spec::{
-    DeliveredSecret, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
-    SecretDelivery, Writability,
+    DeliveredSecret, GIWRI_FACILITIES, NetworkAuthority, OutputRouting, ResourceCeiling,
+    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
 };
 
 #[cfg(target_os = "linux")]

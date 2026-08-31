@@ -1,0 +1,78 @@
+{
+  "attempt": 1,
+  "plan": {
+    "reason": "Root/meta files and dated agent-plans grouped separately; docs split by concern into execution/control/storage semantics vs. history/persistence/tooling docs, following the reference usage graph's dense cross-links within each cluster.",
+    "shards": [
+      {
+        "estimated_input_tokens": 175928,
+        "files": [
+          "CLAUDE.md",
+          "DEFERRED.md",
+          "FUTURE_SCALING_CONCERNS.md",
+          "README.md",
+          "agent-plans/2026-08-27-m2.1-runtime-implementation-plan.md",
+          "agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md",
+          "agent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md",
+          "agent-plans/2026-08-28-m2.1-r7-inspection-cli.md",
+          "agent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md",
+          "agent-plans/2026-08-29-boundary-summons-plan.md",
+          "agent-plans/2026-08-29-payload-user-identity-plan.md",
+          "agent-plans/2026-08-29-plan-review-process-plan.md",
+          "agent-plans/2026-08-30-content-index-and-file-publish-plan.md",
+          "agent-plans/2026-08-30-dylint-seed-corpus-plan.md",
+          "agent-plans/2026-08-30-pr40-triage-fixes-plan.md",
+          "agent-plans/2026-08-30-property-testing-and-fuzzing-design.md",
+          "agent-plans/2026-08-30-supply-chain-and-lint-expansion-plan.md"
+        ],
+        "name": "root-and-agent-plans"
+      },
+      {
+        "estimated_input_tokens": 164998,
+        "files": [
+          "docs/architecture-freeze-synthesis.md",
+          "docs/authored-surface-schema.md",
+          "docs/boundary-summon-semantics.md",
+          "docs/control-execution-semantics.md",
+          "docs/effect-ambiguity-and-retry-semantics.md",
+          "docs/effect-authority-semantics.md",
+          "docs/engineering-rules.md",
+          "docs/execution-identity-and-environment.md",
+          "docs/execution-sandbox-isolation.md",
+          "docs/fault-injection-semantics-and-conformance.md",
+          "docs/gather-population-record-encoding.md",
+          "docs/portable-tree-and-effect-semantics.md",
+          "docs/state-transition-and-dataflow-semantics.md",
+          "docs/storage-and-execution-view-semantics.md",
+          "docs/technical-spec.md",
+          "docs/waking-host-filesystem-boundary.md"
+        ],
+        "name": "execution-control-and-storage-semantics"
+      },
+      {
+        "estimated_input_tokens": 132501,
+        "files": [
+          "docs/git-interoperability-and-lifecycle-hooks.md",
+          "docs/history-identity-vocabulary.md",
+          "docs/observation-timing-semantics.md",
+          "docs/oci-runtime-cache-integrity.md",
+          "docs/operation-message-semantics.md",
+          "docs/packaging-and-host-integration.md",
+          "docs/persistence-schema-freeze-requirements.md",
+          "docs/principal-and-invocation-provenance.md",
+          "docs/record-registry-semantics.md",
+          "docs/retention-residency-and-archive-semantics.md",
+          "docs/roadmap.md",
+          "docs/runtime-environment-and-secret-semantics.md",
+          "docs/runtime-provider-milestone-sequencing.md",
+          "docs/terminology-design-principle.md",
+          "docs/workflow-tooling-failure-matrix-research.md",
+          "docs/workflow-tooling-failure-matrix.md"
+        ],
+        "name": "history-persistence-and-tooling-docs"
+      }
+    ],
+    "status": "ok"
+  },
+  "raw_output": "{\"duration_api_ms\":46587,\"stop_reason\":\"end_turn\",\"session_id\":\"a15499d6-fba9-4720-b6e1-05bf3e0bfa87\",\"total_cost_usd\":0.34310720000000006,\"usage\":{\"input_tokens\":6,\"cache_creation_input_tokens\":53877,\"cache_read_input_tokens\":174276,\"output_tokens\":5950,\"output_tokens_details\":{\"thinking_tokens\":3703},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":53877,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":1147,\"cache_read_input_tokens\":76497,\"cache_creation_input_tokens\":1794,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1794},\"type\":\"message\"}],\"speed\":\"standard\"},\"modelUsage\":{\"claude-haiku-4-5-20251001\":{\"inputTokens\":33152,\"outputTokens\":16,\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":0,\"webSearchRequests\":0,\"costUSD\":0.033232,\"contextWindow\":200000,\"maxOutputTokens\":32000,\"canonicalModel\":\"claude-haiku-4-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"},\"claude-sonnet-5\":{\"inputTokens\":6,\"outputTokens\":5950,\"cacheReadInputTokens\":174276,\"cacheCreationInputTokens\":53877,\"webSearchRequests\":0,\"costUSD\":0.3098752,\"contextWindow\":1000000,\"maxOutputTokens\":64000,\"canonicalModel\":\"claude-sonnet-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[{\"tool_name\":\"Bash\",\"tool_use_id\":\"toolu_01QLCHypn8U9hewFUQtmRy3W\",\"tool_input\":{\"command\":\"cat <<'EOF' | wc -l\\nCLAUDE.md\\nDEFERRED.md\\nFUTURE_SCALING_CONCERNS.md\\nREADME.md\\nagent-plans/2026-08-27-m2.1-runtime-implementation-plan.md\\nagent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md\\nagent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md\\nagent-plans/2026-08-28-m2.1-r7-inspection-cli.md\\nagent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md\\nagent-plans/2026-08-29-boundary-summons-plan.md\\nagent-plans/2026-08-29-payload-user-identity-plan.md\\nagent-plans/2026-08-29-plan-review-process-plan.md\\nagent-plans/2026-08-30-content-index-and-file-publish-plan.md\\nagent-plans/2026-08-30-dylint-seed-corpus-plan.md\\nagent-plans/2026-08-30-pr40-triage-fixes-plan.md\\nagent-plans/2026-08-30-property-testing-and-fuzzing-design.md\\nagent-plans/2026-08-30-supply-chain-and-lint-expansion-plan.md\\ndocs/architecture-freeze-synthesis.md\\ndocs/authored-surface-schema.md\\ndocs/boundary-summon-semantics.md\\ndocs/control-execution-semantics.md\\ndocs/effect-ambiguity-and-retry-semantics.md\\ndocs/effect-authority-semantics.md\\ndocs/engineering-rules.md\\ndocs/execution-identity-and-environment.md\\ndocs/execution-sandbox-isolation.md\\ndocs/fault-injection-semantics-and-conformance.md\\ndocs/gather-population-record-encoding.md\\ndocs/git-interoperability-and-lifecycle-hooks.md\\ndocs/history-identity-vocabulary.md\\ndocs/observation-timing-semantics.md\\ndocs/oci-runtime-cache-integrity.md\\ndocs/operation-message-semantics.md\\ndocs/packaging-and-host-integration.md\\ndocs/persistence-schema-freeze-requirements.md\\ndocs/portable-tree-and-effect-semantics.md\\ndocs/principal-and-invocation-provenance.md\\ndocs/record-registry-semantics.md\\ndocs/retention-residency-and-archive-semantics.md\\ndocs/roadmap.md\\ndocs/runtime-environment-and-secret-semantics.md\\ndocs/runtime-provider-milestone-sequencing.md\\ndocs/state-transition-and-dataflow-semantics.md\\ndocs/storage-and-execution-view-semantics.md\\ndocs/technical-spec.md\\ndocs/terminology-design-principle.md\\ndocs/waking-host-filesystem-boundary.md\\ndocs/workflow-tooling-failure-matrix-research.md\\ndocs/workflow-tooling-failure-matrix.md\\nEOF\"}}],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":3,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"status\\\":\\\"ok\\\",\\\"shards\\\":[{\\\"name\\\":\\\"root-and-agent-plans\\\",\\\"files\\\":[\\\"CLAUDE.md\\\",\\\"DEFERRED.md\\\",\\\"FUTURE_SCALING_CONCERNS.md\\\",\\\"README.md\\\",\\\"agent-plans/2026-08-27-m2.1-runtime-implementation-plan.md\\\",\\\"agent-plans/2026-08-27-m2.2-oci-runtime-provider-plan.md\\\",\\\"agent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md\\\",\\\"agent-plans/2026-08-28-m2.1-r7-inspection-cli.md\\\",\\\"agent-plans/2026-08-28-m2.2-o0-oci-tooling-spike.md\\\",\\\"agent-plans/2026-08-29-boundary-summons-plan.md\\\",\\\"agent-plans/2026-08-29-payload-user-identity-plan.md\\\",\\\"agent-plans/2026-08-29-plan-review-process-plan.md\\\",\\\"agent-plans/2026-08-30-content-index-and-file-publish-plan.md\\\",\\\"agent-plans/2026-08-30-dylint-seed-corpus-plan.md\\\",\\\"agent-plans/2026-08-30-pr40-triage-fixes-plan.md\\\",\\\"agent-plans/2026-08-30-property-testing-and-fuzzing-design.md\\\",\\\"agent-plans/2026-08-30-supply-chain-and-lint-expansion-plan.md\\\"]},{\\\"name\\\":\\\"execution-control-and-storage-semantics\\\",\\\"files\\\":[\\\"docs/architecture-freeze-synthesis.md\\\",\\\"docs/authored-surface-schema.md\\\",\\\"docs/boundary-summon-semantics.md\\\",\\\"docs/control-execution-semantics.md\\\",\\\"docs/effect-ambiguity-and-retry-semantics.md\\\",\\\"docs/effect-authority-semantics.md\\\",\\\"docs/engineering-rules.md\\\",\\\"docs/execution-identity-and-environment.md\\\",\\\"docs/execution-sandbox-isolation.md\\\",\\\"docs/fault-injection-semantics-and-conformance.md\\\",\\\"docs/gather-population-record-encoding.md\\\",\\\"docs/portable-tree-and-effect-semantics.md\\\",\\\"docs/state-transition-and-dataflow-semantics.md\\\",\\\"docs/storage-and-execution-view-semantics.md\\\",\\\"docs/technical-spec.md\\\",\\\"docs/waking-host-filesystem-boundary.md\\\"]},{\\\"name\\\":\\\"history-persistence-and-tooling-docs\\\",\\\"files\\\":[\\\"docs/git-interoperability-and-lifecycle-hooks.md\\\",\\\"docs/history-identity-vocabulary.md\\\",\\\"docs/observation-timing-semantics.md\\\",\\\"docs/oci-runtime-cache-integrity.md\\\",\\\"docs/operation-message-semantics.md\\\",\\\"docs/packaging-and-host-integration.md\\\",\\\"docs/persistence-schema-freeze-requirements.md\\\",\\\"docs/principal-and-invocation-provenance.md\\\",\\\"docs/record-registry-semantics.md\\\",\\\"docs/retention-residency-and-archive-semantics.md\\\",\\\"docs/roadmap.md\\\",\\\"docs/runtime-environment-and-secret-semantics.md\\\",\\\"docs/runtime-provider-milestone-sequencing.md\\\",\\\"docs/terminology-design-principle.md\\\",\\\"docs/workflow-tooling-failure-matrix-research.md\\\",\\\"docs/workflow-tooling-failure-matrix.md\\\"]}],\\\"reason\\\":\\\"Root/meta files and dated agent-plans grouped separately; docs split by concern into execution/control/storage semantics vs. history/persistence/tooling docs, following the reference usage graph's dense cross-links within each cluster.\\\"}\",\"ttft_ms\":17340,\"type\":\"result\",\"duration_ms\":45393,\"uuid\":\"a1b3ab07-2e84-4ce2-9d93-6ce596e4f4af\",\"ttft_stream_ms\":1443,\"time_to_request_ms\":93,\"queued_turn_count\":0}\n",
+  "raw_output_truncated": false
+}

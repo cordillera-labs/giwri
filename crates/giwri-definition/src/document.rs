@@ -22,7 +22,7 @@ use std::fmt;
 /// major, a breaking change to the surface the minor while the major is 0,
 /// and a backward-compatible addition the patch. `1.0.0` is reserved for the
 /// complete public release.
-pub const SCHEMA_VERSION: &str = "0.2.2";
+pub const SCHEMA_VERSION: &str = "0.2.3";
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.
@@ -270,6 +270,34 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // A named Runtime's optional `source` moves the Ritual surface: it is a
+    // backward-compatible addition (Milestone 2.2 O1) naming which provider
+    // realizes the Runtime's userspace and that provider's own reference, so
+    // the authored constant advances by patch rather than by minor, exactly as
+    // R4's `env` and R5's `secrets` did. A Runtime with no `source` keeps
+    // meaning the bootstrap/host realization, byte-identical to before this
+    // row. The overlay and project surfaces are untouched, so both versions
+    // deliberately stay where they were.
+    (
+        "0.2.3",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 2,
+                patch: 3,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
 /// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
@@ -380,7 +408,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.2.2\"\n",
+                "giwri_schema = \"0.2.3\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -396,7 +424,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.2.2\"\n",
+                "giwri_schema = \"0.2.3\"\n",
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -417,14 +445,14 @@ mod tests {
 
         assert_eq!(ritual.default_runtime, Some(name("offline")));
         let fetch = &ritual.summons[&name("fetch-sources")];
-        assert_eq!(fetch.runtime, Some(name("fetch")));
+        assert_eq!(fetch.runtime, Some(name("networked")));
         assert_eq!(
             fetch.timeout,
             Some(AuthoredDuration::parse("5m").unwrap()),
             "one attempt's ceiling stays authored on the Summon"
         );
 
-        let fetch_runtime = &ritual.runtimes[&name("fetch")];
+        let fetch_runtime = &ritual.runtimes[&name("networked")];
         let offline = &ritual.runtimes[&name("offline")];
         assert_eq!(fetch_runtime.capabilities, vec![Capability::Network]);
         assert!(offline.capabilities.is_empty());
@@ -432,7 +460,7 @@ mod tests {
         assert_eq!(
             fetch.effective_ambiguous_retry(fetch_runtime),
             AmbiguousRetry::Unsafe,
-            "AR-02: declared network and effect authority derive the conservative default"
+            "AR-02: declared network authority derives the conservative default"
         );
         assert_eq!(
             ritual.summons[&name("build")].effective_ambiguous_retry(offline),
@@ -467,10 +495,10 @@ mod tests {
                 .iter()
                 .map(|binding| binding.kind)
                 .collect::<Vec<_>>(),
-            vec![BindingKind::Read, BindingKind::Effect, BindingKind::Create]
+            vec![BindingKind::Read, BindingKind::Create]
         );
         assert_eq!(fetch.bindings[0].path.as_node(), "/config/sources.lock");
-        assert_eq!(fetch.bindings[2].path.to_authored(), "/workspace/");
+        assert_eq!(fetch.bindings[1].path.to_authored(), "/workspace/");
         assert_eq!(
             fetch.inputs[0].source,
             InputSource::Resolution(SlotRef::parse("project.capture").unwrap()),
@@ -745,6 +773,26 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.2.3",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 2,
+                            patch: 3
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
@@ -752,15 +800,17 @@ mod tests {
         // a relation between rows rather than as prose: the first bump moves
         // two domains and leaves the third where it was, the second moves only
         // the Ritual surface and leaves both others where they were, and the
-        // third — the R4 `env` addition — and fourth — the R5 `secrets`
-        // addition — do the same.
-        assert_eq!(SCHEMA_TABLE.len(), 5);
-        let (first, second, third, fourth, fifth) = (
+        // third — the R4 `env` addition — fourth — the R5 `secrets`
+        // addition — and fifth — the Milestone 2.2 O1 `source` addition — do
+        // the same.
+        assert_eq!(SCHEMA_TABLE.len(), 6);
+        let (first, second, third, fourth, fifth, sixth) = (
             SCHEMA_TABLE[0].1,
             SCHEMA_TABLE[1].1,
             SCHEMA_TABLE[2].1,
             SCHEMA_TABLE[3].1,
             SCHEMA_TABLE[4].1,
+            SCHEMA_TABLE[5].1,
         );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
@@ -794,6 +844,15 @@ mod tests {
             (fourth.fault_overlay, fourth.project),
             (fifth.fault_overlay, fifth.project),
             "and, again, move neither of the domains they do not touch"
+        );
+        assert_ne!(
+            fifth.ritual, sixth.ritual,
+            "a Runtime's optional provider source moves the Ritual surface"
+        );
+        assert_eq!(
+            (fifth.fault_overlay, fifth.project),
+            (sixth.fault_overlay, sixth.project),
+            "and, again, moves neither of the domains it does not touch"
         );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,
@@ -856,7 +915,7 @@ mod tests {
             SCHEMA_TABLE.iter().any(|(version, _)| *version == "0.0.1"),
             "the precondition of the next assertion: history retains the row"
         );
-        for version in ["0.0.0", "0.0.1", "0.0.2", "1.0.0"] {
+        for version in ["0.0.0", "0.0.1", "0.0.2", "0.2.2", "1.0.0"] {
             let rejected = RitualDocument::parse(&authored(version)).err().unwrap();
             assert_eq!(
                 (version, rejected.kind()),
@@ -988,7 +1047,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.2.2\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.2.3\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

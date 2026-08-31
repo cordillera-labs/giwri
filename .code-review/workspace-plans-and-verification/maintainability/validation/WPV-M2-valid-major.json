@@ -1,7 +1,0 @@
-{
-  "claim_id": "WPV-M2",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "Architecture-check method exemption admits arbitrary local `commit` calls",
-  "analysis": "The architecture check is vulnerable to the stated false negative. In scripts/architecture-check.sh, the sed filter globally replaces every textual occurrence matching .commit( with an exempt marker before the remaining line is scanned. That pattern identifies only syntax, not whether the receiver is a permitted third-party adapter or a GIWRI-authored type. Consequently, a locally defined method such as fn commit(&self) and a call such as transaction.commit() are treated as allowed, even though the check is intended to reject the vocabulary. The existing residue scan prevents an exempt occurrence from hiding a second occurrence on the same line, but it does not address this receiver/type ambiguity. A locally declared method-and-call fixture should be added, and the exemption should be narrowed to explicitly approved forms or locations (or its lexical limitation should be documented). The issue is a real bypass in a blocking architecture check and merits major severity."
-}

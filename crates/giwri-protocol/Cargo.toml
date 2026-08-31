@@ -2,6 +2,7 @@
 name = "giwri-protocol"
 description = "Versioned machine-readable protocol types for GIWRI"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

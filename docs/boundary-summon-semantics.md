@@ -1,0 +1,282 @@
+# Boundary Summon semantics
+
+**Status:** normative architecture, 2026-08-29; implementation pending  
+**Scope:** GraphInstance admission Capture, explicit Capture Summons, Publish Summons, the project Capture authority envelope, Publish ambiguity, preservation-first publication, executor locality, and the relationship of these engine-side transitions to ordinary command Summons  
+**Non-goals:** Waking effect interfaces such as devices/sockets/IPC; direct host-filesystem access from a Waking; implementation of merge/force Publish; remote-executor boundary operations; changing Capture/Publish codecs or tree identity
+
+The central architecture laws are:
+
+> **Filesystem bindings describe a Waking's private view. Runtime capabilities and future typed interfaces describe Waking external-effect authority. Capture and Publish are engine-side mutable/immutable filesystem transitions. These are separate authoring and execution dimensions.**
+
+> **The project `[capture]` configuration is the maximum authority to import project filesystem state. A Ritual may refine that authority through an explicit Capture Summon; it may never widen or bypass it.**
+
+> **`project.capture` is captured once during GraphInstance admission, before any entry Activation becomes eligible, and remains the pinned instance-initial immutable project state. It is not a hidden or lazily scheduled Summon.**
+
+> **Publish is a dataflow sink, not necessarily a control-flow leaf. It produces no value slots, but its terminal disposition may route ordinary control edges.**
+
+> **Safe Publish is create-or-refuse and therefore needs no preservation Capture. Any future Publish mode that may overwrite or delete destination state must perform its own preservation Capture as part of the Publish transition before destructive mutation.**
+
+---
+
+## 0. Reconciliation and precedence
+
+This document is the controlling semantic source for the boundary-Summon decisions accepted on 2026-08-29. Where older documents still contain narrower pre-decision wording, interpret them through this document until their implementation-facing text is mechanically reconciled.
+
+In particular, this document deliberately resolves these previously open or superseded clauses:
+
+- [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) §21 no longer leaves the Ritual semantics of Capture/Publish graph nodes open; this document freezes them while standalone CLI spelling remains open.
+- Older state-transition prose calling Publish a generic "effect" means only that it is an externally mutating engine-side transition. It does **not** make Publish Waking effect authority; [`effect-authority-semantics.md`](effect-authority-semantics.md) remains controlling for the word *effect* in the Waking model.
+- The preservation-first destination-prestate requirement in `state-transition-and-dataflow-semantics.md` applies to Publish modes that may overwrite/delete state. Safe/create-only Publish has no displaced pre-state and therefore performs no ceremonial preservation Capture.
+- `authored-surface-schema.md` remains correct that `giwri.toml` is the single authority for project Capture boundaries and that `project.capture` is instance-initial immutable state. This document makes the consequences explicit: project `[capture]` is the **maximum grant**, explicit Capture Summons only refine it, and the initial Capture occurs at GraphInstance admission rather than first reference.
+- The generic terminal-disposition vocabulary is widened by the accepted boundary architecture with `publish_ambiguous`, scoped to Publish boundary Activations. This does **not** silently modify the frozen `GatherPopulation` schema-1 encoding: whether boundary Summons may be expansion templates must be settled before that independent record family can carry the new disposition.
+- Future merge/force Publish remains engine-side. It does not reopen Waking filesystem authority or Waking supplementary-group/credential provenance merely because Publish gains destructive modes.
+
+This precedence rule is intentionally narrow: it reconciles only the Capture/Publish boundary decisions above and does not reopen unrelated graph, persistence, tree-codec, or Waking semantics in the referenced documents.
+
+---
+
+## 1. Three execution dimensions
+
+After the pre-alpha `effect` binding is retired, GIWRI has three independent execution dimensions:
+
+```text
+filesystem binding
+    -> what a private Waking filesystem contains
+       read / edit / create / scratch
+
+Waking authority
+    -> what externally observable non-filesystem authority a payload has
+       Runtime network today; future typed devices/sockets/channels/etc.
+
+boundary transition
+    -> where mutable filesystem state crosses GIWRI's immutable boundary
+       Capture / Publish, executed by the engine with no payload Waking
+```
+
+A Linux pathname or file descriptor used to realize a future effect interface does not move that effect into the filesystem-binding dimension. Likewise, Capture or Publish being implemented with ordinary filesystem syscalls does not make either operation a Waking filesystem scope.
+
+---
+
+## 2. GraphInstance admission Capture and `project.capture`
+
+Every GraphInstance establishes its instance-initial project state during admission:
+
+```text
+mutable project root
+        |
+Capture under project [capture] envelope
+        |
+        v
+CaptureRecord + immutable tree/value
+        |
+        v
+project.capture pinned on GraphInstance
+        |
+        v
+entry Activations become eligible
+```
+
+This Capture happens exactly once per GraphInstance and before any selected entry Activation may run. It is not triggered by the first consumer of `project.capture`, and its timing must not depend on scheduler order or which selected branch reaches a consumer first.
+
+If the admission Capture cannot be completed and recorded, graph execution does not begin. This is an instance-admission failure, not a failed hidden Activation and not a Waking outcome.
+
+`project.capture` remains the reserved producer-like reference used by ordinary immutable input binding, but it is not a Summon terminal-disposition source and has no policy routing. Every consumer in the instance sees the same pinned immutable value.
+
+A command Summon may be an entry whether or not it consumes `project.capture`. An explicit Capture Summon may also be an entry. GIWRI does not require authoring a ceremonial Capture node merely to start a graph because the instance-initial Capture already exists at admission.
+
+---
+
+## 3. Project Capture authority is the grant; Capture Summons refine it
+
+`giwri.toml` remains the single authority for the project's Capture boundary. Its `[capture]` include/exclude path-scope algebra defines the maximum mutable project state GIWRI may import for Ritual execution.
+
+An explicit Capture Summon is a later causal observation inside that grant. It may select a narrower source subtree and may further narrow it with the same path-scope include/exclude vocabulary. It may not:
+
+- capture outside the project root;
+- author an include outside the project Capture grant;
+- undo or bypass a project-level exclusion;
+- capture `.giwri`, `.git`, CAS/registry state, or another engine-reserved path;
+- turn path spelling, a symlink, or another alias into authority the project did not grant.
+
+The effective explicit Capture boundary is therefore a refinement of the project grant, never an independent grant. Static path-scope widening is a located validation error; alias/symlink escape discovered only against live filesystem state is an execution refusal.
+
+Capture include/exclude entries are path scopes, not glob patterns. A trailing slash is insignificant under the existing Capture grammar; wildcard strings such as `*.o` do not acquire glob meaning merely because Capture becomes a Summon kind.
+
+---
+
+## 4. Explicit Capture Summons
+
+An explicit Capture Summon makes mutable project state observed at a specific causal point into immutable graph data:
+
+```toml
+[ritual.summon.snapshot-results]
+capture = { source = "external-results/" }
+slots.tree = { kind = "tree" }
+```
+
+A Capture Summon:
+
+- is distinguished from a command or Publish Summon by a mutually exclusive `capture` key;
+- executes in the engine, under the invoking host credentials, with no Runtime, sandbox, Waking, filesystem binding, timeout, `ambiguous_retry`, or reuse substitution;
+- performs a fresh Capture for every Activation because observing current mutable state is the operation's purpose;
+- produces exactly one immutable `tree` or `file` slot matching the captured source kind;
+- records a real `CaptureRecord` caused by the boundary Activation;
+- may be an entry or may occur later in the graph after ordinary control dependencies;
+- resolves `resolved` when the Capture observation is durably recorded, or `execution_failed` when the source cannot be observed/imported under the declared authority.
+
+Two separate Capture Activations may converge on the same content identity when the observed bytes are equal while retaining distinct Capture observation identities.
+
+This role is intentionally different from the instance-admission Capture: the latter establishes one stable initial project fact for the whole GraphInstance, while an explicit Capture Summon deliberately asks for a later observation at a particular causal position.
+
+---
+
+## 5. Publish Summons
+
+A Publish Summon applies one immutable value to a mutable project destination through the engine:
+
+```toml
+[ritual.summon.release]
+publish = { from = "build.artifacts", destination = "dist/" }
+```
+
+The `0.3.0` boundary-Summon surface initially exposes **safe/create-only Publish only**. There is no authored `mode` key while `safe` is the only executable mode. Future merge/force support may add an explicit mode field additively when those semantics are implemented rather than accepting Rituals that are known in advance to be unexecutable.
+
+A Publish Summon:
+
+- is distinguished from command and Capture by a mutually exclusive `publish` key;
+- consumes exactly one upstream `file` or `tree` value through `from` on the ordinary resolved-value dataflow path;
+- executes in the engine under the invoking host credentials, with no Runtime, sandbox, Waking, filesystem binding, timeout, `ambiguous_retry`, or reuse substitution;
+- has no slots and therefore produces no downstream value edge;
+- may route ordinary control successors from its terminal disposition;
+- records a `PublishAttempt` caused by the boundary Activation;
+- is executor-bound to the host containing the project root.
+
+Publish is therefore a **dataflow sink**, not a graph-theoretic leaf. A later node that needs the immutable value binds the original producer; it never reads "the files that were published" back as an implicit graph value.
+
+V1 Publish destinations are project-root-relative. `.giwri`, `.git`, CAS/registry state, and other engine-reserved paths are invalid destinations. Runtime containment checks must be race-resistant: validation of path spelling is not a substitute for an execution mechanism that prevents a mutable symlink/path race from escaping the authorized root.
+
+---
+
+## 6. Safe Publish and `publish_ambiguous`
+
+Safe Publish may create destination paths that do not exist. If a required destination path already exists, it refuses before mutating the collision.
+
+Therefore safe Publish does **not** require a Capture predecessor or an internal pre-state Capture merely for ceremony:
+
+```text
+destination absent
+    -> create safely
+
+destination collision established before mutation
+    -> execution_failed
+    -> destination unchanged
+```
+
+A Publish operation becomes `publish_ambiguous` when external mutation may have occurred but GIWRI cannot establish that the intended Publish completed exactly. For example, a multi-path safe Publish may successfully create some paths and then lose power before it can establish the final destination state.
+
+`publish_ambiguous` means:
+
+- the immutable source remains valid;
+- the `PublishAttempt` retains every progress fact GIWRI did establish;
+- the destination may now differ partially from both its prior state and the complete intended state;
+- there is no automatic replay and no automatic cleanup;
+- control policy may route diagnosis, Capture, notification, or human-review work;
+- a second Publish must not be triggered automatically from `publish_ambiguous` as a retry/recovery shortcut.
+
+This is separate from Waking `ambiguous_retry`. No Waking exists, and the uncertainty concerns the mutable destination relative to the Publish intent rather than whether an arbitrary payload process may have exercised external authority.
+
+`execution_failed` is used only when the Publish attempt can establish a failed outcome without uncertain external mutation. If the engine cannot establish that distinction, it must prefer `publish_ambiguous`.
+
+---
+
+## 7. Future merge/force Publish owns its preservation Capture
+
+The existing preservation-first law remains unchanged:
+
+> **GIWRI must not irreversibly overwrite or delete mutable state under its control until the exact displaced state is recoverable through recorded immutable GIWRI content or equivalent preservation staging that will be recorded before becoming disposable.**
+
+For future destructive Publish modes, this is an invariant of **Publish itself**, not an authored graph precondition that users must remember to wire.
+
+Conceptually:
+
+```text
+future merge Publish
+    source immutable value
+        |
+    internal Capture of current destination
+        |
+    preserve + record destination pre-state
+        |
+    compute/preserve merge result
+        |
+    mutate destination
+
+future force Publish
+    source immutable value
+        |
+    internal Capture of displaced destination state
+        |
+    preserve + record destination pre-state
+        |
+    mutate destination
+```
+
+The preservation Capture is a real durable Capture observation and is causally associated with the `PublishAttempt`, but it is not an authored Capture Summon and does not create a graph value edge unless a future explicit interface deliberately exposes one.
+
+If preservation cannot be completed, destructive mutation must not begin.
+
+Safe Publish is different: because it never overwrites or deletes existing state, there is no displaced pre-state to preserve.
+
+---
+
+## 8. Authority, principal, and locality
+
+Boundary Summons run in the engine process with the invoking host credential set because they operate on the mutable project filesystem outside the Waking sandbox. Their evidence must record the boundary Activation as the immediate workflow cause, the authority/principal context where known, and the executor that physically performed the operation.
+
+This does not give a Waking those credentials and does not add those host credential details to Waking provenance.
+
+Capture/Publish outside the project-authorized root remains a separate consent/principal architecture problem. Remote execution of boundary Summons likewise remains deferred because a project-local path on one executor is not automatically meaningful on another.
+
+---
+
+## 9. Authored-surface consequence
+
+The same breaking pre-1.0 Ritual revision that removes `binding.kind = "effect"` introduces the two boundary Summon kinds and is reserved as `giwri_schema = "0.3.0"`.
+
+Conceptually:
+
+```toml
+[ritual.summon.observe]
+capture = { source = "incoming/" }
+slots.snapshot = { kind = "tree" }
+
+[ritual.summon.build]
+command = ["make", "build"]
+
+[ritual.summon.release]
+publish = { from = "build.artifacts", destination = "dist/" }
+```
+
+The three keys `command`, `capture`, and `publish` are mutually exclusive. Boundary Summons reject command-only fields such as Runtime selection, filesystem bindings, timeout, `ambiguous_retry`, and reuse.
+
+The exact parser/normalizer implementation remains pending. Until it lands, the current pre-alpha `0.2.3` parser and standalone `giwri capture` / `giwri publish` operations remain the implementation truth.
+
+---
+
+## 10. Conformance
+
+The architecture is satisfied when:
+
+- GraphInstance admission performs exactly one project Capture before entry Activations become eligible and pins it as `project.capture`;
+- `project.capture` timing cannot vary with first consumer or scheduler order;
+- project `[capture]` remains the maximum Capture authority and explicit Capture Summons only refine it;
+- Capture grammar remains path-scope based, not glob based;
+- an explicit Capture Summon can be an entry or later graph node and records a fresh Capture observation per Activation;
+- filesystem bindings remain exactly `read` / `edit` / `create` / `scratch` and contain no generic effect case;
+- a Publish Summon has one immutable source, no output slots, and may still route control outcomes;
+- the initial boundary-Summon surface implements safe/create-only Publish without pre-state Capture;
+- collision refusal that made no external mutation is `execution_failed`;
+- uncertain partial external mutation is `publish_ambiguous` and is never automatically replayed as another Publish;
+- future merge/force Publish performs and records its own preservation Capture before destructive mutation rather than relying on an authored predecessor;
+- `.giwri` / `.git` and other reserved state cannot be Capture/Publish targets;
+- boundary operations are engine-side and do not create Waking host-filesystem authority or Waking credential provenance.

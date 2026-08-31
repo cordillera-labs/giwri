@@ -107,7 +107,7 @@ Concurrent execution may race to add identical immutable information. It must ne
 
 ### 2.3 RecordRegistry
 
-Authoritative facts such as Waking results, Activation resolutions, resolved-input records, continuation records, Capture records, Publish/effect attempts, retained-artifact references, history observations, and provenance roots are represented by immutable canonical record bodies in the CAS and authoritative registry admissions.
+Authoritative facts such as Waking results, Activation resolutions, resolved-input records, continuation records, Capture records, Publish attempts and Waking-effect-authority observations, retained-artifact references, history observations, and provenance roots are represented by immutable canonical record bodies in the CAS and authoritative registry admissions.
 
 The irreducible durable relation is conceptually:
 
@@ -280,9 +280,10 @@ The binding algebra is not merely a permission table.
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
 | `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
-| `effect` | external mutable reality | explicitly declared | not harvested as ordinary CAS output | external side effect |
 
 `create` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `create` begins from a fresh namespace.
+
+The filesystem algebra ends here. External-effect authority is not a fifth origin/lifecycle mode: it grants access to non-dataflow external interfaces and is modeled under [`effect-authority-semantics.md`](effect-authority-semantics.md). Persistent external filesystem mutation is an engine-side Publish transition, never an ordinary Waking binding.
 
 `create` describes execution-view origin and persistence eligibility; it does **not** mean “this path is a semantic output.” Named semantic outputs are declared by the Summon result contract/slots. An `edit` scope can therefore be exposed as an output without also declaring `create` at that scope.
 
@@ -519,7 +520,7 @@ The ordinary user/project root is not a CAS materialization and not authoritativ
 - preserving an output or recording its result never implicitly publishes it.
 - materializing an input never implicitly publishes it.
 
-The complete rules, including standalone Capture, immutable-value graph routing, `--merge`, `--force`, destination preservation, and Publish effect provenance, are normative in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
+The complete rules, including standalone Capture, immutable-value graph routing, `--merge`, `--force`, destination preservation, and Publish effect provenance, are normative in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md). What a tree may say about an entry's access state, and how Capture and Publish translate that to and from a real filesystem without letting any operating system's vocabulary into identity, is normative in [`portable-tree-and-effect-semantics.md`](portable-tree-and-effect-semantics.md).
 
 ---
 

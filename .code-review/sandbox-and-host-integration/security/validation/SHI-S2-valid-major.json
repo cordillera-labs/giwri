@@ -1,7 +1,0 @@
-{
-  "claim_id": "SHI-S2",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "The helper does not validate decoded requests before mounting them",
-  "analysis": "The helper decodes the request and immediately dispatches the reconstructed SandboxSpec to create_namespaces or construct_root in crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs. There is no helper-side SandboxSpec::validate call between decode_request and either namespace creation or root construction. Consequently, any structurally decodable but invalid spec can reach mount operations such as bind_scope and pivot. This is a security-relevant executable-boundary gap: validation performed by the engine before encode_request does not protect standalone helper invocations, compromised or stale stage transitions, or future callers that construct the protocol directly. The helper should validate the decoded spec before dispatch and report failures as a structured protocol/setup failure, while retaining engine-side validation as an early rejection. Major severity is appropriate because invalid mount authorization can affect the isolation topology and host-path exposure."
-}

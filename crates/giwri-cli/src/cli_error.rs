@@ -55,6 +55,18 @@ pub enum CliErrorKind {
     /// `ritual --note`: the given value cannot be preserved as the
     /// operation's explanatory message.
     InvalidProvenanceNote(OperationMessageError),
+    /// `init`: a `giwri.toml` already exists at the project root. This
+    /// command initializes; it never overwrites an existing configuration.
+    ProjectAlreadyInitialized,
+    /// `init`: the starter configuration could not be written.
+    UnwritableProjectConfiguration(String),
+    /// `--project`: the named directory exists but holds no `giwri.toml`.
+    /// An explicit root is verified, never reinterpreted; nothing operates on
+    /// a project that was never established.
+    ProjectNotInitialized,
+    /// No `--project` was given and no ancestor of the working directory is
+    /// an initialized project root.
+    NoEnclosingProject,
 }
 
 impl fmt::Display for CliErrorKind {
@@ -101,6 +113,23 @@ impl fmt::Display for CliErrorKind {
             Self::InvalidProvenanceNote(error) => {
                 write!(f, "'--note' cannot be preserved: {error}")
             }
+            Self::ProjectAlreadyInitialized => f.write_str(
+                "a giwri.toml already exists here; init never overwrites an existing configuration",
+            ),
+            Self::UnwritableProjectConfiguration(message) => {
+                write!(
+                    f,
+                    "the starter configuration could not be written: {message}"
+                )
+            }
+            Self::ProjectNotInitialized => f.write_str(
+                "this directory is not an initialized project root (no giwri.toml); \
+                 establish one with `giwri init`",
+            ),
+            Self::NoEnclosingProject => f.write_str(
+                "no initialized project here or in any enclosing directory; \
+                 establish one with `giwri init`, or name one with --project",
+            ),
         }
     }
 }
@@ -254,7 +283,7 @@ mod tests {
     /// JSON form, rejected while its document's identity is computed.
     fn normalization_error() -> GiwriError {
         let text = concat!(
-            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -344,6 +373,28 @@ mod tests {
             (
                 CliErrorKind::InvalidProvenanceNote(malformed_note()),
                 format!("'--note' cannot be preserved: {}", malformed_note()),
+            ),
+            (
+                CliErrorKind::ProjectAlreadyInitialized,
+                "a giwri.toml already exists here; init never overwrites an existing \
+                 configuration"
+                    .to_owned(),
+            ),
+            (
+                CliErrorKind::UnwritableProjectConfiguration("denied".to_owned()),
+                "the starter configuration could not be written: denied".to_owned(),
+            ),
+            (
+                CliErrorKind::ProjectNotInitialized,
+                "this directory is not an initialized project root (no giwri.toml); \
+                 establish one with `giwri init`"
+                    .to_owned(),
+            ),
+            (
+                CliErrorKind::NoEnclosingProject,
+                "no initialized project here or in any enclosing directory; \
+                 establish one with `giwri init`, or name one with --project"
+                    .to_owned(),
             ),
         ];
         for (kind, message) in cases {
