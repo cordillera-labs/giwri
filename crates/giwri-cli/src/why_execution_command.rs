@@ -1534,7 +1534,7 @@ mod tests {
             awaken(root.path(), &ritual, &[]),
             "a linear Ritual resolves"
         );
-        let captured = crate::capture_command::run(true, root.path()).unwrap();
+        let captured = crate::capture_command::run(true, root.path(), &mut Vec::new()).unwrap();
         let tree = serde_json::from_str::<serde_json::Value>(&captured).unwrap()["payload"]["tree"]
             .as_str()
             .unwrap()
@@ -1804,7 +1804,8 @@ mod tests {
         let objects = objects_root(root.path());
         let execution_bodies = object_files(&objects);
 
-        crate::capture_command::run(true, root.path()).expect("the project root is observable");
+        crate::capture_command::run(true, root.path(), &mut Vec::new())
+            .expect("the project root is observable");
         let sealed: Vec<std::path::PathBuf> = object_files(&objects)
             .into_iter()
             .filter(|path| !execution_bodies.contains(path))

@@ -376,13 +376,13 @@ mod tests {
                 "record_kind_mismatch",
             ),
             (
-                r#""schema":1"#,
-                r#""grimoire":"x","schema":1"#,
+                r#""id":"bloodline_advance:"#,
+                r#""grimoire":"x","id":"bloodline_advance:"#,
                 "unknown_record_member",
             ),
             (
                 r#""observed_frontier""#,
-                r#""frontier""#,
+                r#""observed""#,
                 "missing_record_member",
             ),
         ];

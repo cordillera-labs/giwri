@@ -1632,10 +1632,19 @@ where
     // names is present here and for the Activation it claims.
     authorize_attempt(content, registry, result)?;
 
-    // Every referenced value first. `Preserved` is unforgeable, so a body that
-    // named content the store could not provide has no way to reach the
-    // transaction below.
-    for value in result.referenced_values() {
+    // Every referenced value first — the result's and, when the attempt
+    // settles the Activation, the resolution's. `Preserved` is unforgeable, so
+    // a body that named content the store could not provide has no way to
+    // reach the transaction below.
+    let resolved_values = fate
+        .and_then(ActivationFate::resolution)
+        .map(ActivationResolution::referenced_values)
+        .unwrap_or_default();
+    for value in result
+        .referenced_values()
+        .into_iter()
+        .chain(resolved_values)
+    {
         if !content.contains(&value)? {
             return Err(ExecutionRecordError::Storage(StoreError::new(
                 value.to_string(),
@@ -1682,6 +1691,16 @@ where
                 giwri_store::StoreErrorKind::MalformedTreeRecord(error.to_string()),
             ))
         })?;
+        // A Waking authorizes only under the identity its own body states:
+        // `record_waking` admits the body under `Waking::id`, so a registry
+        // key pointing at a body stating another identity is corrupted or
+        // forged authority, refused rather than read past.
+        if waking.id() != registered.id() {
+            return Err(ExecutionRecordError::Storage(misadmitted(
+                registered.id(),
+                waking.id(),
+            )));
+        }
         if waking.waking() != result.waking() {
             continue;
         }
@@ -1701,6 +1720,21 @@ where
             attempt: result.waking(),
         },
     ))
+}
+
+/// The located storage rejection for a record admitted under one identity
+/// whose decoded body states another.
+///
+/// [`record_waking`] and [`record_terminal`] admit every body under the
+/// identity the body itself states, so an admission whose body states a
+/// different one is corrupted or forged history — named with the store's own
+/// vocabulary for an identity pointed at the wrong body, never a skippable
+/// entry.
+pub(crate) fn misadmitted(admitted: RecordId, stated: RecordId) -> StoreError {
+    StoreError::new(
+        format!("{admitted} is admitted with a body that states {stated}"),
+        giwri_store::StoreErrorKind::RecordIdentityConflict,
+    )
 }
 
 /// Refuses a pairing in which the attempt fact and the Activation fact would
@@ -2758,6 +2792,104 @@ mod tests {
             .expect_err("an unreadable Waking record cannot be read past");
         assert!(matches!(refused, ExecutionRecordError::Storage(_)));
         assert!(std::error::Error::source(&refused).is_some());
+    }
+
+    /// A valid `Waking` body admitted under a different record identity is not
+    /// authorization: [`record_waking`] admits a body under the identity the
+    /// body itself states, so a registry key pointing at a body that states
+    /// another identity is corrupted or forged authority, refused rather than
+    /// read past.
+    #[test]
+    fn a_waking_admitted_under_a_foreign_identity_authorizes_nothing() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let waking = waking_of(&plan, waking_id);
+
+        // The body is a Waking that decodes, but the admission names it by a
+        // different identity than the one the body states.
+        let preserved = store
+            .preserve(Waking::DOMAIN, &waking.to_canonical_bytes())
+            .expect("preserves the body");
+        let foreign = RecordId::generate(RecordKind::Waking);
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction.admit(foreign, preserved).expect("staged");
+        transaction.finalize().expect("finalized");
+
+        let result = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        let refused = record_terminal(&store, &registry, &result, None)
+            .expect_err("a misadmitted Waking body authorizes nothing");
+        assert!(matches!(
+            &refused,
+            ExecutionRecordError::Storage(error)
+                if matches!(error.kind(), giwri_store::StoreErrorKind::RecordIdentityConflict)
+        ));
+        assert!(refused.to_string().contains(&foreign.to_string()));
+        assert!(refused.to_string().contains(&waking.id().to_string()));
+        assert!(
+            registry.lookup(result.id()).unwrap().is_none(),
+            "the refused terminal recorded nothing"
+        );
+
+        // The honest admission — the same body under the identity it states —
+        // still authorizes the same terminal fact.
+        let honest = MemoryRecordRegistry::new();
+        record_waking(&store, &honest, &waking).unwrap();
+        assert!(record_terminal(&store, &honest, &result, None).is_ok());
+    }
+
+    /// The containment law covers the fate too: a hand-built resolution naming
+    /// a value the store cannot provide is refused before anything is
+    /// admitted, exactly as a result body naming one is.
+    #[test]
+    fn a_resolution_referencing_unpreserved_content_never_finalizes() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        record_waking(&store, &registry, &waking_of(&plan, waking_id)).unwrap();
+
+        let result = result_of(
+            &plan,
+            waking_id,
+            TerminalClassification::resolved(),
+            Vec::new(),
+        );
+        let fate = ActivationFate::Resolved(ActivationResolution::new(
+            plan.mint_record(RecordKind::ActivationResolution),
+            plan.activation(),
+            waking_id,
+            vec![SlotCandidate::new(
+                name("workspace"),
+                giwri_definition::SlotKind::File,
+                digest(b"never preserved"),
+            )],
+        ));
+
+        let error = record_terminal(&store, &registry, &result, Some(&fate))
+            .expect_err("the resolution names a value the store cannot provide");
+        assert!(matches!(
+            &error,
+            ExecutionRecordError::Storage(storage)
+                if matches!(storage.kind(), giwri_store::StoreErrorKind::MissingContent)
+        ));
+        assert!(registry.lookup(fate.id()).unwrap().is_none());
+        assert_eq!(
+            registry.enumerate(None).unwrap().len(),
+            1,
+            "only the authorizing Waking stands; the refused group recorded nothing"
+        );
+
+        store
+            .preserve(DigestDomain::FileContent, b"never preserved")
+            .unwrap();
+        assert!(record_terminal(&store, &registry, &result, Some(&fate)).is_ok());
     }
 
     /// A body may never become authoritative naming content the store cannot

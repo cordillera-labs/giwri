@@ -57,7 +57,7 @@ use crate::tether::TetherResolution;
 use giwri_core::{DigestDomain, RecordId, RecordKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, Preserved, RecordRegistry, RecordTransaction,
-    StoreError, VerificationReport, verify,
+    RegisteredRecord, StoreError, VerificationReport, verify,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -582,7 +582,26 @@ impl HistoryClosure {
     ///
     /// Returns the first closure invariant any record violates.
     pub fn assemble(records: Vec<HistoryRecord>) -> HistoryResult<Self> {
+        let (closure, mut faults) = Self::settle(records, false);
+        match faults.pop() {
+            None => Ok(closure),
+            Some(fault) => Err(fault),
+        }
+    }
+
+    /// The one assembly loop behind both doors.
+    ///
+    /// Fail-fast (`exhaustive == false`) stops at the first non-deferrable
+    /// rejection, which is what an ordinary read must do: nothing after a
+    /// fault may be believed. Exhaustive assembly records the fault, skips
+    /// that record, and continues, so one verification walk reports every
+    /// independent fault a damaged history holds rather than one per repair
+    /// attempt. A round that stalls — records still waiting on referents
+    /// nothing will supply — reports each remaining record's own deferral in
+    /// input order, so the outcome is deterministic through either door.
+    fn settle(records: Vec<HistoryRecord>, exhaustive: bool) -> (Self, Vec<HistoryError>) {
         let mut closure = Self::new();
+        let mut faults = Vec::new();
         let mut pending = records;
         loop {
             let mut deferred: Vec<(HistoryRecord, HistoryError)> = Vec::new();
@@ -593,15 +612,24 @@ impl HistoryClosure {
                     Err(fault) if matches!(fault.kind(), HistoryErrorKind::UnknownReferent(_)) => {
                         deferred.push((record, fault));
                     }
-                    Err(fault) => return Err(fault),
+                    Err(fault) => {
+                        faults.push(fault);
+                        if !exhaustive {
+                            return (closure, faults);
+                        }
+                    }
                 }
             }
             if deferred.is_empty() {
-                return Ok(closure);
+                return (closure, faults);
             }
             if !absorbed_any {
-                let (_, fault) = deferred.swap_remove(0);
-                return Err(fault);
+                if exhaustive {
+                    faults.extend(deferred.into_iter().map(|(_, fault)| fault));
+                } else {
+                    faults.push(deferred.swap_remove(0).1);
+                }
+                return (closure, faults);
             }
             pending = deferred.into_iter().map(|(record, _)| record).collect();
         }
@@ -753,9 +781,12 @@ where
 ///
 /// # Errors
 ///
-/// Returns the domain rejection when the pair is not a Grimoire plus its own
-/// affirmative Root, or the storage failure that prevented the group from
-/// becoming durable. On any failure `history` is left untouched.
+/// Returns [`HistoryErrorKind::EstablishmentRevisionNotOwnRoot`] when the
+/// revision's ancestry is not the affirmative `Root` or the revision names a
+/// different Grimoire than the one being established, the domain rejection when
+/// either record would contradict `history`, or the storage failure that
+/// prevented the group from becoming durable. On any failure `history` is left
+/// untouched.
 pub fn establish_grimoire<P, R>(
     content: &ContentStore<P>,
     registry: &R,
@@ -767,6 +798,17 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    // The relational half of the promise above: absorption alone would accept
+    // an Unresolved first revision, or a Root of some other Grimoire this
+    // history already holds, and either would finalize a Grimoire with no
+    // usable root of its own.
+    if !matches!(root.ancestry(), Ancestry::Root) || root.grimoire() != grimoire.id() {
+        return Err(HistoryError::new(
+            root.id().to_string(),
+            HistoryErrorKind::EstablishmentRevisionNotOwnRoot,
+        )
+        .into());
+    }
     let mut proposed = history.clone();
     let grimoire = HistoryRecord::Grimoire(grimoire);
     let root = HistoryRecord::RitualRevision(root);
@@ -805,6 +847,34 @@ where
     Ok(HistoryClosure::assemble(read_records(content, registry)?)?)
 }
 
+/// The one trusted read of a single admission: load the body through the one
+/// content read, decode it through the one decoder, and require the admission
+/// digest's domain to be the domain the record's own family digests its
+/// canonical bodies in — the same [`HistoryRecord::digest_domain`] the write
+/// path preserves under.
+///
+/// The content store already verifies the bytes against the digest that names
+/// them; without the domain comparison an out-of-band admission could name a
+/// perfectly sound body under a foreign identity domain and still be believed.
+fn read_record<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    admission: &RegisteredRecord,
+) -> OperationResult<HistoryRecord> {
+    let bytes = content.load(&admission.digest())?;
+    let record = HistoryRecord::decode(admission.id(), &bytes)?;
+    let expected = record.digest_domain();
+    let found = admission.digest().domain();
+    if found == expected {
+        Ok(record)
+    } else {
+        Err(HistoryError::new(
+            admission.id().to_string(),
+            HistoryErrorKind::DigestDomainMismatch { expected, found },
+        )
+        .into())
+    }
+}
+
 fn read_records<P, R>(
     content: &ContentStore<P>,
     registry: &R,
@@ -816,11 +886,36 @@ where
     let mut records = Vec::new();
     for kind in HistoryRecord::KINDS {
         for admission in registry.enumerate(Some(kind))? {
-            let bytes = content.load(&admission.digest())?;
-            records.push(HistoryRecord::decode(admission.id(), &bytes)?);
+            records.push(read_record(content, &admission)?);
         }
     }
     Ok(records)
+}
+
+/// The verification walk's variant of [`read_records`]: the same shared read
+/// for each admission, but a domain rejection becomes a finding rather than
+/// the end of the walk. A storage failure still ends it, because that half is
+/// already the substrate walk's finding.
+fn read_records_exhaustively<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<(Vec<HistoryRecord>, Vec<HistoryError>), StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut records = Vec::new();
+    let mut findings = Vec::new();
+    for kind in HistoryRecord::KINDS {
+        for admission in registry.enumerate(Some(kind))? {
+            match read_record(content, &admission) {
+                Ok(record) => records.push(record),
+                Err(HistoryOperationError::History(fault)) => findings.push(fault),
+                Err(HistoryOperationError::Storage(fault)) => return Err(fault),
+            }
+        }
+    }
+    Ok((records, findings))
 }
 
 /// What one exhaustive walk of a reopened history found.
@@ -875,7 +970,10 @@ impl fmt::Display for HistoryVerificationReport {
 /// verifies under the identity that named it. What it adds above that is the
 /// semantic half — decoding each history body through the one decoder and
 /// assembling them through the one validator — so verification cannot conclude
-/// that a history is sound by a rule ordinary reads do not apply.
+/// that a history is sound by a rule ordinary reads do not apply. Where an
+/// ordinary read fails fast on the first fault, this walk records each
+/// independent fault and continues, so one report holds everything the domain
+/// refuses.
 #[must_use]
 pub fn verify_history<P, R>(content: &ContentStore<P>, registry: &R) -> HistoryVerificationReport
 where
@@ -883,18 +981,16 @@ where
     R: RecordRegistry,
 {
     let substrate = verify(content, registry);
-    let (records_decoded, findings) = match read_records(content, registry) {
-        Ok(records) => {
-            let decoded = records.len();
-            match HistoryClosure::assemble(records) {
-                Ok(_) => (decoded, Vec::new()),
-                Err(fault) => (decoded, vec![fault]),
-            }
+    let (records_decoded, findings) = match read_records_exhaustively(content, registry) {
+        Ok((records, mut findings)) => {
+            let records_decoded = records.len();
+            let (_, faults) = HistoryClosure::settle(records, true);
+            findings.extend(faults);
+            (records_decoded, findings)
         }
-        // A storage failure is already the substrate walk's finding; a domain
-        // rejection during the read is this walk's.
-        Err(HistoryOperationError::Storage(_)) => (0, Vec::new()),
-        Err(HistoryOperationError::History(fault)) => (0, vec![fault]),
+        // A storage failure is already the substrate walk's finding; this
+        // walk reports only what the domain refused.
+        Err(_) => (0, Vec::new()),
     };
     HistoryVerificationReport {
         substrate,
@@ -1509,24 +1605,34 @@ mod tests {
         let (content, registry) = fixture::memory_store();
         let mut history = HistoryClosure::new();
 
-        // The second record must be an affirmative Root.
-        let fault = establish_grimoire(
-            &content,
-            &registry,
-            &mut history,
-            fixture::grimoire(GRIMOIRE),
+        // The second record must be an affirmative Root: neither an Unresolved
+        // revision nor one with asserted parents establishes a Grimoire.
+        for rootless in [
             fixture::unresolved(D4, grimoire()),
-        );
-        assert!(
-            fault.is_ok(),
-            "an Unresolved first revision is representable"
-        );
+            fixture::child(D5, grimoire(), &[D4]),
+        ] {
+            let location = rootless.id().to_string();
+            let refused = establish_grimoire(
+                &content,
+                &registry,
+                &mut history,
+                fixture::grimoire(GRIMOIRE),
+                rootless,
+            )
+            .expect_err("a rootless pair would finalize a Grimoire with no usable root");
+            assert!(matches!(
+                refused,
+                HistoryOperationError::History(ref fault)
+                    if fault.kind() == &HistoryErrorKind::EstablishmentRevisionNotOwnRoot
+                        && fault.location() == location
+            ));
+            assert!(history.is_empty());
+            assert!(registry.is_empty());
+        }
 
-        // A root of a Grimoire this pair did not create names an absent
-        // referent, and leaves the history untouched.
-        let (content, registry) = fixture::memory_store();
-        let mut history = HistoryClosure::new();
-        let refused = establish_grimoire(
+        // A Root of a Grimoire this pair did not create is refused whether or
+        // not the caller's history already holds that other Grimoire.
+        let foreign = establish_grimoire(
             &content,
             &registry,
             &mut history,
@@ -1534,9 +1640,158 @@ mod tests {
             fixture::root(R1, fixture::identity_at(OTHER_GRIMOIRE)),
         )
         .expect_err("the root belongs to a Grimoire nobody established");
-        assert!(matches!(refused, HistoryOperationError::History(_)));
+        assert!(matches!(
+            foreign,
+            HistoryOperationError::History(ref fault)
+                if fault.kind() == &HistoryErrorKind::EstablishmentRevisionNotOwnRoot
+        ));
         assert!(history.is_empty());
         assert!(registry.is_empty());
+
+        history
+            .absorb(fixture::grimoire(OTHER_GRIMOIRE).into())
+            .expect("the other Grimoire is absorbed directly for this fixture");
+        let held = establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, fixture::identity_at(OTHER_GRIMOIRE)),
+        )
+        .expect_err("the root would land under the other Grimoire this history holds");
+        assert!(matches!(
+            held,
+            HistoryOperationError::History(ref fault)
+                if fault.kind() == &HistoryErrorKind::EstablishmentRevisionNotOwnRoot
+        ));
+        assert_eq!(history.len(), 1, "the refusal changed nothing");
+        assert!(registry.is_empty());
+
+        // The Grimoire with its own affirmative Root is accepted.
+        establish_grimoire(
+            &content,
+            &registry,
+            &mut history,
+            fixture::grimoire(GRIMOIRE),
+            fixture::root(R1, grimoire()),
+        )
+        .expect("a Grimoire plus its own affirmative Root");
+        assert_eq!(history.len(), 3);
+        assert_eq!(registry.len(), 2);
+    }
+
+    /// A registry admission whose body was preserved under the wrong identity
+    /// domain is refused by the one shared read, so the ordinary path and
+    /// verification fail closed identically.
+    #[test]
+    fn an_admission_digested_in_the_wrong_domain_is_refused_on_read_and_verify() {
+        let (content, registry) = fixture::memory_store();
+        let record: HistoryRecord = fixture::grimoire(GRIMOIRE).into();
+        let bytes = record.to_canonical_bytes().expect("encodes");
+        let body = content
+            .preserve(RitualRevision::DOMAIN, &bytes)
+            .expect("the low-level store preserves under whichever domain it is told");
+        let mut transaction = registry.begin().expect("opens");
+        transaction.admit(record.id(), body).expect("admits");
+        transaction.finalize().expect("finalizes");
+
+        let refused = load_history(&content, &registry)
+            .expect_err("a digest from the wrong domain never becomes history");
+        assert!(matches!(
+            refused,
+            HistoryOperationError::History(ref fault)
+                if fault.kind()
+                    == &HistoryErrorKind::DigestDomainMismatch {
+                        expected: Grimoire::DOMAIN,
+                        found: RitualRevision::DOMAIN,
+                    }
+                    && fault.location() == record.id().to_string()
+        ));
+
+        let report = verify_history(&content, &registry);
+        assert!(
+            report.substrate().is_clean(),
+            "the bytes verify under the digest that named them; the domain is the lie"
+        );
+        assert!(!report.is_clean());
+        assert_eq!(report.records_decoded(), 0);
+        assert_eq!(report.findings().len(), 1);
+        assert_eq!(report.findings()[0].code(), "digest_domain_mismatch");
+    }
+
+    /// Verification walks past each independent fault and reports them all;
+    /// the ordinary read keeps failing fast on the first.
+    #[test]
+    fn verification_accumulates_every_independent_semantic_fault() {
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+        for record in base() {
+            record_observation(&content, &registry, &mut history, &record)
+                .expect("the base history records");
+        }
+        // Two independent forgeries, admitted directly past the domain.
+        for forged in [
+            HistoryRecord::from(fixture::root(20, grimoire())),
+            fixture::derivation(50, R1, R2).into(),
+        ] {
+            let body = preserve_record(&content, &forged).expect("preserves");
+            let mut transaction = registry.begin().expect("opens");
+            transaction.admit(forged.id(), body).expect("admits");
+            transaction.finalize().expect("finalizes");
+        }
+
+        let report = verify_history(&content, &registry);
+        assert!(report.substrate().is_clean());
+        assert_eq!(report.records_decoded(), 9, "every body decoded");
+        assert_eq!(
+            report.findings().len(),
+            2,
+            "both independent faults are reported: {report}"
+        );
+        assert_eq!(
+            report.findings()[0].kind(),
+            &HistoryErrorKind::MultipleGrimoireRoots
+        );
+        assert_eq!(
+            report.findings()[1].kind(),
+            &HistoryErrorKind::DerivationWithinOneGrimoire
+        );
+
+        let read = load_history(&content, &registry).expect_err("an ordinary read fails fast");
+        assert!(matches!(
+            read,
+            HistoryOperationError::History(ref first)
+                if first.kind() == &HistoryErrorKind::MultipleGrimoireRoots
+        ));
+    }
+
+    /// A body the decoder refuses does not erase the count of bodies that did
+    /// decode.
+    #[test]
+    fn a_decode_fault_reports_the_records_that_did_decode() {
+        let (content, registry) = fixture::memory_store();
+        let mut history = HistoryClosure::new();
+        for record in base() {
+            record_observation(&content, &registry, &mut history, &record)
+                .expect("the base history records");
+        }
+        let id = fixture::identity_at::<GrimoireId>(99).as_record_id();
+        let body = content
+            .preserve(Grimoire::DOMAIN, b"{}")
+            .expect("preserves");
+        let mut transaction = registry.begin().expect("opens");
+        transaction.admit(id, body).expect("admits");
+        transaction.finalize().expect("finalizes");
+
+        let report = verify_history(&content, &registry);
+        assert!(!report.is_clean());
+        assert_eq!(
+            report.records_decoded(),
+            7,
+            "the seven sound bodies decoded"
+        );
+        assert_eq!(report.findings().len(), 1);
+        assert_eq!(report.findings()[0].code(), "missing_record_member");
     }
 
     /// Truthful partial completion: each of these is a complete, valid history.

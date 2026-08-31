@@ -20,7 +20,9 @@
 use crate::advance::BloodlineAdvance;
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
 use crate::history_validation::HistoryClosure;
-use crate::record_body::{BloodlineAdvanceId, BloodlineId, GrimoireId, RitualRevisionId};
+use crate::record_body::{
+    BloodlineAdvanceId, BloodlineId, GrimoireId, HistoryName, RitualRevisionId,
+};
 use std::collections::BTreeSet;
 
 /// What a named Bloodline's advancement history resolves to.
@@ -205,7 +207,10 @@ pub fn scion(closure: &HistoryClosure, bloodline: BloodlineId) -> Selection {
 ///
 /// # Errors
 ///
-/// Returns [`HistoryErrorKind::UnknownBloodlineName`] when the Grimoire
+/// Returns [`HistoryErrorKind::MalformedName`] when the lookup string is not
+/// recordable name text — no recorded Bloodline can carry such a name, and
+/// refusing it first keeps it out of error data —
+/// [`HistoryErrorKind::UnknownBloodlineName`] when the Grimoire
 /// maintains no Bloodline of that name, and
 /// [`HistoryErrorKind::AmbiguousBloodlineName`] when convergence has left it
 /// maintaining several. Both colliding Bloodlines stay valid and their
@@ -216,10 +221,11 @@ pub fn bloodline_by_name(
     grimoire: GrimoireId,
     name: &str,
 ) -> HistoryResult<BloodlineId> {
+    let name = HistoryName::new(grimoire.to_string(), name)?;
     let mut matching: Vec<BloodlineId> = closure
         .bloodlines_of(grimoire)
         .into_iter()
-        .filter(|bloodline| bloodline.name().as_str() == name)
+        .filter(|bloodline| bloodline.name() == &name)
         .map(crate::bloodline::Bloodline::id)
         .collect();
     matching.sort_unstable();
@@ -227,12 +233,12 @@ pub fn bloodline_by_name(
     match matching.len() {
         0 => Err(HistoryError::new(
             location,
-            HistoryErrorKind::UnknownBloodlineName(name.to_owned()),
+            HistoryErrorKind::UnknownBloodlineName(name.as_str().to_owned()),
         )),
         1 => Ok(matching.swap_remove(0)),
         _ => Err(HistoryError::new(
             location,
-            HistoryErrorKind::AmbiguousBloodlineName(name.to_owned()),
+            HistoryErrorKind::AmbiguousBloodlineName(name.as_str().to_owned()),
         )),
     }
 }
@@ -534,6 +540,40 @@ mod tests {
             unknown.kind(),
             &HistoryErrorKind::UnknownBloodlineName("experiment".to_owned())
         );
+    }
+
+    /// A lookup string is held to the same rules as a recorded name before it
+    /// is searched for, so a control character never enters error data.
+    #[test]
+    fn a_lookup_name_is_validated_before_it_can_enter_error_data() {
+        let grimoire = grimoire();
+        let closure = assembled(vec![
+            fixture::grimoire(GRIMOIRE).into(),
+            fixture::root(R1, grimoire).into(),
+            fixture::bloodline(STABLE, grimoire, "stable").into(),
+        ]);
+
+        for control in ["sta\nble", "sta\tble"] {
+            let refused = bloodline_by_name(&closure, grimoire, control)
+                .expect_err("a control character is refused before the search");
+            assert_eq!(refused.location(), grimoire.to_string());
+            assert_eq!(
+                refused.kind(),
+                &HistoryErrorKind::MalformedName(
+                    "it must not carry a control character".to_owned()
+                ),
+                "for {control:?}"
+            );
+        }
+
+        // A recordable but absent name still reports itself as unknown.
+        let unknown =
+            bloodline_by_name(&closure, grimoire, "absent").expect_err("no Bloodline of that name");
+        assert_eq!(
+            unknown.kind(),
+            &HistoryErrorKind::UnknownBloodlineName("absent".to_owned())
+        );
+        assert_eq!(unknown.location(), format!("{grimoire}:absent"));
     }
 
     /// A revision reachable by two paths is visited once, and a resolved

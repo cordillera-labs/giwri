@@ -211,8 +211,14 @@ impl fmt::Display for SetupStep {
 pub enum UnavailableReason {
     /// The helper binary is missing, unreadable, or not executable.
     HelperMissing,
+    /// The helper file is not one the host will confine: replaceable by an
+    /// unprivileged user, a symlink, or not a regular file at all.
+    HelperUnconfined,
     /// The helper answered in a protocol this build cannot read.
     HelperProtocolMismatch,
+    /// The helper was killed or ended by the engine's backstop during
+    /// isolation setup, before any payload was authorized to exist.
+    HelperDiedInSetup,
     /// An unprivileged user namespace could not be created, or could be
     /// created but carried no capabilities.
     UsernsDenied,
@@ -226,9 +232,11 @@ pub enum UnavailableReason {
 
 impl UnavailableReason {
     /// Every reason, in the order they are documented.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::HelperMissing,
+        Self::HelperUnconfined,
         Self::HelperProtocolMismatch,
+        Self::HelperDiedInSetup,
         Self::UsernsDenied,
         Self::MountDenied,
         Self::LandlockUnavailable,
@@ -278,9 +286,24 @@ impl UnavailableReason {
                 "install giwri-sandbox-helper at a fixed, non-user-writable path and \
                  point the engine at it"
             }
+            Self::HelperUnconfined => {
+                "the helper file is not one the host will confine: an AppArmor profile \
+                 attaches by executable path, and a path an unprivileged user can rewrite — \
+                 a non-root owner, group or other write permission, a symlink — makes any \
+                 profile worthless. Install the packaged helper root-owned at its fixed, \
+                 non-user-writable path, or state the insecure choice explicitly through an \
+                 override"
+            }
             Self::HelperProtocolMismatch => {
                 "the installed giwri-sandbox-helper is from a different build; reinstall \
                  the helper that ships with this engine"
+            }
+            Self::HelperDiedInSetup => {
+                "the sandbox helper was ended while it was still building isolation, before \
+                 any payload was authorized to exist, so no Waking started and none is \
+                 recorded. Look for whatever ended it — memory pressure and the kernel's OOM \
+                 killer, an outer supervisor's kill, or a setup step wedged until the \
+                 engine's backstop — and retry once the host is quiet"
             }
             Self::UsernsDenied => {
                 "this host refuses unprivileged user namespaces. On Ubuntu 24.04 and later, \
@@ -319,7 +342,9 @@ impl fmt::Display for UnavailableReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let keyword = match self {
             Self::HelperMissing => "helper-missing",
+            Self::HelperUnconfined => "helper-unconfined",
             Self::HelperProtocolMismatch => "helper-protocol-mismatch",
+            Self::HelperDiedInSetup => "helper-died-in-setup",
             Self::UsernsDenied => "userns-denied",
             Self::MountDenied => "mount-denied",
             Self::LandlockUnavailable => "landlock-unavailable",

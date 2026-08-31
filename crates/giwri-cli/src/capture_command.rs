@@ -4,11 +4,13 @@
 //! invokes over a manually edited project, wired to [`giwri_exec::capture`]
 //! against the same shared engine substrate `giwri ritual` commands use.
 
+use crate::capture_warning_report::capture_warnings;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
 use giwri_definition::ProjectConfig;
 use giwri_exec::{CaptureFailure, capture};
+use giwri_protocol::MachineWarning;
 use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -50,11 +52,22 @@ fn failure(root: &Path, error: CaptureFailure) -> GiwriError {
 /// Runs `giwri capture` against `project_root` and returns the rendered
 /// report.
 ///
+/// `warnings` is appended to, never replaced: this command parses the very
+/// `giwri.toml` whose Capture boundary can carry a useless narrowing, so
+/// those warnings land there as soon as the configuration parses — before
+/// the Capture itself runs — and stay visible to the caller whether or not
+/// this call goes on to return `Err`. The `--json` success envelope this
+/// function renders carries them itself.
+///
 /// # Errors
 ///
 /// Returns [`GiwriError`] when `giwri.toml` cannot be read or parsed, or when
 /// the Capture itself fails.
-pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
+pub fn run(
+    json: bool,
+    project_root: &Path,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<String, GiwriError> {
     let config_path = project_root.join("giwri.toml");
     let text = std::fs::read_to_string(&config_path).map_err(|source| {
         GiwriError::from(CliError::new(
@@ -63,6 +76,7 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
         ))
     })?;
     let config = ProjectConfig::parse(&text)?;
+    warnings.extend(capture_warnings(&config));
 
     let observation = DurabilityObservation::unobserved();
     let content = Arc::new(ContentStore::observed_by(
@@ -94,7 +108,7 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
     let rendered_payload = payload(&outcome);
     Ok(crate::execute::render_success(
         json,
-        Vec::new(),
+        warnings.clone(),
         rendered_payload.clone(),
         |_| summary_line(&rendered_payload),
     ))
@@ -158,7 +172,7 @@ mod tests {
         permissions.set_mode(0o555);
         fs::set_permissions(project.path(), permissions.clone()).unwrap();
 
-        let error = run(true, project.path()).unwrap_err();
+        let error = run(true, project.path(), &mut Vec::new()).unwrap_err();
 
         // Restore write permission so the fixture can be cleaned up.
         permissions.set_mode(0o755);
@@ -173,14 +187,14 @@ mod tests {
     #[test]
     fn a_capture_reports_a_human_summary() {
         let project = project();
-        let rendered = run(false, project.path()).unwrap();
+        let rendered = run(false, project.path(), &mut Vec::new()).unwrap();
         assert!(rendered.starts_with("captured: tree:"), "{rendered}");
     }
 
     #[test]
     fn a_capture_reports_a_machine_envelope() {
         let project = project();
-        let rendered = run(true, project.path()).unwrap();
+        let rendered = run(true, project.path(), &mut Vec::new()).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(value["protocol_version"], 1);
         assert!(
@@ -192,10 +206,45 @@ mod tests {
         assert_eq!(value["payload"]["warnings"], 0);
     }
 
+    /// The narrowing warnings are appended the moment the configuration
+    /// parses, before the Capture itself runs, so a caller still sees them
+    /// when the Capture goes on to fail — the warning discipline this crate
+    /// shares puts them in the error envelope too.
+    #[test]
+    fn a_narrowing_warning_is_collected_even_when_the_capture_itself_fails() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = project();
+        fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
+            ),
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(project.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(project.path(), permissions.clone()).unwrap();
+
+        let mut warnings = Vec::new();
+        let error = run(true, project.path(), &mut warnings).unwrap_err();
+
+        permissions.set_mode(0o755);
+        fs::set_permissions(project.path(), permissions).unwrap();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, "exclude_refines_no_include");
+    }
+
     #[test]
     fn a_missing_project_configuration_is_a_located_error() {
         let directory = TempDir::new().unwrap();
-        let error = run(true, directory.path()).unwrap_err();
+        let error = run(true, directory.path(), &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "unreadable_file");
     }
 
@@ -203,7 +252,7 @@ mod tests {
     fn a_malformed_project_configuration_is_a_located_error() {
         let directory = TempDir::new().unwrap();
         fs::write(directory.path().join("giwri.toml"), "giwri_schema = ").unwrap();
-        let error = run(true, directory.path()).unwrap_err();
+        let error = run(true, directory.path(), &mut Vec::new()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "syntax");
     }
 
@@ -223,7 +272,7 @@ mod tests {
         permissions.set_mode(0o000);
         fs::set_permissions(&blocked, permissions.clone()).unwrap();
 
-        let error = run(true, project.path()).unwrap_err();
+        let error = run(true, project.path(), &mut Vec::new()).unwrap_err();
 
         permissions.set_mode(0o644);
         fs::set_permissions(&blocked, permissions).unwrap();
@@ -237,8 +286,8 @@ mod tests {
     #[test]
     fn two_captures_of_the_same_state_agree_on_the_tree() {
         let project = project();
-        let first = run(true, project.path()).unwrap();
-        let second = run(true, project.path()).unwrap();
+        let first = run(true, project.path(), &mut Vec::new()).unwrap();
+        let second = run(true, project.path(), &mut Vec::new()).unwrap();
         let first: serde_json::Value = serde_json::from_str(&first).unwrap();
         let second: serde_json::Value = serde_json::from_str(&second).unwrap();
         assert_eq!(first["payload"]["tree"], second["payload"]["tree"]);
@@ -279,7 +328,7 @@ mod tests {
         permissions.set_mode(0o555);
         fs::set_permissions(&store_directory, permissions.clone()).unwrap();
 
-        let error = run(true, project.path()).unwrap_err();
+        let error = run(true, project.path(), &mut Vec::new()).unwrap_err();
 
         permissions.set_mode(0o755);
         fs::set_permissions(&store_directory, permissions).unwrap();

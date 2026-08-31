@@ -19,7 +19,7 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use crate::failure::{Unavailability, UnavailableReason};
 #[cfg(target_os = "linux")]
-use crate::protocol::decode_report;
+use crate::protocol::{decode_report, payload_started};
 #[cfg(target_os = "linux")]
 use crate::supervision::{RunOutcome, Supervised};
 
@@ -152,8 +152,10 @@ impl SandboxHandle {
     /// # Errors
     ///
     /// Returns the setup or spawn failure the sandbox reported, or an
-    /// [`SandboxError::Unavailable`] when a real sandbox ended without a report
-    /// this build can read.
+    /// [`SandboxError::Unavailable`] when a real sandbox ended without a
+    /// report this build can read — whether it announced a foreign protocol,
+    /// or died before its payload-started marker, which is setup's death and
+    /// never a Waking's terminal fact.
     pub fn wait(self) -> Result<TerminalOutcome, SandboxError> {
         let kind = self.kind;
         let limit = self.limit;
@@ -169,9 +171,35 @@ impl SandboxHandle {
         if let Ok(report) = decode_report(outcome.captured()) {
             return report.into_outcome();
         }
+        // No readable report. Whether the death was a Waking's or setup's is
+        // decided by the payload-started marker, which stage 2 writes the
+        // moment its payload exists: behind the marker a kill or the backstop
+        // ended a running payload, which the ambiguous terminal facts below
+        // exist to record, while before it nothing had started and a Waking
+        // that never started is not a Waking that ended.
         match outcome {
-            RunOutcome::TimedOut | RunOutcome::Signalled { .. } => {
+            RunOutcome::TimedOut { .. } | RunOutcome::Signalled { .. }
+                if payload_started(outcome.captured()) =>
+            {
                 Ok(direct_outcome(&outcome, limit))
+            }
+            RunOutcome::Signalled { signal, captured } => {
+                Err(SandboxError::Unavailable(Unavailability::new(
+                    UnavailableReason::HelperDiedInSetup,
+                    format!(
+                        "the sandbox helper was killed by signal {signal} during isolation \
+                         setup, before any payload started: {captured:?}"
+                    ),
+                )))
+            }
+            RunOutcome::TimedOut { captured } => {
+                Err(SandboxError::Unavailable(Unavailability::new(
+                    UnavailableReason::HelperDiedInSetup,
+                    format!(
+                        "the sandbox helper was ended by the engine's backstop during \
+                         isolation setup, before any payload started: {captured:?}"
+                    ),
+                )))
             }
             RunOutcome::Exited { code, captured } => {
                 Err(SandboxError::Unavailable(Unavailability::new(
@@ -205,7 +233,7 @@ fn direct_outcome(outcome: &RunOutcome, limit: Duration) -> TerminalOutcome {
     match *outcome {
         RunOutcome::Exited { code, .. } => TerminalOutcome::Exited { code },
         RunOutcome::Signalled { signal, .. } => TerminalOutcome::Signalled { signal },
-        RunOutcome::TimedOut => TerminalOutcome::TimedOut { limit },
+        RunOutcome::TimedOut { .. } => TerminalOutcome::TimedOut { limit },
     }
 }
 
@@ -331,7 +359,12 @@ mod tests {
             TerminalOutcome::Signalled { signal: 6 }
         );
         assert_eq!(
-            direct_outcome(&RunOutcome::TimedOut, limit),
+            direct_outcome(
+                &RunOutcome::TimedOut {
+                    captured: String::new()
+                },
+                limit
+            ),
             TerminalOutcome::TimedOut { limit },
             "the ceiling reached is the ceiling the specification asked for"
         );

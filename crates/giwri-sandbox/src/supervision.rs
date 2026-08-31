@@ -63,15 +63,21 @@ pub(crate) enum RunOutcome {
         captured: String,
     },
     /// The ceiling was reached and the whole process group was killed.
-    TimedOut,
+    TimedOut {
+        /// Whatever it wrote to the captured stream before the ceiling — a
+        /// report racing the backstop must survive it, not be discarded with
+        /// the process group.
+        captured: String,
+    },
 }
 
 impl RunOutcome {
     /// What the child wrote to the captured stream.
     pub(crate) fn captured(&self) -> &str {
         match self {
-            Self::Exited { captured, .. } | Self::Signalled { captured, .. } => captured,
-            Self::TimedOut => "",
+            Self::Exited { captured, .. }
+            | Self::Signalled { captured, .. }
+            | Self::TimedOut { captured } => captured,
         }
     }
 }
@@ -153,8 +159,8 @@ impl Supervised {
                 // The direct child is reaped so it cannot be left a zombie; the
                 // rest of the group is already unreachable from here.
                 self.child.wait()?;
-                self.drain()?;
-                return Ok(RunOutcome::TimedOut);
+                let captured = self.drain()?;
+                return Ok(RunOutcome::TimedOut { captured });
             }
             std::thread::sleep(POLL_INTERVAL);
         }
@@ -331,6 +337,23 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
+    /// A helper's report can land on the pipe in the same instant the backstop
+    /// fires. Draining the stream and then discarding it turned that report
+    /// into silence; the timeout must carry whatever was captured before it.
+    #[test]
+    fn a_ceiling_preserves_whatever_was_captured_before_it() {
+        let outcome = shell("printf late-words; sleep 30", Duration::from_millis(300))
+            .wait()
+            .unwrap();
+        assert_eq!(
+            outcome,
+            RunOutcome::TimedOut {
+                captured: "late-words".to_owned()
+            }
+        );
+        assert_eq!(outcome.captured(), "late-words");
+    }
+
     /// The grandchild is the whole point: a payload that double-forks must not
     /// outlive the ceiling that ended its parent. It heartbeats into a file so
     /// the assertion is about a process that was actually still running, not
@@ -345,7 +368,12 @@ mod tests {
         );
 
         let outcome = shell(&script, Duration::from_millis(300)).wait().unwrap();
-        assert_eq!(outcome, RunOutcome::TimedOut);
+        assert_eq!(
+            outcome,
+            RunOutcome::TimedOut {
+                captured: String::new()
+            }
+        );
         assert_eq!(outcome.captured(), "");
 
         let at_kill = std::fs::read(&beats).unwrap().len();
