@@ -617,7 +617,7 @@ concerns should be read into the encoding:
 - **No physical storage decisions.** Table decomposition, residency, and
   archive behaviour are governed by requirements 5 and 14 and by
   [`retention-residency-and-archive-semantics.md`](retention-residency-and-archive-semantics.md).
-- **No authored surface change.** The V0.0.1 Gather surface —
+- **No authored surface change.** The Gather surface —
   `expansion`, `member-slot`, and a single `slots.population` collection output
   — is unchanged. Richer projection syntax remains a future `giwri_schema`
   version.

@@ -33,6 +33,12 @@ pub enum DigestDomain {
     NormalizedRunMetadata,
     /// Canonical elaborated graphs selected for graph instances.
     ElaboratedGraph,
+    /// Canonical Runtime-definition records: the exact declared environment
+    /// contract one Summon of a pinned graph executes under. The definition is
+    /// authored, non-secret, and immutable, so this identity answers *which
+    /// environment was requested*, distinct from the historical observation
+    /// identities of the provider work that later supplies one.
+    RuntimeDefinition,
     /// Effective non-secret configuration snapshots pinned by graph instances.
     EffectiveConfiguration,
     /// Recorded finite collection values as canonical values.
@@ -57,6 +63,18 @@ pub enum DigestDomain {
     /// Canonical input-resolution conflict record bodies, carrying the
     /// deterministic overlap witness of projections that could not coexist.
     InputConflict,
+    /// Canonical `RuntimeResolution` record bodies: one durable authorization
+    /// for runtime-provider activity against one exact Runtime definition.
+    /// Recording one is the boundary before which no externally observable
+    /// provider work may begin, so this domain names the bytes that must be
+    /// durable before a provider is asked for anything.
+    RuntimeResolution,
+    /// Canonical `RuntimeResolutionResult` record bodies: the known result of
+    /// one authorized provider operation, resolved or failed. A successful body
+    /// states the realization at the strength the provider can honestly supply,
+    /// never an executor-local path that would make one machine's physical
+    /// layout into semantic state.
+    RuntimeResolutionResult,
     /// Canonical `Waking` record bodies: the durable authorization of one
     /// physical execution attempt. Recording one is the launch-authorization
     /// boundary, so this domain names the bytes that must be durable before
@@ -87,7 +105,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 27] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -95,6 +113,7 @@ impl DigestDomain {
         Self::NormalizedFaultOverlay,
         Self::NormalizedRunMetadata,
         Self::ElaboratedGraph,
+        Self::RuntimeDefinition,
         Self::EffectiveConfiguration,
         Self::CollectionValue,
         Self::GatherPopulation,
@@ -106,6 +125,8 @@ impl DigestDomain {
         Self::HistoryGrimoireDerivation,
         Self::ResolvedInputSet,
         Self::InputConflict,
+        Self::RuntimeResolution,
+        Self::RuntimeResolutionResult,
         Self::Waking,
         Self::WakingResult,
         Self::ActivationResolution,
@@ -124,6 +145,7 @@ impl DigestDomain {
             Self::NormalizedFaultOverlay => "normalized-fault-overlay",
             Self::NormalizedRunMetadata => "normalized-run-metadata",
             Self::ElaboratedGraph => "elaborated-graph",
+            Self::RuntimeDefinition => "runtime-definition",
             Self::EffectiveConfiguration => "effective-configuration",
             Self::CollectionValue => "collection-value",
             Self::GatherPopulation => "gather-population",
@@ -135,6 +157,8 @@ impl DigestDomain {
             Self::HistoryGrimoireDerivation => "history-grimoire-derivation",
             Self::ResolvedInputSet => "resolved-input-set",
             Self::InputConflict => "input-conflict",
+            Self::RuntimeResolution => "runtime-resolution",
+            Self::RuntimeResolutionResult => "runtime-resolution-result",
             Self::Waking => "waking",
             Self::WakingResult => "waking-result",
             Self::ActivationResolution => "activation-resolution",
@@ -159,6 +183,7 @@ impl DigestDomain {
             Self::NormalizedFaultOverlay => "giwri:v1:normalized-fault-overlay",
             Self::NormalizedRunMetadata => "giwri:v1:normalized-run-metadata",
             Self::ElaboratedGraph => "giwri:v1:elaborated-graph",
+            Self::RuntimeDefinition => "giwri:v1:runtime-definition",
             Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
             Self::CollectionValue => "giwri:v1:collection-value",
             Self::GatherPopulation => "giwri:v1:gather-population",
@@ -170,6 +195,8 @@ impl DigestDomain {
             Self::HistoryGrimoireDerivation => "giwri:v1:history-grimoire-derivation",
             Self::ResolvedInputSet => "giwri:v1:resolved-input-set",
             Self::InputConflict => "giwri:v1:input-conflict",
+            Self::RuntimeResolution => "giwri:v1:runtime-resolution",
+            Self::RuntimeResolutionResult => "giwri:v1:runtime-resolution-result",
             Self::Waking => "giwri:v1:waking",
             Self::WakingResult => "giwri:v1:waking-result",
             Self::ActivationResolution => "giwri:v1:activation-resolution",
@@ -445,6 +472,7 @@ mod tests {
                 "normalized-run-metadata",
             ),
             (DigestDomain::ElaboratedGraph, "elaborated-graph"),
+            (DigestDomain::RuntimeDefinition, "runtime-definition"),
             (
                 DigestDomain::EffectiveConfiguration,
                 "effective-configuration",
@@ -471,6 +499,11 @@ mod tests {
             ),
             (DigestDomain::ResolvedInputSet, "resolved-input-set"),
             (DigestDomain::InputConflict, "input-conflict"),
+            (DigestDomain::RuntimeResolution, "runtime-resolution"),
+            (
+                DigestDomain::RuntimeResolutionResult,
+                "runtime-resolution-result",
+            ),
             (DigestDomain::Waking, "waking"),
             (DigestDomain::WakingResult, "waking-result"),
             (DigestDomain::ActivationResolution, "activation-resolution"),

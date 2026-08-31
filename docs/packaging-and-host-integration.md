@@ -173,6 +173,47 @@ escapes it names are the same two options above: set `GIWRI_SANDBOX_HELPER` to
 run the development build instead, or reinstall the package to refresh the
 one that actually runs.
 
+### A packaged helper and the engine must speak the same protocol
+
+The engine and the helper are one binary pair split across a process boundary,
+and the boundary is versioned. Every request carries a header line naming the
+protocol version and the build fingerprint of the crate that wrote it, and the
+far end refuses anything else: a version it does not speak, or a fingerprint from
+a different build. Both refusals classify as `helper_protocol_mismatch` and reach
+the operator as an ordinary `sandbox_unavailable` at startup, with the helper path
+that was probed named in the diagnosis. No Waking is created, and nothing is
+silently downgraded — a version-skewed helper is refused by exactly the same law
+that refuses a host without user namespaces.
+
+Milestone 2 made this operationally visible twice, and the protocol now stands at
+version 3. Version 1 handed the request to stage 1 as `argv[1]`, which
+`/proc/<pid>/cmdline` publishes host-wide; once a request could carry ephemeral
+secret delivery, that became a credential published to every process on the
+machine, so version 2 writes the whole request to standard input instead
+([`execution-sandbox-isolation.md`](execution-sandbox-isolation.md)). Version 3
+then added the payload-started marker between the request and the report, so a
+helper that dies during setup is distinguishable from one that died after the
+payload began — a distinction the engine cannot make honestly without it. Neither
+change is backward compatible, and deliberately so: a compatibility shim for the
+first would have to keep the `argv` path reachable, and one for the second would
+have to guess the fact the marker exists to state.
+
+The consequence for anyone with the package installed is therefore concrete: a
+`.deb`-installed helper built before either change speaks an older version than
+the engine, so the packaged helper at `/usr/lib/giwri/giwri-sandbox-helper`
+is refused rather than run. Because layer 2 is checked before layer 3, this
+happens even on a machine whose build tree holds a perfectly current helper — the
+same shadowing trap as above, now with a hard refusal rather than a warning as
+its symptom, and the `sandbox_helper_shadowed` warning fires beside it naming both
+paths.
+
+The remedy is the ordinary one: rebuild and reinstall the package so the helper on
+the packaged path matches the engine, or set `GIWRI_SANDBOX_HELPER` to the
+development build for as long as the package is stale. Nothing needs to be
+diagnosed by hand, and the refusal is never mistaken for a host misconfiguration:
+`helper_protocol_mismatch` says the helper is the wrong one, not that the kernel
+refused something.
+
 ## Operator commands
 
 ### Install

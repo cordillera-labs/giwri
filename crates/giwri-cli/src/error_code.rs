@@ -72,6 +72,15 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
+        DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
+        DefinitionErrorKind::InvalidEnvironmentVariableName(_) => {
+            "invalid_environment_variable_name"
+        }
+        DefinitionErrorKind::InvalidSecretFileName(_) => "invalid_secret_file_name",
+        DefinitionErrorKind::ConflictingSecretDelivery => "conflicting_secret_delivery",
+        DefinitionErrorKind::MissingSecretDelivery => "missing_secret_delivery",
+        DefinitionErrorKind::DuplicateSecretReference(_) => "duplicate_secret_reference",
+        DefinitionErrorKind::DuplicateSecretDeliveryTarget(_) => "duplicate_secret_delivery_target",
         DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
         DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
         DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
@@ -88,6 +97,8 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
 fn graph_code(kind: &GraphErrorKind) -> &'static str {
     match kind {
         GraphErrorKind::DuplicateInputEntry { .. } => "duplicate_input_entry",
+        GraphErrorKind::UndeclaredRuntime(_) => "undeclared_runtime",
+        GraphErrorKind::UnselectedRuntime(_) => "unselected_runtime",
         GraphErrorKind::UndeclaredProducer(_) => "undeclared_producer",
         GraphErrorKind::UndeclaredSlot(_) => "undeclared_slot",
         GraphErrorKind::UndeclaredProjectSlot(_) => "undeclared_project_slot",
@@ -167,9 +178,10 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
         ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
+        ExecErrorKind::ExecutionRuntimeUnavailable(_) => "execution_runtime_unavailable",
         ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
         ExecErrorKind::ExecutionUnobserved(_) => "execution_unobserved",
-        ExecErrorKind::EventStream(_) => "event_stream_failed",
+        ExecErrorKind::EventStream(_) => "event_stream_unwritable",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
         ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
         ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
@@ -181,8 +193,11 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
         ExecErrorKind::MalformedTreeDigest(_) => "malformed_tree_digest",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
+        ExecErrorKind::MalformedRuntimeResolutionId { .. } => "malformed_runtime_resolution_id",
         ExecErrorKind::UnknownWaking(_) => "unknown_waking",
         ExecErrorKind::UnknownActivation(_) => "unknown_activation",
+        ExecErrorKind::UnknownRuntimeResolution(_) => "unknown_runtime_resolution",
+        ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
         ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
@@ -210,6 +225,46 @@ mod tests {
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
+    }
+
+    /// A Runtime's declared secret requirements have their own rejections, and
+    /// therefore their own stable codes.
+    #[test]
+    fn every_secret_requirement_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::InvalidEnvironmentVariableName(
+                    giwri_definition::EnvironmentVariableNameError::Empty,
+                ),
+                "invalid_environment_variable_name",
+            ),
+            (
+                DefinitionErrorKind::InvalidSecretFileName(
+                    giwri_definition::SecretFileNameError::Separator,
+                ),
+                "invalid_secret_file_name",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSecretDelivery,
+                "conflicting_secret_delivery",
+            ),
+            (
+                DefinitionErrorKind::MissingSecretDelivery,
+                "missing_secret_delivery",
+            ),
+            (
+                DefinitionErrorKind::DuplicateSecretReference(name("a")),
+                "duplicate_secret_reference",
+            ),
+            (
+                DefinitionErrorKind::DuplicateSecretDeliveryTarget("KEY".to_owned()),
+                "duplicate_secret_delivery_target",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
     }
 
     #[test]
@@ -292,6 +347,10 @@ mod tests {
                     giwri_definition::AuthoredDurationError::MissingUnit,
                 ),
                 "invalid_timeout",
+            ),
+            (
+                DefinitionErrorKind::CapabilitiesOnSummon,
+                "capabilities_on_summon",
             ),
             (
                 DefinitionErrorKind::ProbabilityOutOfRange(1.5),
@@ -384,6 +443,14 @@ mod tests {
                     declared_at: String::new(),
                 },
                 "duplicate_input_entry",
+            ),
+            (
+                GraphErrorKind::UndeclaredRuntime(name("agent")),
+                "undeclared_runtime",
+            ),
+            (
+                GraphErrorKind::UnselectedRuntime(name("a")),
+                "unselected_runtime",
             ),
             (
                 GraphErrorKind::UndeclaredProducer(name("a")),
@@ -564,7 +631,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -800,6 +867,10 @@ mod tests {
                 "execution_staging_failed",
             ),
             (
+                ExecErrorKind::ExecutionRuntimeUnavailable(String::new()),
+                "execution_runtime_unavailable",
+            ),
+            (
                 ExecErrorKind::ExecutionAuthorization(String::new()),
                 "execution_authorization_failed",
             ),
@@ -809,7 +880,7 @@ mod tests {
             ),
             (
                 ExecErrorKind::EventStream(String::new()),
-                "event_stream_failed",
+                "event_stream_unwritable",
             ),
             (
                 ExecErrorKind::SandboxUnavailable(String::new()),
@@ -884,6 +955,21 @@ mod tests {
             (
                 ExecErrorKind::UnknownActivation(String::new()),
                 "unknown_activation",
+            ),
+            (
+                ExecErrorKind::MalformedRuntimeResolutionId {
+                    value: String::new(),
+                    detail: String::new(),
+                },
+                "malformed_runtime_resolution_id",
+            ),
+            (
+                ExecErrorKind::UnknownRuntimeResolution(String::new()),
+                "unknown_runtime_resolution",
+            ),
+            (
+                ExecErrorKind::MalformedSecretSelection(String::new()),
+                "malformed_secret_selection",
             ),
             (
                 ExecErrorKind::RecordKindMismatch {

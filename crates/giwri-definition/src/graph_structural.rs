@@ -14,7 +14,8 @@ use crate::graph_error::{GraphError, GraphErrorKind};
 use crate::name::{Name, RESERVED_PROJECT_SLOT, SlotRef};
 use crate::path_overlap::{Containment, containment, equal_scope_join, refines};
 use crate::ritual::{
-    AccessMode, BindingKind, Disposition, InputEntry, InputSource, Ritual, SlotKind, Summon,
+    AccessMode, BindingKind, Disposition, InputEntry, InputSource, Ritual, RuntimeDefinition,
+    SlotKind, Summon,
 };
 use crate::scope::ViewPath;
 use std::collections::{BTreeMap, BTreeSet};
@@ -173,6 +174,7 @@ pub struct ValidatedRitual {
     edges: Vec<DerivedEdge>,
     relations: Vec<StructuralRelation>,
     policies: BTreeMap<Name, EffectivePolicy>,
+    runtimes: BTreeMap<Name, Name>,
 }
 
 impl ValidatedRitual {
@@ -184,6 +186,7 @@ impl ValidatedRitual {
     /// unresolvable reference, repeated input entry, illegal activation root,
     /// chant circle, unreachable Summon, or incoherent declared scope.
     pub fn validate(ritual: Ritual) -> Result<Self, GraphError> {
+        let runtimes = resolve_runtimes(&ritual)?;
         resolve_input_references(&ritual)?;
         check_duplicate_inputs(&ritual)?;
         resolve_expansions(&ritual)?;
@@ -217,6 +220,7 @@ impl ValidatedRitual {
             templates,
             edges,
             relations,
+            runtimes,
         })
     }
 
@@ -246,6 +250,27 @@ impl ValidatedRitual {
     #[must_use]
     pub fn summons(&self) -> &[Name] {
         &self.summons
+    }
+
+    /// Which Runtime definition each declared Summon resolved to.
+    ///
+    /// The map is total over the declared Summons: validation refuses a Ritual
+    /// in which any Summon selects neither an explicit Runtime nor a declared
+    /// `default-runtime`, so a caller may index it by a Summon of this graph.
+    #[must_use]
+    pub const fn runtime_selection(&self) -> &BTreeMap<Name, Name> {
+        &self.runtimes
+    }
+
+    /// The exact Runtime definition `summon` executes under, or `None` when
+    /// this Ritual declares no such Summon.
+    ///
+    /// This is the accessor every caller that needs effective authority reads,
+    /// so that the Runtime reference is resolved once, here, rather than
+    /// re-resolved from an author-facing name at each call site.
+    #[must_use]
+    pub fn runtime(&self, summon: &Name) -> Option<&RuntimeDefinition> {
+        self.ritual.runtimes.get(self.runtimes.get(summon)?)
     }
 
     /// The declared activation roots.
@@ -296,6 +321,54 @@ impl ValidatedRitual {
     pub fn successors(&self) -> BTreeMap<Name, BTreeSet<Name>> {
         adjacency(&self.edges, &self.relations)
     }
+}
+
+/// Resolves every Summon's Runtime reference — explicit or Ritual default —
+/// into the exact declared Runtime definition it names.
+///
+/// This runs first among the cross-construct rules, because the effective
+/// external-effect authority every later derivation reads is composed from the
+/// Summon's own bindings *and* the resolved Runtime's capabilities: nothing may
+/// ask what a Summon is authorized to do before that resolution has succeeded.
+///
+/// There are exactly two sources of a selection and no implicit third one. A
+/// Ritual that declares no `default-runtime` requires every Summon to select
+/// one by name, exactly as entry roots are declared rather than inferred.
+fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError> {
+    // A dangling default is refused whether or not any Summon falls back to
+    // it: an unusable default is an authoring error at the line that wrote it,
+    // not a latent one that surfaces when a Summon later omits its selection.
+    if let Some(default) = &ritual.default_runtime
+        && !ritual.runtimes.contains_key(default)
+    {
+        return Err(GraphError::new(
+            "ritual.default-runtime",
+            GraphErrorKind::UndeclaredRuntime(default.clone()),
+        ));
+    }
+
+    let mut selection = BTreeMap::new();
+    for (name, summon) in &ritual.summons {
+        let selected = match &summon.runtime {
+            Some(reference) => {
+                if !ritual.runtimes.contains_key(reference) {
+                    return Err(GraphError::new(
+                        format!("ritual.summon.{name}.runtime"),
+                        GraphErrorKind::UndeclaredRuntime(reference.clone()),
+                    ));
+                }
+                reference.clone()
+            }
+            None => ritual.default_runtime.clone().ok_or_else(|| {
+                GraphError::new(
+                    format!("ritual.summon.{name}"),
+                    GraphErrorKind::UnselectedRuntime(name.clone()),
+                )
+            })?,
+        };
+        selection.insert(name.clone(), selected);
+    }
+    Ok(selection)
 }
 
 /// Resolves every `from` and `evidence-from` reference of every Summon.
@@ -1031,7 +1104,9 @@ mod tests {
     }
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
-        let text = format!("giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\n{body}");
+        let text = format!(
+            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+        );
         ValidatedRitual::validate(document(&text))
     }
 

@@ -101,6 +101,9 @@ pub enum SetupStep {
     ScratchTmpfs,
     /// The minimal `/dev` and its device nodes.
     DeviceNodes,
+    /// The private secret facility tmpfs, and the ephemeral files written into
+    /// it.
+    SecretFacility,
     /// Mounting `/proc`, which must happen before the pivot.
     MountProc,
     /// `pivot_root` into the constructed root.
@@ -120,7 +123,7 @@ pub enum SetupStep {
 
 impl SetupStep {
     /// Every step, in the order the composition performs them.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::ProtocolDecode,
         Self::DeathSignal,
         Self::Unshare,
@@ -136,6 +139,7 @@ impl SetupStep {
         Self::ReadOnlyRemount,
         Self::ScratchTmpfs,
         Self::DeviceNodes,
+        Self::SecretFacility,
         Self::MountProc,
         Self::PivotRoot,
         Self::DetachOldRoot,
@@ -164,6 +168,7 @@ impl SetupStep {
             Self::ReadOnlyRemount => "read-only-remount",
             Self::ScratchTmpfs => "scratch-tmpfs",
             Self::DeviceNodes => "device-nodes",
+            Self::SecretFacility => "secret-facility",
             Self::MountProc => "mount-proc",
             Self::PivotRoot => "pivot-root",
             Self::DetachOldRoot => "detach-old-root",
@@ -264,6 +269,7 @@ impl UnavailableReason {
             | SetupStep::ReadOnlyRemount
             | SetupStep::ScratchTmpfs
             | SetupStep::DeviceNodes
+            | SetupStep::SecretFacility
             | SetupStep::MountProc
             | SetupStep::PivotRoot
             | SetupStep::DetachOldRoot => Self::MountDenied,

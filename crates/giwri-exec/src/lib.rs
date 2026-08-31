@@ -158,8 +158,41 @@
 //!   nothing there can synthesize a terminal result to make ordinary retry
 //!   policy apply instead.
 
+//! # And underneath all of it: where the executable userspace comes from
+//!
+//! Everything above assumes a process can start — that `python`, a compiler, a
+//! dynamic loader, or an agent CLI is *there*. Nothing above says where any of
+//! it comes from, and
+//! `docs/runtime-environment-and-secret-semantics.md` refuses to let that
+//! happen off the record:
+//!
+//! ```text
+//! pinned Runtime definition        (giwri-definition)
+//!         |
+//! Preserve + Record RuntimeResolution   <- provider authority
+//!         |
+//! provider resolve / fetch / build / realize
+//!         |
+//! Preserve + Record RuntimeResolutionResult
+//!         |
+//! Runtime realization, held by this executor
+//! ```
+//!
+//! - [`runtime_realization`] is the provider-neutral boundary: what a
+//!   realization *is*, at the identity strength the provider can honestly
+//!   supply, described so that no ecosystem's physical model becomes GIWRI
+//!   vocabulary. [`ProviderAuthority`] is the ordering law expressed as a type.
+//! - [`runtime_resolution`] holds the two record families around provider work,
+//!   the two moments they become authoritative, and the executor-local reuse
+//!   that keeps one successful result supporting many Wakings.
+//!
+//! Provider ambiguity is deliberately *not* Waking ambiguity: a resolution with
+//! no result proves no workflow payload ran, so it reaches no replay decision
+//! and the Summon's `ambiguous_retry` policy has no jurisdiction over it.
+
 mod activation;
 mod ambiguous;
+mod bootstrap_runtime;
 mod capture;
 mod capture_walk;
 mod exec_records;
@@ -170,10 +203,15 @@ mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
 mod materialization_cache;
+mod process_environment;
 mod projection;
 mod publish;
 mod record_encoding;
+mod runtime_realization;
+mod runtime_resolution;
 mod scheduler;
+mod secret_placement;
+mod secret_resolution;
 mod slot_observation;
 mod terminal;
 mod view_assembly;
@@ -187,17 +225,29 @@ mod waking;
 #[cfg(test)]
 mod dataflow_fixture;
 
+#[cfg(test)]
+mod runtime_fixture;
+
+// The M2.1 least-authority conformance specimen runs real processes through the
+// whole Waking lifecycle, so it lives where the lifecycle does.
+#[cfg(all(test, target_os = "linux"))]
+mod runtime_conformance;
+
 pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
+pub use bootstrap_runtime::{
+    AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
+};
 pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
 pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
     EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
-    HarvestedChange, HarvestedValue, RecordedSlot, TerminalGroupError, Waking, WakingResult,
-    WakingResultEvidence, WakingResultFacts, harvest_evidence, record_terminal, record_waking,
+    HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot, TerminalGroupError,
+    Waking, WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence,
+    record_terminal, record_waking,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
@@ -219,6 +269,10 @@ pub use instance_recovery::{
     reconstruct, recorded_family,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
+pub use process_environment::{
+    EffectiveEnvironment, EffectiveVariable, EnvironmentVariableSource,
+    InvocationEnvironmentSelection, secret_path_variable,
+};
 pub use publish::{
     Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
     PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,
@@ -226,17 +280,41 @@ pub use publish::{
 
 pub use record_encoding::RecordDecodeError;
 
+pub use runtime_realization::{
+    EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
+    ProviderRefusal, ProviderText, ProviderTextError, RealizationFacts, RealizationIdentity,
+    RealizationStrength, RuntimeProvider, RuntimeRealization, UserspaceProjection,
+};
+pub use runtime_resolution::{
+    HeldRuntimes, ObtainedRuntime, ProviderOperation, ProviderOperationState,
+    ProviderRecoveryError, ResolutionOutcome, ResolutionRequest, RuntimeAcquisition,
+    RuntimeResolution, RuntimeResolutionError, RuntimeResolutionResult, provider_operations,
+    record_runtime_resolution, record_runtime_resolution_result, resolve_runtime,
+};
+
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
     relation_keyword,
 };
 pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
+pub use secret_placement::{
+    EphemeralSecretDirectory, PlacementBoundary, PlacementError, PlacementRefusal,
+    SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE, sandbox_facility_placement,
+    sandbox_facility_root, sandbox_secret_path,
+};
+pub use secret_resolution::{
+    DeliveredSecrets, DeliveryFailure, InvocationSecretSource, RecordedSecretDelivery,
+    RecordedSecretProvenance, ResolvedSecrets, SandboxDeliveredSecrets, SecretAuthority,
+    SecretDeliveryProvenance, SecretProvenance, SecretResolutionFailure, SecretSource,
+    SecretUnresolved, SecretValue, deliver_secrets, deliver_secrets_into_sandbox,
+    resolve_declared_secret, resolve_runtime_secrets,
+};
 pub use slot_observation::{
     SlotCandidate, SlotFailure, SlotObservation, SlotObservationError, observe_slots,
 };
 pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, TerminalClassification, TerminalEvidence, classify,
+    EvidenceShape, PreLaunchFailure, TerminalClassification, TerminalEvidence, classify,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,

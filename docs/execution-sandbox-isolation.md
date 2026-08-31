@@ -86,7 +86,7 @@ The composition needs two helper stages, not one:
 
 ```text
 engine constructs ExecutionView, then a SandboxSpec
-        |  Command::spawn, one versioned text request as argv[1]
+        |  Command::spawn, one versioned text request written on stdin
         v
 stage 1  (giwri-sandbox-helper)
         |    PR_SET_PDEATHSIG(SIGKILL)              -> dies with the engine
@@ -101,6 +101,7 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
         |    tmpfs over the engine-owned sandbox root
         |    bind each declared scope; remount the read-only ones MS_RDONLY
         |    tmpfs /tmp; minimal /dev (null, zero, full, random, urandom)
+        |    tmpfs the secret facility (0700); write its files (0600)
         |    mount /proc                   <- BEFORE pivot_root
         |    pivot_root; umount2(MNT_DETACH) the old root
         |    apply the Landlock ruleset; setrlimit; set the host name
@@ -119,6 +120,30 @@ Three constraints in that ordering are not stylistic, and each was established b
 
 **Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the declared writable scopes plus `/tmp` and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
 
+**The request travels on a pipe, not in `argv`.** Protocol version 1 handed the
+request to stage 1 as `argv[1]`, which is world-readable through
+`/proc/<pid>/cmdline` for as long as the process exists. That was survivable while
+a request carried only non-secret authorization, and stopped being survivable when
+Milestone 2.1 gave a sandboxed payload ephemeral secret delivery
+([`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §8):
+a delivered credential in `argv` is a credential published to every process on the
+host. Version 2 therefore writes the whole request to stage 1's standard input, and
+stage 1 writes the restaged request to stage 2's — one private channel rather than a
+second, differently shaped channel beside the first. A child that ends before
+reading is not diagnosed as unstartable; the truncated request is read as a protocol
+refusal at the far end, which is the truthful locus.
+
+**The ephemeral secret facility is a mount, not a copy.** A Waking whose Runtime
+declares a file-delivered secret gets one more GIWRI-created `tmpfs`, mounted
+`0700` at the facility path before the pivot, with each secret file created `0600`
+within it. It is the same class of minimal facility as `/proc`, `/dev`, and `/tmp`,
+and its properties follow from being one: the secret never touches the host
+filesystem, it is outside every declared scope so the alias walk and harvest
+cannot structurally reach it, and it dies with the mount namespace — so there is no
+cleanup step that could fail to run. Landlock grants it read access along with the
+rest of `/` and no write access, because the helper writes it before
+`restrict_self` and the payload only reads it.
+
 `chroot` is not an alternative to `pivot_root`: it leaves the old root reachable through any retained descriptor, whereas `pivot_root` followed by a detaching unmount removes it from the mount namespace entirely.
 
 The engine monitors the sandbox via the ordinary Waking lifecycle: wait for the helper's report, harvest outputs from writable mounts, record `WakingResult`. If the engine exits first, `PDEATHSIG` collapses the whole namespace.
@@ -135,6 +160,7 @@ Because every setup step is individually named, classification is a match on the
 | --- | --- |
 | `unshare`, `setgroups-deny`, `uid-map`, `gid-map` | `userns_denied` |
 | any mount, bind, remount, `pivot-root`, `detach-old-root` | `mount_denied` |
+| `secret-facility` | `mount_denied` |
 | `landlock` | `landlock_unavailable` |
 | `protocol-decode` | `helper_protocol_mismatch` |
 | the helper binary is missing or not executable | `helper_missing` |
@@ -143,7 +169,9 @@ Because every setup step is individually named, classification is a match on the
 
 A refusal at startup is reported as `sandbox_unavailable`, carrying the classified reason, the diagnosis, and the remedy for that reason — never a bare failure. No Waking is created, because a Waking that exists is a Waking that was authorized to launch.
 
-Unsandboxed execution stays reachable only through a separate, explicitly constructed implementation selected by an explicit `--unsandboxed` — never a default, never inferred from a failed probe, and never reachable by a host that merely happens to be misconfigured. There is deliberately no third, "degraded" sandbox kind: a boundary that sometimes holds is one nobody can reason about, and naming it would invite exactly that. Every Waking records the sandbox kind it ran under, because comparing a sandboxed run against an unsandboxed one is comparing different execution envelopes and the recorded evidence has to say so.
+Unsandboxed execution stays reachable only through a separate, explicitly constructed implementation, selected explicitly — never a default, never inferred from a failed probe, and never reachable by a host that merely happens to be misconfigured. Since Milestone 2.1 it is the **weak, unsandboxed bootstrap Runtime realization**, reached through the same Runtime selection and `RuntimeResolution` machinery as every other Waking rather than through a second execution system; `--unsandboxed` survives as explicitly deprecated migration sugar for selecting it, and operator-facing diagnostics name the realization rather than the flag. There is deliberately no third, "degraded" sandbox kind: a boundary that sometimes holds is one nobody can reason about, and naming it would invite exactly that. Every Waking records the sandbox kind it ran under, because comparing a sandboxed run against an unsandboxed one is comparing different execution envelopes and the recorded evidence has to say so.
+
+Sandbox kind and realization strength are independent facts, and a Waking records both. In Milestone 2.1 the only Runtime provider is the bootstrap one, so a **sandboxed** Waking is strongly confined and weakly realized: the isolation below is genuinely enforced, while the userspace inside it is still ambient host filesystem rather than something GIWRI obtained. That is a truthful pairing rather than a degraded sandbox — nothing here weakens the confinement contract, and the weakness is exclusively in what the payload was confined *around*. See [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) §6.1.
 
 ### Host configuration on AppArmor-family Linux
 

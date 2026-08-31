@@ -10,15 +10,22 @@
 
 /// The worked example of the `docs/authored-surface-schema.md` "Worked
 /// example" section, byte for byte.
-pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.1.0"
+pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.2.2"
 
 [ritual]
 name = "ci-pipeline"
 entries = ["fetch-sources"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.runtime.fetch]
+capabilities = ["network"]
 
 [ritual.summon.fetch-sources]
 command = ["scripts/fetch-sources.sh"]
-runtime = { capabilities = ["network"], timeout = "5m" }
+runtime = "fetch"
+timeout = "5m"
 binding = [
   { kind = "read",   path = "/config/sources.lock" },
   { kind = "effect", path = "/external/sources-registry" },

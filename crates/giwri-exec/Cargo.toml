@@ -18,6 +18,13 @@ giwri-store = { path = "../giwri-store" }
 # Wakings, views, or records, which is what keeps the boundary replaceable.
 giwri-sandbox = { path = "../giwri-sandbox" }
 
+# The ephemeral secret-file adapter needs a directory whose removal is owned by
+# a value rather than by a caller remembering to remove it
+# (`docs/runtime-environment-and-secret-semantics.md` §8.0 makes cleanup a
+# recorded outcome, not a best-effort afterthought). Creation and permissions
+# are GIWRI's; only the unique-name-and-remove mechanism is borrowed.
+tempfile.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

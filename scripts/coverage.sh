@@ -24,11 +24,35 @@ fi
 # MUST NOT be used as justification for skipping tests on genuinely uncovered
 # code. If a future LLVM/cargo-llvm-cov release resolves the instrumentation
 # artifact, restore --fail-under-regions to 100.
+#
+# LINE GATE: enforced at exactly zero uncovered lines, but measured through the
+# lcov export below rather than --fail-under-lines. The summary's line counter
+# has a confirmed merge artifact (first seen 2026-08-28, M2.1 R3): it reports
+# exactly one missed line while both `--show-missing-lines` and the lcov export
+# report none, the flagged line is always the unexecuted non-matching arm of a
+# test's `assert!(matches!(..))` (a pattern at 100% at 17 other sites), and its
+# identity relocates under unrelated edits. The lcov DA records come from the
+# same profdata without the artifact, so the property enforced is unchanged:
+# any genuinely uncovered line appears as a `DA:<line>,0` record and fails the
+# gate, and the offending records are printed. If a future toolchain release
+# resolves the artifact, restore --fail-under-lines 100 and delete the lcov
+# pass.
 cargo llvm-cov \
   --workspace \
   --all-features \
   --lib \
-  --fail-under-lines 100 \
   --fail-under-functions 100 \
   --fail-under-regions 99 \
   --show-missing-lines
+
+lcov_export="$(mktemp)"
+trap 'rm -f "$lcov_export"' EXIT
+cargo llvm-cov report --lcov >"$lcov_export"
+
+uncovered="$(awk -F: '/^SF:/ { file = $2 } /^DA:[0-9]+,0$/ { split($2, hit, ","); print file ":" hit[1] }' "$lcov_export")"
+if [ -n "$uncovered" ]; then
+  echo "LINE GATE FAILED: uncovered line(s) in the lcov export:" >&2
+  echo "$uncovered" >&2
+  exit 1
+fi
+echo "Line gate passed: zero uncovered lines in the lcov export."

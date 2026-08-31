@@ -22,7 +22,7 @@ use std::fmt;
 /// major, a breaking change to the surface the minor while the major is 0,
 /// and a backward-compatible addition the patch. `1.0.0` is reserved for the
 /// complete public release.
-pub const SCHEMA_VERSION: &str = "0.1.0";
+pub const SCHEMA_VERSION: &str = "0.2.2";
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.
@@ -186,6 +186,90 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // Named Ritual Runtime definitions move the Ritual surface: capabilities
+    // leave the retired per-Summon `runtime` table for the named Runtime a
+    // Summon selects, and `timeout` stays on the Summon as a plain key. The
+    // overlay and project surfaces are untouched, so both versions deliberately
+    // stay where they were — every normalized-Ritual identity changes across
+    // this row and no overlay or project identity does.
+    (
+        "0.2.0",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 2,
+                patch: 0,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+        },
+    ),
+    // Runtime-authored non-secret `env` moves the Ritual surface: it is a
+    // backward-compatible addition to the named Runtime definition (R4), so
+    // the authored constant advances by patch rather than by minor, per the
+    // pre-1.0 rule stated on `SCHEMA_VERSION`. The overlay and project
+    // surfaces are untouched, so both versions deliberately stay where they
+    // were — every normalized-Ritual identity that declares `env` changes
+    // across this row, and no ritual that omits it does, because an omitted
+    // table is absent from the record exactly as every other omitted
+    // collection is.
+    (
+        "0.2.1",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 2,
+                patch: 1,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+        },
+    ),
+    // Runtime secret requirements move the Ritual surface: `secrets` is a
+    // backward-compatible addition to the named Runtime definition (R5) naming
+    // which engine-private credentials the environment requires and through
+    // which delivery adapter each reaches the payload, so the authored constant
+    // advances by patch rather than by minor. It carries names only — a secret
+    // value has no member on this surface — so what enters the digested record
+    // across this row is a contract, never a credential. The overlay and
+    // project surfaces are untouched, so both versions deliberately stay where
+    // they were.
+    (
+        "0.2.2",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 2,
+                patch: 2,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
 /// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
@@ -296,8 +380,8 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.1.0\"\n",
-                "[ritual]\n",
+                "giwri_schema = \"0.2.2\"\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
                 "[ritual.summon.only]\n",
@@ -312,9 +396,9 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.1.0\"\n",
+                "giwri_schema = \"0.2.2\"\n",
                 "{}\n",
-                "[ritual]\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
                 "[ritual.summon.only]\n",
@@ -322,6 +406,39 @@ mod tests {
             ),
             entry
         )
+    }
+
+    /// The worked example is the least-authority idiom in miniature: two named
+    /// Runtimes, one of them the Ritual default, and the one Summon that needs
+    /// network authority selecting the Runtime that grants it.
+    #[test]
+    fn the_worked_example_declares_its_authority_on_named_runtimes() {
+        let ritual = RitualDocument::parse(WORKED_EXAMPLE).unwrap().ritual;
+
+        assert_eq!(ritual.default_runtime, Some(name("offline")));
+        let fetch = &ritual.summons[&name("fetch-sources")];
+        assert_eq!(fetch.runtime, Some(name("fetch")));
+        assert_eq!(
+            fetch.timeout,
+            Some(AuthoredDuration::parse("5m").unwrap()),
+            "one attempt's ceiling stays authored on the Summon"
+        );
+
+        let fetch_runtime = &ritual.runtimes[&name("fetch")];
+        let offline = &ritual.runtimes[&name("offline")];
+        assert_eq!(fetch_runtime.capabilities, vec![Capability::Network]);
+        assert!(offline.capabilities.is_empty());
+        assert!(fetch.has_external_effect_authority(fetch_runtime));
+        assert_eq!(
+            fetch.effective_ambiguous_retry(fetch_runtime),
+            AmbiguousRetry::Unsafe,
+            "AR-02: declared network and effect authority derive the conservative default"
+        );
+        assert_eq!(
+            ritual.summons[&name("build")].effective_ambiguous_retry(offline),
+            AmbiguousRetry::Safe,
+            "AR-01: a Summon confined to its private execution view is replayable"
+        );
     }
 
     #[test]
@@ -344,23 +461,6 @@ mod tests {
         assert_eq!(fetch.command, vec!["scripts/fetch-sources.sh".to_owned()]);
         assert_eq!(fetch.reuse, None, "an omitted reuse is not a declared one");
         assert_eq!(fetch.ambiguous_retry, None);
-        assert!(fetch.has_external_effect_authority());
-        assert_eq!(
-            fetch.effective_ambiguous_retry(),
-            AmbiguousRetry::Unsafe,
-            "AR-02: declared network and effect authority derive the conservative default"
-        );
-        assert_eq!(
-            ritual.summons[&name("build")].effective_ambiguous_retry(),
-            AmbiguousRetry::Safe,
-            "AR-01: a Summon confined to its private execution view is replayable"
-        );
-        let runtime = fetch.runtime.as_ref().expect("runtime is declared");
-        assert_eq!(runtime.capabilities, vec![Capability::Network]);
-        assert_eq!(
-            runtime.timeout,
-            Some(AuthoredDuration::parse("5m").unwrap())
-        );
         assert_eq!(
             fetch
                 .bindings
@@ -540,6 +640,7 @@ mod tests {
     /// never change silently: this test is the record of what each accepted
     /// authored constant selects, and editing it is the deliberate act.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn the_schema_table_pins_what_each_authored_version_selects() {
         assert_eq!(
             SCHEMA_TABLE,
@@ -584,19 +685,115 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.2.0",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 2,
+                            patch: 0
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
+                (
+                    "0.2.1",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 2,
+                            patch: 1
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
+                (
+                    "0.2.2",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 2,
+                            patch: 2
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
         // The domain-isolation property the table exists to provide, stated as
-        // a relation between rows rather than as prose: the bump moves two
-        // domains and deliberately leaves the third exactly where it was.
-        assert_eq!(SCHEMA_TABLE.len(), 2);
-        let (first, second) = (SCHEMA_TABLE[0].1, SCHEMA_TABLE[1].1);
+        // a relation between rows rather than as prose: the first bump moves
+        // two domains and leaves the third where it was, the second moves only
+        // the Ritual surface and leaves both others where they were, and the
+        // third — the R4 `env` addition — and fourth — the R5 `secrets`
+        // addition — do the same.
+        assert_eq!(SCHEMA_TABLE.len(), 5);
+        let (first, second, third, fourth, fifth) = (
+            SCHEMA_TABLE[0].1,
+            SCHEMA_TABLE[1].1,
+            SCHEMA_TABLE[2].1,
+            SCHEMA_TABLE[3].1,
+            SCHEMA_TABLE[4].1,
+        );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
         assert_eq!(
             first.fault_overlay, second.fault_overlay,
             "nothing in the overlay surface changed, so its version does not move"
+        );
+        assert_ne!(
+            second.ritual, third.ritual,
+            "named Runtime definitions move the Ritual surface"
+        );
+        assert_eq!(
+            (second.fault_overlay, second.project),
+            (third.fault_overlay, third.project),
+            "and move neither of the domains they do not touch"
+        );
+        assert_ne!(
+            third.ritual, fourth.ritual,
+            "Runtime-authored non-secret env moves the Ritual surface"
+        );
+        assert_eq!(
+            (third.fault_overlay, third.project),
+            (fourth.fault_overlay, fourth.project),
+            "and, again, moves neither of the domains it does not touch"
+        );
+        assert_ne!(
+            fourth.ritual, fifth.ritual,
+            "Runtime secret requirements move the Ritual surface"
+        );
+        assert_eq!(
+            (fourth.fault_overlay, fourth.project),
+            (fifth.fault_overlay, fifth.project),
+            "and, again, move neither of the domains they do not touch"
         );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,
@@ -631,7 +828,7 @@ mod tests {
             format!(
                 concat!(
                     "giwri_schema = \"{}\"\n",
-                    "[ritual]\n",
+                    "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                     "name = \"minimal\"\n",
                     "entries = [\"only\"]\n",
                     "[ritual.summon.only]\n",
@@ -679,7 +876,11 @@ mod tests {
 
     #[test]
     fn the_schema_version_is_required_typed_and_pinned() {
-        let missing = RitualDocument::parse("[ritual]\n").err().unwrap();
+        let missing = RitualDocument::parse(
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        )
+        .err()
+        .unwrap();
         assert_eq!(missing.location(), "giwri_schema");
         assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
 
@@ -787,7 +988,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.1.0\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.2.2\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

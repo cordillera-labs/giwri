@@ -54,11 +54,12 @@ fn main() -> ExitCode {
 mod linux {
     use giwri_sandbox::{
         HelperReport, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
-        SetupStage, SetupStep, Writability, decode_request, encode_payload_started, encode_report,
-        encode_request,
+        SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_payload_started,
+        encode_report, encode_request,
     };
     use std::fs::{self, File};
-    use std::io::Write as _;
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     use std::path::{Path, PathBuf};
     use std::process::{Command, ExitCode, Stdio};
     use std::time::{Duration, Instant};
@@ -103,13 +104,17 @@ mod linux {
     }
 
     pub(super) fn run() -> ExitCode {
-        let Some(request) = std::env::args().nth(1) else {
+        // Protocol version 2: the request arrives on standard input rather than in
+        // `argv`, because it may carry ephemeral secret delivery and a process's
+        // command line is world-readable.
+        let mut request = String::new();
+        if let Err(error) = std::io::stdin().lock().read_to_string(&mut request) {
             return report(&HelperReport::SetupFailed {
                 stage: SetupStage::NamespaceCreation,
                 step: SetupStep::ProtocolDecode,
-                detail: "the helper was started without a request".to_owned(),
+                detail: format!("the helper could not read its request: {error}"),
             });
-        };
+        }
 
         let (stage, spec) = match decode_request(&request) {
             Ok(decoded) => decoded,
@@ -221,17 +226,26 @@ mod linux {
             SetupStep::ReExec,
             encode_request(spec, SetupStage::RootConstruction),
         )?;
-        at(
+        let mut stage_two = at(
             SetupStep::ReExec,
             Command::new(executable)
-                .arg(request)
-                .stdin(Stdio::null())
+                .stdin(Stdio::piped())
                 // Stage 2 reports onto the same pipe the engine is already reading.
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::null())
                 .env_clear()
                 .spawn(),
-        )
+        )?;
+        let mut pipe = at(
+            SetupStep::ReExec,
+            stage_two
+                .stdin
+                .take()
+                .ok_or("stage 2 was given no standard input to read"),
+        )?;
+        at(SetupStep::ReExec, pipe.write_all(request.as_bytes()))?;
+        drop(pipe);
+        Ok(stage_two)
     }
 
     // ---------------------------------------------------------------------------
@@ -324,6 +338,7 @@ mod linux {
         )?;
 
         bind_devices(root)?;
+        deliver_secrets(root, spec.secrets())?;
 
         // Before the pivot, and this ordering is not stylistic. The kernel refuses
         // a fresh procfs when the mount namespace is owned by a non-initial user
@@ -423,6 +438,59 @@ mod linux {
                     MsFlags::MS_BIND,
                     None,
                 ),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Mounts the private secret facility and writes the ephemeral files into it.
+    ///
+    /// `docs/runtime-environment-and-secret-semantics.md` §8.0 requires exactly
+    /// this shape for a sandboxed realization: a GIWRI-created facility on the
+    /// sandbox's own private `tmpfs`, owner-only, holding owner-read/write files.
+    /// Because it is a `tmpfs` inside this mount namespace, the secret never
+    /// touches the host filesystem and dies with the namespace — there is no
+    /// cleanup step that could fail to run.
+    fn deliver_secrets(root: &Path, secrets: &SecretDelivery) -> Staged<()> {
+        let Some(facility) = secrets.facility() else {
+            return Ok(());
+        };
+        // A view path is absolute and free of `.` and `..`, so this join stays
+        // within the sandbox root.
+        let target = root.join(facility.as_node().trim_start_matches('/'));
+        at(SetupStep::SecretFacility, fs::create_dir_all(&target))?;
+        at(
+            SetupStep::SecretFacility,
+            mount::<str, Path, str, str>(
+                Some("tmpfs"),
+                &target,
+                Some("tmpfs"),
+                MsFlags::empty(),
+                Some("mode=0700"),
+            ),
+        )?;
+        // The mount carries the mode, but a pre-existing mount point would not, and
+        // the directory a payload sees must be owner-only either way.
+        at(
+            SetupStep::SecretFacility,
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o700)),
+        )?;
+
+        for (name, value) in secrets.files() {
+            let path = target.join(name);
+            let mut file = at(
+                SetupStep::SecretFacility,
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    // Set at creation, so the file is never momentarily more
+                    // readable than §8.0 permits.
+                    .mode(0o600)
+                    .open(&path),
+            )?;
+            at(
+                SetupStep::SecretFacility,
+                file.write_all(value.expose_for_delivery().as_bytes()),
             )?;
         }
         Ok(())
@@ -549,6 +617,12 @@ mod linux {
             .stderr(streams.err)
             .env_clear()
             .envs(spec.environment())
+            .envs(
+                spec.secrets()
+                    .environment()
+                    .iter()
+                    .map(|(name, value)| (name, value.expose_for_delivery())),
+            )
             .spawn();
         let payload = match payload {
             Ok(payload) => Pid::from_raw(i32::try_from(payload.id()).unwrap_or(i32::MAX)),

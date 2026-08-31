@@ -97,10 +97,22 @@ pub enum Command {
         /// envelope `--json` alone would print.
         #[arg(long)]
         events: bool,
-        /// Run every Waking without kernel-enforced isolation. The default
-        /// is the real sandbox; this is an explicit, recorded fallback.
+        /// Run every Waking without kernel-enforced isolation, under the
+        /// weak, unsandboxed bootstrap Runtime realization. The default is
+        /// the real sandbox; this is an explicit, recorded fallback.
+        ///
+        /// Deprecated: transitional migration sugar for explicit
+        /// Runtime-realization selection. It remains functional and will not
+        /// be removed before a later milestone.
         #[arg(long)]
         unsandboxed: bool,
+        /// Resolve one declared payload-secret requirement from the named
+        /// variable of the invocation environment `giwri` itself was run
+        /// with: `<reference>=<VARIABLE>`. Repeatable, one per declared
+        /// requirement. A requirement with no `--secret` selection is
+        /// `unconfigured` and its Waking never launches.
+        #[arg(long = "secret", value_name = "REF=VAR")]
+        secret: Vec<String>,
     },
     /// Preserve the mutable project root's current state as one immutable,
     /// durably recorded observation.
@@ -219,6 +231,11 @@ pub enum WhyQuestion {
     Activation { id: String },
     /// The deterministic witness of one Activation's input contradiction.
     InputConflict { id: String },
+    /// What one Runtime-provider operation recorded: a resolved realization,
+    /// a provider refusal with no Waking, or an ambiguous operation with
+    /// neither.
+    #[command(name = "runtime-resolution")]
+    RuntimeResolution { id: String },
 }
 
 /// One question about a validated Ritual document, narrowed away from the
@@ -263,6 +280,9 @@ impl WhyQuestion {
             Self::Waking { id } => WhyTarget::Recorded(RecordedQuestion::Waking, id),
             Self::Activation { id } => WhyTarget::Recorded(RecordedQuestion::Activation, id),
             Self::InputConflict { id } => WhyTarget::Recorded(RecordedQuestion::InputConflict, id),
+            Self::RuntimeResolution { id } => {
+                WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
+            }
         }
     }
 }
@@ -290,6 +310,7 @@ mod tests {
                     WhyQuestion::Waking { .. } => "waking",
                     WhyQuestion::Activation { .. } => "activation",
                     WhyQuestion::InputConflict { .. } => "input-conflict",
+                    WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
                 }
             ),
             Command::Ritual { action } => format!(
@@ -389,6 +410,10 @@ mod tests {
                 WhyQuestion::InputConflict { id: named("i") },
                 "recorded why.input-conflict i",
             ),
+            (
+                WhyQuestion::RuntimeResolution { id: named("i") },
+                "recorded why.runtime-resolution i",
+            ),
         ];
         for (question, expected) in cases {
             assert_eq!(narrowed(&question), expected);
@@ -420,6 +445,7 @@ mod tests {
             ("waking", "why.waking"),
             ("activation", "why.activation"),
             ("input-conflict", "why.input-conflict"),
+            ("runtime-resolution", "why.runtime-resolution"),
         ] {
             let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
             assert_eq!(shape(&cli.command), shape_name);
@@ -532,6 +558,36 @@ mod tests {
                 entry: vec!["a".to_owned(), "b".to_owned()],
                 events: false,
                 unsandboxed: true,
+                secret: Vec::new(),
+            }
+        );
+    }
+
+    /// `--secret` is repeatable, one `<reference>=<VARIABLE>` selection per
+    /// declared payload-secret requirement.
+    #[test]
+    fn awaken_parses_repeated_secret_selections() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "awaken",
+            "r.toml",
+            "--secret",
+            "agent-api=OPENAI_API_KEY",
+            "--secret",
+            "github=GITHUB_TOKEN",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.command,
+            Command::Awaken {
+                path: PathBuf::from("r.toml"),
+                entry: Vec::new(),
+                events: false,
+                unsandboxed: false,
+                secret: vec![
+                    "agent-api=OPENAI_API_KEY".to_owned(),
+                    "github=GITHUB_TOKEN".to_owned(),
+                ],
             }
         );
     }
@@ -551,6 +607,7 @@ mod tests {
                 entry: Vec::new(),
                 events: true,
                 unsandboxed: false,
+                secret: Vec::new(),
             }
         );
     }

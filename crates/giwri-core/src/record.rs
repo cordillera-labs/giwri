@@ -76,6 +76,8 @@ pub enum RecordKind {
     Activation,
     ResolvedInputSet,
     InputConflict,
+    RuntimeResolution,
+    RuntimeResolutionResult,
     ExpansionInstance,
     MappedOccurrence,
     Waking,
@@ -91,7 +93,7 @@ pub enum RecordKind {
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -103,6 +105,8 @@ impl RecordKind {
         Self::Activation,
         Self::ResolvedInputSet,
         Self::InputConflict,
+        Self::RuntimeResolution,
+        Self::RuntimeResolutionResult,
         Self::ExpansionInstance,
         Self::MappedOccurrence,
         Self::Waking,
@@ -131,6 +135,8 @@ impl RecordKind {
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
             Self::InputConflict => "input_conflict",
+            Self::RuntimeResolution => "runtime_resolution",
+            Self::RuntimeResolutionResult => "runtime_resolution_result",
             Self::ExpansionInstance => "expansion_instance",
             Self::MappedOccurrence => "mapped_occurrence",
             Self::Waking => "waking",
@@ -284,6 +290,11 @@ mod tests {
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),
             (RecordKind::InputConflict, "input_conflict"),
+            (RecordKind::RuntimeResolution, "runtime_resolution"),
+            (
+                RecordKind::RuntimeResolutionResult,
+                "runtime_resolution_result",
+            ),
             (RecordKind::ExpansionInstance, "expansion_instance"),
             (RecordKind::MappedOccurrence, "mapped_occurrence"),
             (RecordKind::Waking, "waking"),

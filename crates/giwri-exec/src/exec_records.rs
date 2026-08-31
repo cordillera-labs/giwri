@@ -57,7 +57,11 @@ use crate::activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome};
 use crate::execution_view::{ExecutionView, leaf_content};
 use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
 use crate::input_conflict::TerminalDisposition;
-use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
+use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, timestamp_value,
+};
+use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
 use giwri_core::{
@@ -69,6 +73,7 @@ use giwri_sandbox::{NetworkAuthority, SandboxKind};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
 };
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::time::Duration;
@@ -231,6 +236,23 @@ fn elapsed_millis(elapsed: ObservationDuration) -> CanonicalJson {
 /// Recording this record *is* the launch-authorization boundary; there is no
 /// separate `LaunchAuthorized` event, and adding one would be adding a second
 /// answer to a question this record already answers.
+///
+/// # The Runtime realization this attempt actually received
+///
+/// `docs/runtime-environment-and-secret-semantics.md` §9.1 requires the body to
+/// name "the successful `RuntimeResolutionResult` whose local realization it
+/// used", and [`Self::new`] takes that identity rather than an option: a Waking
+/// that could not name one cannot be constructed, which is how "no Waking
+/// without a successful, locally available realization" becomes a property of
+/// the type instead of a check somebody has to remember.
+///
+/// The consequences §9.1 states precisely are exactly the ones that hold here:
+/// the canonical body bytes change, the body's content digest changes with
+/// them, pinned fixtures are re-pinned — and the Waking's own historical
+/// observation identity stays `UUIDv7` and does not become content-derived.
+///
+/// There is deliberately no graph-instance-wide binding. Two Wakings of one
+/// `GraphInstance` may name different results, because that is what happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waking {
     id: RecordId,
@@ -241,6 +263,8 @@ pub struct Waking {
     continuation: ExecutionContinuationId,
     summon: Name,
     resolved_inputs: RecordId,
+    runtime_result: RecordId,
+    environment: BTreeMap<String, EnvironmentVariableSource>,
     envelope: EnvelopeSummary,
     ambiguous_retry: AmbiguousRetry,
     reuse: ReuseOutcome,
@@ -269,6 +293,7 @@ impl Waking {
         waking: WakingId,
         plan: &ActivationPlan,
         reuse: ReuseOutcome,
+        runtime: &ObtainedRuntimeReference,
         envelope: EnvelopeSummary,
         sandbox: SandboxKind,
         executor: ExecutorInstanceId,
@@ -281,6 +306,8 @@ impl Waking {
             continuation: plan.continuation(),
             summon: plan.summon().clone(),
             resolved_inputs: plan.resolved_inputs(),
+            runtime_result: runtime.result,
+            environment: runtime.environment.clone(),
             envelope,
             ambiguous_retry: plan.ambiguous_retry(),
             reuse,
@@ -322,6 +349,26 @@ impl Waking {
     #[must_use]
     pub const fn resolved_input_set(&self) -> RecordId {
         self.resolved_inputs
+    }
+
+    /// The authoritative successful `RuntimeResolutionResult` whose local
+    /// realization this attempt actually ran under (§9.1).
+    #[must_use]
+    pub const fn runtime_resolution_result(&self) -> RecordId {
+        self.runtime_result
+    }
+
+    /// Where every variable of the effective process environment came from.
+    ///
+    /// Values are deliberately absent. §8.3 permits delivery-class provenance
+    /// and forbids retaining plaintext environment values that might carry a
+    /// credential, and the non-secret values themselves are already durable in
+    /// the pinned Runtime definition and the provider's own result — so what
+    /// only the live executor knew is which of those two supplied each name,
+    /// and that is exactly what this states.
+    #[must_use]
+    pub const fn environment(&self) -> &BTreeMap<String, EnvironmentVariableSource> {
+        &self.environment
     }
 
     #[must_use]
@@ -373,6 +420,15 @@ impl Waking {
                 "continuation",
                 CanonicalJson::string(self.continuation.to_string()),
             ),
+            member(
+                "environment",
+                CanonicalJson::object_of_distinct_members(
+                    self.environment
+                        .iter()
+                        .map(|(name, source)| member(name, CanonicalJson::string(source.keyword())))
+                        .collect(),
+                ),
+            ),
             member("envelope", self.envelope.to_canonical_value()),
             member("executor", CanonicalJson::string(self.executor.to_string())),
             member("id", CanonicalJson::string(self.id.to_string())),
@@ -381,6 +437,10 @@ impl Waking {
                 CanonicalJson::string(self.resolved_inputs.to_string()),
             ),
             member("reuse", CanonicalJson::string(self.reuse.keyword())),
+            member(
+                "runtime_resolution_result",
+                CanonicalJson::string(self.runtime_result.to_string()),
+            ),
             member("sandbox", CanonicalJson::string(self.sandbox.keyword())),
             member("summon", CanonicalJson::string(self.summon.as_str())),
             member("waking", CanonicalJson::string(self.attempt.to_string())),
@@ -455,6 +515,8 @@ impl Waking {
             continuation: reader.named("continuation", |id| id.parse().ok())?,
             summon: reader.named("summon", |value| Name::new(value).ok())?,
             resolved_inputs: reader.named("resolved_input_set", |id| id.parse().ok())?,
+            runtime_result: reader.named("runtime_resolution_result", |id| id.parse().ok())?,
+            environment: decode_environment(&reader.object("environment")?)?,
             envelope: EnvelopeSummary::decode(&reader.object("envelope")?)?,
             ambiguous_retry: reader.named("ambiguous_retry", AmbiguousRetry::of_keyword)?,
             reuse: reader.named("reuse", ReuseOutcome::from_keyword)?,
@@ -466,41 +528,64 @@ impl Waking {
     }
 }
 
-/// A wall-clock observation as the timing model states it.
-fn timestamp_value(timestamp: ObservationTimestamp) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![
-        member("clock", CanonicalJson::string(clock_keyword(timestamp))),
-        member(
-            "utc_ms",
-            CanonicalJson::saturating_integer(i128::from(timestamp.utc_ms())),
-        ),
-    ])
+/// Everything a Waking records about the Runtime realization it received.
+///
+/// It is one value rather than two arguments because the two are one fact: a
+/// realization was obtained under a durable authority, and the environment the
+/// payload was told was composed from that realization's contribution and the
+/// pinned Runtime's authored `env`. Recording either without the other would
+/// leave the body able to say what was obtained without saying what it supplied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObtainedRuntimeReference {
+    result: RecordId,
+    environment: BTreeMap<String, EnvironmentVariableSource>,
 }
 
-fn clock_keyword(timestamp: ObservationTimestamp) -> &'static str {
-    match timestamp.clock() {
-        giwri_core::ClockQuality::Synchronized => "synchronized",
-        giwri_core::ClockQuality::Unsynchronized => "unsynchronized",
-        giwri_core::ClockQuality::Unknown => "unknown",
+impl ObtainedRuntimeReference {
+    /// The reference to the successful `RuntimeResolutionResult` `result`,
+    /// whose realization composed `environment`.
+    #[must_use]
+    pub fn new(result: RecordId, environment: &EffectiveEnvironment) -> Self {
+        Self {
+            result,
+            environment: environment.provenance(),
+        }
+    }
+
+    /// The result this Waking will name.
+    #[must_use]
+    pub const fn result(&self) -> RecordId {
+        self.result
     }
 }
 
-/// The clock quality one recorded keyword names.
-fn clock_of(keyword: &str) -> Option<giwri_core::ClockQuality> {
-    match keyword {
-        "synchronized" => Some(giwri_core::ClockQuality::Synchronized),
-        "unsynchronized" => Some(giwri_core::ClockQuality::Unsynchronized),
-        "unknown" => Some(giwri_core::ClockQuality::Unknown),
-        _ => None,
-    }
-}
-
-/// The wall-clock observation one recorded object states.
-fn decode_timestamp(reader: &BodyReader<'_>) -> Result<ObservationTimestamp, RecordDecodeError> {
-    Ok(ObservationTimestamp::new(
-        reader.integral("utc_ms")?,
-        reader.named("clock", clock_of)?,
-    ))
+/// The recorded environment provenance one body states.
+///
+/// The member's names are data — they are whatever the payload's variables were
+/// called — so this enumerates rather than asking for names it cannot know, and
+/// a source keyword this build does not list is refused rather than guessed at.
+fn decode_environment(
+    reader: &BodyReader<'_>,
+) -> Result<BTreeMap<String, EnvironmentVariableSource>, RecordDecodeError> {
+    reader
+        .entries()
+        .iter()
+        .map(|(name, value)| {
+            let keyword = value
+                .text()
+                .ok_or_else(|| RecordDecodeError::UnexpectedShape {
+                    member: name.clone(),
+                    expected: "a string",
+                })?;
+            let source = EnvironmentVariableSource::of_keyword(keyword).ok_or_else(|| {
+                RecordDecodeError::UnreadableValue {
+                    member: name.clone(),
+                    value: keyword.to_owned(),
+                }
+            })?;
+            Ok((name.clone(), source))
+        })
+        .collect()
 }
 
 /// How one entry in a persistence-eligible scope differs from the state that
@@ -790,7 +875,11 @@ impl CleanupOutcome {
     ///
     /// Lossless: a refusal's own detail is written, so this is the one
     /// terminal member that can be read back without inventing anything.
-    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+    ///
+    /// `pub(crate)` rather than private: [`crate::secret_resolution`]'s
+    /// recorded secret-delivery provenance embeds a `cleanup` member in this
+    /// exact shape and reuses this decoder rather than restating it.
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let keyword = reader.text("outcome")?;
         // Spelled through `keyword` rather than against literals, so the
         // written and read vocabularies cannot drift apart.
@@ -831,6 +920,7 @@ pub struct WakingResult {
     retention: EvidenceRetention,
     harvested: Vec<HarvestedValue>,
     cleanup: CleanupOutcome,
+    secrets: SecretDeliveryProvenance,
     observed_at: ObservationTimestamp,
     elapsed: ObservationDuration,
 }
@@ -858,6 +948,7 @@ impl WakingResult {
         retention: EvidenceRetention,
         harvested: Vec<HarvestedValue>,
         cleanup: CleanupOutcome,
+        secrets: SecretDeliveryProvenance,
         observed_at: ObservationTimestamp,
         elapsed: ObservationDuration,
     ) -> Self {
@@ -871,6 +962,7 @@ impl WakingResult {
             retention,
             harvested,
             cleanup,
+            secrets,
             observed_at,
             elapsed,
         }
@@ -917,6 +1009,14 @@ impl WakingResult {
     #[must_use]
     pub const fn cleanup(&self) -> &CleanupOutcome {
         &self.cleanup
+    }
+
+    /// The non-secret provenance of this attempt's payload secrets: what was
+    /// required, how it was delivered, from which class of source, whether it
+    /// resolved, and whether the ephemeral delivery state was removed.
+    #[must_use]
+    pub const fn secrets(&self) -> &SecretDeliveryProvenance {
+        &self.secrets
     }
 
     /// The measured elapsed interval of the physical attempt.
@@ -979,6 +1079,7 @@ impl WakingResult {
             member("observed_at", timestamp_value(self.observed_at)),
             member("outcome", self.outcome.to_canonical_value()),
             member("retention", CanonicalJson::string(self.retention.keyword())),
+            member("secret_delivery", self.secrets.to_canonical_value()),
             member("waking", CanonicalJson::string(self.waking.to_string())),
         ])
     }
@@ -1127,6 +1228,7 @@ pub struct WakingResultEvidence {
     elapsed_ms: u64,
     candidates: Vec<RecordedSlot>,
     cleanup: CleanupOutcome,
+    secrets: crate::secret_resolution::RecordedSecretDelivery,
 }
 
 impl WakingResultEvidence {
@@ -1164,6 +1266,9 @@ impl WakingResultEvidence {
                 .map(|(name, value)| RecordedSlot::decode(name, value))
                 .collect::<Result<Vec<_>, _>>()?,
             cleanup: CleanupOutcome::decode(&reader.object("cleanup")?)?,
+            secrets: crate::secret_resolution::RecordedSecretDelivery::decode(
+                &reader.object("secret_delivery")?,
+            )?,
         })
     }
 
@@ -1207,6 +1312,15 @@ impl WakingResultEvidence {
     #[must_use]
     pub const fn cleanup(&self) -> &CleanupOutcome {
         &self.cleanup
+    }
+
+    /// The non-secret provenance of this attempt's payload secrets: what was
+    /// required, how it was delivered, from which class of source, whether it
+    /// resolved, and whether the ephemeral delivery state was removed. Never a
+    /// secret value.
+    #[must_use]
+    pub const fn secrets(&self) -> &crate::secret_resolution::RecordedSecretDelivery {
+        &self.secrets
     }
 }
 
@@ -1768,11 +1882,12 @@ mod tests {
     use super::*;
     use crate::activation::ReuseOutcome;
     use crate::materialization_cache::{CopyMechanism, MaterializationCache};
+    use crate::runtime_fixture::any_obtained_runtime;
     use crate::slot_observation::SlotFailure;
     use crate::terminal::{DispositionDetail, TerminalClassification};
     use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
     use giwri_core::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
-    use giwri_definition::{RitualDocument, Summon};
+    use giwri_definition::{RitualDocument, RuntimeDefinition, Summon, ValidatedRitual};
     use giwri_sandbox::TerminalOutcome;
     use giwri_store::AssumedDurable;
     use giwri_store::{
@@ -1813,6 +1928,10 @@ mod tests {
             member(
                 "id",
                 CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "secret_delivery",
+                SecretDeliveryProvenance::default().to_canonical_value(),
             ),
             member(
                 "waking",
@@ -1892,6 +2011,52 @@ mod tests {
         );
     }
 
+    /// The `secret_delivery` member is read through the same trusted reader
+    /// as every other member, and refuses just as truthfully when its own
+    /// recorded shape does not decode.
+    #[test]
+    fn a_malformed_secret_delivery_member_is_refused() {
+        let empty = CanonicalJson::object_of_distinct_members(Vec::new());
+        let malformed = body(vec![
+            member("candidate", empty),
+            member("cleanup", cleanup_value("removed")),
+            member(
+                "disposition",
+                CanonicalJson::string(Disposition::Resolved.key()),
+            ),
+            member("disposition_detail", CanonicalJson::null()),
+            member("elapsed_ms", CanonicalJson::integer(7)),
+            member(
+                "id",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "secret_delivery",
+                CanonicalJson::object_of_distinct_members(vec![
+                    member("secret", CanonicalJson::array(Vec::new())),
+                    member(
+                        "cleanup",
+                        CanonicalJson::object_of_distinct_members(vec![member(
+                            "outcome",
+                            CanonicalJson::string("not-a-real-outcome"),
+                        )]),
+                    ),
+                ]),
+            ),
+            member(
+                "waking",
+                CanonicalJson::string(WakingId::generate().to_string()),
+            ),
+        ]);
+        assert_eq!(
+            WakingResultEvidence::decode(&malformed).unwrap_err(),
+            RecordDecodeError::UnreadableValue {
+                member: "outcome".to_owned(),
+                value: "not-a-real-outcome".to_owned(),
+            }
+        );
+    }
+
     /// The recorded `candidate` object is keyed by declared slot name, so both
     /// its keys and its unsatisfied vocabulary are refused when they name
     /// nothing this build admits.
@@ -1941,26 +2106,42 @@ mod tests {
         String::from_utf8(bytes).expect("canonical bytes are UTF-8")
     }
 
-    fn summon(body: &str) -> Summon {
+    fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.2\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
-        RitualDocument::parse(&document)
+        let ritual = RitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual
-            .summons
-            .get(&name("build"))
-            .expect("the Summon is declared")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The Summon this fixture declares.
+    fn summon(body: &str) -> Summon {
+        fixture(body).ritual().summons[&name("build")].clone()
+    }
+
+    /// The Runtime that Summon selects, resolved by the same graph rule
+    /// execution uses rather than by a second copy of it.
+    fn runtime_of(body: &str) -> RuntimeDefinition {
+        fixture(body)
+            .runtime(&name("build"))
+            .expect("every declared Summon resolves to one Runtime")
             .clone()
     }
+
+    /// One authored Summon body, read twice: once for the Summon and once
+    /// for the Runtime the same fixture resolves it to.
+    const CEILING: &str = "timeout = \"15m\"\n";
 
     fn planned() -> ActivationPlan {
         ActivationPlan::of_summon(
             ActivationId::generate(),
             ExecutionContinuationId::generate(),
             name("build"),
-            &summon("runtime = { timeout = \"15m\" }\n"),
+            &summon(CEILING),
+            &runtime_of(CEILING),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
         )
@@ -1980,6 +2161,7 @@ mod tests {
             id,
             plan,
             ReuseOutcome::Miss,
+            &any_obtained_runtime(),
             envelope(),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),
@@ -2011,6 +2193,7 @@ mod tests {
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
+            SecretDeliveryProvenance::default(),
             ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
             ObservationDuration::from_millis(9_000),
         )
@@ -2376,6 +2559,7 @@ mod tests {
                 },
             }],
             CleanupOutcome::Removed,
+            SecretDeliveryProvenance::default(),
             ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
             ObservationDuration::from_millis(9_000),
         );
@@ -3305,21 +3489,161 @@ mod tests {
         );
     }
 
-    /// Every clock quality the timing model defines is recordable, and the
-    /// self-reported claim survives into the record.
+    /// §9.1's record-encoding consequence, stated as the test that keeps it
+    /// honest: the body names the successful `RuntimeResolutionResult` this
+    /// attempt used and explains where each effective environment variable came
+    /// from — and the Waking's own historical identity is still the `UUIDv7` it
+    /// was minted as, unchanged by any of it.
     #[test]
-    fn every_clock_quality_is_recorded_as_the_executor_reported_it() {
-        for (quality, keyword) in [
-            (ClockQuality::Synchronized, "synchronized"),
-            (ClockQuality::Unsynchronized, "unsynchronized"),
-            (ClockQuality::Unknown, "unknown"),
-        ] {
-            let stamp = ObservationTimestamp::new(-1_500, quality);
-            assert_eq!(clock_keyword(stamp), keyword);
-            assert_eq!(
-                encoded(timestamp_value(stamp).to_canonical_bytes()),
-                format!(r#"{{"clock":"{keyword}","utc_ms":-1500}}"#)
-            );
-        }
+    fn a_waking_body_names_the_runtime_result_it_used_without_changing_its_identity() {
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let result = RecordId::generate(RecordKind::RuntimeResolutionResult);
+        let environment = EffectiveEnvironment::compose(
+            &BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]),
+            &BTreeMap::from([("LANG".to_owned(), "C".to_owned())]),
+        );
+        let reference = ObtainedRuntimeReference::new(result, &environment);
+        assert_eq!(reference.result(), result);
+        assert_eq!(reference.clone(), reference);
+        assert!(format!("{reference:?}").contains("ObtainedRuntimeReference"));
+
+        let waking = Waking::new(
+            plan.mint_record(RecordKind::Waking),
+            waking_id,
+            &plan,
+            ReuseOutcome::Miss,
+            &reference,
+            envelope(),
+            SandboxKind::Unsandboxed,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        );
+
+        assert_eq!(waking.runtime_resolution_result(), result);
+        assert_eq!(
+            waking.environment(),
+            &BTreeMap::from([
+                ("LANG".to_owned(), EnvironmentVariableSource::Authored),
+                (
+                    "PATH".to_owned(),
+                    EnvironmentVariableSource::ProviderDefault
+                ),
+            ])
+        );
+
+        let rendered = encoded(waking.to_canonical_bytes());
+        assert!(rendered.contains(&format!(r#""runtime_resolution_result":"{result}""#)));
+        assert!(
+            rendered.contains(r#""environment":{"LANG":"authored","PATH":"provider_default"}"#)
+        );
+        assert!(
+            !rendered.contains("/bin") && !rendered.contains(r#""C""#),
+            "the provenance explains, and states no value"
+        );
+
+        // The identity law §9.1 insists on: the body changed, the observation
+        // identity did not, and it is still the UUIDv7 it was minted as.
+        assert_eq!(waking.waking(), waking_id);
+        assert_eq!(waking.id().kind(), RecordKind::Waking);
+        let decoded = Waking::decode(&waking.to_canonical_bytes()).expect("a Waking reads back");
+        assert_eq!(decoded, waking);
+        assert_eq!(decoded.to_canonical_bytes(), waking.to_canonical_bytes());
+        assert_eq!(decoded.waking(), waking_id);
+    }
+
+    /// The environment member's names are data, so its reader enumerates — and
+    /// a body whose provenance is the wrong shape, or names a source this build
+    /// does not list, is refused rather than interpreted generously.
+    #[test]
+    fn a_recorded_environment_provenance_this_build_cannot_read_is_refused() {
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+        let bytes = waking.to_canonical_bytes();
+        let text = String::from_utf8(bytes).expect("canonical bytes are UTF-8");
+
+        let unknown = text.replace(r#""environment":{}"#, r#""environment":{"PATH":"ambient"}"#);
+        assert_eq!(
+            Waking::decode(unknown.as_bytes()).unwrap_err(),
+            RecordDecodeError::UnreadableValue {
+                member: "PATH".to_owned(),
+                value: "ambient".to_owned(),
+            }
+        );
+
+        let shaped = text.replace(r#""environment":{}"#, r#""environment":{"PATH":7}"#);
+        assert_eq!(
+            Waking::decode(shaped.as_bytes()).unwrap_err(),
+            RecordDecodeError::UnexpectedShape {
+                member: "PATH".to_owned(),
+                expected: "a string",
+            }
+        );
+    }
+
+    /// §8.3's durable half: the terminal fact explains this attempt's secret
+    /// requirements — what was required, how, from where, whether it resolved,
+    /// and whether the ephemeral state was removed — and carries no value.
+    #[test]
+    fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
+        let plan = planned();
+        let graph = giwri_definition::ValidatedRitual::validate(
+            giwri_definition::RitualDocument::parse(
+                "giwri_schema = \"0.2.2\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+                 name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
+                 secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
+                 [ritual.summon.only]\ncommand = [\"true\"]\n",
+            )
+            .expect("the fixture parses")
+            .ritual,
+        )
+        .expect("the fixture validates");
+        let requirement = &graph
+            .runtime(&name("only"))
+            .expect("one pinned Runtime")
+            .secrets[0];
+
+        let provenance = SecretDeliveryProvenance::of(vec![
+            crate::secret_resolution::SecretProvenance::unresolved(
+                requirement,
+                "invocation-environment",
+            ),
+        ])
+        .with_cleanup(CleanupOutcome::Removed);
+
+        let result = WakingResult::new(
+            plan.mint_record(RecordKind::WakingResult),
+            WakingId::generate(),
+            plan.activation(),
+            TerminalClassification::resolved(),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+            Vec::new(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            provenance.clone(),
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+            ObservationDuration::from_millis(4),
+        );
+
+        assert_eq!(result.secrets(), &provenance);
+        let rendered = encoded(result.to_canonical_bytes());
+        assert!(rendered.contains(r#""secret_delivery":{"#), "{rendered}");
+        assert!(rendered.contains(r#""ref":"agent-api""#), "{rendered}");
+        assert!(rendered.contains(r#""delivery":"env""#), "{rendered}");
+        assert!(rendered.contains(r#""resolved":false"#), "{rendered}");
+
+        // The read direction: `why waking` reads exactly this back through
+        // `WakingResultEvidence`, and never sees a secret value because none
+        // was ever written.
+        let evidence = WakingResultEvidence::decode(&result.to_canonical_bytes())
+            .expect("the evidence half reads the same body back");
+        assert_eq!(evidence.secrets().cleanup(), Some(&CleanupOutcome::Removed));
+        let recorded = &evidence.secrets().secrets()[0];
+        assert_eq!(recorded.reference().as_str(), "agent-api");
+        assert_eq!(recorded.delivery(), "env");
+        assert_eq!(recorded.target(), "AGENT_API_KEY");
+        assert_eq!(recorded.source(), "invocation-environment");
+        assert!(!recorded.resolved());
     }
 }

@@ -40,7 +40,8 @@ use crate::terminal::AttemptAuthority;
 use crate::view_assembly::ViewSpec;
 use giwri_core::{ActivationId, ExecutionContinuationId, RecordId, RecordKind, WakingId};
 use giwri_definition::{
-    AmbiguousRetry, AuthoredDuration, Capability, Name, ReusePolicy, Summon, SummonSlot,
+    AmbiguousRetry, AuthoredDuration, Capability, Name, ReusePolicy, RuntimeDefinition, Summon,
+    SummonSlot,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -183,6 +184,7 @@ pub struct ActivationPlan {
     view: ViewSpec,
     slots: BTreeMap<Name, SummonSlot>,
     capabilities: Vec<Capability>,
+    environment: BTreeMap<String, String>,
     ambiguous_retry: AmbiguousRetry,
     reuse: ReusePolicy,
     ceiling: Option<AuthoredDuration>,
@@ -193,6 +195,12 @@ pub struct ActivationPlan {
 impl ActivationPlan {
     /// The plan `summon` describes for `activation`, executing against the
     /// inputs `resolved_inputs` records and the view `view` declares.
+    ///
+    /// `runtime` is the Runtime definition the graph already resolved this
+    /// Summon's reference to — explicit selection or Ritual default. The plan
+    /// takes the resolved definition rather than the authored name because the
+    /// name is an author-facing reference, and re-resolving it here would be a
+    /// second place the selection could be decided.
     ///
     /// Every derived value is derived *here*, once, through the definition
     /// layer's own accessors: the effective `ambiguous_retry` comes from
@@ -205,10 +213,10 @@ impl ActivationPlan {
         continuation: ExecutionContinuationId,
         summon_name: Name,
         summon: &Summon,
+        runtime: &RuntimeDefinition,
         resolved_inputs: RecordId,
         view: ViewSpec,
     ) -> Self {
-        let runtime = summon.runtime.as_ref();
         Self {
             activation,
             continuation,
@@ -217,12 +225,11 @@ impl ActivationPlan {
             command: summon.command.clone(),
             view,
             slots: summon.slots.clone(),
-            capabilities: runtime
-                .map(|runtime| runtime.capabilities.clone())
-                .unwrap_or_default(),
-            ambiguous_retry: summon.effective_ambiguous_retry(),
+            capabilities: runtime.capabilities.clone(),
+            environment: runtime.env.clone(),
+            ambiguous_retry: summon.effective_ambiguous_retry(runtime),
             reuse: summon.reuse.unwrap_or_default(),
-            ceiling: runtime.and_then(|runtime| runtime.timeout),
+            ceiling: summon.timeout,
             coordinates: AttemptCoordinates::first(),
             authority: AttemptAuthority::Final,
         }
@@ -290,6 +297,16 @@ impl ActivationPlan {
         &self.capabilities
     }
 
+    /// The selected Runtime's authored non-secret environment (R4).
+    ///
+    /// This is the authored half of the effective process environment; see
+    /// [`crate::process_environment::EffectiveEnvironment::compose`] for how it
+    /// combines with a provider-default contribution.
+    #[must_use]
+    pub const fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
+    }
+
     /// The effective replay policy for an attempt that never reports.
     ///
     /// Recorded on the Waking now, and acted on by recovery later: this slice
@@ -352,19 +369,32 @@ impl ActivationPlan {
 mod tests {
     use super::*;
     use crate::view_assembly::BoundScope;
-    use giwri_definition::{BindingKind, RitualDocument, ViewPath};
+    use giwri_definition::{
+        BindingKind, RitualDocument, RuntimeDefinition, ValidatedRitual, ViewPath,
+    };
 
-    fn summon(body: &str) -> Summon {
+    fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.2\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
-        RitualDocument::parse(&document)
+        let ritual = RitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual
-            .summons
-            .get(&Name::new("build").unwrap())
-            .expect("the Summon is declared")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The Summon this fixture declares.
+    fn summon(body: &str) -> Summon {
+        fixture(body).ritual().summons[&Name::new("build").unwrap()].clone()
+    }
+
+    /// The Runtime that Summon selects, resolved by the same graph rule
+    /// execution uses rather than by a second copy of it.
+    fn runtime_of(body: &str) -> RuntimeDefinition {
+        fixture(body)
+            .runtime(&Name::new("build").unwrap())
+            .expect("every declared Summon resolves to one Runtime")
             .clone()
     }
 
@@ -374,6 +404,7 @@ mod tests {
             ExecutionContinuationId::generate(),
             Name::new("build").unwrap(),
             &summon(body),
+            &runtime_of(body),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Create,
@@ -388,7 +419,8 @@ mod tests {
     fn a_plan_derives_its_envelope_from_the_pinned_summon() {
         let declared = plan(concat!(
             "reuse = \"exact\"\n",
-            "runtime = { capabilities = [\"network\"], timeout = \"15m\" }\n",
+            "runtime = \"net\"\n",
+            "timeout = \"15m\"\n",
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
         ));
 
@@ -396,6 +428,11 @@ mod tests {
         assert_eq!(declared.summon().as_str(), "build");
         assert_eq!(declared.reuse(), ReusePolicy::Exact);
         assert_eq!(declared.capabilities(), [Capability::Network]);
+        assert_eq!(
+            declared.environment(),
+            &BTreeMap::from([("GIWRI_AGENT".to_owned(), "one".to_owned())]),
+            "the selected Runtime's authored env is the plan's environment"
+        );
         assert_eq!(
             declared.authored_ceiling(),
             Some(AuthoredDuration::parse("15m").unwrap())
@@ -427,6 +464,10 @@ mod tests {
             "a Waking always runs under a ceiling, and the effective one is recordable"
         );
         assert!(bare.capabilities().is_empty());
+        assert!(
+            bare.environment().is_empty(),
+            "a Runtime declaring no env leaves the plan's environment empty"
+        );
         assert_eq!(bare.reuse(), ReusePolicy::Never);
         assert_eq!(
             bare.ambiguous_retry(),

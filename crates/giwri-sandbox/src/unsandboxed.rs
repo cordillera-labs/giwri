@@ -74,7 +74,17 @@ impl Sandbox for Unsandboxed {
             .stdout(routed(spec.stdout())?)
             .stderr(routed(spec.stderr())?)
             .env_clear()
-            .envs(spec.environment());
+            .envs(spec.environment())
+            // The bootstrap realization has no private facility, so a file
+            // delivery is placed on the host by the engine before this point
+            // and never reaches here; the environment half is delivered
+            // identically on both realizations.
+            .envs(
+                spec.secrets()
+                    .environment()
+                    .iter()
+                    .map(|(name, value)| (name, value.expose_for_delivery())),
+            );
 
         let supervised = Supervised::start(&mut command, spec.timeout())
             .map_err(|error| SandboxError::unstartable(program, &error))?;
@@ -148,6 +158,36 @@ mod tests {
         assert_eq!(
             std::fs::canonicalize(fields[2]).unwrap(),
             std::fs::canonicalize(scratch.path()).unwrap()
+        );
+    }
+
+    /// The environment half of §8's ephemeral delivery reaches the payload on
+    /// the bootstrap realization too, beside the composed non-secret
+    /// environment and without being merged into it.
+    #[test]
+    fn a_delivered_secret_reaches_the_payload_beside_the_composed_environment() {
+        use crate::spec::{DeliveredSecret, SecretDelivery};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let output = scratch.path().join("out");
+        let spec = spec(scratch.path(), "printf '%s|%s' \"$GREETING\" \"$API_KEY\"")
+            .told(BTreeMap::from([("GREETING".to_owned(), "hi".to_owned())]))
+            .delivering(SecretDelivery::none().telling(BTreeMap::from([(
+                "API_KEY".to_owned(),
+                DeliveredSecret::new("sk_live"),
+            )])))
+            .routing(OutputRouting::File(output.clone()), OutputRouting::Discard);
+
+        assert!(
+            !format!("{spec:?}").contains("sk_live"),
+            "the specification that carries it must still not render it"
+        );
+        let handle = Unsandboxed::new().launch(&spec).unwrap();
+        assert_eq!(handle.wait().unwrap(), TerminalOutcome::Exited { code: 0 });
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "hi|sk_live");
+        assert!(
+            spec.environment().len() == 1,
+            "the composed environment gained nothing: it is what the engine retains"
         );
     }
 

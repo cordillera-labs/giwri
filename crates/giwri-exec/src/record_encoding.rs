@@ -27,6 +27,7 @@
 //! `decode` sits beside the `to_canonical_bytes` it inverts, so a member can
 //! never be written in one module and interpreted in another.
 
+use giwri_core::{ClockQuality, ObservationTimestamp};
 use giwri_definition::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
 use std::fmt;
 
@@ -215,6 +216,13 @@ impl<'body> BodyReader<'body> {
             .map_err(|_| Self::shape(member, "a non-negative whole number"))
     }
 
+    /// The boolean this member is.
+    pub(crate) fn boolean(&self, member: &str) -> Result<bool, RecordDecodeError> {
+        self.required(member)?
+            .as_bool()
+            .ok_or_else(|| Self::shape(member, "a boolean"))
+    }
+
     /// Every member of this object, in canonical order.
     ///
     /// For the one recorded shape whose *names* are data rather than fixed
@@ -268,6 +276,52 @@ pub(crate) fn parsed(bytes: &[u8]) -> Result<CanonicalJson, RecordDecodeError> {
     Ok(CanonicalJson::parse(bytes)?)
 }
 
+/// A wall-clock observation as the timing model states it.
+///
+/// This belongs to the frame rather than to any one family for the same reason
+/// [`body`] does: every family that observes anything states *when* in exactly
+/// this shape, carrying the clock's self-reported quality beside the reading so
+/// a later reader is never left to assume a synchronized clock. A second
+/// spelling of it in a second family would be a second answer to what a
+/// recorded timestamp means.
+pub(crate) fn timestamp_value(timestamp: ObservationTimestamp) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("clock", CanonicalJson::string(clock_keyword(timestamp))),
+        member(
+            "utc_ms",
+            CanonicalJson::saturating_integer(i128::from(timestamp.utc_ms())),
+        ),
+    ])
+}
+
+fn clock_keyword(timestamp: ObservationTimestamp) -> &'static str {
+    match timestamp.clock() {
+        ClockQuality::Synchronized => "synchronized",
+        ClockQuality::Unsynchronized => "unsynchronized",
+        ClockQuality::Unknown => "unknown",
+    }
+}
+
+/// The clock quality one recorded keyword names.
+fn clock_of(keyword: &str) -> Option<ClockQuality> {
+    match keyword {
+        "synchronized" => Some(ClockQuality::Synchronized),
+        "unsynchronized" => Some(ClockQuality::Unsynchronized),
+        "unknown" => Some(ClockQuality::Unknown),
+        _ => None,
+    }
+}
+
+/// The wall-clock observation one recorded object states.
+pub(crate) fn decode_timestamp(
+    reader: &BodyReader<'_>,
+) -> Result<ObservationTimestamp, RecordDecodeError> {
+    Ok(ObservationTimestamp::new(
+        reader.integral("utc_ms")?,
+        reader.named("clock", clock_of)?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +341,35 @@ mod tests {
             br#"{"schema":1}"#.to_vec(),
             "a body with no fields is still a canonical record"
         );
+    }
+
+    /// A recorded timestamp carries the clock's self-reported quality beside
+    /// the reading, in every family, so no reader is left assuming a
+    /// synchronized clock — and reads back as exactly what was written.
+    #[test]
+    fn every_clock_quality_is_recorded_as_the_executor_reported_it() {
+        for (quality, keyword) in [
+            (ClockQuality::Synchronized, "synchronized"),
+            (ClockQuality::Unsynchronized, "unsynchronized"),
+            (ClockQuality::Unknown, "unknown"),
+        ] {
+            let stamp = ObservationTimestamp::new(-1_500, quality);
+            assert_eq!(clock_keyword(stamp), keyword);
+
+            let encoded = timestamp_value(stamp);
+            assert_eq!(
+                String::from_utf8(encoded.to_canonical_bytes()).expect("canonical bytes are UTF-8"),
+                format!(r#"{{"clock":"{keyword}","utc_ms":-1500}}"#)
+            );
+            assert_eq!(
+                decode_timestamp(
+                    &BodyReader::of_object("observed_at", &encoded).expect("an object")
+                )
+                .expect("the shape it wrote"),
+                stamp
+            );
+        }
+        assert_eq!(clock_of("approximately"), None);
     }
 
     #[test]
@@ -390,6 +473,14 @@ mod tests {
         assert_eq!(reader.text("shape"), Err(shape("a string")));
         assert_eq!(reader.optional_text("shape"), Err(shape("a string")));
         assert_eq!(reader.integral("shape"), Err(shape("a whole number")));
+        assert_eq!(reader.boolean("shape"), Ok(true));
+        assert_eq!(
+            reader.boolean("name"),
+            Err(RecordDecodeError::UnexpectedShape {
+                member: "name".to_owned(),
+                expected: "a boolean",
+            })
+        );
         assert_eq!(
             reader.object("shape").err(),
             Some(shape("an object")),

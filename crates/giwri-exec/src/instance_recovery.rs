@@ -790,7 +790,10 @@ mod tests {
         ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
         WakingId,
     };
-    use giwri_definition::{AmbiguousRetry, BindingKind, Name, RitualDocument, Summon, ViewPath};
+    use giwri_definition::{
+        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon,
+        ValidatedRitual, ViewPath,
+    };
     use giwri_sandbox::{TerminalOutcome, Unsandboxed};
     use giwri_store::{
         CrashProject, DurabilityObservation, DurabilityPoint, FailPoint, InterruptedAt,
@@ -847,7 +850,7 @@ mod tests {
                 ExecutorInstanceId::generate(),
             )
             .clocked(ClockQuality::Synchronized)
-            .execute(plan)
+            .execute(plan, crate::runtime_fixture::any_effective_runtime())
         }
 
         /// Runs one attempt with nobody watching.
@@ -888,29 +891,40 @@ mod tests {
         }
     }
 
-    fn summon(body: &str) -> Summon {
+    fn fixture(body: &str) -> ValidatedRitual {
         let document = format!(
-            "giwri_schema = \"0.1.0\"\n\n[ritual]\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.2.2\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
-        RitualDocument::parse(&document)
+        let ritual = RitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual
-            .summons
-            .get(&name("build"))
-            .expect("the Summon is declared")
+            .ritual;
+        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    }
+
+    /// The Summon this fixture declares.
+    fn summon(body: &str) -> Summon {
+        fixture(body).ritual().summons[&name("build")].clone()
+    }
+
+    /// The Runtime that Summon selects, resolved by the same graph rule
+    /// execution uses rather than by a second copy of it.
+    fn runtime_of(body: &str) -> RuntimeDefinition {
+        fixture(body)
+            .runtime(&name("build"))
+            .expect("every declared Summon resolves to one Runtime")
             .clone()
     }
 
     /// A plan running `script` under `/bin/sh` into a `create` scope.
     fn shell(script: &str, extra: &str) -> ActivationPlan {
+        let body = format!("command = [\"/bin/sh\", \"-c\", \"{script}\"]\n{extra}");
         ActivationPlan::of_summon(
             ActivationId::generate(),
             ExecutionContinuationId::generate(),
             name("build"),
-            &summon(&format!(
-                "command = [\"/bin/sh\", \"-c\", \"{script}\"]\n{extra}"
-            )),
+            &summon(&body),
+            &runtime_of(&body),
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new([BoundScope::fresh(
                 BindingKind::Create,
@@ -919,9 +933,13 @@ mod tests {
         )
     }
 
-    /// The boundary the terminal group's transaction crosses. The Waking's own
-    /// transaction is the first to reach it, so the terminal group is the
-    /// second: stopping there leaves a durable Waking and no result.
+    /// The boundary the terminal group's transaction crosses. Every attempt
+    /// against `Unsandboxed` now performs two authoritative admissions before
+    /// the Waking's own (R3): the bootstrap `RuntimeResolution`, then its
+    /// `RuntimeResolutionResult`. So the fourth crossing is the terminal
+    /// group's: the first is the resolution, the second its result, the third
+    /// the Waking itself, and the fourth the terminal group — stopping there
+    /// leaves a durable Waking and no result.
     const FINALIZATION: DurabilityPoint =
         DurabilityPoint::Registry(RegistryFailPoint::BeforeFinalizationBarrier);
 
@@ -929,11 +947,86 @@ mod tests {
     /// authoritative, which is the one state `ambiguous_retry` governs.
     fn ambiguously(project: &Project, plan: &ActivationPlan) -> WakingId {
         let failure = project
-            .interrupted(plan, FINALIZATION, 2)
+            .interrupted(plan, FINALIZATION, 4)
             .expect_err("the terminal group could not be recorded");
         failure
             .ambiguous_waking()
             .expect("a Waking was authorized before observation was lost")
+    }
+
+    /// A genuine, real-process observation failure through this module's
+    /// own `Executor<Unsandboxed>` instantiation: the payload really exits
+    /// `0` and really leaves an eligible harvest candidate unreadable, so
+    /// `finish` really returns the private `ObservationFailure` conversion
+    /// path that `Executor::execute`'s own closure boxes into
+    /// `ExecutionFailure::Unobserved` — not a registry interruption
+    /// synthesizing the same outcome, which is all `ambiguously` above ever
+    /// drives.
+    #[test]
+    fn a_real_unreadable_harvest_candidate_is_unobserved_not_invented() {
+        let project = Project::new();
+        let plan = shell(
+            "printf x > dist/report.txt && chmod 000 dist/report.txt",
+            "",
+        );
+
+        let failure = project
+            .run(&plan)
+            .expect_err("the harvest candidate could not be read back");
+
+        assert!(matches!(failure, ExecutionFailure::Unobserved { .. }));
+        assert!(failure.may_have_executed());
+        let waking = failure
+            .ambiguous_waking()
+            .expect("the process really ran under an authoritative Waking");
+
+        let frontier = project.frontier();
+        let state = frontier.of(plan.activation());
+        assert!(
+            !state.is_terminal(),
+            "a permission-denied read invents no terminal outcome: {state}"
+        );
+        assert_eq!(
+            state
+                .ambiguity()
+                .map(|decision| decision.ambiguous().waking()),
+            Some(waking),
+            "recovery reaches the same ambiguity the executor itself reported"
+        );
+    }
+
+    /// A staging failure through this module's own `Executor<Unsandboxed>`
+    /// instantiation: `shell`'s fixtures only ever declare a `create` scope
+    /// that always assembles, so nothing else here ever reaches
+    /// `Executor::execute`'s staging-failure closure for this exact
+    /// instantiation.
+    #[test]
+    fn a_staging_failure_through_this_instantiation_produces_no_waking() {
+        let project = Project::new();
+        // A `read` scope with no resolved value cannot be assembled.
+        let plan = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon("command = [\"/bin/true\"]\n"),
+            &runtime_of("command = [\"/bin/true\"]\n"),
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(
+                BindingKind::Read,
+                ViewPath::new("/input").expect("an absolute view path"),
+            )]),
+        );
+
+        let failure = project.run(&plan).expect_err("the view is unassemblable");
+
+        assert!(matches!(failure, ExecutionFailure::Staging(_)));
+        assert!(!failure.may_have_executed());
+        let frontier = project.frontier();
+        assert_eq!(
+            frontier.of(plan.activation()),
+            &FrontierState::NoAttemptAuthorized,
+            "a staging failure is not a half-created Waking"
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1177,7 +1270,7 @@ mod tests {
     #[test]
     fn ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay() {
         assert_eq!(
-            ambiguity_of("runtime = { capabilities = [\"network\"] }\n"),
+            ambiguity_of("runtime = \"net\"\n"),
             (AmbiguousRetry::Unsafe, false)
         );
     }
@@ -1187,10 +1280,7 @@ mod tests {
     #[test]
     fn ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded() {
         let project = Project::new();
-        let plan = shell(
-            "exit 0",
-            "runtime = { capabilities = [\"network\"] }\nambiguous_retry = \"safe\"\n",
-        );
+        let plan = shell("exit 0", "runtime = \"net\"\nambiguous_retry = \"safe\"\n");
         let waking = ambiguously(&project, &plan);
 
         let state = project.frontier().of(plan.activation()).clone();
@@ -1205,11 +1295,8 @@ mod tests {
 
         // And the successor really does carry it: recording one leaves a
         // durable chain naming the attempt that became ambiguous.
-        let replay = shell(
-            "exit 0",
-            "runtime = { capabilities = [\"network\"] }\nambiguous_retry = \"safe\"\n",
-        )
-        .at(decision.fencing().expect("replay is authorized"));
+        let replay = shell("exit 0", "runtime = \"net\"\nambiguous_retry = \"safe\"\n")
+            .at(decision.fencing().expect("replay is authorized"));
         project.run(&replay).expect("the successor completed");
         let followed = project.with(|open| {
             open.registry()
@@ -1253,7 +1340,7 @@ mod tests {
         let project = Project::new();
         let plan = shell(
             "exit 7",
-            "runtime = { capabilities = [\"network\"] }\nambiguous_retry = \"unsafe\"\n",
+            "runtime = \"net\"\nambiguous_retry = \"unsafe\"\n",
         )
         .authorizing(AttemptAuthority::AnotherPermitted);
         let attempt = project.run(&plan).expect("the attempt completed");
@@ -1283,7 +1370,7 @@ mod tests {
     #[test]
     fn ar_06_a_missing_result_is_never_converted_into_a_known_failure() {
         let project = Project::new();
-        let plan = shell("exit 0", "runtime = { capabilities = [\"network\"] }\n");
+        let plan = shell("exit 0", "runtime = \"net\"\n");
         ambiguously(&project, &plan);
 
         let before = project.frontier();
@@ -1328,17 +1415,18 @@ mod tests {
     #[test]
     fn the_effective_policy_is_the_recorded_one_and_not_a_recomputed_one() {
         let project = Project::new();
-        let effectful = "runtime = { capabilities = [\"network\"] }\n";
+        let effectful = "runtime = \"net\"\n";
         let plan = shell("exit 0", effectful);
         ambiguously(&project, &plan);
 
         // The definition is edited: the same Summon now declares the opposite
         // policy, and the one place effective policy is derived agrees.
-        let edited = summon(&format!(
+        let edited_body = format!(
             "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\n{effectful}ambiguous_retry = \"safe\"\n"
-        ));
+        );
+        let edited = summon(&edited_body);
         assert_eq!(
-            edited.effective_ambiguous_retry(),
+            edited.effective_ambiguous_retry(&runtime_of(&edited_body)),
             AmbiguousRetry::Safe,
             "the precondition: the edited definition would authorize replay"
         );
@@ -1590,6 +1678,7 @@ mod tests {
             EvidenceRetention::Always,
             Vec::new(),
             CleanupOutcome::Removed,
+            crate::secret_resolution::SecretDeliveryProvenance::default(),
             ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
             ObservationDuration::from_millis(1),
         );
@@ -1729,7 +1818,14 @@ mod tests {
         let mut completed = 0;
 
         for point in points {
-            for occurrence in 1..=3 {
+            // R3 inserts two authoritative admissions (the bootstrap
+            // `RuntimeResolution` and its `RuntimeResolutionResult`) before
+            // every unsandboxed attempt's Waking, so completion is no longer
+            // reached within the first three crossings of a boundary the
+            // Waking or terminal group also cross; the range is widened so
+            // every one of the four recoverable shapes below is still
+            // actually exercised.
+            for occurrence in 1..=8 {
                 let project = Project::new();
                 let plan = shell("exit 0", "");
                 let case = format!("{point} occurrence {occurrence}");
@@ -1869,5 +1965,102 @@ mod tests {
             }
         );
         assert_eq!(frontier.resume().activations(), [plan.activation()]);
+    }
+
+    /// §9.1's linkage survives a restart: a recovered Waking still names the
+    /// `RuntimeResolutionResult` whose realization it ran under, and that
+    /// result is itself still durable and still successful — so a later
+    /// exact-reuse decision can be made from history rather than from a live
+    /// executor's memory.
+    #[test]
+    fn a_recovered_waking_still_names_the_realization_it_ran_under() {
+        let project = Project::new();
+        let plan = shell("exit 0", "");
+        project.run(&plan).expect("the attempt completed");
+
+        let (wakings, results) = project.with(|open| {
+            let wakings: Vec<Waking> = open
+                .registry()
+                .enumerate(Some(RecordKind::Waking))
+                .expect("the authority answers")
+                .into_iter()
+                .map(|record| {
+                    Waking::decode(&open.content().load(&record.digest()).expect("a body"))
+                        .expect("a Waking reads back")
+                })
+                .collect();
+            let results: Vec<RecordId> = open
+                .registry()
+                .enumerate(Some(RecordKind::RuntimeResolutionResult))
+                .expect("the authority answers")
+                .into_iter()
+                .map(|record| record.id())
+                .collect();
+            (wakings, results)
+        });
+
+        assert_eq!(wakings.len(), 1);
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            wakings[0].runtime_resolution_result(),
+            results[0],
+            "the linkage is in the body, so it survives whatever the executor forgot"
+        );
+
+        // And the provider's own operations are recovered as their own family,
+        // distinct from Waking recovery: a resolved provider operation is not a
+        // Waking, and its state is not a Waking's ambiguity.
+        let operations = project.with(|open| {
+            crate::runtime_resolution::provider_operations(open.content(), open.registry())
+                .expect("the provider history is readable")
+        });
+        assert_eq!(operations.len(), 1);
+        assert!(operations[0].state().authorizes_waking());
+        assert!(
+            !operations[0].state().proves_payload_ran(),
+            "a realized Runtime says nothing about whether a payload ran, which is \
+             what keeps provider ambiguity distinct from Waking ambiguity"
+        );
+        assert!(project.frontier().unresolved().next().is_none());
+    }
+
+    /// The two ambiguities stay distinct after a restart. An interrupted
+    /// provider operation leaves a `RuntimeResolution` with no result — the
+    /// provider may have acted — and no Waking at all, so nothing about it
+    /// enters the Waking frontier or its `ambiguous_retry` recovery.
+    #[test]
+    fn provider_ambiguity_is_recovered_separately_from_waking_ambiguity() {
+        let project = Project::new();
+        let plan = shell(
+            "exit 0",
+            "runtime = \"net\"\nambiguous_retry = \"unsafe\"\n",
+        );
+        let failure = project
+            .interrupted(
+                &plan,
+                DurabilityPoint::Registry(RegistryFailPoint::BeforeFinalizationBarrier),
+                2,
+            )
+            .expect_err("the provider's result could not be made durable");
+
+        assert!(
+            !failure.may_have_executed(),
+            "no Waking exists, so no payload can have run"
+        );
+        let frontier = project.frontier();
+        assert!(
+            frontier.of(plan.activation()).ambiguity().is_none(),
+            "an incomplete provider operation is not an ambiguous Waking"
+        );
+
+        let operations = project.with(|open| {
+            crate::runtime_resolution::provider_operations(open.content(), open.registry())
+                .expect("the provider history is readable")
+        });
+        assert_eq!(operations.len(), 1);
+        assert!(
+            !operations[0].state().authorizes_waking(),
+            "an operation with no successful result authorizes nothing"
+        );
     }
 }

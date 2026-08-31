@@ -145,6 +145,7 @@ The canonical envelope must therefore cover all semantically effective execution
 - network-access policy;
 - effect permissions;
 - resource limits or classes that affect the sandboxed execution contract;
+- the pinned Runtime definition the Summon resolves to, and the identity of the Runtime realization the Waking actually executed against;
 - declared runtime/tool/model identity where it is part of execution semantics;
 - secret/credential identity or version references when they semantically affect execution, without persisting secret material itself;
 - any other future declared field that changes the effective sandbox execution environment.
@@ -152,6 +153,20 @@ The canonical envelope must therefore cover all semantically effective execution
 The fault engine should not maintain an unrelated hand-written approximation of execution semantics. The fault-locus representation should reuse or derive from the canonical effective execution-envelope representation used by planning/provenance.
 
 The exact reusable-result fingerprint and the fault-locus digest need not be identical or share a digest namespace, but they must be derived from compatible canonical execution semantics.
+
+### 4.1 A changed Runtime realization is a changed envelope
+
+The Runtime layer separates two facts that this section must keep separate too. A Ritual pins a **Runtime definition**, which is authored and deterministic. A Waking records the successful `RuntimeResolutionResult` whose **realization** it actually executed against, which is physical Waking provenance and may legitimately differ between Wakings when the pinned definition itself permits a mutable source.
+
+Both participate in the fault locus, for the same mechanical reason the rest of this section gives:
+
+> **A changed actual Runtime realization may change the Waking's fault locus, because the userspace the payload executed against is part of the execution envelope.**
+
+This is not a defect in determinism. It is the envelope telling the truth: two Wakings that ran against different executable userspace are not the same semantic fault locus, and a deterministic draw that ignored that difference would be claiming an equivalence GIWRI cannot establish. Where a definition pins an immutable source, later resolutions reproduce the same realization identity or fail, and the locus is stable by construction; where a definition deliberately names a mutable source, the retained variation is the point.
+
+The weak bootstrap realization is the strongest case of this. It has no exact userspace identity, so V1 does not reuse one result across Wakings and cannot assert that two temporally separated ambient host environments were equivalent. A campaign that wants a stable locus across Wakings needs a realization whose identity is strong enough to establish that equivalence — which is what Milestone 2.2 supplies, per [`runtime-provider-milestone-sequencing.md`](runtime-provider-milestone-sequencing.md).
+
+Continuation identity is the contrasting case and is unchanged: `ExecutionContinuationId` names which history the observation belongs to, not what the payload could observe or do. It remains a §5 exclusion, and a Waking resumed under a sibling continuation against the same realization keeps its draw.
 
 ---
 
@@ -162,6 +177,7 @@ Facts that identify or describe an observation but do not change the sandboxed e
 Examples include:
 
 - `GraphInstanceId`;
+- `ExecutionContinuationId`;
 - historical `ActivationId`;
 - historical `WakingId`;
 - executor/Servitor identity unless deliberately exposed as part of the execution contract;
@@ -413,6 +429,8 @@ Run otherwise corresponding Wakings while changing one sandbox-affecting semanti
 - filesystem visibility scope;
 - network capability;
 - output contract;
+- the selected Runtime definition;
+- the realization identity recorded by the Waking's `RuntimeResolutionResult`;
 - relevant runtime identity.
 
 **Requirement**

@@ -154,6 +154,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             entry,
             events,
             unsandboxed,
+            secret,
         } => {
             if cli.json && *events {
                 let _ = writeln!(err, "--json and --events cannot both be given");
@@ -167,6 +168,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 entry,
                 *events,
                 *unsandboxed,
+                secret,
                 out,
                 err,
             );
@@ -266,6 +268,7 @@ fn report_awaken(
     entry: &[String],
     events: bool,
     unsandboxed: bool,
+    secret: &[String],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -291,6 +294,7 @@ fn report_awaken(
         path,
         entry,
         unsandboxed,
+        secret,
         events_sink,
         &mut warnings,
     );
@@ -610,7 +614,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.1.0\"\n");
+        let broken_project = fixture("giwri_schema = \"0.2.2\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -625,7 +629,7 @@ mod tests {
     #[test]
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let project = fixture("giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n");
+        let project = fixture("giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -640,7 +644,7 @@ mod tests {
     /// A `giwri.toml` whose `exclude` entry refines none of its `include`
     /// entries: valid path-scope algebra that narrows nothing.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n",
+        "giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n",
         "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
     );
 
@@ -735,7 +739,7 @@ mod tests {
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -746,7 +750,7 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.2\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -894,12 +898,12 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "giwri_schema = \"0.2.2\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
         let path = directory.path().join("r.toml");
@@ -1070,12 +1074,12 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "giwri_schema = \"0.2.2\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
         let path = project.path().join("r.toml");
@@ -1346,8 +1350,8 @@ mod tests {
     fn awaken_without_a_project_configuration_runs_with_no_warnings() {
         let project = tempfile::TempDir::new().unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.1.0\"\n\n",
-            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "giwri_schema = \"0.2.2\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
         let path = project.path().join("r.toml");

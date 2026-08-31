@@ -399,6 +399,15 @@ impl CanonicalJson {
         }
     }
 
+    /// The boolean this value is, absent when it is any other kind.
+    #[must_use]
+    pub const fn as_bool(&self) -> Option<bool> {
+        match &self.0 {
+            Value::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
     /// The items of this value when it is an array.
     ///
     /// The `collection` slot adapter asks exactly this: RFC 8259 admits six
@@ -841,6 +850,15 @@ mod parse_tests {
         let scalar = CanonicalJson::parse(b"7").unwrap();
         assert_eq!(scalar.items(), None);
         assert_eq!(scalar.members(), None);
+    }
+
+    #[test]
+    fn a_parsed_value_answers_whether_it_is_a_boolean() {
+        assert_eq!(CanonicalJson::boolean(true).as_bool(), Some(true));
+        assert_eq!(CanonicalJson::boolean(false).as_bool(), Some(false));
+        assert_eq!(CanonicalJson::null().as_bool(), None);
+        assert_eq!(CanonicalJson::string("true").as_bool(), None);
+        assert_eq!(CanonicalJson::integer(1).as_bool(), None);
     }
 
     #[test]

@@ -35,6 +35,7 @@ and it also includes the canonical serialized bodies of immutable authority-bear
 - Grimoire and Bloodline creation observations;
 - `GrimoireDerivation`;
 - Wakings and Waking results;
+- Runtime resolutions and their results;
 - Activation resolutions and terminal-disposition facts;
 - Capture, Promotion/Advance, Interment/Resurrection, Publish/effect, continuation, and other durable observation families.
 
@@ -258,11 +259,13 @@ Shared-machine deployment must not introduce a different authority model or make
 
 ---
 
-## 7. The current M1 LoreStore layout is transitional
+## 7. The M1 LoreStore layout was transitional — **the migration has landed**
 
-PR #16's current `giwri-lore::LoreStore` predates the final Grimoire/Bloodline/Scion record family and the RecordRegistry/CAS clarification.
+**Status as of M2 slice S7:** the migration this section required is complete. `giwri-lore` is now a domain facade over `giwri-history`; canonical history record bodies enter the ordinary logical CAS and their identities are admitted through the `RecordRegistry`; `RegisteredRitual.head` and the store-wide mutation lock are gone; and `.giwri/lore/{revisions,rituals,snapshots}` survives only as the read-only source for the one-way `giwri ritual migrate` importer, whose eventual removal is tracked in `DEFERRED.md`. The section below is kept because it names the reasoning, not because it describes the implementation.
 
-Its current physical layout contains separate UUID-addressed revision JSON files, mutable tracked-Ritual registration files, and a definition-text snapshot directory. That implementation was useful for proving M1 identity, convergence, compare-and-set, validation, and audit semantics, but it is **not** the permanent storage architecture.
+PR #16's `giwri-lore::LoreStore` predated the final Grimoire/Bloodline/Scion record family and the RecordRegistry/CAS clarification.
+
+Its physical layout contained separate UUID-addressed revision JSON files, mutable tracked-Ritual registration files, and a definition-text snapshot directory. That implementation was useful for proving M1 identity, convergence, compare-and-set, validation, and audit semantics, but it was **not** the permanent storage architecture.
 
 In particular, the following must not be carried forward as architectural requirements:
 

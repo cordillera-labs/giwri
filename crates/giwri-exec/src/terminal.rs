@@ -40,6 +40,7 @@
 //! abandoned         ambiguous_retry_unsafe  null
 //! abandoned         retry_limit_exhausted   null
 //! skipped           upstream_not_activated  null
+//! execution_failed  secret_unresolved       null      <- added by M2.1
 //! ```
 //!
 //! [`DetailCode`] is that registry, whole. It is stated whole rather than
@@ -59,6 +60,21 @@
 //! classification. The registry governs the disposition detail; the
 //! `WakingResult` is free to carry the richer terminal fact it is required to
 //! carry anyway.
+//!
+//! # Known non-launch is broader than the sandbox
+//!
+//! `docs/runtime-environment-and-secret-semantics.md` §8.2 put payload-secret
+//! resolution after durable Waking authorization and before launch, which
+//! created a second way for the engine to *know* no payload started. So
+//! [`AttemptOutcome::NeverLaunched`] carries a [`PreLaunchFailure`] rather than
+//! a [`SandboxError`] directly, and `SandboxError` is one of its two variants
+//! rather than the generic execution-level reason type. Both reach a registered
+//! code — `spawn_failed` and `secret_unresolved` — and the two codes are
+//! distinct precisely because `spawn_failed` asserts a spawn was attempted.
+//!
+//! Both are **known** outcomes. A Waking with a `WakingResult` never enters
+//! `ambiguous_retry` recovery, whichever of these it recorded; ordinary retry
+//! policy decides whether another attempt follows.
 
 use crate::record_encoding::member;
 use crate::slot_observation::{SlotFailure, SlotObservation};
@@ -114,11 +130,22 @@ pub enum DetailCode {
     RetryLimitExhausted,
     /// A Summon-produced incoming edge was decided as not activated.
     UpstreamNotActivated,
+    /// A payload secret the pinned Runtime requires could not be resolved or
+    /// delivered, after the Waking was authoritative and before anything was
+    /// spawned.
+    ///
+    /// `spawn_failed` is wrong for this and stays wrong for it: that code
+    /// asserts a spawn was attempted, and here it was not. The distinction is
+    /// the whole point of the code —
+    /// `docs/runtime-environment-and-secret-semantics.md` §8.2 requires the
+    /// classification to preserve "the payload never launched" rather than
+    /// invent a payload failure or a sandbox failure.
+    SecretUnresolved,
 }
 
 impl DetailCode {
     /// Every registered code, in the order the registry states them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -130,6 +157,7 @@ impl DetailCode {
         Self::AmbiguousRetryUnsafe,
         Self::RetryLimitExhausted,
         Self::UpstreamNotActivated,
+        Self::SecretUnresolved,
     ];
 
     /// The registered spelling of this code.
@@ -147,6 +175,7 @@ impl DetailCode {
             Self::AmbiguousRetryUnsafe => "ambiguous_retry_unsafe",
             Self::RetryLimitExhausted => "retry_limit_exhausted",
             Self::UpstreamNotActivated => "upstream_not_activated",
+            Self::SecretUnresolved => "secret_unresolved",
         }
     }
 
@@ -173,9 +202,11 @@ impl DetailCode {
     #[must_use]
     pub const fn disposition(self) -> Disposition {
         match self {
-            Self::NonzeroExit | Self::Signalled | Self::Timeout | Self::SpawnFailed => {
-                Disposition::ExecutionFailed
-            }
+            Self::NonzeroExit
+            | Self::Signalled
+            | Self::Timeout
+            | Self::SpawnFailed
+            | Self::SecretUnresolved => Disposition::ExecutionFailed,
             Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
                 Disposition::ContractFailed
             }
@@ -197,6 +228,7 @@ impl DetailCode {
             Self::InputConflicted => EvidenceShape::Bindings,
             Self::Timeout
             | Self::SpawnFailed
+            | Self::SecretUnresolved
             | Self::AmbiguousRetryUnsafe
             | Self::RetryLimitExhausted
             | Self::UpstreamNotActivated => EvidenceShape::Absent,
@@ -401,6 +433,21 @@ impl DispositionDetail {
         }
     }
 
+    /// A required payload secret could not be made available, and no payload
+    /// process was ever spawned.
+    ///
+    /// The evidence is absent by registration rather than by omission: §8.2
+    /// requires that "the detail carries no secret-derived terminal evidence",
+    /// and the requirement's own non-secret name is carried by
+    /// [`PreLaunchFailure`] on the outcome beside this.
+    #[must_use]
+    pub const fn secret_unresolved() -> Self {
+        Self {
+            code: DetailCode::SecretUnresolved,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
     /// A Summon-produced incoming edge was decided as not activated.
     #[must_use]
     pub const fn upstream_not_activated() -> Self {
@@ -452,8 +499,73 @@ impl fmt::Display for DispositionDetail {
 pub enum AttemptOutcome {
     /// A process ran under this Waking and ended.
     Ended(TerminalOutcome),
-    /// No process ran under this Waking, and this is what the sandbox said.
-    NeverRan(SandboxError),
+    /// No process ran under this Waking, and the engine itself observed that.
+    ///
+    /// M2 spelled this `NeverRan(SandboxError)`, which was the whole truth
+    /// while the sandbox was the only thing that could refuse before a launch.
+    /// M2.1 R5 put payload-secret resolution after durable Waking authorization
+    /// and before launch, so there is now a second, non-sandbox way to know a
+    /// payload never started.
+    NeverLaunched(PreLaunchFailure),
+}
+
+/// Why an authorized Waking's payload was never launched.
+///
+/// `docs/runtime-environment-and-secret-semantics.md` §8.2 freezes the
+/// layering rather than the spelling: [`SandboxError`] "remains a sandbox
+/// vocabulary and is one source of a more general execution-level pre-launch
+/// failure; secret resolution does not become a fake sandbox error". The
+/// sandbox's own four-way refusal taxonomy is therefore nested here whole
+/// rather than flattened into a reason type shared with anything else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreLaunchFailure {
+    /// The sandbox refused, and this is what it said.
+    Sandbox(SandboxError),
+    /// A payload secret the pinned Runtime requires could not be resolved or
+    /// delivered.
+    ///
+    /// It carries the requirement's non-secret name and a rendered non-secret
+    /// reason, and nothing derived from a secret value: §8.3 forbids retaining
+    /// secret bytes, and a terminal fact is exactly the kind of durable record
+    /// it forbids retaining them in.
+    SecretUnresolved {
+        /// The declared requirement that could not be made available.
+        reference: Name,
+        /// Why, in non-secret terms.
+        detail: String,
+    },
+}
+
+impl PreLaunchFailure {
+    /// The registered detail code this pre-launch failure is classified as.
+    #[must_use]
+    pub const fn detail(&self) -> DispositionDetail {
+        match self {
+            Self::Sandbox(_) => DispositionDetail::spawn_failed(),
+            Self::SecretUnresolved { .. } => DispositionDetail::secret_unresolved(),
+        }
+    }
+
+    /// The sandbox's own rendering, when the sandbox is what refused.
+    #[must_use]
+    pub const fn sandbox(&self) -> Option<&SandboxError> {
+        match self {
+            Self::Sandbox(error) => Some(error),
+            Self::SecretUnresolved { .. } => None,
+        }
+    }
+}
+
+impl fmt::Display for PreLaunchFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sandbox(error) => error.fmt(f),
+            Self::SecretUnresolved { reference, detail } => write!(
+                f,
+                "the required secret '{reference}' could not be delivered: {detail}"
+            ),
+        }
+    }
 }
 
 impl AttemptOutcome {
@@ -479,7 +591,9 @@ impl AttemptOutcome {
                     i128::try_from(limit.as_millis()).unwrap_or(i128::MAX),
                 ),
             ),
-            Self::NeverRan(error) => ("never_ran", CanonicalJson::string(error.to_string())),
+            Self::NeverLaunched(failure) => {
+                ("never_launched", CanonicalJson::string(failure.to_string()))
+            }
         };
         CanonicalJson::object_of_distinct_members(vec![
             member("kind", CanonicalJson::string(kind)),
@@ -492,7 +606,7 @@ impl fmt::Display for AttemptOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ended(outcome) => outcome.fmt(f),
-            Self::NeverRan(error) => write!(f, "never ran: {error}"),
+            Self::NeverLaunched(failure) => write!(f, "never launched: {failure}"),
         }
     }
 }
@@ -613,7 +727,7 @@ pub fn classify(outcome: &AttemptOutcome, slots: &[SlotObservation]) -> Terminal
 /// zero exit and the contract has yet to be asked.
 fn physical_failure(outcome: &AttemptOutcome) -> Option<DispositionDetail> {
     match outcome {
-        AttemptOutcome::NeverRan(_) => Some(DispositionDetail::spawn_failed()),
+        AttemptOutcome::NeverLaunched(failure) => Some(failure.detail()),
         AttemptOutcome::Ended(TerminalOutcome::TimedOut { .. }) => {
             Some(DispositionDetail::timeout())
         }
@@ -740,6 +854,15 @@ mod tests {
                 Disposition::Skipped,
                 EvidenceShape::Absent,
             ),
+            // Registered by M2.1 R6, additively and at the end: widening the
+            // registry is an additive schema change, and reordering the codes
+            // this build already listed would not be.
+            (
+                DetailCode::SecretUnresolved,
+                "secret_unresolved",
+                Disposition::ExecutionFailed,
+                EvidenceShape::Absent,
+            ),
         ];
 
         assert_eq!(expected.len(), DetailCode::ALL.len());
@@ -783,6 +906,7 @@ mod tests {
             DispositionDetail::ambiguous_retry_unsafe(),
             DispositionDetail::retry_limit_exhausted(),
             DispositionDetail::upstream_not_activated(),
+            DispositionDetail::secret_unresolved(),
         ];
 
         assert_eq!(details.len(), DetailCode::ALL.len());
@@ -917,20 +1041,32 @@ mod tests {
                 TerminalEvidence::Absent,
             ),
             (
-                AttemptOutcome::NeverRan(unavailable.clone()),
+                AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(unavailable.clone())),
                 DetailCode::SpawnFailed,
                 TerminalEvidence::Absent,
             ),
             (
-                AttemptOutcome::NeverRan(SandboxError::Refused("no payload".to_owned())),
+                AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(SandboxError::Refused(
+                    "no payload".to_owned(),
+                ))),
                 DetailCode::SpawnFailed,
                 TerminalEvidence::Absent,
             ),
             (
-                AttemptOutcome::NeverRan(SandboxError::SpawnFailed {
-                    detail: "no such image".to_owned(),
+                AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(
+                    SandboxError::SpawnFailed {
+                        detail: "no such image".to_owned(),
+                    },
+                )),
+                DetailCode::SpawnFailed,
+                TerminalEvidence::Absent,
+            ),
+            (
+                AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
+                    reference: name("agent-api"),
+                    detail: "no engine-private source selection is configured".to_owned(),
                 }),
-                DetailCode::SpawnFailed,
+                DetailCode::SecretUnresolved,
                 TerminalEvidence::Absent,
             ),
         ];
@@ -951,7 +1087,7 @@ mod tests {
 
         // A physical failure classifies even when a slot also failed: asking
         // the contract of a process that never ran is meaningless.
-        let never_ran = AttemptOutcome::NeverRan(unavailable);
+        let never_ran = AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(unavailable));
         let classified = classify(&never_ran, &[unsatisfied("report", SlotFailure::Missing)]);
         assert_eq!(
             classified.detail().unwrap().code(),
@@ -1055,10 +1191,13 @@ mod tests {
 
         // Two refusals that share one registered code stay distinguishable in
         // the terminal fact, which is the whole point of keeping both.
-        let refused = AttemptOutcome::NeverRan(SandboxError::Refused("the ceiling is zero".into()));
-        let missing = AttemptOutcome::NeverRan(SandboxError::SpawnFailed {
-            detail: "payload: not found".to_owned(),
-        });
+        let refused = AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(
+            SandboxError::Refused("the ceiling is zero".into()),
+        ));
+        let missing =
+            AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(SandboxError::SpawnFailed {
+                detail: "payload: not found".to_owned(),
+            }));
         assert_ne!(refused, missing);
         assert_eq!(
             classify(&refused, &[]).detail().unwrap().code(),
@@ -1066,7 +1205,29 @@ mod tests {
         );
         assert!(encoded(&refused.to_canonical_value()).contains("the ceiling is zero"));
         assert!(encoded(&missing.to_canonical_value()).contains("payload: not found"));
-        assert!(refused.to_string().starts_with("never ran: "));
+        assert!(refused.to_string().starts_with("never launched: "));
+
+        // The second source of a known non-launch renders and encodes as one
+        // too, naming the requirement without carrying anything of its value.
+        let failure = PreLaunchFailure::SecretUnresolved {
+            reference: name("agent-api"),
+            detail: "the explicitly selected engine-private source held no value".to_owned(),
+        };
+        assert_eq!(failure.detail(), DispositionDetail::secret_unresolved());
+        assert_eq!(failure.sandbox(), None);
+        let sandbox_failure =
+            PreLaunchFailure::Sandbox(SandboxError::Refused("the ceiling is zero".into()));
+        assert!(sandbox_failure.sandbox().is_some());
+        assert_eq!(sandbox_failure.detail(), DispositionDetail::spawn_failed());
+        assert_eq!(failure.clone(), failure);
+        assert!(format!("{failure:?}").contains("SecretUnresolved"));
+
+        let unresolved = AttemptOutcome::NeverLaunched(failure);
+        assert!(!unresolved.ran());
+        let rendered = encoded(&unresolved.to_canonical_value());
+        assert!(rendered.contains("never_launched"), "{rendered}");
+        assert!(rendered.contains("agent-api"), "{rendered}");
+        assert_ne!(unresolved, refused);
 
         // A ceiling too large to render as milliseconds saturates rather than
         // refusing to state the outcome at all.

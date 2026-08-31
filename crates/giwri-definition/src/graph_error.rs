@@ -24,6 +24,12 @@ fn render_cycle(path: &[Name]) -> String {
 pub enum GraphErrorKind {
     /// One Summon declares the same input entry twice.
     DuplicateInputEntry { declared_at: String },
+    /// A Runtime reference names no declared Runtime definition.
+    UndeclaredRuntime(Name),
+    /// A Summon selects no Runtime and the Ritual declares no default one.
+    /// Every executable Summon resolves to exactly one Runtime definition,
+    /// directly or by Ritual default; there is no implicit third source.
+    UnselectedRuntime(Name),
     /// A reference names a producer no construct declares.
     UndeclaredProducer(Name),
     /// The referenced producer declares no slot of that name.
@@ -103,6 +109,14 @@ impl fmt::Display for GraphErrorKind {
             Self::DuplicateInputEntry { declared_at } => write!(
                 f,
                 "this input entry is identical to the one declared at {declared_at}; each derived binding is stated exactly once"
+            ),
+            Self::UndeclaredRuntime(runtime) => write!(
+                f,
+                "no Runtime definition named '{runtime}' is declared; a Runtime is declared once at Ritual scope and selected by name"
+            ),
+            Self::UnselectedRuntime(summon) => write!(
+                f,
+                "Summon '{summon}' selects no Runtime and this Ritual declares no 'default-runtime'; every executable Summon resolves to exactly one Runtime definition"
             ),
             Self::UndeclaredProducer(producer) => write!(
                 f,
@@ -316,6 +330,21 @@ mod tests {
                 concat!(
                     "this input entry is identical to the one declared at ",
                     "ritual.summon.report.input[0]; each derived binding is stated exactly once"
+                ),
+            ),
+            (
+                GraphErrorKind::UndeclaredRuntime(name("agent")),
+                concat!(
+                    "no Runtime definition named 'agent' is declared; a Runtime is declared ",
+                    "once at Ritual scope and selected by name"
+                ),
+            ),
+            (
+                GraphErrorKind::UnselectedRuntime(name("build")),
+                concat!(
+                    "Summon 'build' selects no Runtime and this Ritual declares no ",
+                    "'default-runtime'; every executable Summon resolves to exactly one ",
+                    "Runtime definition"
                 ),
             ),
             (

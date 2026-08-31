@@ -17,6 +17,10 @@ use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::scope::ViewPath;
+use crate::secret_requirement::{
+    EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
+    secret_path_variable,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -170,20 +174,55 @@ impl fmt::Display for Capability {
     }
 }
 
-/// The V1 runtime/capability contract. The vocabulary is deliberately minimal
-/// and additive; nothing here is a resource-scheduling declaration yet.
+/// One named reusable execution environment and the ambient authority a
+/// Waking realized from it receives.
+///
+/// A Runtime definition is declared once at Ritual scope and selected by name.
+/// Capabilities live here and nowhere else: a Summon selects a Runtime and may
+/// neither narrow nor extend the authority that Runtime declares, so a reader
+/// can answer "what ambient authority does this process have?" by reading one
+/// named definition. A Summon needing less authority selects a smaller
+/// Runtime. See `docs/runtime-environment-and-secret-semantics.md` §2.1 and §7.
+///
+/// The V1 vocabulary is deliberately minimal and additive. Provider sources are
+/// a later Milestone 2.1 slice and are not part of this surface yet.
+///
+/// `env` is the Runtime-authored non-secret process environment (R4, `giwri_schema
+/// = "0.2.1"`): a table of string keys to string values that names variables the
+/// executable machinery itself needs, as distinct from the workflow's semantic
+/// inputs. It is execution-relevant and non-secret — see
+/// `docs/runtime-environment-and-secret-semantics.md` §1 and §8 — so it lives
+/// beside `capabilities` on the same reusable environment envelope rather than
+/// on the Summon: a Summon selects a Runtime and never restates what that
+/// Runtime declares (§2.1).
+///
+/// `secrets` is the Runtime's declared secret requirements (R5, `giwri_schema =
+/// "0.2.2"`): which engine-private credentials this environment needs, and
+/// through which delivery adapter each reaches the payload. It carries names
+/// only. A secret *value* has no representation on this surface — see
+/// [`SecretRequirement`] — so no authored document, no normalized record, and
+/// no Runtime-definition identity can hold one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Runtime {
+pub struct RuntimeDefinition {
     pub capabilities: Vec<Capability>,
-    /// The authored wall-clock ceiling one Waking runs under.
-    ///
-    /// The duration grammar is settled in [`AuthoredDuration`] and enforced
-    /// here, at parse time: an executor must never be the layer that decides
-    /// what `"15m"` means.
-    pub timeout: Option<AuthoredDuration>,
+    pub env: BTreeMap<String, String>,
+    pub secrets: Vec<SecretRequirement>,
 }
 
-impl Runtime {
+impl RuntimeDefinition {
+    /// The requirement this Runtime declares for `reference`, or `None` when it
+    /// requires no such secret.
+    ///
+    /// This is the whole of "only for declared requirements": engine-private
+    /// resolution asks this question and has no other way to reach a secret
+    /// reference.
+    #[must_use]
+    pub fn secret(&self, reference: &Name) -> Option<&SecretRequirement> {
+        self.secrets
+            .iter()
+            .find(|requirement| &requirement.reference == reference)
+    }
+
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let capabilities = match reader.optional("capabilities") {
@@ -194,19 +233,151 @@ impl Runtime {
                 .collect::<Result<Vec<_>>>()?,
             None => Vec::new(),
         };
-        let timeout = match reader.optional("timeout") {
-            Some(entry) => Some(
-                AuthoredDuration::parse(entry.string()?)
-                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
-            ),
-            None => None,
+        let env = match reader.optional("env") {
+            Some(entry) => {
+                let table = entry.table()?;
+                let mut env = BTreeMap::new();
+                for (key, value) in table.entries() {
+                    // The same name rule a secret's environment delivery answers
+                    // to, and for a reason that outlives either: what is composed
+                    // here is handed to `Command::env`, which accepts a key
+                    // holding `=` and lets the operating system read the part
+                    // before it as the variable's name. An authored
+                    // `GIWRI_SECRET_FILE_GITHUB=/decoy` would therefore reach the
+                    // payload as a second `GIWRI_SECRET_FILE_GITHUB`, while
+                    // staying textually distinct from the engine-named companion
+                    // the duplicate-destination checks below compare against. A
+                    // name that is a name cannot express that collision at all.
+                    EnvironmentVariableName::new(key).map_err(|error| {
+                        value.error(DefinitionErrorKind::InvalidEnvironmentVariableName(error))
+                    })?;
+                    env.insert(key.to_owned(), value.string()?.to_owned());
+                }
+                env
+            }
+            None => BTreeMap::new(),
+        };
+        let secrets = match reader.optional("secrets") {
+            Some(entry) => {
+                let declared = entry
+                    .array()?
+                    .iter()
+                    .map(parse_secret_requirement)
+                    .collect::<Result<Vec<_>>>()?;
+                // Two requirements naming one reference, or two deliveries
+                // landing on one variable or one file, would make which
+                // credential arrives where depend on authored order. A
+                // credential's destination is not an ordering accident.
+                let mut references = BTreeSet::new();
+                let mut targets = BTreeSet::new();
+                for requirement in &declared {
+                    if !references.insert(requirement.reference.clone()) {
+                        return Err(entry.error(DefinitionErrorKind::DuplicateSecretReference(
+                            requirement.reference.clone(),
+                        )));
+                    }
+                    let target = format!(
+                        "{}:{}",
+                        requirement.delivery.keyword(),
+                        requirement.delivery.target()
+                    );
+                    if !targets.insert(target) {
+                        return Err(entry.error(
+                            DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                                requirement.delivery.target().to_owned(),
+                            ),
+                        ));
+                    }
+                }
+                // A file-delivered secret also claims a process-environment
+                // variable: the companion `GIWRI_SECRET_FILE_<REFERENCE>` that
+                // tells the payload where the file went (§8.0 makes the
+                // placement GIWRI's, so the payload has to be told). That
+                // variable is engine-named, and the naming is not injective —
+                // `model-prod` and `model_prod` are two references and one
+                // variable — so two authored destinations that differ can
+                // still be one destination the payload receives. The loop
+                // above cannot see that, because it compares what was
+                // authored. This one compares what arrives, over the whole
+                // declaration rather than in authored order, so the refusal
+                // does not depend on which entry was written first.
+                let mut claimed: BTreeSet<String> = env.keys().cloned().collect();
+                for requirement in &declared {
+                    if let SecretDelivery::Environment(variable) = &requirement.delivery {
+                        claimed.insert(variable.as_str().to_owned());
+                    }
+                }
+                for requirement in &declared {
+                    if matches!(requirement.delivery, SecretDelivery::File(_)) {
+                        let variable = secret_path_variable(requirement.reference.as_str());
+                        if !claimed.insert(variable.clone()) {
+                            return Err(entry.error(
+                                DefinitionErrorKind::DuplicateSecretDeliveryTarget(variable),
+                            ));
+                        }
+                    }
+                }
+                declared
+            }
+            None => Vec::new(),
         };
         reader.finish()?;
         Ok(Self {
             capabilities,
-            timeout,
+            env,
+            secrets,
         })
     }
+
+    /// Whether this Runtime requires any secret at all.
+    #[must_use]
+    pub fn requires_secrets(&self) -> bool {
+        !self.secrets.is_empty()
+    }
+
+    /// Whether this Runtime grants any authority capable of changing external
+    /// mutable reality.
+    #[must_use]
+    pub fn grants_external_effect(&self) -> bool {
+        self.capabilities
+            .iter()
+            .any(|capability| capability.class() == CapabilityClass::EffectCapable)
+    }
+}
+
+/// Parses one entry of a Runtime's `secrets` list.
+///
+/// The two delivery keys are exclusive by construction rather than by
+/// precedence: exactly one of `env` and `file` states how the payload receives
+/// the credential, and the whole entry is otherwise a `ref`. There is no key
+/// through which a secret value could be authored, and adding one would have to
+/// be authored *here* — where the closed surface refuses every key it does not
+/// name.
+fn parse_secret_requirement(value: &ValueReader<'_>) -> Result<SecretRequirement> {
+    let mut reader = value.table()?;
+    let reference = reader.required("ref")?.name()?;
+    let environment = reader.optional("env");
+    let file = reader.optional("file");
+    let delivery = match (environment, file) {
+        (Some(_), Some(_)) => {
+            return Err(value.error(DefinitionErrorKind::ConflictingSecretDelivery));
+        }
+        (Some(entry), None) => {
+            SecretDelivery::Environment(EnvironmentVariableName::new(entry.string()?).map_err(
+                |error| entry.error(DefinitionErrorKind::InvalidEnvironmentVariableName(error)),
+            )?)
+        }
+        (None, Some(entry)) => SecretDelivery::File(
+            SecretFileName::new(entry.string()?)
+                .map_err(|error| entry.error(DefinitionErrorKind::InvalidSecretFileName(error)))?,
+        ),
+        (None, None) => return Err(value.error(DefinitionErrorKind::MissingSecretDelivery)),
+    };
+    reader.finish()?;
+    Ok(SecretRequirement {
+        reference,
+        delivery,
+    })
 }
 
 /// How a consumer's view exposes a bound value. V1 declares reads only.
@@ -561,7 +732,18 @@ pub struct Summon {
     /// or blocked replay, which is unrecoverable once a default is collapsed
     /// into the authored fact.
     pub ambiguous_retry: Option<AmbiguousRetry>,
-    pub runtime: Option<Runtime>,
+    /// The Runtime this Summon selects by name. `None` selects the Ritual's
+    /// `default-runtime`, which graph validation resolves; it is a reference,
+    /// never a restatement of the selected Runtime's authority.
+    pub runtime: Option<Name>,
+    /// The authored wall-clock ceiling one Waking runs under.
+    ///
+    /// One attempt's ceiling is an Activation concern rather than part of the
+    /// reusable environment envelope, so it stays authored on the Summon. The
+    /// duration grammar is settled in [`AuthoredDuration`] and enforced here,
+    /// at parse time: an executor must never be the layer that decides what
+    /// `"15m"` means.
+    pub timeout: Option<AuthoredDuration>,
     pub inputs: Vec<InputEntry>,
     pub bindings: Vec<Binding>,
     pub slots: BTreeMap<Name, SummonSlot>,
@@ -589,9 +771,23 @@ impl Summon {
             None => None,
         };
         let runtime = match reader.optional("runtime") {
-            Some(entry) => Some(Runtime::parse(&entry)?),
+            Some(entry) => Some(entry.name()?),
             None => None,
         };
+        let timeout = match reader.optional("timeout") {
+            Some(entry) => Some(
+                AuthoredDuration::parse(entry.string()?)
+                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
+            ),
+            None => None,
+        };
+        // Claimed and refused rather than left to the unknown-key rejection,
+        // because the interesting authoring mistake is not a typo: it is
+        // declaring authority in a second place. Capabilities live exclusively
+        // on the named Runtime definition a Summon selects.
+        if let Some(entry) = reader.optional("capabilities") {
+            return Err(entry.error(DefinitionErrorKind::CapabilitiesOnSummon));
+        }
 
         let mut inputs = Vec::new();
         if let Some(entry) = reader.optional("input") {
@@ -633,6 +829,7 @@ impl Summon {
             reuse,
             ambiguous_retry,
             runtime,
+            timeout,
             inputs,
             bindings,
             slots,
@@ -641,39 +838,39 @@ impl Summon {
         })
     }
 
-    /// Whether this Summon declares any authority capable of changing external
-    /// mutable reality.
+    /// Whether this Summon, executing under `runtime`, declares any authority
+    /// capable of changing external mutable reality.
     ///
     /// This is the one place effective external-effect authority is derived.
-    /// Two declarations grant it: an `effect` binding, and any capability whose
+    /// Two declarations grant it: an `effect` binding on the Summon, and any
+    /// capability on the **resolved** Runtime definition whose
     /// [`Capability::class`] is [`CapabilityClass::EffectCapable`]. Every other
     /// declared authority stays inside the Waking's private execution view.
+    ///
+    /// Moving capabilities onto the named Runtime moved *where the derivation
+    /// looks*, not *what the derivation is*: the caller resolves the Summon's
+    /// Runtime reference — explicit or Ritual default — before asking, so this
+    /// grew no second branch for the two ways a Runtime can be selected.
     #[must_use]
-    pub fn has_external_effect_authority(&self) -> bool {
+    pub fn has_external_effect_authority(&self, runtime: &RuntimeDefinition) -> bool {
         let effect_binding = self
             .bindings
             .iter()
             .any(|binding| binding.kind == BindingKind::Effect);
-        let effect_capability = self.runtime.as_ref().is_some_and(|runtime| {
-            runtime
-                .capabilities
-                .iter()
-                .any(|capability| capability.class() == CapabilityClass::EffectCapable)
-        });
-        effect_binding || effect_capability
+        effect_binding || runtime.grants_external_effect()
     }
 
-    /// The [`AmbiguousRetry`] policy this Summon actually has.
+    /// The [`AmbiguousRetry`] policy this Summon actually has under `runtime`.
     ///
     /// This is the one place the effective policy is derived: an explicit
     /// declaration wins (AR-INV-06), and otherwise the default follows declared
     /// external authority (AR-INV-05). Private execution is replayable by
     /// construction; external mutation is replayable only by declaration.
     #[must_use]
-    pub fn effective_ambiguous_retry(&self) -> AmbiguousRetry {
+    pub fn effective_ambiguous_retry(&self, runtime: &RuntimeDefinition) -> AmbiguousRetry {
         match self.ambiguous_retry {
             Some(declared) => declared,
-            None if self.has_external_effect_authority() => AmbiguousRetry::Unsafe,
+            None if self.has_external_effect_authority(runtime) => AmbiguousRetry::Unsafe,
             None => AmbiguousRetry::Safe,
         }
     }
@@ -782,6 +979,11 @@ pub struct Ritual {
     pub name: Name,
     /// Declared activation roots. Entry is never inferred from graph shape.
     pub entries: Vec<Name>,
+    /// The Runtime every Summon that selects none resolves to. `None` requires
+    /// every Summon to select one by name.
+    pub default_runtime: Option<Name>,
+    /// The named reusable execution environments this Ritual declares.
+    pub runtimes: BTreeMap<Name, RuntimeDefinition>,
     pub summons: BTreeMap<Name, Summon>,
     pub expansions: BTreeMap<Name, Expansion>,
     pub gathers: BTreeMap<Name, Gather>,
@@ -797,6 +999,22 @@ impl Ritual {
             entries.push(entry.name()?);
         }
 
+        let default_runtime = match reader.optional("default-runtime") {
+            Some(entry) => Some(entry.name()?),
+            None => None,
+        };
+
+        // Runtime names are their own namespace rather than producer names:
+        // a Runtime is an environment a Summon selects, not a node the graph
+        // activates, so it never stands at either end of a derived edge.
+        let mut runtimes = BTreeMap::new();
+        if let Some(entry) = reader.optional("runtime") {
+            for (key, definition) in entry.table()?.entries() {
+                let name = declared_key(key, &definition)?;
+                runtimes.insert(name, RuntimeDefinition::parse(&definition)?);
+            }
+        }
+
         let mut claimed = BTreeSet::new();
         let summons = read_constructs(&mut reader, "summon", &mut claimed, Summon::parse)?;
         let expansions = read_constructs(&mut reader, "expansion", &mut claimed, Expansion::parse)?;
@@ -806,6 +1024,8 @@ impl Ritual {
         Ok(Self {
             name,
             entries,
+            default_runtime,
+            runtimes,
             summons,
             expansions,
             gathers,
@@ -864,18 +1084,46 @@ mod tests {
     use crate::error::DefinitionError;
     use crate::name::{NameError, SlotRefError};
     use crate::scope::ViewPathError;
+    use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
     }
 
+    /// Wraps an authored `[ritual]` body in a document that declares no
+    /// Runtime of its own, for the tests whose subject *is* the Runtime
+    /// declaration.
+    fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+        let text = format!("giwri_schema = \"0.2.2\"\n[ritual]\n{body}\n");
+        RitualDocument::parse(&text).map(|document| document.ritual)
+    }
+
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.1.0\"\n[ritual]\n{body}\n");
+        let text = format!(
+            "giwri_schema = \"0.2.2\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+        );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
     /// Wraps an authored Summon body in the smallest valid document.
+    /// A Ritual whose one Runtime is `agent`, so a test can state just the
+    /// runtime body it is about.
+    fn agent_runtime(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+        bare_ritual(&format!(
+            concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "default-runtime = \"agent\"\n",
+                "[ritual.runtime.agent]\n",
+                "{}\n",
+                "[ritual.summon.only]\n",
+                "command = [\"true\"]\n"
+            ),
+            body
+        ))
+    }
+
     fn summon(body: &str) -> std::result::Result<Summon, DefinitionError> {
         let text = format!(
             "name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n{body}"
@@ -893,7 +1141,11 @@ mod tests {
         assert_eq!(parsed.command, vec!["true".to_owned()]);
         assert_eq!(parsed.reuse, None);
         assert_eq!(parsed.ambiguous_retry, None);
-        assert_eq!(parsed.runtime, None);
+        assert_eq!(
+            parsed.runtime, None,
+            "an unselected Runtime is the Ritual default, resolved during graph validation"
+        );
+        assert_eq!(parsed.timeout, None);
         assert!(parsed.inputs.is_empty());
         assert!(parsed.bindings.is_empty());
         assert!(parsed.slots.is_empty());
@@ -1043,15 +1295,74 @@ mod tests {
         );
     }
 
+    /// A Runtime is declared once at Ritual scope, named, and selected by
+    /// name. The selection is a reference and nothing more: it never restates,
+    /// narrows, or extends what the definition declares.
     #[test]
-    fn the_runtime_contract_is_minimal_and_closed() {
-        let parsed = summon("runtime = { capabilities = [\"network\"], timeout = \"15m\" }\n")
-            .unwrap()
-            .runtime
-            .unwrap();
-        assert_eq!(parsed.capabilities, vec![Capability::Network]);
+    fn a_ritual_declares_named_runtimes_that_summons_select_by_name() {
+        let parsed = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"offline\"\n",
+            "[ritual.runtime.offline]\n",
+            "[ritual.runtime.agent]\n",
+            "capabilities = [\"network\"]\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+            "runtime = \"agent\"\n"
+        ))
+        .unwrap();
+        assert_eq!(parsed.default_runtime, Some(name("offline")));
         assert_eq!(
-            parsed.timeout,
+            parsed.runtimes[&name("offline")],
+            RuntimeDefinition::default(),
+            "a Runtime declaring nothing grants nothing"
+        );
+        assert_eq!(
+            parsed.runtimes[&name("agent")].capabilities,
+            vec![Capability::Network]
+        );
+        assert_eq!(parsed.summons[&name("only")].runtime, Some(name("agent")));
+
+        // The definition surface is closed, and the reference is a name.
+        let unknown_key = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"local\"\n",
+            "[ritual.runtime.local]\n",
+            "cpu = 4\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n"
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(unknown_key.location(), "ritual.runtime.local.cpu");
+        assert_eq!(
+            unknown_key.kind(),
+            &DefinitionErrorKind::UnknownKey("cpu".to_owned())
+        );
+        assert_eq!(
+            kind_of("runtime = { capabilities = [] }\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "table",
+            },
+            "the retired inline per-Summon runtime table is no longer a value the surface accepts"
+        );
+        assert_eq!(
+            kind_of("runtime = \"a b\"\n"),
+            DefinitionErrorKind::InvalidName(NameError::Whitespace)
+        );
+    }
+
+    /// §2.1: the two members of the retired per-Summon `runtime` table
+    /// separate by nature. `timeout` is one attempt's ceiling and stays on the
+    /// Summon; `capabilities` describe the reusable environment and may be
+    /// declared only on the Runtime.
+    #[test]
+    fn timeout_stays_on_the_summon_and_capabilities_may_not_be_declared_there() {
+        assert_eq!(
+            summon("timeout = \"15m\"\n").unwrap().timeout,
             Some(AuthoredDuration::parse("15m").unwrap()),
             "the authored ceiling is interpreted at parse time, never at execution time"
         );
@@ -1059,34 +1370,30 @@ mod tests {
         // The grammar is enforced here rather than left to an executor, and the
         // rejection is located at the authored key that failed.
         assert_eq!(
-            kind_of("runtime = { timeout = \"15\" }\n"),
+            kind_of("timeout = \"15\"\n"),
             DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::MissingUnit)
         );
         assert_eq!(
-            kind_of("runtime = { timeout = \"15d\" }\n"),
+            kind_of("timeout = \"15d\"\n"),
             DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::UnknownUnit("d".to_owned()))
         );
         assert_eq!(
-            kind_of("runtime = { timeout = \"0s\" }\n"),
+            kind_of("timeout = \"0s\"\n"),
             DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::ZeroCount)
         );
-
         assert_eq!(
-            summon("runtime = {}\n").unwrap().runtime,
-            Some(Runtime::default())
-        );
-
-        assert_eq!(
-            kind_of("runtime = { cpu = 4 }\n"),
-            DefinitionErrorKind::UnknownKey("cpu".to_owned())
-        );
-        assert_eq!(
-            kind_of("runtime = { timeout = 15 }\n"),
+            kind_of("timeout = 15\n"),
             DefinitionErrorKind::UnexpectedType {
                 expected: "a string",
                 found: "integer",
             }
         );
+
+        // Authority has exactly one home, and declaring it in a second place is
+        // refused as that rather than as an anonymous unknown key.
+        let misplaced = summon("capabilities = [\"network\"]\n").err().unwrap();
+        assert_eq!(misplaced.location(), "ritual.summon.only.capabilities");
+        assert_eq!(misplaced.kind(), &DefinitionErrorKind::CapabilitiesOnSummon);
     }
 
     /// The V1 capability set is exactly `{ network }`. A closed vocabulary is
@@ -1095,33 +1402,37 @@ mod tests {
     /// rather than an inert declaration nothing can classify.
     #[test]
     fn the_capability_vocabulary_is_closed_at_exactly_network() {
+        fn runtime(capabilities: &str) -> std::result::Result<Ritual, DefinitionError> {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"env\"\n",
+                    "[ritual.runtime.env]\n",
+                    "capabilities = {}\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                capabilities
+            ))
+        }
+
         assert_eq!(
-            summon("runtime = { capabilities = [\"network\"] }\n")
-                .unwrap()
-                .runtime
-                .unwrap()
-                .capabilities,
+            runtime("[\"network\"]").unwrap().runtimes[&name("env")].capabilities,
             vec![Capability::Network]
         );
         assert!(
-            summon("runtime = { capabilities = [] }\n")
-                .unwrap()
-                .runtime
-                .unwrap()
+            runtime("[]").unwrap().runtimes[&name("env")]
                 .capabilities
                 .is_empty(),
             "an explicitly empty capability list grants nothing"
         );
 
         for spelling in ["clock", "gpu", "Network", "network "] {
-            let rejected = summon(&format!(
-                "runtime = {{ capabilities = [\"{spelling}\"] }}\n"
-            ))
-            .err()
-            .unwrap();
+            let rejected = runtime(&format!("[\"{spelling}\"]")).err().unwrap();
             assert_eq!(
                 (spelling, rejected.location()),
-                (spelling, "ritual.summon.only.runtime.capabilities[0]"),
+                (spelling, "ritual.runtime.env.capabilities[0]"),
                 "the rejection names the entry that failed, not the whole table"
             );
             assert_eq!(
@@ -1138,13 +1449,243 @@ mod tests {
         }
 
         assert_eq!(
-            kind_of("runtime = { capabilities = [\"network\", 1] }\n"),
-            DefinitionErrorKind::UnexpectedType {
+            runtime("[\"network\", 1]").err().unwrap().kind(),
+            &DefinitionErrorKind::UnexpectedType {
                 expected: "a string",
                 found: "integer",
             }
         );
         assert_eq!(Capability::Network.to_string(), "network");
+    }
+
+    /// A Runtime's `secrets` list names requirements and delivery adapters and
+    /// nothing else. There is exactly one V1 grammar for each of the two
+    /// adapters `docs/runtime-environment-and-secret-semantics.md` §8 names, and
+    /// no key at all through which a secret value could be authored — the
+    /// closed surface refuses every key it does not name, so a `value` key is a
+    /// located rejection rather than a leak.
+    #[test]
+    fn a_runtime_declares_secret_requirements_by_reference_and_delivery_adapter() {
+        fn runtime(secrets: &str) -> std::result::Result<Ritual, DefinitionError> {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"agent\"\n",
+                    "[ritual.runtime.agent]\n",
+                    "{}",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                secrets
+            ))
+        }
+
+        let declared = runtime(concat!(
+            "secrets = [\n",
+            "  { ref = \"agent-api\", env = \"OPENAI_API_KEY\" },\n",
+            "  { ref = \"github\", file = \"github-token\" },\n",
+            "]\n"
+        ))
+        .expect("both V1 adapters are authorable");
+        let definition = &declared.runtimes[&name("agent")];
+        assert_eq!(
+            definition.secrets,
+            vec![
+                SecretRequirement {
+                    reference: name("agent-api"),
+                    delivery: SecretDelivery::Environment(
+                        EnvironmentVariableName::new("OPENAI_API_KEY").unwrap()
+                    ),
+                },
+                SecretRequirement {
+                    reference: name("github"),
+                    delivery: SecretDelivery::File(SecretFileName::new("github-token").unwrap()),
+                },
+            ]
+        );
+        assert!(definition.requires_secrets());
+        assert_eq!(
+            definition.secret(&name("github")).map(|r| &r.delivery),
+            Some(&SecretDelivery::File(
+                SecretFileName::new("github-token").unwrap()
+            ))
+        );
+        assert_eq!(
+            definition.secret(&name("never-declared")),
+            None,
+            "an undeclared reference has no requirement to resolve"
+        );
+
+        let bare = runtime("capabilities = []\n").unwrap();
+        assert!(bare.runtimes[&name("agent")].secrets.is_empty());
+        assert!(!bare.runtimes[&name("agent")].requires_secrets());
+        assert!(
+            runtime("secrets = []\n").unwrap().runtimes[&name("agent")]
+                .secrets
+                .is_empty(),
+            "an explicitly empty requirement list requires nothing"
+        );
+    }
+
+    /// Every way a secret requirement can fail to name one credential and one
+    /// destination, each rejected at the authored entry that failed.
+    #[test]
+    fn a_secret_requirement_names_one_credential_and_exactly_one_destination() {
+        fn rejection(entry: &str) -> DefinitionError {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"agent\"\n",
+                    "[ritual.runtime.agent]\n",
+                    "secrets = [{}]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                entry
+            ))
+            .expect_err("this entry is not a secret requirement")
+        }
+
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\", file = \"k\" }").kind(),
+            &DefinitionErrorKind::ConflictingSecretDelivery
+        );
+        assert_eq!(
+            rejection("{ ref = \"a\" }").kind(),
+            &DefinitionErrorKind::MissingSecretDelivery
+        );
+        assert_eq!(
+            rejection("{ env = \"K\" }").kind(),
+            &DefinitionErrorKind::MissingKey,
+            "a delivery with no credential names nothing to resolve"
+        );
+
+        let malformed_variable = rejection("{ ref = \"a\", env = \"2KEY\" }");
+        assert_eq!(
+            malformed_variable.location(),
+            "ritual.runtime.agent.secrets[0].env"
+        );
+        assert_eq!(
+            malformed_variable.kind(),
+            &DefinitionErrorKind::InvalidEnvironmentVariableName(
+                EnvironmentVariableNameError::LeadingDigit
+            )
+        );
+
+        // The file adapter names a file, not a placement: §8.0 makes placement
+        // a law, and an authored path would let a document defeat it.
+        let escaping = rejection("{ ref = \"a\", file = \"../../etc/shadow\" }");
+        assert_eq!(escaping.location(), "ritual.runtime.agent.secrets[0].file");
+        assert_eq!(
+            escaping.kind(),
+            &DefinitionErrorKind::InvalidSecretFileName(SecretFileNameError::Separator)
+        );
+
+        // A value has no authored home at all. This is the structural claim
+        // that a secret never reaches a document, a normalized record, or an
+        // identity: it is refused as an unknown key on a closed surface.
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\", value = \"hunter2\" }").kind(),
+            &DefinitionErrorKind::UnknownKey("value".to_owned())
+        );
+
+        // Two requirements sharing a reference, or two deliveries landing on
+        // one destination, would make which credential arrives where depend on
+        // authored order.
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\" }, { ref = \"a\", env = \"J\" }").kind(),
+            &DefinitionErrorKind::DuplicateSecretReference(name("a"))
+        );
+        assert_eq!(
+            rejection("{ ref = \"a\", env = \"K\" }, { ref = \"b\", env = \"K\" }").kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget("K".to_owned())
+        );
+        assert_eq!(
+            rejection("{ ref = \"a\", file = \"k\" }, { ref = \"b\", file = \"k\" }").kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget("k".to_owned())
+        );
+        // One name is two destinations when the adapters differ, so this pair
+        // is admissible rather than a collision.
+        assert!(
+            bare_ritual(concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "default-runtime = \"agent\"\n",
+                "[ritual.runtime.agent]\n",
+                "secrets = [{ ref = \"a\", env = \"K\" }, { ref = \"b\", file = \"K\" }]\n",
+                "[ritual.summon.only]\n",
+                "command = [\"true\"]\n"
+            ))
+            .is_ok(),
+            "an environment variable and a file of one name are two destinations"
+        );
+    }
+
+    /// A file-delivered secret's companion path variable is a destination like
+    /// any other, and the canonicalization that names it is deliberately
+    /// lossy: `model-prod` and `model_prod` are two references and one
+    /// variable. So the destination a payload actually receives is checked,
+    /// not merely the destination the author wrote — otherwise one variable
+    /// would carry two credentials' paths, and which one landed there would
+    /// depend on authored order.
+    #[test]
+    fn a_file_delivered_secret_claims_its_companion_path_variable() {
+        let colliding = agent_runtime(concat!(
+            "secrets = [{ ref = \"model-prod\", file = \"a\" }, ",
+            "{ ref = \"model_prod\", file = \"b\" }]"
+        ))
+        .expect_err("two references canonicalize to one companion variable");
+        assert_eq!(colliding.location(), "ritual.runtime.agent.secrets");
+        assert_eq!(
+            colliding.kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                "GIWRI_SECRET_FILE_MODEL_PROD".to_owned()
+            ),
+            "two authored file names are still one environment destination"
+        );
+
+        // The companion is engine-named rather than authored, so an authored
+        // `env` key of that name is the same collision seen from the other
+        // side: the payload would receive a path where the author declared a
+        // value.
+        let authored = agent_runtime(concat!(
+            "env = { GIWRI_SECRET_FILE_GITHUB = \"/tmp/decoy\" }\n",
+            "secrets = [{ ref = \"github\", file = \"token\" }]"
+        ))
+        .expect_err("the companion variable is already an authored destination");
+        assert_eq!(
+            authored.kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                "GIWRI_SECRET_FILE_GITHUB".to_owned()
+            )
+        );
+
+        // An env-delivered secret claims a variable the same way, and the
+        // adapters differing does not make the one variable two destinations.
+        let delivered = agent_runtime(concat!(
+            "secrets = [{ ref = \"a\", env = \"GIWRI_SECRET_FILE_GITHUB\" }, ",
+            "{ ref = \"github\", file = \"token\" }]"
+        ))
+        .expect_err("an env delivery already claims that variable");
+        assert_eq!(
+            delivered.kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                "GIWRI_SECRET_FILE_GITHUB".to_owned()
+            )
+        );
+
+        // References that canonicalize apart, beside an unrelated authored
+        // environment, remain admissible: the rule refuses collisions, not
+        // file delivery.
+        let accepted = agent_runtime(concat!(
+            "env = { RUST_LOG = \"info\" }\n",
+            "secrets = [{ ref = \"model-prod\", file = \"a\" }, ",
+            "{ ref = \"model-stage\", file = \"b\" }]"
+        ))
+        .expect("distinct companion variables are distinct destinations");
+        assert_eq!(accepted.runtimes[&name("agent")].secrets.len(), 2);
     }
 
     /// `Capability` says what authority was granted, never what the process
@@ -1204,64 +1745,133 @@ mod tests {
     /// AR-INV-05 and AR-INV-06, over the one function that derives the
     /// effective policy: authority decides the default, and an explicit
     /// declaration wins in both directions.
+    ///
+    /// Moving capabilities onto the Runtime moved where the derivation looks,
+    /// not what it is, so the union it takes is stated here over an already
+    /// resolved definition. That the resolution itself picks the right
+    /// definition — explicit selection or Ritual default — is
+    /// `graph_structural`'s and `elaborated_graph`'s to prove.
     #[test]
     fn the_effective_ambiguous_retry_follows_declared_authority_unless_overridden() {
         let inert = "binding = [{ kind = \"create\", path = \"/dist/\" }]\n";
         let effect_binding = "binding = [{ kind = \"effect\", path = \"/external/registry\" }]\n";
-        let network = "runtime = { capabilities = [\"network\"] }\n";
+        let offline = RuntimeDefinition::default();
+        let networked = RuntimeDefinition {
+            capabilities: vec![Capability::Network],
+            env: BTreeMap::new(),
+            secrets: Vec::new(),
+        };
 
-        for (body, authority, expected) in [
+        for (body, runtime, authority, expected) in [
             // AR-01: private execution is replayable by construction.
-            ("", false, AmbiguousRetry::Safe),
-            (inert, false, AmbiguousRetry::Safe),
-            (
-                "runtime = { timeout = \"5m\" }\n",
-                false,
-                AmbiguousRetry::Safe,
-            ),
-            (
-                "runtime = { capabilities = [] }\n",
-                false,
-                AmbiguousRetry::Safe,
-            ),
-            // AR-02: any effect-capable authority makes the default unsafe.
-            (effect_binding, true, AmbiguousRetry::Unsafe),
-            (network, true, AmbiguousRetry::Unsafe),
+            ("", &offline, false, AmbiguousRetry::Safe),
+            (inert, &offline, false, AmbiguousRetry::Safe),
+            ("timeout = \"5m\"\n", &offline, false, AmbiguousRetry::Safe),
+            // AR-02: any effect-capable authority makes the default unsafe,
+            // whichever of the two declarations supplies it.
+            (effect_binding, &offline, true, AmbiguousRetry::Unsafe),
+            ("", &networked, true, AmbiguousRetry::Unsafe),
+            (effect_binding, &networked, true, AmbiguousRetry::Unsafe),
         ] {
             let parsed = summon(body).unwrap();
             assert_eq!(
-                (body, parsed.has_external_effect_authority()),
+                (body, parsed.has_external_effect_authority(runtime)),
                 (body, authority)
             );
-            assert_eq!((body, parsed.effective_ambiguous_retry()), (body, expected));
+            assert_eq!(
+                (body, parsed.effective_ambiguous_retry(runtime)),
+                (body, expected)
+            );
         }
 
         // AR-03: an explicit `safe` authorizes replay despite declared effects.
         let overridden_safe =
             summon(&format!("{effect_binding}ambiguous_retry = \"safe\"\n")).unwrap();
-        assert!(overridden_safe.has_external_effect_authority());
+        assert!(overridden_safe.has_external_effect_authority(&offline));
         assert_eq!(
-            overridden_safe.effective_ambiguous_retry(),
+            overridden_safe.effective_ambiguous_retry(&offline),
             AmbiguousRetry::Safe
+        );
+        assert_eq!(
+            summon("ambiguous_retry = \"safe\"\n")
+                .unwrap()
+                .effective_ambiguous_retry(&networked),
+            AmbiguousRetry::Safe,
+            "the override wins over Runtime-granted authority just as it does over a binding"
         );
 
         // AR-04: an explicit `unsafe` is not silently reinterpreted merely
         // because the sandbox would make replay mechanically safe.
         let overridden_unsafe = summon("ambiguous_retry = \"unsafe\"\n").unwrap();
-        assert!(!overridden_unsafe.has_external_effect_authority());
+        assert!(!overridden_unsafe.has_external_effect_authority(&offline));
         assert_eq!(
-            overridden_unsafe.effective_ambiguous_retry(),
+            overridden_unsafe.effective_ambiguous_retry(&offline),
             AmbiguousRetry::Unsafe
         );
 
         // An explicit declaration equal to the derived value still wins by the
         // same rule; only the authored record can tell the two apart.
         assert_eq!(
-            summon(&format!("{network}ambiguous_retry = \"unsafe\"\n"))
-                .unwrap()
-                .effective_ambiguous_retry(),
+            overridden_unsafe.effective_ambiguous_retry(&networked),
             AmbiguousRetry::Unsafe
         );
+        assert!(!offline.grants_external_effect());
+        assert!(networked.grants_external_effect());
+    }
+
+    /// An authored environment name is a name, not arbitrary text. The
+    /// process-environment layer hands what it composes to `Command::env`,
+    /// which does not reject a key holding `=`: `env("A=B", "c")` produces the
+    /// envp entry `A=B=c`, an OS-level variable named `A`. A key of the form
+    /// `<REAL_NAME>=<anything>` therefore collides at the layer the payload
+    /// actually reads with a variable GIWRI itself named, while remaining
+    /// textually distinct from it — so the duplicate-destination checks, which
+    /// compare authored names, never see the collision. Refusing the name here
+    /// is what keeps composition's stated determinism true at the OS-observable
+    /// layer, and `EnvironmentVariableName` is the one place that decides what a
+    /// portable name is.
+    #[test]
+    fn an_authored_environment_name_is_a_portable_name() {
+        let ordinary = agent_runtime("env = { PATH = \"/bin\", RUST_LOG = \"debug\" }")
+            .expect("ordinary names are what the accepted set is for");
+        assert_eq!(
+            ordinary.runtimes[&name("agent")].env["PATH"].as_str(),
+            "/bin"
+        );
+
+        for authored in [
+            "env = { \"GIWRI_SECRET_FILE_GITHUB=/tmp/decoy\" = \"value\" }",
+            "env = { \"\" = \"value\" }",
+            "env = { \"HAS SPACE\" = \"value\" }",
+            "env = { \"1LEADING\" = \"value\" }",
+        ] {
+            let refused = agent_runtime(authored)
+                .expect_err("a name outside the portable set is not an environment name");
+            // Bound rather than called inside the assertion's message: an
+            // expression there runs only when the assertion fails, which the
+            // function-coverage gate reads as code no test executes.
+            let kind = refused.kind().clone();
+            assert!(
+                matches!(kind, DefinitionErrorKind::InvalidEnvironmentVariableName(_)),
+                "{authored}: {kind:?}"
+            );
+        }
+    }
+
+    /// The collision the refusal above forecloses, stated from the secret side:
+    /// a crafted key is not textually equal to the companion variable, so the
+    /// claimed-destination check cannot see it, and only the name rule can.
+    #[test]
+    fn a_crafted_environment_name_cannot_shadow_the_companion_variable() {
+        let refused = agent_runtime(concat!(
+            "env = { \"GIWRI_SECRET_FILE_GITHUB=/tmp/decoy\" = \"value\" }\n",
+            "secrets = [{ ref = \"github\", file = \"token\" }]"
+        ))
+        .expect_err("the crafted key is refused as a name before it can shadow anything");
+        assert!(matches!(
+            refused.kind(),
+            DefinitionErrorKind::InvalidEnvironmentVariableName(_)
+        ));
     }
 
     #[test]
@@ -1720,7 +2330,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.1.0\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.2.2\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),
@@ -1759,8 +2369,8 @@ mod tests {
         };
 
         for (body, expected) in [
-            ("runtime = 1\n", &table_expected),
-            ("runtime = { capabilities = 1 }\n", &array_expected),
+            ("runtime = 1\n", &string_expected),
+            ("timeout = 1\n", &string_expected),
             ("binding = [1]\n", &table_expected),
             ("input = [1]\n", &table_expected),
             ("slots.a = 1\n", &table_expected),

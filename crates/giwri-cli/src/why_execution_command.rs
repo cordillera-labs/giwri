@@ -39,16 +39,19 @@
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
-use giwri_core::{ActivationId, RecordKind, WakingId};
+use giwri_core::{ActivationId, RecordId, RecordKind, WakingId};
 use giwri_exec::{
-    ActivationResolutionFacts, ExecutionFrontier, InputConflictFact, RecordedSlot, ResolvedInput,
-    ResolvedInputSet, Waking, WakingResultEvidence, reconstruct, recorded_family, relation_keyword,
+    ActivationResolutionFacts, ExecutionFrontier, InputConflictFact, ProviderFacts,
+    RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet,
+    RuntimeResolution, RuntimeResolutionResult, Waking, WakingResultEvidence, reconstruct,
+    recorded_family, relation_keyword,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
     RecordRegistry,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -66,6 +69,8 @@ pub enum RecordedQuestion {
     Activation,
     /// The deterministic witness of one Activation's input contradiction.
     InputConflict,
+    /// What one Runtime-provider operation recorded.
+    RuntimeResolution,
 }
 
 impl RecordedQuestion {
@@ -77,6 +82,7 @@ impl RecordedQuestion {
             Self::Waking => "why.waking",
             Self::Activation => "why.activation",
             Self::InputConflict => "why.input-conflict",
+            Self::RuntimeResolution => "why.runtime-resolution",
         }
     }
 }
@@ -120,6 +126,81 @@ pub struct WhyEnvelope {
     pub sandbox: String,
 }
 
+/// What a Runtime provider could honestly say about which realization it
+/// obtained. Absent identity text at `strength: "weak"` is not a missing
+/// fact — it is the provider's own honest claim that nothing here compares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyRealizationIdentity {
+    pub strength: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+fn identity_of(identity: &RealizationIdentity) -> WhyRealizationIdentity {
+    WhyRealizationIdentity {
+        strength: identity.strength().keyword().to_owned(),
+        identity: match identity {
+            RealizationIdentity::Strong(text) => Some(text.as_str().to_owned()),
+            RealizationIdentity::Weak => None,
+        },
+    }
+}
+
+fn facts_map(facts: &ProviderFacts) -> BTreeMap<String, String> {
+    facts
+        .iter()
+        .map(|(fact, value)| (fact.as_str().to_owned(), value.as_str().to_owned()))
+        .collect()
+}
+
+/// The exact Runtime realization one Waking recorded as having actually used,
+/// joined against the `RuntimeResolution`/`RuntimeResolutionResult` history —
+/// never re-derived from the current Ritual document, which may since have
+/// changed what a Runtime name means.
+///
+/// `status` is `"unknown"` only when the Waking names a result identity no
+/// admitted record explains, which recorded history alone should never
+/// produce for an authoritative Waking; it exists so this never panics on an
+/// inconsistency it can instead report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyRuntime {
+    pub runtime_resolution_result: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_definition: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realization_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<WhyRealizationIdentity>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub platform: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provenance: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_code: Option<String>,
+}
+
+/// One payload-secret requirement's recorded status, exactly as its
+/// `WakingResult` states it — a name, a delivery class, a target, a source
+/// class, and whether it resolved. Never a value: `docs/runtime-environment-
+/// and-secret-semantics.md` §8.3 forbids retaining one, and this type has no
+/// member that could carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhySecret {
+    pub reference: String,
+    pub delivery: String,
+    pub target: String,
+    pub source: String,
+    pub resolved: bool,
+    pub statement: String,
+}
+
 /// One declared slot as the recorded `WakingResult` states it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhySlot {
@@ -151,9 +232,18 @@ pub struct WhyResult {
     pub disposition: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_code: Option<String>,
+    /// Whether this is [`giwri_exec::AttemptOutcome::NeverLaunched`]: the
+    /// Waking was authorized and its outcome is known, but no payload process
+    /// was ever spawned. Derived from the registered detail code — `
+    /// spawn_failed`/`secret_unresolved` are the only two a pre-launch
+    /// failure can produce — never from a re-derived judgment.
+    pub never_launched: bool,
     pub elapsed_ms: u64,
     pub candidates: Vec<WhySlot>,
     pub cleanup: WhyCleanup,
+    /// Every declared payload-secret requirement's recorded status, without
+    /// values.
+    pub secrets: Vec<WhySecret>,
 }
 
 /// The state of an attempt that never reported.
@@ -190,6 +280,12 @@ pub struct WhyWaking {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<WhyInput>>,
     pub envelope: WhyEnvelope,
+    /// The exact Runtime realization this attempt actually used.
+    pub runtime: WhyRuntime,
+    /// A weak-enforcement warning, present exactly when [`Self::envelope`]'s
+    /// `sandbox` names a realization with no kernel-enforced isolation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weak_warning: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<WhyResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +365,33 @@ pub struct WhyInputConflict {
     pub overlaps: Vec<WhyOverlap>,
 }
 
+/// The answer to `why runtime-resolution <record-id>`: what one authoritative
+/// Runtime-provider operation recorded, distinct from either Waking class —
+/// a `RuntimeResolution` failure means provider setup produced no Waking at
+/// all, and an `ambiguous` status means the operation was authorized and
+/// never reported, which proves no workflow payload may have run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyRuntimeResolution {
+    pub resolution: String,
+    pub runtime: String,
+    pub runtime_definition: String,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realization_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<WhyRealizationIdentity>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub platform: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provenance: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_code: Option<String>,
+    pub statement: String,
+}
+
 /// Every recorded family this surface reads, decoded once, plus the frontier
 /// those same facts place each Activation on.
 ///
@@ -282,6 +405,8 @@ pub struct Recorded {
     resolutions: Vec<ActivationResolutionFacts>,
     conflicts: Vec<InputConflictFact>,
     input_sets: Vec<ResolvedInputSet>,
+    runtime_resolutions: Vec<RuntimeResolution>,
+    runtime_resolution_results: Vec<RuntimeResolutionResult>,
     frontier: ExecutionFrontier,
 }
 
@@ -354,6 +479,12 @@ impl Recorded {
         let resolutions = reads.family(RecordKind::ActivationResolution, facts)?;
         let conflicts = reads.family(RecordKind::InputConflict, InputConflictFact::decode)?;
         let input_sets = reads.family(RecordKind::ResolvedInputSet, ResolvedInputSet::decode)?;
+        let runtime_resolutions =
+            reads.family(RecordKind::RuntimeResolution, RuntimeResolution::decode)?;
+        let runtime_resolution_results = reads.family(
+            RecordKind::RuntimeResolutionResult,
+            RuntimeResolutionResult::decode,
+        )?;
         let frontier = match reconstruct(reads.content, &registry, &Promised::nothing()) {
             Ok(frontier) => frontier,
             Err(error) => return Err(unreadable(location, &error)),
@@ -364,6 +495,8 @@ impl Recorded {
             resolutions,
             conflicts,
             input_sets,
+            runtime_resolutions,
+            runtime_resolution_results,
             frontier,
         })
     }
@@ -397,6 +530,28 @@ impl Recorded {
         self.evidence
             .iter()
             .find(|evidence| evidence.waking() == waking)
+    }
+
+    /// The `RuntimeResolutionResult` this identity names.
+    fn runtime_resolution_result(&self, id: RecordId) -> Option<&RuntimeResolutionResult> {
+        self.runtime_resolution_results
+            .iter()
+            .find(|result| result.id() == id)
+    }
+
+    /// The `RuntimeResolution` this identity names.
+    fn runtime_resolution(&self, id: RecordId) -> Option<&RuntimeResolution> {
+        self.runtime_resolutions
+            .iter()
+            .find(|resolution| resolution.id() == id)
+    }
+
+    /// The successful result recorded for `resolution`, when provider
+    /// activity ever produced one.
+    fn result_of_resolution(&self, resolution: RecordId) -> Option<&RuntimeResolutionResult> {
+        self.runtime_resolution_results
+            .iter()
+            .find(|result| result.resolution() == resolution)
     }
 }
 
@@ -475,6 +630,134 @@ fn mismatched(location: &str, value: &str, asked: &'static str, found: &'static 
     ))
 }
 
+/// The Runtime-provider operation `value` names — a `RuntimeResolution` or a
+/// `RuntimeResolutionResult` identity. Unlike Waking/Activation, both are
+/// ordinary [`RecordId`]s that already state their own family (`kind:uuid`),
+/// so no observation-trick matching is needed: the identity is self-locating.
+fn resolve_runtime_resolution<'a>(
+    recorded: &'a Recorded,
+    value: &str,
+) -> Result<(&'a RuntimeResolution, Option<&'a RuntimeResolutionResult>), GiwriError> {
+    let location = RecordedQuestion::RuntimeResolution.location();
+    let id: RecordId = value.parse().map_err(|error: giwri_core::RecordIdError| {
+        GiwriError::from(ExecError::new(
+            location,
+            ExecErrorKind::MalformedRuntimeResolutionId {
+                value: value.to_owned(),
+                detail: error.to_string(),
+            },
+        ))
+    })?;
+    let unknown = || {
+        GiwriError::from(ExecError::new(
+            location,
+            ExecErrorKind::UnknownRuntimeResolution(value.to_owned()),
+        ))
+    };
+    match id.kind() {
+        RecordKind::RuntimeResolution => {
+            let resolution = recorded.runtime_resolution(id).ok_or_else(unknown)?;
+            Ok((resolution, recorded.result_of_resolution(id)))
+        }
+        RecordKind::RuntimeResolutionResult => {
+            let result = recorded.runtime_resolution_result(id).ok_or_else(unknown)?;
+            let resolution = recorded
+                .runtime_resolution(result.resolution())
+                .ok_or_else(unknown)?;
+            Ok((resolution, Some(result)))
+        }
+        other => Err(mismatched(
+            location,
+            value,
+            "RuntimeResolution",
+            other.keyword(),
+        )),
+    }
+}
+
+/// Answers `why runtime-resolution <record-id>`: what one authoritative
+/// Runtime-provider operation recorded, distinct from either Waking class the
+/// R7 plan names.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the identity is unreadable, names no recorded
+/// `RuntimeResolution`/`RuntimeResolutionResult`, or names a recorded fact of
+/// another family.
+pub fn explain_runtime_resolution(
+    recorded: &Recorded,
+    value: &str,
+) -> Result<WhyRuntimeResolution, GiwriError> {
+    let (resolution, result) = resolve_runtime_resolution(recorded, value)?;
+    let mut answer = WhyRuntimeResolution {
+        resolution: resolution.id().to_string(),
+        runtime: resolution.runtime().as_str().to_owned(),
+        runtime_definition: resolution.runtime_definition().to_string(),
+        provider: resolution.provider().as_str().to_owned(),
+        result: result.map(|result| result.id().to_string()),
+        status: "ambiguous".to_owned(),
+        realization_class: None,
+        identity: None,
+        platform: BTreeMap::new(),
+        provenance: BTreeMap::new(),
+        failure_code: None,
+        statement: String::new(),
+    };
+    answer.statement = match result {
+        None => format!(
+            "RuntimeResolution {} authorized '{}' to realize Runtime '{}', and recorded no \
+             result: provider setup produced no Waking -- an ambiguous provider operation that \
+             proves no workflow payload may have run",
+            answer.resolution, answer.provider, answer.runtime
+        ),
+        Some(result) => match result.outcome() {
+            ResolutionOutcome::Resolved(facts) => {
+                "resolved".clone_into(&mut answer.status);
+                answer.realization_class = Some(facts.class().as_str().to_owned());
+                answer.identity = Some(identity_of(facts.identity()));
+                answer.platform = facts_map(facts.platform());
+                answer.provenance = facts_map(facts.provenance());
+                format!(
+                    "RuntimeResolution {} resolved: '{}' realized Runtime '{}' as a '{}' \
+                     realization",
+                    answer.resolution,
+                    answer.provider,
+                    answer.runtime,
+                    facts.class()
+                )
+            }
+            ResolutionOutcome::Failed(refusal) => {
+                "failed".clone_into(&mut answer.status);
+                answer.failure_code = Some(refusal.code().as_str().to_owned());
+                answer.provenance = facts_map(refusal.provenance());
+                format!(
+                    "RuntimeResolution {} failed ({}): provider setup produced no Waking -- no \
+                     workflow payload may have run under this operation",
+                    answer.resolution,
+                    refusal.code()
+                )
+            }
+        },
+    };
+    Ok(answer)
+}
+
+/// Renders the human-readable answer to `why runtime-resolution`.
+#[must_use]
+pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
+    let mut lines = vec![answer.statement.clone()];
+    if let Some(result) = &answer.result {
+        lines.push(format!("  result {result}"));
+    }
+    if let Some(identity) = &answer.identity {
+        lines.push(match &identity.identity {
+            Some(text) => format!("  identity: {} {text}", identity.strength),
+            None => format!("  identity: {} (no comparable identity)", identity.strength),
+        });
+    }
+    lines.join("\n")
+}
+
 fn value_of(value: giwri_exec::ImmutableValue) -> WhyValue {
     WhyValue {
         kind: value.kind().as_str().to_owned(),
@@ -514,11 +797,45 @@ fn slot_of(slot: &RecordedSlot) -> WhySlot {
     }
 }
 
+/// Whether `detail` is one of the two registered codes a pre-launch failure
+/// can produce (`spawn_failed`/`secret_unresolved`), which are the only two
+/// [`giwri_exec::PreLaunchFailure::detail`] ever returns. Every other
+/// registered code classifies an attempt whose payload did launch.
+fn never_launched(detail: Option<giwri_exec::DetailCode>) -> bool {
+    matches!(
+        detail,
+        Some(giwri_exec::DetailCode::SpawnFailed | giwri_exec::DetailCode::SecretUnresolved)
+    )
+}
+
+fn secret_of(secret: &giwri_exec::RecordedSecretProvenance) -> WhySecret {
+    let status = if secret.resolved() {
+        "resolved"
+    } else {
+        "unresolved"
+    };
+    WhySecret {
+        reference: secret.reference().as_str().to_owned(),
+        delivery: secret.delivery().to_owned(),
+        target: secret.target().to_owned(),
+        source: secret.source().to_owned(),
+        resolved: secret.resolved(),
+        statement: format!(
+            "secret '{}' delivered by {}={} from '{}': {status}",
+            secret.reference(),
+            secret.delivery(),
+            secret.target(),
+            secret.source()
+        ),
+    }
+}
+
 fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
     WhyResult {
         record: evidence.id().to_string(),
         disposition: evidence.disposition().key().to_owned(),
         detail_code: evidence.detail().map(|code| code.keyword().to_owned()),
+        never_launched: never_launched(evidence.detail()),
         elapsed_ms: evidence.elapsed_ms(),
         candidates: evidence.candidates().iter().map(slot_of).collect(),
         cleanup: WhyCleanup {
@@ -526,6 +843,7 @@ fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
             detail: evidence.cleanup().failure().map(str::to_owned),
             statement: evidence.cleanup().to_string(),
         },
+        secrets: evidence.secrets().secrets().iter().map(secret_of).collect(),
     }
 }
 
@@ -540,6 +858,69 @@ fn ambiguity_of(waking: &Waking) -> WhyAmbiguity {
             .fencing()
             .map(giwri_exec::AttemptCoordinates::ordinal),
         statement: decision.to_string(),
+    }
+}
+
+/// The exact Runtime realization `waking` recorded as having actually used,
+/// joined against the `RuntimeResolution`/`RuntimeResolutionResult` history
+/// alone — never re-derived from the current Ritual document.
+fn runtime_of(recorded: &Recorded, waking: &Waking) -> WhyRuntime {
+    let result_id = waking.runtime_resolution_result();
+    let Some(result) = recorded.runtime_resolution_result(result_id) else {
+        return WhyRuntime {
+            runtime_resolution_result: result_id.to_string(),
+            status: "unknown".to_owned(),
+            resolution: None,
+            runtime_name: None,
+            runtime_definition: None,
+            provider: None,
+            realization_class: None,
+            identity: None,
+            platform: BTreeMap::new(),
+            provenance: BTreeMap::new(),
+            failure_code: None,
+        };
+    };
+    let resolution = recorded.runtime_resolution(result.resolution());
+    let mut answer = WhyRuntime {
+        runtime_resolution_result: result_id.to_string(),
+        status: result.outcome().keyword().to_owned(),
+        resolution: Some(result.resolution().to_string()),
+        runtime_name: resolution.map(|r| r.runtime().as_str().to_owned()),
+        runtime_definition: resolution.map(|r| r.runtime_definition().to_string()),
+        provider: resolution.map(|r| r.provider().as_str().to_owned()),
+        realization_class: None,
+        identity: None,
+        platform: BTreeMap::new(),
+        provenance: BTreeMap::new(),
+        failure_code: None,
+    };
+    match result.outcome() {
+        ResolutionOutcome::Resolved(facts) => {
+            answer.realization_class = Some(facts.class().as_str().to_owned());
+            answer.identity = Some(identity_of(facts.identity()));
+            answer.platform = facts_map(facts.platform());
+            answer.provenance = facts_map(facts.provenance());
+        }
+        ResolutionOutcome::Failed(refusal) => {
+            answer.failure_code = Some(refusal.code().as_str().to_owned());
+            answer.provenance = facts_map(refusal.provenance());
+        }
+    }
+    answer
+}
+
+/// A weak-enforcement warning, present exactly when `sandbox` names a
+/// realization with no kernel-enforced isolation.
+fn weak_warning_of(sandbox: giwri_sandbox::SandboxKind) -> Option<String> {
+    match sandbox {
+        giwri_sandbox::SandboxKind::Unsandboxed => Some(
+            "this attempt ran under the weak, unsandboxed bootstrap Runtime realization: GIWRI \
+             enforces no kernel isolation for it, and least-authority secret/credential \
+             separation is not guaranteed"
+                .to_owned(),
+        ),
+        giwri_sandbox::SandboxKind::LinuxNamespaces => None,
     }
 }
 
@@ -595,6 +976,8 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
             .find(|set| set.id() == resolved)
             .map(|set| set.inputs().iter().map(input_of).collect()),
         envelope: envelope_of(waking),
+        runtime: runtime_of(recorded, waking),
+        weak_warning: weak_warning_of(waking.sandbox()),
         result: evidence.map(result_of),
         // Absence of a result is the one thing nothing may be inferred from,
         // so it becomes the recorded ambiguity rather than a missing field.
@@ -716,6 +1099,7 @@ pub fn explain_input_conflict(
 
 /// Renders the human-readable answer to `why waking`.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn render_waking(answer: &WhyWaking) -> String {
     let mut lines = vec![format!(
         "waking {} attempted activation {} for summon '{}'",
@@ -764,6 +1148,37 @@ pub fn render_waking(answer: &WhyWaking) -> String {
     for scope in &answer.envelope.scopes {
         lines.push(format!("    scope {} {}", scope.kind, scope.path));
     }
+    lines.push(format!(
+        "  runtime: result {} is {}",
+        answer.runtime.runtime_resolution_result, answer.runtime.status
+    ));
+    if let Some(name) = &answer.runtime.runtime_name {
+        lines.push(format!(
+            "    Runtime '{name}' (definition {})",
+            answer.runtime.runtime_definition.as_deref().unwrap_or("?")
+        ));
+    }
+    if let Some(class) = &answer.runtime.realization_class {
+        let identity = answer.runtime.identity.as_ref();
+        lines.push(
+            match identity.and_then(|identity| identity.identity.as_deref()) {
+                Some(text) => format!("    realization: class {class}, identity {text}"),
+                None => format!(
+                    "    realization: class {class}, identity {} (no comparable identity)",
+                    identity.map_or("weak", |identity| identity.strength.as_str())
+                ),
+            },
+        );
+    }
+    if let Some(code) = &answer.runtime.failure_code {
+        lines.push(format!(
+            "    RuntimeResolution failed ({code}): provider setup produced no Waking's \
+             realization"
+        ));
+    }
+    if let Some(warning) = &answer.weak_warning {
+        lines.push(format!("  warning: {warning}"));
+    }
     if let Some(result) = &answer.result {
         lines.push(match &result.detail_code {
             Some(code) => format!(
@@ -775,8 +1190,21 @@ pub fn render_waking(answer: &WhyWaking) -> String {
                 result.record, result.disposition, result.elapsed_ms
             ),
         });
+        if result.never_launched {
+            lines.push(
+                "    the payload never launched: this Waking was authorized and its outcome is \
+                 known, but no process was spawned"
+                    .to_owned(),
+            );
+        }
         for candidate in &result.candidates {
             lines.push(format!("    {}", candidate.statement));
+        }
+        if !result.secrets.is_empty() {
+            lines.push("    secrets:".to_owned());
+            for secret in &result.secrets {
+                lines.push(format!("      {}", secret.statement));
+            }
         }
         lines.push(format!("    cleanup: {}", result.cleanup.statement));
     }
@@ -911,6 +1339,15 @@ pub fn run(
                 render_input_conflict,
             ))
         }
+        RecordedQuestion::RuntimeResolution => {
+            let answer = explain_runtime_resolution(&recorded, id)?;
+            Ok(crate::execute::render_success(
+                json,
+                Vec::new(),
+                answer,
+                render_runtime_resolution,
+            ))
+        }
     }
 }
 
@@ -929,12 +1366,13 @@ mod tests {
         ViewSpec, record_waking,
     };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
+    use giwri_store::RecordTransaction;
     use std::fs;
     use tempfile::TempDir;
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        "giwri_schema = \"0.2.2\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
         "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
@@ -949,8 +1387,8 @@ mod tests {
     /// One Summon whose declared contract is only half satisfied: the attempt
     /// writes one declared slot and not the other.
     const PARTIAL_CONTRACT: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"partial\"]\n\n",
+        "giwri_schema = \"0.2.2\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"partial\"]\n\n",
         "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
         "slots.present = { path = \"/out/present.txt\", kind = \"file\" }\n",
@@ -959,17 +1397,17 @@ mod tests {
 
     /// A payload that outlives its authored ceiling.
     const TIMES_OUT: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"slow\"]\n\n",
+        "giwri_schema = \"0.2.2\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"slow\"]\n\n",
         "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
-        "runtime = { timeout = \"1s\" }\n",
+        "timeout = \"1s\"\n",
     );
 
     /// Two independent contradictions at once: two file values asserted at one
     /// node, and a file asserted inside a tree that holds nothing there.
     const CONTRADICTS: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
+        "giwri_schema = \"0.2.2\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
         "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
@@ -998,8 +1436,8 @@ mod tests {
 
     /// One Summon whose author refuses automatic replay of an unknown outcome.
     const UNSAFE_REPLAY: &str = concat!(
-        "giwri_schema = \"0.1.0\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
+        "giwri_schema = \"0.2.2\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
     );
@@ -1010,7 +1448,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.2\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let path = directory.path().join("r.toml");
@@ -1023,7 +1461,7 @@ mod tests {
     fn awaken(root: &Path, ritual: &Path, entries: &[&str]) -> bool {
         let selected: Vec<String> = entries.iter().map(|entry| (*entry).to_owned()).collect();
         let (payload, sound) =
-            crate::awaken_command::run(root, ritual, &selected, true, None, &mut Vec::new())
+            crate::awaken_command::run(root, ritual, &selected, true, &[], None, &mut Vec::new())
                 .expect("the executor composes over a valid document");
         assert!(!payload.visits.is_empty(), "the run visited something");
         sound
@@ -1075,11 +1513,13 @@ mod tests {
         let loaded = crate::document_loading::load(ritual).unwrap();
         let name = giwri_definition::Name::new(summon).unwrap();
         let declared = loaded.graph.ritual().summons.get(&name).unwrap();
+        let runtime = loaded.graph.runtime(&name).unwrap();
         let plan = ActivationPlan::of_summon(
             activation,
             ExecutionContinuationId::generate(),
-            name,
+            name.clone(),
             declared,
+            runtime,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new(Vec::new()),
         )
@@ -1094,6 +1534,58 @@ mod tests {
             attempt,
             &plan,
             ReuseOutcome::Miss,
+            &giwri_exec::ObtainedRuntimeReference::new(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                &giwri_exec::EffectiveEnvironment::default(),
+            ),
+            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
+            SandboxKind::Unsandboxed,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(0, ClockQuality::Unknown),
+        );
+        record_waking(content.as_ref(), &registry, &waking).expect("the Waking becomes durable");
+        attempt
+    }
+
+    /// As [`record_further_waking`], naming a specific, already-recorded
+    /// `RuntimeResolutionResult` identity rather than an unlinked one.
+    #[allow(clippy::too_many_arguments)]
+    fn record_further_waking_with_result(
+        root: &Path,
+        ritual: &Path,
+        summon: &str,
+        activation: ActivationId,
+        coordinates: AttemptCoordinates,
+        runtime_resolution_result: RecordId,
+    ) -> WakingId {
+        let loaded = crate::document_loading::load(ritual).unwrap();
+        let name = giwri_definition::Name::new(summon).unwrap();
+        let declared = loaded.graph.ritual().summons.get(&name).unwrap();
+        let runtime = loaded.graph.runtime(&name).unwrap();
+        let plan = ActivationPlan::of_summon(
+            activation,
+            ExecutionContinuationId::generate(),
+            name.clone(),
+            declared,
+            runtime,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new(Vec::new()),
+        )
+        .at(coordinates);
+
+        let objects = LocalObjectStore::create(root).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root, content.clone()).unwrap();
+        let attempt = WakingId::generate();
+        let waking = Waking::new(
+            RecordId::generate(RecordKind::Waking),
+            attempt,
+            &plan,
+            ReuseOutcome::Miss,
+            &giwri_exec::ObtainedRuntimeReference::new(
+                runtime_resolution_result,
+                &giwri_exec::EffectiveEnvironment::default(),
+            ),
             EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
             SandboxKind::Unsandboxed,
             ExecutorInstanceId::generate(),
@@ -1249,6 +1741,528 @@ mod tests {
         assert_eq!(answer.envelope.ceiling_ms, 1_000);
         let rendered = render_waking(&answer);
         assert!(rendered.contains("ceiling 1000ms"), "{rendered}");
+    }
+
+    /// A Waking's recorded `runtime_resolution_result` joins against the
+    /// `RuntimeResolution`/`RuntimeResolutionResult` history, and the
+    /// unsandboxed bootstrap realization renders the weak-enforcement
+    /// warning.
+    #[test]
+    fn a_waking_renders_the_runtime_it_actually_used_and_the_weak_warning() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+
+        let answer = explain_waking(&recorded, &waking_of(&recorded, "build").to_string()).unwrap();
+        assert_eq!(answer.runtime.status, "resolved");
+        assert_eq!(answer.runtime.runtime_name.as_deref(), Some("local"));
+        assert!(answer.runtime.runtime_definition.is_some());
+        assert_eq!(
+            answer.runtime.realization_class.as_deref(),
+            Some("bootstrap")
+        );
+        let identity = answer.runtime.identity.as_ref().expect("a stated identity");
+        assert_eq!(identity.strength, "weak");
+        assert_eq!(
+            identity.identity, None,
+            "a weak identity states no comparable value"
+        );
+        assert_eq!(
+            answer
+                .weak_warning
+                .as_deref()
+                .map(|warning| warning.contains("unsandboxed")),
+            Some(true)
+        );
+
+        let rendered = render_waking(&answer);
+        assert!(rendered.contains("runtime: result"), "{rendered}");
+        assert!(rendered.contains("Runtime 'local'"), "{rendered}");
+        assert!(
+            rendered.contains("warning: this attempt ran under"),
+            "{rendered}"
+        );
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
+    }
+
+    /// The weak-enforcement warning is exhaustive over the two sandbox kinds
+    /// this build has: present for the unsandboxed bootstrap realization
+    /// (exercised end to end above), absent for kernel-enforced isolation.
+    /// M2.1 has no sandboxed provider yet to exercise this end to end, so the
+    /// pure classification is asserted directly.
+    #[test]
+    fn the_weak_warning_is_present_only_for_the_unsandboxed_realization() {
+        assert!(weak_warning_of(SandboxKind::Unsandboxed).is_some());
+        assert_eq!(weak_warning_of(SandboxKind::LinuxNamespaces), None);
+    }
+
+    /// A declared payload-secret requirement's recorded status is reported by
+    /// name, delivery, and outcome — and no rendered or serialized form ever
+    /// carries the value.
+    #[test]
+    fn a_waking_reports_its_secret_requirements_without_values() {
+        let (root, ritual) = project(concat!(
+            "giwri_schema = \"0.2.2\"\n\n",
+            "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
+            "[ritual.runtime.agent]\ncapabilities = []\n",
+            "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        ));
+        let selected: Vec<String> = vec!["only".to_owned()];
+        let (payload, sound) = crate::awaken_command::run(
+            root.path(),
+            &ritual,
+            &selected,
+            true,
+            &["agent-api=CARGO_PKG_NAME".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .expect("the executor composes over a valid document");
+        assert!(sound, "{payload:?}");
+
+        let recorded = reopen(root.path());
+        let answer = explain_waking(&recorded, &waking_of(&recorded, "only").to_string()).unwrap();
+        let result = answer.result.as_ref().expect("a reported attempt");
+        assert!(!result.never_launched);
+        assert_eq!(result.secrets.len(), 1);
+        let secret = &result.secrets[0];
+        assert_eq!(secret.reference, "agent-api");
+        assert_eq!(secret.delivery, "env");
+        assert_eq!(secret.target, "AGENT_API_KEY");
+        assert_eq!(secret.source, "invocation-environment");
+        assert!(secret.resolved);
+
+        let rendered = render_waking(&answer);
+        assert!(rendered.contains("secrets:"), "{rendered}");
+        assert!(rendered.contains("secret 'agent-api'"), "{rendered}");
+
+        // `CARGO_PKG_NAME` is set by cargo for every test binary, so this is
+        // a real read of the real invoking environment's actual value —
+        // never present anywhere the JSON states, only the non-secret target
+        // variable name it was delivered to.
+        let secret_value = std::env::var("CARGO_PKG_NAME").expect("cargo sets this");
+        let json = serde_json::to_string(&answer).unwrap();
+        assert!(
+            !json.contains(&secret_value),
+            "the JSON names no secret value, only non-secret provenance: {json}"
+        );
+    }
+
+    /// An unconfigured declared secret is a known never-launched Waking, and
+    /// the rendering distinguishes it from an ordinary launched failure.
+    #[test]
+    fn an_unconfigured_secret_renders_as_never_launched() {
+        let (root, ritual) = project(concat!(
+            "giwri_schema = \"0.2.2\"\n\n",
+            "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
+            "[ritual.runtime.agent]\ncapabilities = []\n",
+            "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        ));
+        assert!(
+            !awaken(root.path(), &ritual, &["only"]),
+            "an unconfigured declared secret never launches"
+        );
+        let recorded = reopen(root.path());
+        let answer = explain_waking(&recorded, &waking_of(&recorded, "only").to_string()).unwrap();
+        let result = answer
+            .result
+            .as_ref()
+            .expect("a known non-launch is a reported attempt");
+        assert_eq!(result.detail_code, Some("secret_unresolved".to_owned()));
+        assert!(result.never_launched);
+        assert!(!result.secrets[0].resolved);
+
+        let rendered = render_waking(&answer);
+        assert!(
+            rendered.contains("the payload never launched"),
+            "{rendered}"
+        );
+    }
+
+    /// The three failure/ambiguity classes the R7 plan names render visibly
+    /// distinct from one another: a `RuntimeResolution` failure with no
+    /// Waking at all, a Waking known-never-launched, and a Waking with no
+    /// `WakingResult`. The last two are covered by the tests beside this one;
+    /// this covers the first, plus the fourth recorded state the same family
+    /// admits — an ambiguous provider operation with no result either.
+    #[test]
+    fn a_runtime_resolution_failure_answers_distinctly_with_no_waking() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a real Waking exists beside the manually injected fixtures below"
+        );
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let request = giwri_exec::ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        );
+        let provider = giwri_definition::Name::new("test-provider").unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+
+        let admit_resolution = |resolution: &RuntimeResolution| {
+            let preserved = content
+                .preserve(RuntimeResolution::DOMAIN, &resolution.to_canonical_bytes())
+                .unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction.admit(resolution.id(), preserved).unwrap();
+            transaction.finalize().unwrap();
+        };
+        let admit_result = |result: &RuntimeResolutionResult| {
+            let preserved = content
+                .preserve(
+                    RuntimeResolutionResult::DOMAIN,
+                    &result.to_canonical_bytes(),
+                )
+                .unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction.admit(result.id(), preserved).unwrap();
+            transaction.finalize().unwrap();
+        };
+
+        let failed_resolution = RuntimeResolution::new(
+            RecordId::generate(RecordKind::RuntimeResolution),
+            &request,
+            provider.clone(),
+            observed_at,
+        );
+        admit_resolution(&failed_resolution);
+        let refusal = giwri_exec::ProviderRefusal::new(
+            giwri_definition::Name::new("unreachable").unwrap(),
+            giwri_exec::ProviderFacts::none(),
+        );
+        let failed_result = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            failed_resolution.id(),
+            refusal,
+            observed_at,
+        );
+        admit_result(&failed_result);
+
+        let ambiguous_resolution = RuntimeResolution::new(
+            RecordId::generate(RecordKind::RuntimeResolution),
+            &request,
+            provider,
+            observed_at,
+        );
+        admit_resolution(&ambiguous_resolution);
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+
+        let failed = explain_runtime_resolution(&recorded, &failed_resolution.id().to_string())
+            .expect("a failed resolution answers");
+        assert_eq!(failed.status, "failed");
+        assert_eq!(failed.failure_code.as_deref(), Some("unreachable"));
+        assert_eq!(
+            failed.result.as_deref(),
+            Some(failed_result.id().to_string().as_str())
+        );
+        let rendered = render_runtime_resolution(&failed);
+        assert!(
+            rendered.contains("failed") && rendered.contains("provider setup produced no Waking"),
+            "{rendered}"
+        );
+
+        // The same fact, asked by the result's own identity.
+        let by_result = explain_runtime_resolution(&recorded, &failed_result.id().to_string())
+            .expect("the result identity answers the same fact");
+        assert_eq!(by_result, failed);
+
+        let ambiguous =
+            explain_runtime_resolution(&recorded, &ambiguous_resolution.id().to_string())
+                .expect("an ambiguous provider operation still answers");
+        assert_eq!(ambiguous.status, "ambiguous");
+        assert!(ambiguous.result.is_none());
+        let rendered = render_runtime_resolution(&ambiguous);
+        assert!(
+            rendered.contains("ambiguous provider operation")
+                && rendered.contains("no workflow payload may have run"),
+            "{rendered}"
+        );
+        assert_ne!(
+            rendered,
+            render_runtime_resolution(&failed),
+            "a failed operation and an ambiguous one must never render the same"
+        );
+    }
+
+    /// A fixture-only realization stating a strong, provider-native identity
+    /// — the shape a hermetic M2.2/M2.3 provider will eventually report, and
+    /// the only way to construct [`giwri_exec::RealizationFacts`] from outside
+    /// `giwri-exec` without duplicating its own decode logic.
+    struct StrongFixtureRealization {
+        class: giwri_definition::Name,
+        identity: RealizationIdentity,
+        userspace: Vec<giwri_exec::UserspaceProjection>,
+        environment: Vec<giwri_exec::EnvironmentContribution>,
+    }
+
+    impl giwri_exec::RuntimeRealization for StrongFixtureRealization {
+        fn class(&self) -> &giwri_definition::Name {
+            &self.class
+        }
+
+        fn identity(&self) -> &RealizationIdentity {
+            &self.identity
+        }
+
+        fn userspace(&self) -> &[giwri_exec::UserspaceProjection] {
+            &self.userspace
+        }
+
+        fn environment(&self) -> &[giwri_exec::EnvironmentContribution] {
+            &self.environment
+        }
+
+        fn platform(&self) -> &ProviderFacts {
+            static EMPTY: std::sync::OnceLock<ProviderFacts> = std::sync::OnceLock::new();
+            EMPTY.get_or_init(ProviderFacts::none)
+        }
+
+        fn provenance(&self) -> &ProviderFacts {
+            self.platform()
+        }
+    }
+
+    /// A resolved `RuntimeResolutionResult` with a strong, comparable
+    /// realization identity: distinct from the bootstrap Runtime's weak
+    /// identity, and the only recorded state that exercises the `Resolved`
+    /// rendering `why runtime-resolution` and `why waking` both carry.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn a_resolved_runtime_resolution_with_a_strong_identity_renders_it() {
+        use giwri_exec::RuntimeRealization as _;
+
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+
+        let request = giwri_exec::ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        );
+        let resolution = RuntimeResolution::new(
+            RecordId::generate(RecordKind::RuntimeResolution),
+            &request,
+            giwri_definition::Name::new("hermetic-fixture").unwrap(),
+            observed_at,
+        );
+        let preserved = content
+            .preserve(RuntimeResolution::DOMAIN, &resolution.to_canonical_bytes())
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(resolution.id(), preserved).unwrap();
+        transaction.finalize().unwrap();
+
+        let realization = StrongFixtureRealization {
+            class: giwri_definition::Name::new("oci").unwrap(),
+            identity: RealizationIdentity::Strong(
+                giwri_exec::ProviderText::new("sha256:deadbeef").unwrap(),
+            ),
+            userspace: Vec::new(),
+            environment: Vec::new(),
+        };
+        // `RealizationFacts::of` only ever reads `class`/`identity`/
+        // `platform`/`provenance`, but the trait this fixture implements
+        // still declares `userspace`/`environment`, and this call is the only
+        // proof they were wired up correctly rather than left as an
+        // unreachable stub of the trait.
+        assert!(realization.userspace().is_empty());
+        assert!(realization.environment().is_empty());
+        let facts = giwri_exec::RealizationFacts::of(&realization);
+        let result = RuntimeResolutionResult::resolved(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution.id(),
+            facts,
+            observed_at,
+        );
+        let preserved = content
+            .preserve(
+                RuntimeResolutionResult::DOMAIN,
+                &result.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(result.id(), preserved).unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        let answer = explain_runtime_resolution(&recorded, &resolution.id().to_string())
+            .expect("a resolved operation answers");
+        assert_eq!(answer.status, "resolved");
+        assert_eq!(answer.realization_class.as_deref(), Some("oci"));
+        let identity = answer.identity.as_ref().expect("a stated identity");
+        assert_eq!(identity.strength, "strong");
+        assert_eq!(identity.identity.as_deref(), Some("sha256:deadbeef"));
+        let rendered = render_runtime_resolution(&answer);
+        assert!(rendered.contains("realized Runtime"), "{rendered}");
+        assert!(
+            rendered.contains("identity: strong sha256:deadbeef"),
+            "{rendered}"
+        );
+
+        // A Waking referencing this same strong-identity result renders that
+        // identity in `why waking` too, not only in `why runtime-resolution`.
+        let strong_waking_id = record_further_waking_with_result(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+            result.id(),
+        );
+        let recorded_with_strong = reopen(root.path());
+        let strong_answer =
+            explain_waking(&recorded_with_strong, &strong_waking_id.to_string()).unwrap();
+        assert_eq!(strong_answer.runtime.status, "resolved");
+        let rendered_waking = render_waking(&strong_answer);
+        assert!(
+            rendered_waking.contains("identity sha256:deadbeef"),
+            "{rendered_waking}"
+        );
+    }
+
+    /// Recorded history may also hold a Waking whose own
+    /// `RuntimeResolutionResult` identity names a `Failed` outcome rather
+    /// than the ordinary `Resolved`/absent-result states covered elsewhere:
+    /// an unreachable state through ordinary execution (a Waking is never
+    /// authorized without a successful result), but the rendering must still
+    /// state it truthfully if recorded history ever holds it, rather than
+    /// assuming the outcome it joins against.
+    #[test]
+    fn a_waking_joined_against_a_failed_runtime_resolution_result_still_renders_truthfully() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+        let request = giwri_exec::ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        );
+        let resolution = RuntimeResolution::new(
+            RecordId::generate(RecordKind::RuntimeResolution),
+            &request,
+            giwri_definition::Name::new("hermetic-fixture").unwrap(),
+            observed_at,
+        );
+        let refusal = giwri_exec::ProviderRefusal::new(
+            giwri_definition::Name::new("busy").unwrap(),
+            ProviderFacts::none(),
+        );
+        let failed_result = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution.id(),
+            refusal,
+            observed_at,
+        );
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let preserved = content
+            .preserve(RuntimeResolution::DOMAIN, &resolution.to_canonical_bytes())
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(resolution.id(), preserved).unwrap();
+        transaction.finalize().unwrap();
+        let preserved = content
+            .preserve(
+                RuntimeResolutionResult::DOMAIN,
+                &failed_result.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(failed_result.id(), preserved).unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let waking_id = record_further_waking_with_result(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+            failed_result.id(),
+        );
+        let recorded = reopen(root.path());
+        let answer = explain_waking(&recorded, &waking_id.to_string()).unwrap();
+        assert_eq!(answer.runtime.status, "failed");
+        assert_eq!(answer.runtime.failure_code.as_deref(), Some("busy"));
+        let rendered = render_waking(&answer);
+        assert!(
+            rendered.contains("RuntimeResolution failed (busy)"),
+            "{rendered}"
+        );
+    }
+
+    /// `why runtime-resolution`'s located rejections: malformed, unknown, and
+    /// a real identity of the wrong record family.
+    #[test]
+    fn a_runtime_resolution_question_locates_malformed_unknown_and_wrong_family_identities() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+
+        let malformed = explain_runtime_resolution(&recorded, "not-an-identity").unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&malformed),
+            "malformed_runtime_resolution_id"
+        );
+        assert_eq!(malformed.location(), "why.runtime-resolution");
+
+        let unknown_id = RecordId::generate(RecordKind::RuntimeResolution).to_string();
+        let unknown = explain_runtime_resolution(&recorded, &unknown_id).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&unknown),
+            "unknown_runtime_resolution"
+        );
+
+        let real_waking = recorded.wakings.first().expect("a real Waking exists");
+        let wrong_family =
+            explain_runtime_resolution(&recorded, &real_waking.id().to_string()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&wrong_family),
+            "record_kind_mismatch"
+        );
     }
 
     /// An attempt that recorded no result is potentially executed, and is
@@ -1786,6 +2800,43 @@ mod tests {
         assert_eq!(error.location(), "why.waking");
     }
 
+    /// A `RuntimeResolutionResult` body that will not decode is a located
+    /// rejection, distinct from every other family's own decode failure: the
+    /// R7 `RuntimeResolution`/`RuntimeResolutionResult` reads are ordinary
+    /// trusted reads and refuse exactly the way every other family already
+    /// does.
+    #[test]
+    fn an_undecodable_runtime_resolution_result_is_a_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let preserved = content
+            .preserve(RuntimeResolutionResult::DOMAIN, b"not a canonical body")
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction
+            .admit(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                preserved,
+            )
+            .unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = Recorded::read("why.waking", root.path()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+    }
+
     /// The frontier is reconstructed by the ordinary verifier, which walks
     /// *every* admission — including families this surface never decodes. A
     /// project whose execution records all read back is still a project no
@@ -1879,6 +2930,36 @@ mod tests {
             crate::error_code::code(&refused),
             "activation_not_conflicted"
         );
+
+        let waking_record = recorded
+            .wakings
+            .iter()
+            .find(|record| record.summon().as_str() == "report")
+            .expect("the report Waking was just recorded")
+            .runtime_resolution_result();
+        let resolution_id = recorded
+            .runtime_resolution_result(waking_record)
+            .expect("the report Waking's own result is recorded")
+            .resolution()
+            .to_string();
+        let resolution_human = run(
+            false,
+            root.path(),
+            RecordedQuestion::RuntimeResolution,
+            &resolution_id,
+        )
+        .unwrap();
+        assert!(resolution_human.contains("resolved"), "{resolution_human}");
+
+        let resolution_machine = run(
+            true,
+            root.path(),
+            RecordedQuestion::RuntimeResolution,
+            &resolution_id,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&resolution_machine).unwrap();
+        assert_eq!(value["payload"]["status"], "resolved");
     }
 
     #[test]
@@ -1887,17 +2968,22 @@ mod tests {
             (RecordedQuestion::Waking, "why.waking"),
             (RecordedQuestion::Activation, "why.activation"),
             (RecordedQuestion::InputConflict, "why.input-conflict"),
+            (
+                RecordedQuestion::RuntimeResolution,
+                "why.runtime-resolution",
+            ),
         ] {
             assert_eq!(question.location(), location);
             assert!(!format!("{question:?}").is_empty());
         }
 
-        // Three questions, three locations: a rejection never reports the
+        // Four questions, four locations: a rejection never reports the
         // wrong one.
         let locations = [
             RecordedQuestion::Waking.location(),
             RecordedQuestion::Activation.location(),
             RecordedQuestion::InputConflict.location(),
+            RecordedQuestion::RuntimeResolution.location(),
         ];
         let distinct: std::collections::BTreeSet<&str> = locations.into_iter().collect();
         assert_eq!(distinct.len(), locations.len());
