@@ -493,6 +493,84 @@ impl std::error::Error for DeliveryFailure {
     }
 }
 
+/// A delivery that was refused, with the provenance the attempt had already
+/// established when it was.
+///
+/// §8.3 retains "whether resolution/delivery succeeded" as a durable fact about
+/// every declared requirement, and a refusal is exactly when that fact is worth
+/// the most: it is the record that says which credential the payload never
+/// received. Returning the failure alone would discard it — both the entries
+/// for requirements already delivered before the refusal and the entry naming
+/// the requirement that caused it — leaving the terminal record silent about
+/// secrets it has plenty to say about.
+#[derive(Debug)]
+pub struct DeliveryRefusal {
+    failure: DeliveryFailure,
+    provenance: SecretDeliveryProvenance,
+}
+
+impl DeliveryRefusal {
+    /// Why the delivery was refused.
+    #[must_use]
+    pub const fn failure(&self) -> &DeliveryFailure {
+        &self.failure
+    }
+
+    /// The requirement the refusal belongs to.
+    #[must_use]
+    pub const fn reference(&self) -> &Name {
+        self.failure.reference()
+    }
+
+    /// What the attempt established about every declared requirement before it
+    /// was refused, including the one that refused it.
+    #[must_use]
+    pub fn provenance(&self) -> &SecretDeliveryProvenance {
+        &self.provenance
+    }
+
+    /// Takes the provenance for a terminal record to keep.
+    #[must_use]
+    pub fn into_provenance(self) -> SecretDeliveryProvenance {
+        self.provenance
+    }
+}
+
+impl fmt::Display for DeliveryRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.failure.fmt(f)
+    }
+}
+
+impl std::error::Error for DeliveryRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        std::error::Error::source(&self.failure)
+    }
+}
+
+/// The refusal one delivery adapter reports, carrying what the attempt had
+/// already established.
+///
+/// Both adapters build it the same way and neither decides the shape: the
+/// entries pushed before the refusal, then the refusing requirement recorded as
+/// the one that was not delivered.
+fn refusal(
+    failure: DeliveryFailure,
+    delivered: &[SecretProvenance],
+    refusing: &SecretRequirement,
+    source: &'static str,
+) -> DeliveryRefusal {
+    let mut secrets = delivered.to_vec();
+    secrets.push(SecretProvenance::unresolved(refusing, source));
+    DeliveryRefusal {
+        failure,
+        provenance: SecretDeliveryProvenance {
+            secrets,
+            cleanup: None,
+        },
+    }
+}
+
 /// Delivers every resolved secret through its declared adapter.
 ///
 /// Environment deliveries become a contribution the launch path merges into the
@@ -507,11 +585,14 @@ impl std::error::Error for DeliveryFailure {
 pub fn deliver_secrets(
     resolved: ResolvedSecrets,
     placement: Option<&EphemeralSecretDirectory>,
-) -> Result<DeliveredSecrets, DeliveryFailure> {
+) -> Result<DeliveredSecrets, DeliveryRefusal> {
     let mut environment = BTreeMap::new();
     let mut files = BTreeMap::new();
     let mut secrets = Vec::new();
     for (requirement, value) in resolved.entries {
+        let refused = |failure, secrets: &[SecretProvenance], requirement: &SecretRequirement| {
+            refusal(failure, secrets, requirement, resolved.source)
+        };
         match &requirement.delivery {
             SecretDelivery::Environment(variable) => {
                 environment.insert(
@@ -520,13 +601,22 @@ pub fn deliver_secrets(
                 );
             }
             SecretDelivery::File(file) => {
-                let placement = placement
-                    .ok_or_else(|| DeliveryFailure::NoPlacement(requirement.reference.clone()))?;
+                let placement = placement.ok_or_else(|| {
+                    refused(
+                        DeliveryFailure::NoPlacement(requirement.reference.clone()),
+                        &secrets,
+                        &requirement,
+                    )
+                })?;
                 let path = placement.place(file, &value).map_err(|source| {
-                    DeliveryFailure::Unwritable {
-                        reference: requirement.reference.clone(),
-                        source,
-                    }
+                    refused(
+                        DeliveryFailure::Unwritable {
+                            reference: requirement.reference.clone(),
+                            source,
+                        },
+                        &secrets,
+                        &requirement,
+                    )
                 })?;
                 files.insert(requirement.reference.clone(), path);
             }
@@ -563,7 +653,7 @@ pub fn deliver_secrets(
 /// in-sandbox path.
 pub fn deliver_secrets_into_sandbox(
     resolved: ResolvedSecrets,
-) -> Result<SandboxDeliveredSecrets, DeliveryFailure> {
+) -> Result<SandboxDeliveredSecrets, DeliveryRefusal> {
     let mut environment = BTreeMap::new();
     let mut files = BTreeMap::new();
     let mut paths = BTreeMap::new();
@@ -577,11 +667,17 @@ pub fn deliver_secrets_into_sandbox(
                 );
             }
             SecretDelivery::File(file) => {
-                let path =
-                    sandbox_secret_path(file).map_err(|source| DeliveryFailure::Unnameable {
-                        reference: requirement.reference.clone(),
-                        detail: source.to_string(),
-                    })?;
+                let path = sandbox_secret_path(file).map_err(|source| {
+                    refusal(
+                        DeliveryFailure::Unnameable {
+                            reference: requirement.reference.clone(),
+                            detail: source.to_string(),
+                        },
+                        &secrets,
+                        &requirement,
+                        resolved.source,
+                    )
+                })?;
                 files.insert(
                     file.as_str().to_owned(),
                     DeliveredSecret::new(value.expose_for_delivery()),
@@ -1054,6 +1150,104 @@ mod tests {
         "]\n"
     );
 
+    /// The coupling the unsandboxed launch path relies on, asserted rather
+    /// than assumed.
+    ///
+    /// `launch_unsandboxed` establishes an ephemeral directory only when
+    /// `needs_ephemeral_directory` says one is needed, and computes a cleanup
+    /// outcome of `removed` when there is no directory to discard. That reading
+    /// is honest only while a resolution needing no directory also cannot fail
+    /// to deliver — otherwise the record would claim a removal of something
+    /// that never existed. Both facts are `matches!(_, SecretDelivery::File(_))`
+    /// over the same entries today, and nothing in the type system ties them
+    /// together, so a new delivery adapter that can fail without a placement
+    /// would silently reintroduce the false claim. This is the guard that
+    /// notices.
+    #[test]
+    fn a_resolution_needing_no_ephemeral_directory_cannot_fail_to_deliver() {
+        let registry = MemoryRecordRegistry::new();
+        let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
+        let graph = graph("secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n");
+        let runtime = effective_runtime(&graph, &name("only")).unwrap();
+        let resolved = resolve_runtime_secrets(&authority, runtime, &source()).unwrap();
+
+        assert!(
+            !resolved.needs_ephemeral_directory(),
+            "nothing here is delivered as a file"
+        );
+        assert!(
+            deliver_secrets(resolved, None).is_ok(),
+            "a delivery needing no placement cannot be refused for the want of one"
+        );
+    }
+
+    /// The destination-uniqueness invariant both adapters depend on and neither
+    /// enforces.
+    ///
+    /// Each adapter routes a delivery into a map keyed by its destination, and
+    /// `BTreeMap::insert` overwrites rather than refusing. Nothing is lost only
+    /// because the authored surface already refused two requirements naming one
+    /// destination, so the keys cannot collide by the time delivery runs. That
+    /// is a property of the parse boundary, asserted here from the delivery
+    /// side: every declared requirement arrives at its own destination, and the
+    /// count proves none was overwritten on the way.
+    #[test]
+    fn every_declared_requirement_reaches_a_destination_of_its_own() {
+        let registry = MemoryRecordRegistry::new();
+        let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
+        let graph = graph(BOTH_ADAPTERS);
+        let runtime = effective_runtime(&graph, &name("only")).unwrap();
+        let both = source().selecting(
+            name("github"),
+            InvocationEnvironmentSelection::named(FIXTURE_VARIABLE),
+        );
+
+        let host = tempdir().unwrap();
+        let placement =
+            EphemeralSecretDirectory::create_within(&PlacementBoundary::new(), host.path())
+                .unwrap();
+        let onto_host = deliver_secrets(
+            resolve_runtime_secrets(
+                &authority,
+                effective_runtime(&graph, &name("only")).unwrap(),
+                &both,
+            )
+            .unwrap(),
+            Some(&placement),
+        )
+        .unwrap();
+        assert_eq!(
+            onto_host.process_environment_contribution().len() + onto_host.files().len(),
+            2
+        );
+        assert_eq!(onto_host.provenance().secrets().len(), 2);
+
+        let into_sandbox = deliver_secrets_into_sandbox(
+            resolve_runtime_secrets(&authority, runtime, &both).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(into_sandbox.paths().len(), 1);
+        assert_eq!(into_sandbox.provenance().secrets().len(), 2);
+
+        // And the parse boundary is why: two requirements cannot name one
+        // destination in the first place.
+        let text = format!(
+            "giwri_schema = \"0.2.2\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+             name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{}\
+             [ritual.summon.only]\ncommand = [\"true\"]\n",
+            concat!(
+                "secrets = [\n",
+                "  { ref = \"agent-api\", env = \"KEY\" },\n",
+                "  { ref = \"github\", env = \"KEY\" },\n",
+                "]\n"
+            )
+        );
+        assert!(
+            RitualDocument::parse(&text).is_err(),
+            "one destination cannot serve two requirements"
+        );
+    }
+
     /// §8.2's timing law, stated as the only thing a test can state about a
     /// type: an authority exists only where a durable admission does, and the
     /// authority it produces names that Waking.
@@ -1267,10 +1461,16 @@ mod tests {
         )
         .unwrap();
         let error = deliver_secrets(resolved, None).expect_err("there is nowhere lawful to write");
-        assert!(matches!(error, DeliveryFailure::NoPlacement(_)));
+        assert!(matches!(error.failure(), DeliveryFailure::NoPlacement(_)));
         assert!(error.to_string().contains("no secret directory"));
         assert!(std::error::Error::source(&error).is_none());
         assert!(format!("{error:?}").contains("NoPlacement"));
+        // §8.3's fact about the requirement that was refused, which is the one
+        // an operator reads to learn what the payload never received.
+        let refused = error.into_provenance();
+        assert_eq!(refused.secrets().len(), 1);
+        assert_eq!(refused.secrets()[0].reference(), &name("agent-api"));
+        assert!(!refused.secrets()[0].resolved());
     }
 
     /// A filesystem refusal during delivery names the requirement and carries
@@ -1293,9 +1493,12 @@ mod tests {
         let error = deliver_secrets(resolved, Some(&placement))
             .expect_err("the file already exists and delivery never overwrites");
         assert!(
-            matches!(error, DeliveryFailure::Unwritable { .. }),
+            matches!(error.failure(), DeliveryFailure::Unwritable { .. }),
             "the placement existed; the failure is the filesystem's"
         );
+        assert_eq!(error.reference(), &name("agent-api"));
+        assert_eq!(error.provenance().secrets().len(), 1);
+        assert!(!error.provenance().secrets()[0].resolved());
         assert!(
             error
                 .to_string()

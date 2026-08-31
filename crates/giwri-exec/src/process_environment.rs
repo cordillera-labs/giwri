@@ -40,6 +40,16 @@
 //! authored entries overwrite" does not depend on any iteration order, because
 //! both inputs are already keyed and deduplicated.
 //!
+//! That deduplication is a fact about the map's keys, and it means what it says
+//! only because the authored surface already refused any key the operating
+//! system would read as a different name than Rust does. A key holding `=`
+//! would be one: `Command::env` accepts it and the kernel takes the part before
+//! the separator as the variable's name, so two Rust-distinct keys could arrive
+//! as one variable and the rule above would decide nothing. `RuntimeDefinition`
+//! parsing is where that is refused — through the same `EnvironmentVariableName`
+//! a secret's environment delivery answers to — and this layer composes names
+//! that are already names.
+//!
 //! # What is deliberately excluded
 //!
 //! Nothing here reads the engine's own ambient process environment as a

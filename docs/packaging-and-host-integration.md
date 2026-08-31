@@ -185,14 +185,18 @@ that was probed named in the diagnosis. No Waking is created, and nothing is
 silently downgraded — a version-skewed helper is refused by exactly the same law
 that refuses a host without user namespaces.
 
-Milestone 2.1 made this operationally visible by moving the protocol from version
-1 to version 2. Version 1 handed the request to stage 1 as `argv[1]`, which
+Milestone 2 made this operationally visible twice, and the protocol now stands at
+version 3. Version 1 handed the request to stage 1 as `argv[1]`, which
 `/proc/<pid>/cmdline` publishes host-wide; once a request could carry ephemeral
 secret delivery, that became a credential published to every process on the
 machine, so version 2 writes the whole request to standard input instead
-([`execution-sandbox-isolation.md`](execution-sandbox-isolation.md)). The change is
-deliberately not backward compatible, because a compatibility shim would have to
-keep the `argv` path reachable.
+([`execution-sandbox-isolation.md`](execution-sandbox-isolation.md)). Version 3
+then added the payload-started marker between the request and the report, so a
+helper that dies during setup is distinguishable from one that died after the
+payload began — a distinction the engine cannot make honestly without it. Neither
+change is backward compatible, and deliberately so: a compatibility shim for the
+first would have to keep the `argv` path reachable, and one for the second would
+have to guess the fact the marker exists to state.
 
 Milestone 2.2 added the `runtime` request field, which names the resolved Runtime
 realization's userspace, and deliberately did **not** move to version 3. Nothing
@@ -207,8 +211,8 @@ consequence: the build fingerprint, not the version number, is what catches a
 package built from a pre-2.2 tree at the same crate version.
 
 The consequence for anyone with the package installed is therefore concrete: a
-`.deb`-installed helper built before that change speaks version 1, and a rebuilt
-engine speaks version 2, so the packaged helper at `/usr/lib/giwri/giwri-sandbox-helper`
+`.deb`-installed helper built before either change speaks an older version than
+the engine, so the packaged helper at `/usr/lib/giwri/giwri-sandbox-helper`
 is refused rather than run. Because layer 2 is checked before layer 3, this
 happens even on a machine whose build tree holds a perfectly current helper — the
 same shadowing trap as above, now with a hard refusal rather than a warning as

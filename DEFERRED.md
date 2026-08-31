@@ -254,3 +254,11 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** after the CDD-F2 fix there are **zero** such escape hatches in the tree, so the lint would guard against a future recurrence with nothing to catch today — it would be a tripwire, not a finding. The engineering rule that a check must name a concrete failure mode argues for building it only when a cast-escape-hatch actually reappears.
 - **Prerequisite:** a `#[expect(clippy::cast_*)]` or `#[allow(clippy::cast_*)]` being reintroduced. At that point the rule earns its place: it forces the reintroduction to carry a justification a reviewer reads, the way the `dylint_lib` allow idiom already does for the storage lints.
 - **Status:** Pending
+
+## Zeroizing the resolved secret value (2026-08-31)
+- **Deferred from:** PR #45 review finding SEC-S1; `crates/giwri-exec/src/secret_resolution.rs` `SecretValue`.
+- **What:** `SecretValue` holds its plaintext in an ordinary `String` with a derived `Clone` and no zeroization on drop, so the credential's heap buffer survives being moved or dropped and can outlive the delivery in freed pages, a core dump, or swap.
+- **Why deferred:** the fix is a dependency decision, not a code change — a zeroizing container (`zeroize`, or a wrapper of our own) has to be admitted through the workspace's supply-chain policy and `cargo-deny` allow-list, and doing it properly means an explicit non-`Clone` type whose every copy is visible at the call site rather than derived.
+- **Bounded today:** nothing durable or rendered carries the value or a stable digest of it — `Debug` is redacted, there is no `Display`, serialization, or digest, and `no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it` asserts that as bytes. The residual exposure is the ordinary Rust-`String` one, not a leak through GIWRI's own surfaces.
+- **Prerequisite:** a supply-chain decision on the zeroizing dependency, recorded the way the other workspace dependencies are.
+- **Status:** Pending

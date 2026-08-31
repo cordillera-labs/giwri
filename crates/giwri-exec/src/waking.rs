@@ -102,7 +102,7 @@ use crate::runtime_realization::RuntimeRealization;
 use crate::runtime_resolution::{ResolutionRequest, RuntimeResolutionError, resolve_runtime};
 use crate::secret_placement::{EphemeralSecretDirectory, PlacementBoundary, PlacementError};
 use crate::secret_resolution::{
-    DeliveryFailure, InvocationSecretSource, ResolvedSecrets, SecretAuthority,
+    DeliveryRefusal, InvocationSecretSource, ResolvedSecrets, SecretAuthority,
     SecretDeliveryProvenance, SecretProvenance, SecretResolutionFailure, SecretSource,
     deliver_secrets, deliver_secrets_into_sandbox, resolve_runtime_secrets,
 };
@@ -529,7 +529,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     ) -> AttemptedOutcome {
         let delivered = match deliver_secrets_into_sandbox(resolved) {
             Ok(delivered) => delivered,
-            Err(failure) => return AttemptedOutcome::undelivered(&failure),
+            Err(refusal) => return AttemptedOutcome::undelivered(&refusal),
         };
         let scope_paths = match scope_path_variables(view, true) {
             Ok(scope_paths) => scope_paths,
@@ -594,10 +594,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         let delivered = match deliver_secrets(resolved, placement.as_ref()) {
             Ok(delivered) => delivered,
-            Err(failure) => {
+            Err(refusal) => {
                 let cleanup =
                     placement.map_or(CleanupOutcome::Removed, EphemeralSecretDirectory::discard);
-                let mut refused = AttemptedOutcome::undelivered(&failure);
+                let mut refused = AttemptedOutcome::undelivered(&refusal);
                 refused.secrets = refused.secrets.with_cleanup(cleanup);
                 return refused;
             }
@@ -856,13 +856,20 @@ impl AttemptedOutcome {
 
     /// A requirement that resolved and could not be delivered, which §8.2
     /// classifies identically: the payload did not launch.
-    fn undelivered(failure: &DeliveryFailure) -> Self {
+    ///
+    /// The provenance is the refusal's own, for the same reason `unresolved`
+    /// reconstructs one from the definition: §8.3 retains whether delivery
+    /// succeeded for every declared requirement, and a Waking that failed to
+    /// deliver a credential is precisely when an operator needs to read which
+    /// one. The adapter accumulated it while delivering, so nothing here has to
+    /// rebuild it.
+    fn undelivered(refusal: &DeliveryRefusal) -> Self {
         Self {
             outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::SecretUnresolved {
-                reference: failure.reference().clone(),
-                detail: failure.to_string(),
+                reference: refusal.reference().clone(),
+                detail: refusal.to_string(),
             }),
-            secrets: SecretDeliveryProvenance::default(),
+            secrets: refusal.provenance().clone(),
         }
     }
 
