@@ -1,7 +1,0 @@
-{
-  "claim_id": "ERE-F1",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "Terminal groups do not validate or preserve resolution references",
-  "analysis": "The terminal recording path validates only result.referenced_values() before constructing the transaction. For a resolved fate, it then preserves fate.to_canonical_bytes() and admits that body without checking fate.resolution().referenced_values() against ContentStore::contains. ActivationResolution::new is public and accepts an arbitrary slot vector, while agree() checks only activation, disposition, and basis. Therefore an authorized result can be paired with a resolution based on the same waking but containing a different or missing digest, and the resolution can become authoritative while naming unavailable content or values not reported by the attempt. This violates the documented preserve-before-record invariant and can leave downstream resolution data dangling or semantically ungrounded. The issue is major: it compromises durable data integrity and recovery/dataflow correctness, although it does not by itself imply broader process or system compromise. record_terminal should validate every resolution reference and ensure the resolution slots match the satisfied candidates before preserving and admitting the fate."
-}

@@ -5,7 +5,7 @@
   "failed": 0,
   "mode": "optimized",
   "verification": {
-    "auditor_json_fixes": 21,
+    "auditor_json_fixes": 0,
     "deterministic_fixes": 0,
     "recovery_fixes": 0,
     "redispatched": 0,
@@ -34,9 +34,9 @@
     "low": 0
   },
   "review_limitations": {
-    "count": 6,
+    "count": 3,
     "by_kind": {
-      "default-pre-read-truncated": 6
+      "default-pre-read-truncated": 3
     },
     "recommendations": [
       "Rerun with --cascade-routing for broader auditor context"

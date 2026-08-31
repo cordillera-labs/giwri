@@ -63,6 +63,12 @@
 
 use std::collections::BTreeMap;
 
+// The companion variable's name is one rule, stated once. It lives in
+// `giwri-definition` because the authored surface is what refuses a Runtime
+// whose file-delivered secrets collide under it, and a second spelling here
+// would be a second opinion about which destinations a payload receives.
+pub use giwri_definition::secret_path_variable;
+
 /// Where one effective process-environment variable's value came from.
 ///
 /// Retained so a Waking can explain, for every variable a payload actually
@@ -242,9 +248,12 @@ impl EffectiveEnvironment {
     /// §8.0 makes the placement GIWRI's decision rather than the author's, so a
     /// payload cannot know the path unless it is told: this is the convention
     /// M2.1 R6 settles for telling it. The variable is
-    /// `GIWRI_SECRET_FILE_<REFERENCE>`, with the requirement's canonical name
-    /// upper-cased and every character that cannot appear in a variable name
-    /// replaced by `_`.
+    /// [`secret_path_variable`]: `GIWRI_SECRET_FILE_<REFERENCE>`, with the
+    /// requirement's canonical name upper-cased and every character that
+    /// cannot appear in a variable name replaced by `_`. That naming is not
+    /// injective, so two file-delivered requirements could name one variable —
+    /// which the authored surface refuses (`RuntimeDefinition`'s parse), and
+    /// this method therefore never has to arbitrate.
     ///
     /// The value is a path, not a credential, and it is recorded as
     /// [`EnvironmentVariableSource::SecretFilePath`] rather than merged into
@@ -320,21 +329,6 @@ impl EffectiveEnvironment {
             .map(|(name, variable)| (name.clone(), variable.value.clone()))
             .collect()
     }
-}
-
-/// The companion variable that tells a payload where the file-delivered secret
-/// `reference` was placed.
-#[must_use]
-pub fn secret_path_variable(reference: &str) -> String {
-    let mut name = String::from("GIWRI_SECRET_FILE_");
-    for character in reference.chars() {
-        if character.is_ascii_alphanumeric() {
-            name.extend(character.to_uppercase());
-        } else {
-            name.push('_');
-        }
-    }
-    name
 }
 
 /// The companion variable that tells a payload where the scope declared at
@@ -594,13 +588,8 @@ mod tests {
     /// authored, and carries a path rather than a credential.
     #[test]
     fn a_file_delivered_secret_is_named_to_the_payload_by_a_companion_variable() {
-        assert_eq!(
-            secret_path_variable("agent-api"),
-            "GIWRI_SECRET_FILE_AGENT_API"
-        );
-        assert_eq!(secret_path_variable("github"), "GIWRI_SECRET_FILE_GITHUB");
-        assert_eq!(secret_path_variable("a.b-c"), "GIWRI_SECRET_FILE_A_B_C");
-
+        // The naming itself is `giwri-definition`'s one statement of the rule
+        // and is tested there; what this asserts is the delivery through it.
         let composed = EffectiveEnvironment::compose(
             &BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]),
             &BTreeMap::from([("LANG".to_owned(), "C".to_owned())]),

@@ -245,6 +245,36 @@ impl fmt::Display for SecretDelivery {
     }
 }
 
+/// The companion process-environment variable that tells a payload where the
+/// file-delivered secret `reference` was placed.
+///
+/// §8.0 makes the placement GIWRI's decision rather than the author's, so the
+/// path cannot be authored and the payload cannot know it unless it is told.
+/// The variable is `GIWRI_SECRET_FILE_<REFERENCE>`: the requirement's own
+/// reference, upper-cased, with every character that cannot appear in a
+/// portable variable name replaced by `_`.
+///
+/// That canonicalization is deliberately lossy and therefore **not injective**
+/// — a reference is an authored [`crate::name::Name`], which admits far more
+/// than a variable name does, so `model-prod` and `model_prod` are two
+/// references and one variable. This function is the single statement of the
+/// mapping: the authored surface refuses a Runtime whose file-delivered
+/// secrets collide under it (see `RuntimeDefinition`'s parse), and delivery
+/// names the variable through this same function, so no second spelling of the
+/// rule can drift from the one validation enforced.
+#[must_use]
+pub fn secret_path_variable(reference: &str) -> String {
+    let mut name = String::from("GIWRI_SECRET_FILE_");
+    for character in reference.chars() {
+        if character.is_ascii_alphanumeric() {
+            name.extend(character.to_uppercase());
+        } else {
+            name.push('_');
+        }
+    }
+    name
+}
+
 /// One secret a named Runtime requires, and the adapter it is delivered
 /// through.
 ///
@@ -395,5 +425,24 @@ mod tests {
         let rendered = format!("{requirement:?}");
         assert!(rendered.contains("agent-api"));
         assert!(rendered.contains("OPENAI_API_KEY"));
+    }
+
+    /// The companion variable is derived from the reference and from nothing
+    /// else, and the derivation is lossy: distinct references can name one
+    /// variable, which is exactly why the authored surface refuses a Runtime
+    /// whose file deliveries collide under it.
+    #[test]
+    fn a_companion_path_variable_is_derived_from_the_reference_and_is_not_injective() {
+        assert_eq!(
+            secret_path_variable("agent-api"),
+            "GIWRI_SECRET_FILE_AGENT_API"
+        );
+        assert_eq!(secret_path_variable("github"), "GIWRI_SECRET_FILE_GITHUB");
+        assert_eq!(secret_path_variable("a.b-c"), "GIWRI_SECRET_FILE_A_B_C");
+        assert_eq!(
+            secret_path_variable("model-prod"),
+            secret_path_variable("model_prod"),
+            "the mapping is not injective, and the authored surface is what makes that safe"
+        );
     }
 }

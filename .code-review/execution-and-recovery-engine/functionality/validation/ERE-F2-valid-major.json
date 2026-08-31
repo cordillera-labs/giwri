@@ -1,7 +1,0 @@
-{
-  "claim_id": "ERE-F2",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "Harvested symlinks are preserved in the file-content domain",
-  "analysis": "The concern is valid. In crates/giwri-exec/src/exec_records.rs, preserve_leaf calls leaf_content, which observes the entry kind and raw bytes, but discards the returned kind and always calls store.preserve(DigestDomain::FileContent, &bytes). For a symlink, those bytes are the unresolved target text, and the tree identity rule uses TreeEntryKind::Symlink.child_domain() for that payload. Thus an Added or Modified symlink in HarvestedValue can name a FileContent digest instead of the Symlink target-domain digest named by the corresponding tree entry. Consumers resolving the harvested value by tree identity can therefore fail to locate the preserved content or observe a mismatched identity. The existing harvest test also encodes the problem by asserting a symlink target with the generic file-content digest helper. preserve_leaf should retain the observed TreeEntryKind and preserve with kind.child_domain(). The severity is major because it breaks durable harvested evidence resolution for symlink changes, although it is limited to symlink entries rather than all harvesting."
-}

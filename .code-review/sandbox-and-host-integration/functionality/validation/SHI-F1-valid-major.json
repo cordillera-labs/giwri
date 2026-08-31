@@ -1,7 +1,0 @@
-{
-  "claim_id": "SHI-F1",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "Recursive read-only remount disables writable nested scopes",
-  "analysis": "The concern is valid. In crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs, build first bind-mounts every scope and then calls remount_read_only for each read-only scope. That function uses MS_BIND | MS_REC | MS_REMOUNT | MS_RDONLY. For a read-only parent such as /app with a writable child mount at /app/out, the recursive remount applies the read-only mount flag to the entire mount tree below /app, including the already-created child mount. The later code does not restore writable descendants to read-write, and the Landlock writable rule cannot make a read-only mount writable again. Consequently, writes under an explicitly authorized writable nested scope can fail with EROFS. This is a major functional authorization failure because valid nested scope combinations do not behave as specified. The remount should be non-recursive for the targeted mount, or the implementation should explicitly preserve or restore writable descendant mounts, with kernel coverage for parent-read-only/child-writable combinations."
-}

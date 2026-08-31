@@ -770,13 +770,23 @@ fn parse_secret_selection(
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
         ))
     })?;
-    if variable.is_empty() {
+    // A second `=` in the suffix is not a variable name with an odd
+    // character — it is `<reference>=<VARIABLE>=<...>`, one field too many.
+    // Folding it into the variable name would defer this refusal into later
+    // secret resolution instead of locating it here at `--secret`.
+    if variable.is_empty() || variable.contains('=') {
         return Err(GiwriError::from(ExecError::new(
             "--secret",
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
         )));
     }
     let reference = giwri_definition::Name::new(reference).map_err(|_| {
+        GiwriError::from(ExecError::new(
+            "--secret",
+            ExecErrorKind::MalformedSecretSelection(value.to_owned()),
+        ))
+    })?;
+    giwri_definition::EnvironmentVariableName::new(variable).map_err(|_| {
         GiwriError::from(ExecError::new(
             "--secret",
             ExecErrorKind::MalformedSecretSelection(value.to_owned()),
@@ -1178,6 +1188,83 @@ mod tests {
             crate::error_code::code(&bad_reference),
             "malformed_secret_selection"
         );
+
+        // A second `=` in the suffix used to be silently folded into the
+        // variable name instead of being refused here, deferring the failure
+        // into later secret resolution.
+        let extra_equals = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["agent-api=API=KEY".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&extra_equals),
+            "malformed_secret_selection"
+        );
+        assert_eq!(extra_equals.location(), "--secret");
+
+        let leading_digit = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["agent-api=1BAD".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&leading_digit),
+            "malformed_secret_selection"
+        );
+
+        let non_portable_character = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["agent-api=BAD-NAME".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&non_portable_character),
+            "malformed_secret_selection"
+        );
+    }
+
+    /// A variable name using only the portable set — ASCII letters, digits,
+    /// and `_`, not starting with a digit — is accepted at `--secret`
+    /// parsing, the same shape `giwri-definition`'s
+    /// [`giwri_definition::EnvironmentVariableName`] already requires for an
+    /// authored secret delivery. `a_declared_secret_resolves_through_the_secret_flag`
+    /// already exercises this end to end with `CARGO_PKG_NAME`; this asserts
+    /// the same acceptance for an underscore-bearing name that is not itself
+    /// set in the invoking environment, so the run itself still succeeds and
+    /// only the later resolution is `unconfigured` — parsing never refuses
+    /// it as `malformed_secret_selection`.
+    #[test]
+    fn an_underscore_bearing_variable_name_is_accepted_by_selection_parsing() {
+        let project = project();
+        let path = write_ritual(project.path(), DECLARES_A_SECRET);
+        let (payload, sound) = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &["agent-api=GIWRI_R4_TEST_VARIABLE_THAT_IS_NEVER_SET".to_owned()],
+            None,
+            &mut Vec::new(),
+        )
+        .expect("selection parsing accepts the portable name; only resolution can fail");
+        assert!(!sound, "{payload:?}");
+        assert_eq!(payload.visits[0].disposition, "execution_failed");
     }
 
     /// Every invocation stages a private workspace, and every invocation must

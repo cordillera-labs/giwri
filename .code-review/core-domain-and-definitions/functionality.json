@@ -1,6 +1,0 @@
-{
-  "subsystem": "Core Domain and Definitions",
-  "specialization": "Functionality & Efficiency",
-  "summary": "The supplied core and definition changes are generally coherent and include useful boundary checks. No distinct functionality or efficiency defect was established from the supplied content; integration behavior outside the pre-loaded files remains unreviewed.",
-  "findings": []
-}

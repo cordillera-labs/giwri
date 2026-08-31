@@ -282,9 +282,32 @@ fn is_env_read(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     false
 }
 
+/// Whether `ty` is `String` or `OsString` — the two string types whose
+/// `Default` is the empty string.
+fn is_owned_string_ty(cx: &LateContext<'_>, ty: Ty<'_>) -> bool {
+    let Some(adt) = ty.ty_adt_def() else {
+        return false;
+    };
+    let path = cx.tcx.def_path_str(adt.did());
+    path == "std::string::String" || path == "std::ffi::OsString"
+}
+
+/// Whether `did` is the `Default::default` associated function — either the
+/// trait method itself or a resolved impl of it.
+fn is_default_default(cx: &LateContext<'_>, did: DefId) -> bool {
+    if cx.tcx.is_diagnostic_item(sym::default_fn, did) {
+        return true;
+    }
+    cx.tcx.item_name(did).as_str() == "default"
+        && cx
+            .tcx
+            .trait_of_assoc(did)
+            .is_some_and(|t| cx.tcx.is_diagnostic_item(sym::Default, t))
+}
+
 /// Whether `expr` spells an empty string: `""`, `String::new()`,
-/// `OsString::new()`, `String::from("")`, `Default::default()`, or a
-/// conversion method on an empty literal.
+/// `OsString::new()`, `String::from("")`, `Default::default()` at a
+/// `String`/`OsString` type, or a conversion method on an empty literal.
 fn is_empty_string_value(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     match &expr.kind {
         ExprKind::Lit(lit) => matches!(lit.node, LitKind::Str(text, _) if text.as_str().is_empty()),
@@ -296,6 +319,13 @@ fn is_empty_string_value(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
             let path = cx.tcx.def_path_str(did);
             match path.as_str() {
                 "std::string::String::new" | "std::ffi::OsString::new" => true,
+                // `Default::default()` is a zero-argument call, so it needs the
+                // type to say which `Default` it is: only `String`/`OsString`
+                // default to the empty string. Review finding TOOL-F3.
+                _ if args.is_empty() => {
+                    is_default_default(cx, did)
+                        && is_owned_string_ty(cx, cx.typeck_results().expr_ty(expr))
+                }
                 _ if args.len() == 1 => is_empty_string_value(cx, &args[0]),
                 _ => false,
             }

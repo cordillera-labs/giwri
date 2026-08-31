@@ -20,6 +20,7 @@ use crate::runtime_source::{OciReference, OciRuntimeSource, RuntimeSource};
 use crate::scope::ViewPath;
 use crate::secret_requirement::{
     EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
+    secret_path_variable,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -281,6 +282,34 @@ impl RuntimeDefinition {
                                 requirement.delivery.target().to_owned(),
                             ),
                         ));
+                    }
+                }
+                // A file-delivered secret also claims a process-environment
+                // variable: the companion `GIWRI_SECRET_FILE_<REFERENCE>` that
+                // tells the payload where the file went (§8.0 makes the
+                // placement GIWRI's, so the payload has to be told). That
+                // variable is engine-named, and the naming is not injective —
+                // `model-prod` and `model_prod` are two references and one
+                // variable — so two authored destinations that differ can
+                // still be one destination the payload receives. The loop
+                // above cannot see that, because it compares what was
+                // authored. This one compares what arrives, over the whole
+                // declaration rather than in authored order, so the refusal
+                // does not depend on which entry was written first.
+                let mut claimed: BTreeSet<String> = env.keys().cloned().collect();
+                for requirement in &declared {
+                    if let SecretDelivery::Environment(variable) = &requirement.delivery {
+                        claimed.insert(variable.as_str().to_owned());
+                    }
+                }
+                for requirement in &declared {
+                    if matches!(requirement.delivery, SecretDelivery::File(_)) {
+                        let variable = secret_path_variable(requirement.reference.as_str());
+                        if !claimed.insert(variable.clone()) {
+                            return Err(entry.error(
+                                DefinitionErrorKind::DuplicateSecretDeliveryTarget(variable),
+                            ));
+                        }
                     }
                 }
                 declared
@@ -1710,6 +1739,86 @@ mod tests {
             .is_ok(),
             "an environment variable and a file of one name are two destinations"
         );
+    }
+
+    /// A file-delivered secret's companion path variable is a destination like
+    /// any other, and the canonicalization that names it is deliberately
+    /// lossy: `model-prod` and `model_prod` are two references and one
+    /// variable. So the destination a payload actually receives is checked,
+    /// not merely the destination the author wrote — otherwise one variable
+    /// would carry two credentials' paths, and which one landed there would
+    /// depend on authored order.
+    #[test]
+    fn a_file_delivered_secret_claims_its_companion_path_variable() {
+        fn agent_runtime(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+            bare_ritual(&format!(
+                concat!(
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "default-runtime = \"agent\"\n",
+                    "[ritual.runtime.agent]\n",
+                    "{}\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                body
+            ))
+        }
+
+        let colliding = agent_runtime(concat!(
+            "secrets = [{ ref = \"model-prod\", file = \"a\" }, ",
+            "{ ref = \"model_prod\", file = \"b\" }]"
+        ))
+        .expect_err("two references canonicalize to one companion variable");
+        assert_eq!(colliding.location(), "ritual.runtime.agent.secrets");
+        assert_eq!(
+            colliding.kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                "GIWRI_SECRET_FILE_MODEL_PROD".to_owned()
+            ),
+            "two authored file names are still one environment destination"
+        );
+
+        // The companion is engine-named rather than authored, so an authored
+        // `env` key of that name is the same collision seen from the other
+        // side: the payload would receive a path where the author declared a
+        // value.
+        let authored = agent_runtime(concat!(
+            "env = { GIWRI_SECRET_FILE_GITHUB = \"/tmp/decoy\" }\n",
+            "secrets = [{ ref = \"github\", file = \"token\" }]"
+        ))
+        .expect_err("the companion variable is already an authored destination");
+        assert_eq!(
+            authored.kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                "GIWRI_SECRET_FILE_GITHUB".to_owned()
+            )
+        );
+
+        // An env-delivered secret claims a variable the same way, and the
+        // adapters differing does not make the one variable two destinations.
+        let delivered = agent_runtime(concat!(
+            "secrets = [{ ref = \"a\", env = \"GIWRI_SECRET_FILE_GITHUB\" }, ",
+            "{ ref = \"github\", file = \"token\" }]"
+        ))
+        .expect_err("an env delivery already claims that variable");
+        assert_eq!(
+            delivered.kind(),
+            &DefinitionErrorKind::DuplicateSecretDeliveryTarget(
+                "GIWRI_SECRET_FILE_GITHUB".to_owned()
+            )
+        );
+
+        // References that canonicalize apart, beside an unrelated authored
+        // environment, remain admissible: the rule refuses collisions, not
+        // file delivery.
+        let accepted = agent_runtime(concat!(
+            "env = { RUST_LOG = \"info\" }\n",
+            "secrets = [{ ref = \"model-prod\", file = \"a\" }, ",
+            "{ ref = \"model-stage\", file = \"b\" }]"
+        ))
+        .expect("distinct companion variables are distinct destinations");
+        assert_eq!(accepted.runtimes[&name("agent")].secrets.len(), 2);
     }
 
     /// `Capability` says what authority was granted, never what the process

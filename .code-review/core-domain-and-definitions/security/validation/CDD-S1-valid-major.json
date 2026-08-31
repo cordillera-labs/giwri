@@ -1,7 +1,0 @@
-{
-  "claim_id": "CDD-S1",
-  "verdict": "valid",
-  "severity": "major",
-  "title": "ProjectPath bindings bypass the reserved engine-private root",
-  "analysis": "The concern is valid. In crates/giwri-core/src/authority.rs, AuthorityTarget::class returns Delegable for every ProjectPath, and WorkflowBinding::new accepts every ProjectPath without consulting EnginePrivateRoot::classifies. The same file explicitly classifies .giwri itself and descendants such as .giwri/store/blob as EngineReserved, while .giwri-old remains delegable. Therefore a caller can construct a LogicalPath under .giwri, wrap it in AuthorityTarget::ProjectPath, and obtain a WorkflowBinding despite the intended structural protection for engine-owned state. This can allow downstream code relying on the binding or target class to expose engine-managed state. The appropriate fix is to perform the canonical reserved-root check during authoritative binding construction (and align target classification with it), with tests covering .giwri, descendants, lookalikes, and ordinary project paths. Major severity is appropriate because this is an authority-boundary bypass affecting protected engine state."
-}

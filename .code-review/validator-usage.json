@@ -1,7 +1,7 @@
 {
-  "input_tokens": 5086905,
-  "output_tokens": 47111,
-  "cache_read_input_tokens": 4155904,
+  "input_tokens": 2773726,
+  "output_tokens": 33993,
+  "cache_read_input_tokens": 2076160,
   "cache_creation_input_tokens": 0,
   "total_cost_usd": 0.0,
   "agent_count": 30
