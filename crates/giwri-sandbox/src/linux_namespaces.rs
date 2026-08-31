@@ -289,9 +289,10 @@ pub(crate) mod tests {
         // the host's filesystem layout, which made this a host-dependent test.
         let installed =
             InstalledHelper::new(TRUSTED_FILE, crate::installation::HelperOrigin::Packaged);
-        let sandbox = LinuxNamespaceSandbox::confined(&installed).unwrap_or_else(|refusal| {
-            panic!("a root-owned, unwritable file is one the host can confine: {refusal:?}")
-        });
+        // `expect` renders the refusal itself, so a host that disagrees says
+        // why without this test carrying a closure that only a failure runs.
+        let sandbox = LinuxNamespaceSandbox::confined(&installed)
+            .expect("a root-owned, unwritable file is one the host can confine");
         assert_eq!(sandbox.helper(), Path::new(TRUSTED_FILE));
     }
 
