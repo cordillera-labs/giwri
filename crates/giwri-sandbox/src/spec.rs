@@ -183,6 +183,30 @@ fn covers(covering: &str, covered: &str) -> bool {
     covered == covering || covered.starts_with(&format!("{covering}/"))
 }
 
+/// One absolute path's canonical spelling: the node it names, with no trailing
+/// slash, no repeated separator, and no inert `.`.
+///
+/// Two projections are the same projection when they name the same node, and
+/// `/opt` and `/opt/` name the same node. Comparing authored text instead would
+/// let a pair through that the helper then mounts twice at one path, where the
+/// second bind hides the first and the payload is given userspace nobody chose.
+/// `Path::components` already drops the separators and the `.`, so this is that
+/// normalization written back out.
+fn normalized(target: &Path) -> String {
+    let mut node = String::new();
+    for component in target.components() {
+        if let std::path::Component::Normal(name) = component {
+            node.push('/');
+            node.push_str(&name.to_string_lossy());
+        }
+    }
+    if node.is_empty() {
+        "/".to_owned()
+    } else {
+        node
+    }
+}
+
 /// Whether the payload keeps any network reachability at all.
 ///
 /// V1 is all-or-nothing, and deliberately says so rather than implying the
@@ -729,12 +753,12 @@ impl SandboxSpec {
     /// with a facility the realization overwrote.
     fn validate_runtime(&self) -> Result<(), SandboxError> {
         let facilities = self.facilities();
-        let mut seen: Vec<&str> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
         for projection in &self.runtime {
-            let target = absolute_utf8(&projection.target, "a runtime projection")?;
+            let spelled = absolute_utf8(&projection.target, "a runtime projection")?;
             absolute_utf8(
                 &projection.source,
-                &format!("the runtime projection at {target}"),
+                &format!("the runtime projection at {spelled}"),
             )?;
             if projection
                 .target
@@ -742,14 +766,39 @@ impl SandboxSpec {
                 .any(|component| matches!(component, std::path::Component::ParentDir))
             {
                 return Err(refused(format!(
-                    "the runtime projection at {target} names a parent directory, which could \
+                    "the runtime projection at {spelled} names a parent directory, which could \
                      place it outside the private root"
                 )));
             }
+            // Compared as nodes rather than as authored text: `/opt` and `/opt/`
+            // are one target, and `/usr` and `/usr/local` are two that cannot
+            // both survive the helper's ordering — it binds the first read-only
+            // before the second's mount point could be created inside it, and
+            // reversing the order would only hide the second instead.
+            let target = normalized(&projection.target);
             if seen.contains(&target) {
                 return Err(refused(format!("{target} is projected twice")));
             }
-            seen.push(target);
+            // The whole-tree form is excluded from the overlap comparison
+            // rather than treated as an ancestor of everything: it is not
+            // mounted at `/` at all, but expanded into the realization's own
+            // top-level names, so whether it collides with another projection
+            // is a fact about the realization's contents rather than about the
+            // two targets. [`crate::projected_entries`] settles that one, where
+            // the tree has actually been read.
+            if target != "/"
+                && let Some(other) = seen.iter().find(|other| {
+                    *other != "/" && (covers(other, &target) || covers(&target, other))
+                })
+            {
+                return Err(refused(format!(
+                    "the runtime projection at {target} overlaps the one at {other}, and only \
+                     one of the two could survive: the ancestor is bound read-only, leaving the \
+                     descendant no mount point that could be created, and binding the ancestor \
+                     last would hide the descendant instead"
+                )));
+            }
+            seen.push(target.clone());
 
             if projection.is_whole_tree() {
                 // The whole-tree form covers everything by construction; its
@@ -759,7 +808,7 @@ impl SandboxSpec {
             }
             if let Some(facility) = facilities
                 .iter()
-                .find(|facility| covers(target, facility))
+                .find(|facility| covers(&target, facility))
                 .copied()
             {
                 return Err(refused(format!(
@@ -769,7 +818,7 @@ impl SandboxSpec {
             }
             if let Some(facility) = facilities
                 .iter()
-                .find(|facility| covers(facility, target))
+                .find(|facility| covers(facility, &target))
                 .copied()
             {
                 // The other direction, and just as pointless to carry out: the
@@ -785,7 +834,7 @@ impl SandboxSpec {
                 .scopes
                 .iter()
                 .map(|scope| scope.view_path.as_node())
-                .find(|scope| *scope != target && covers(target, scope))
+                .find(|scope| *scope != target && covers(&target, scope))
             {
                 return Err(refused(format!(
                     "{scope} is declared beneath the runtime projection at {target}, where its \
@@ -793,6 +842,12 @@ impl SandboxSpec {
                 )));
             }
         }
+
+        // A scope beneath the *whole-tree* form is not settled here. Its mount
+        // point is only unreachable when the realization actually supplies the
+        // top-level name the scope sits under, which validation cannot see and
+        // must not guess; [`crate::projected_entries`] refuses that pair once
+        // the tree has been read, with the same reason and the same locus.
         Ok(())
     }
 
@@ -1341,6 +1396,78 @@ mod tests {
         assert!(
             refusal(&over_secrets).contains("would cover /run/giwri-secrets"),
             "a trailing slash is inert, and the secret facility is still covered"
+        );
+    }
+
+    /// Two projections that cannot both survive the helper's ordering, and the
+    /// trailing slash that would otherwise smuggle one past the duplicate
+    /// check. Mount order is documented and unambiguous: an ancestor bound
+    /// first is read-only before the descendant's mount point could be created
+    /// in it, and an ancestor bound last hides the descendant.
+    #[test]
+    fn projections_that_overlap_or_alias_one_another_are_refused() {
+        let pair = |first: &str, second: &str| {
+            spec().projecting(vec![
+                RuntimeProjection::new(PathBuf::from("/held/one"), PathBuf::from(first)),
+                RuntimeProjection::new(PathBuf::from("/held/two"), PathBuf::from(second)),
+            ])
+        };
+
+        let stated = refusal(&pair("/usr", "/usr/local"));
+        assert!(
+            stated.contains(
+                "the runtime projection at /usr/local overlaps the one at /usr, and only one of \
+                 the two could survive"
+            ),
+            "{stated}"
+        );
+        assert!(
+            refusal(&pair("/usr/local", "/usr"))
+                .contains("the runtime projection at /usr overlaps the one at /usr/local"),
+            "the order the two are stated in changes nothing"
+        );
+        assert_eq!(
+            refusal(&pair("/opt", "/opt/")),
+            "/opt is projected twice",
+            "a trailing slash is inert, and two spellings of one node are one target"
+        );
+        assert_eq!(
+            refusal(&pair("/opt", "/opt/./")),
+            "/opt is projected twice",
+            "and so is an inert . component"
+        );
+
+        pair("/opt", "/usr/local")
+            .validate()
+            .expect("disjoint projections never meet");
+        pair("/opt", "/opt-tools")
+            .validate()
+            .expect("a shared prefix is not a shared path");
+    }
+
+    /// The whole-tree form is deliberately not treated as an ancestor of every
+    /// other target: it is expanded into the realization's own top-level names
+    /// rather than mounted at `/`, so whether it collides with anything is a
+    /// fact about the tree. `projected_entries` settles that once the tree has
+    /// been read.
+    #[test]
+    fn the_whole_tree_form_is_not_an_ancestor_of_every_other_projection() {
+        spec()
+            .projecting(vec![
+                RuntimeProjection::new(PathBuf::from("/held/rootfs"), PathBuf::from("/")),
+                RuntimeProjection::new(PathBuf::from("/held/opt"), PathBuf::from("/opt/held")),
+            ])
+            .validate()
+            .expect("the collision, if any, is in the realization rather than in the pair");
+
+        let twice = spec().projecting(vec![
+            RuntimeProjection::new(PathBuf::from("/held/one"), PathBuf::from("/")),
+            RuntimeProjection::new(PathBuf::from("/held/two"), PathBuf::from("/")),
+        ]);
+        assert_eq!(
+            refusal(&twice),
+            "/ is projected twice",
+            "two whole trees are still two projections of one node"
         );
     }
 

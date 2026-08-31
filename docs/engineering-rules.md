@@ -66,6 +66,19 @@ or changed dependency that trips any of these is a deliberate decision — widen
 the allow-list, or record an exception — not a silent inclusion. This mechanizes
 the PR #40 dependency-surface review findings (the `[New Dependency]` notes).
 
+`lints/giwri_lints` is excluded from the root workspace (its own
+`[workspace]`, pinned to a separate nightly toolchain) and so is invisible to
+the root `cargo deny check`, yet CI builds it and it carries its own
+dependency graph — including a git dependency on rust-clippy's
+`clippy_utils` at a pinned revision, needed for dylint to reach internal
+clippy APIs. `lints/giwri_lints/deny.toml` gates that graph separately,
+mirroring the root policy's advisories/bans/licenses/sources shape and
+diverging only where that graph actually requires it (the pinned
+rust-clippy git source under `[sources]`, and the small set of additional
+licenses that graph carries); the quality CI job runs
+`cargo deny --manifest-path lints/giwri_lints/Cargo.toml check` beside the
+root gate.
+
 The permissive licenses those dependencies carry impose one obligation:
 attribution. `scripts/attributions.sh` (cargo-about, config in
 `packaging/about/`) generates `THIRD-PARTY-LICENSES.txt` — every shipped crate
@@ -74,7 +87,9 @@ packaging CI job regenerates it fresh and the `.deb` installs it under
 `usr/share/doc/giwri/`, so a distributed build carries its attributions. The
 accepted-license set in `packaging/about/about.toml` is kept in lockstep with
 `deny.toml`'s `allow` (plus the `OR`-alternatives cargo-about needs to resolve
-dual-licensed crates).
+dual-licensed crates — every identifier in `about.toml` must be either in
+`deny.toml`'s `allow` list or an OR-alternative of a license that is, as
+`about.toml` documents inline).
 
 ## The banned VCS persistence verb has one narrow exemption
 
@@ -151,7 +166,7 @@ Longitudinal evidence should distinguish at least synthetic challenge witnesses,
 
 Potential later measured checks include duplication, cyclomatic/cognitive complexity, module size, dependency direction, dependency centrality, and architectural carrying cost. Their thresholds are deliberately not specified before GIWRI has enough code to measure.
 
-Complexity is now **measured** — as a report, not a gate — in three metrics side by side. `scripts/complexity.sh` computes **modified** and **classic** cyclomatic complexity per function with the in-repo `tools/complexity` (a small `syn` tool) and merges in **cognitive** complexity from `rust-code-analysis`; a report-only CI step (`continue-on-error`, never blocking) prints the distribution and the hotspots on every run. This is the "measure before setting a threshold" step the paragraph above prescribes.
+Complexity is now **measured** — as a report, not a gate — in three metrics side by side. `scripts/complexity.sh` computes **modified** and **classic** cyclomatic complexity per function with the in-repo `tools/complexity` (a small `syn` tool) and merges in **cognitive** complexity from `rust-code-analysis`; a report-only CI step (`continue-on-error`, never blocking) prints the distribution and the hotspots on every run. Report-only is not the same as silent about its own failures: the measuring tool exits non-zero when it could not read, parse, walk, or emit something, and the script surfaces that as a `WARNING` banner above the distribution so an incomplete dataset is never read as a complete one. The report itself still always exits 0. This is the "measure before setting a threshold" step the paragraph above prescribes.
 
 Classic cyclomatic alone is a size proxy: it charges one decision per `match` arm, so a flat dispatch table (an error-code map, a `Display`, a decoder's tag `match`) scores as high as deeply nested code. **Modified** cyclomatic — McCabe's variant, the same one adopted elsewhere in the org's tooling — counts a whole `match` as a single decision, which is the difference between measuring difficulty and measuring line count (`definition_code` drops from 38 to 2). **Cognitive** complexity penalises nesting rather than counting branches. Reading the report, the two to watch are modified cyclomatic and cognitive; a function high on both (for example `parse` in `ritual.rs`) is genuinely dense, while one high on classic alone is usually reasonable dispatch. No threshold is enforced yet; adopting one is a separate decision made against the report, and would be set from the measured distribution rather than a style-guide number.
 

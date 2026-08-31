@@ -24,7 +24,18 @@ trap 'rm -rf "${work}"' EXIT
 
 # Modified + classic cyclomatic from the in-repo tool (always available).
 cargo build --release --manifest-path tools/complexity/Cargo.toml >/dev/null 2>&1
-./tools/complexity/target/release/giwri-complexity crates > "${work}/cyclo.jsonl"
+# The tool exits non-zero when it could not measure something (an unreadable or
+# unparsable file, an unwalkable directory, a lost write) — its records are then
+# an incomplete picture of the workspace. This report stays report-only and
+# still exits 0, but it must not present a truncated dataset as a whole one, so
+# the failure is surfaced as a visible warning rather than swallowed.
+scan_warning=""
+if ! ./tools/complexity/target/release/giwri-complexity crates \
+    > "${work}/cyclo.jsonl" 2> "${work}/cyclo.err"; then
+    cat "${work}/cyclo.err" >&2
+    scan_warning="$(tail -n 1 "${work}/cyclo.err")"
+    [ -n "${scan_warning}" ] || scan_warning="the complexity scan failed for an unreported reason"
+fi
 
 # Cognitive from rust-code-analysis, if it is installed. The report degrades
 # gracefully to cyclomatic-only when it is not, rather than failing.
@@ -36,7 +47,8 @@ if command -v rust-code-analysis-cli >/dev/null 2>&1; then
         --output "${cog_dir}" --paths crates >/dev/null 2>&1 || true
 fi
 
-CYCLO="${work}/cyclo.jsonl" COG_DIR="${cog_dir}" TOP="${TOP:-25}" MODE="${1:-report}" python3 - <<'PY'
+CYCLO="${work}/cyclo.jsonl" COG_DIR="${cog_dir}" TOP="${TOP:-25}" MODE="${1:-report}" \
+SCAN_WARNING="${scan_warning}" python3 - <<'PY'
 import json, os, sys
 
 top = int(os.environ.get("TOP", "25"))
@@ -94,6 +106,10 @@ def count_at(key, thresh):
 
 have_cog = any(r["cognitive"] is not None for r in records)
 print(f"Complexity report — {n} functions across the workspace (report-only, no gate)\n")
+warning = os.environ.get("SCAN_WARNING", "")
+if warning:
+    print(f"WARNING: {warning}")
+    print("WARNING: the numbers below are drawn from an incomplete scan.\n")
 print("Distribution (functions at or above each level):")
 print(f"  modified cyclomatic >= 10: {count_at('modified',10):4d}   >= 15: {count_at('modified',15):4d}   >= 20: {count_at('modified',20):4d}")
 print(f"  classic  cyclomatic >= 10: {count_at('classic',10):4d}   >= 15: {count_at('classic',15):4d}   >= 20: {count_at('classic',20):4d}")

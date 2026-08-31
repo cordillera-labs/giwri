@@ -36,6 +36,18 @@
 //! correctly inside the mount namespace; reproducing the link keeps that true
 //! rather than accidentally true.
 //!
+//! # Why a special file is refused rather than projected
+//!
+//! Only three kinds of thing can be projected: a directory, a regular file, and
+//! a symlink. A device node, a FIFO, or a socket is refused where it is found,
+//! and a projected directory is walked in full before it is accepted, because a
+//! directory is bound recursively and read-only binds do not neutralize a
+//! device node — `crw-rw-rw-` bound read-only is still a character device.
+//! Classifying only a tree's top-level names, which is all the expansion needs
+//! for the *mount plan*, would authorize by inspection of a name while binding
+//! a subtree nothing looked at. [`accept_tree`] states what that costs and what
+//! it still does not observe.
+//!
 //! # Precedence
 //!
 //! Projection happens first, and everything applied afterwards wins where the
@@ -54,7 +66,10 @@
 //! over its projected path, which is an ordinary overmount, and
 //! [`SandboxSpec::validate`] refuses the one arrangement that cannot work — a
 //! scope *beneath* a projected path, whose mount point would have to be created
-//! inside read-only userspace.
+//! inside read-only userspace. Under the whole-tree form the specification
+//! cannot see that arrangement, because the covering path is a name the
+//! realization happens to supply rather than a target anybody stated, so
+//! [`accept_placements`] settles that half here, where the tree has been read.
 
 use crate::spec::SandboxSpec;
 use std::fmt;
@@ -142,7 +157,7 @@ impl fmt::Display for ProjectionFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "the Runtime realization at {} could not be read: {}",
+            "the Runtime realization at {} could not be projected: {}",
             self.path.display(),
             self.detail
         )
@@ -168,8 +183,10 @@ fn failure(path: &Path, error: &std::io::Error) -> ProjectionFailure {
 /// # Errors
 ///
 /// Returns [`ProjectionFailure`] naming the realization-local path when a
-/// projected tree cannot be listed, one of its entries cannot be inspected, or
-/// an entry name cannot be represented by the current request protocol.
+/// projected tree cannot be listed, one of its entries cannot be inspected, an
+/// entry name cannot be represented by the current request protocol, or an
+/// entry anywhere beneath a projected directory is neither a regular file, a
+/// directory, nor a symlink.
 pub fn projected_entries(spec: &SandboxSpec) -> Result<Vec<ProjectedEntry>, ProjectionFailure> {
     let reserved = reserved_names(spec);
     let mut entries = Vec::new();
@@ -180,7 +197,71 @@ pub fn projected_entries(spec: &SandboxSpec) -> Result<Vec<ProjectedEntry>, Proj
             entries.push(classify(projection.source(), projection.target())?);
         }
     }
+    accept_placements(spec, &entries)?;
     Ok(entries)
+}
+
+/// The node one entry occupies, with the inert trailing slash of an authored
+/// target removed.
+fn node(target: &Path) -> String {
+    target.to_string_lossy().trim_end_matches('/').to_owned()
+}
+
+/// Refuses anything that would have to have a mount point created *inside* a
+/// projected directory, which is a read-only bind of the engine-private
+/// realization tree.
+///
+/// [`SandboxSpec::validate`] already refuses this arrangement for a projection
+/// that names its own target, where the two paths settle it between them. The
+/// whole-tree form is the case validation cannot settle: whether `/app/out`
+/// sits inside projected userspace depends on whether the realization ships a
+/// top-level `app`, which is a fact about the tree rather than about the
+/// specification. So it is settled here, once, where the tree has actually been
+/// read — before the helper binds anything, and with the same reason validation
+/// gives, rather than as an `EROFS` from a `create_dir_all` several steps
+/// later.
+///
+/// Only a projected directory is checked. Nothing can be placed beneath a
+/// projected regular file at all, read-only or not, and a projected symlink is
+/// reproduced rather than bound, so a path beneath one resolves wherever the
+/// link points and is refused there if that is read-only userspace.
+fn accept_placements(
+    spec: &SandboxSpec,
+    entries: &[ProjectedEntry],
+) -> Result<(), ProjectionFailure> {
+    for entry in entries {
+        let ProjectedEntry::Directory { source, target } = entry else {
+            continue;
+        };
+        let covering = node(target);
+        let beneath = format!("{covering}/");
+        for scope in spec.scopes() {
+            if scope.view_path().as_node().starts_with(&beneath) {
+                return Err(ProjectionFailure {
+                    path: source.clone(),
+                    detail: format!(
+                        "{} is declared beneath the projected {covering}, where its mount point \
+                         cannot be created because the projected userspace is read-only",
+                        scope.view_path().as_node()
+                    ),
+                });
+            }
+        }
+        for other in entries {
+            let covered = node(other.target());
+            if covered.starts_with(&beneath) {
+                return Err(ProjectionFailure {
+                    path: source.clone(),
+                    detail: format!(
+                        "the runtime projection at {covered} lies beneath the projected \
+                         {covering}, where its mount point cannot be created because the \
+                         projected userspace is read-only"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The top-level names inside the private root that a realization may not
@@ -242,6 +323,90 @@ fn expand(
     Ok(())
 }
 
+/// A realization-local path that is none of the three things a projection can
+/// carry, named where it was found.
+///
+/// The mode is reported rather than a friendly kind name because it is the
+/// whole of the fact and needs no branch to produce: a reader who has to know
+/// whether it was a FIFO or a character device can read it off the octal.
+fn unprojectable(path: &Path, metadata: &fs::Metadata) -> ProjectionFailure {
+    use std::os::unix::fs::MetadataExt as _;
+
+    ProjectionFailure {
+        path: path.to_path_buf(),
+        detail: format!(
+            "mode {:#o} is neither a regular file, a directory, nor a symlink; a device node, \
+             FIFO, or socket carried into a private root is authority GIWRI never granted, and \
+             a read-only bind does not take it back",
+            metadata.mode()
+        ),
+    }
+}
+
+/// Refuses a projected directory whose contents include anything a projection
+/// may not carry, walking the whole tree beneath it.
+///
+/// # Why the whole tree, and what it costs
+///
+/// A directory is bound recursively (`MS_BIND | MS_REC`), so every special file
+/// anywhere beneath it arrives inside the private root, and a read-only bind
+/// does not neutralize one: a `/dev/kmem` or a socket bound read-only is still
+/// a device node or a socket. Classifying only the entry itself would therefore
+/// authorize by inspection of a name while binding a subtree nothing looked at.
+/// So the tree is walked in full, one `symlink_metadata` per entry, before the
+/// directory is accepted. For a rootfs-shaped realization that is tens of
+/// thousands of `stat` calls on every launch — the honest price of the claim,
+/// paid on the engine side rather than discovered by a payload. A realization
+/// whose tree is stable could be checked once and remembered; nothing here
+/// caches, because nothing here knows a realization's identity.
+///
+/// # What it does not observe
+///
+/// Two limits are stated rather than papered over. The walk is a snapshot: a
+/// special file created between this check and the helper's bind is not seen,
+/// which is why a realization tree is engine-private and not writable by any
+/// payload. And a nested submount is traversed as an ordinary directory rather
+/// than recognized as a mount — `symlink_metadata` alone cannot distinguish
+/// one, and the portable answer would mean reading `/proc/self/mountinfo`,
+/// which is host state this library deliberately does not consult. Its
+/// *contents* are still walked and still refused if they are special files,
+/// which is the property least authority actually needs; what is not detected
+/// is the mount as such.
+fn accept_tree(root: &Path) -> Result<(), ProjectionFailure> {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        // Collected through one `Result` for the same reason [`expand`] does:
+        // a listing that stops partway is the same fact as one that never
+        // started, and a partially inspected subtree is not a subtree this may
+        // accept.
+        // The entry inspection joins the listing in one `Result` too: an entry
+        // that vanishes between being listed and being inspected is a race
+        // this walk cannot lose gracefully, and the directory it was listed in
+        // is the honest locus for that fact.
+        let listing: Vec<(PathBuf, fs::Metadata)> = fs::read_dir(&directory)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| {
+                        let entry = entry?;
+                        let path = entry.path();
+                        let metadata = fs::symlink_metadata(&path)?;
+                        Ok((path, metadata))
+                    })
+                    .collect()
+            })
+            .map_err(|error| failure(&directory, &error))?;
+        for (path, metadata) in listing {
+            let kind = metadata.file_type();
+            if kind.is_dir() {
+                pending.push(path);
+            } else if !kind.is_file() && !kind.is_symlink() {
+                return Err(unprojectable(&path, &metadata));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What one realization-local path has to become at `target`.
 fn classify(source: &Path, target: &Path) -> Result<ProjectedEntry, ProjectionFailure> {
     // Asking for the link is how this asks whether there is one: `read_link`
@@ -259,13 +424,24 @@ fn classify(source: &Path, target: &Path) -> Result<ProjectedEntry, ProjectionFa
         });
     }
     let metadata = fs::symlink_metadata(source).map_err(|error| failure(source, &error))?;
-    let source = source.to_path_buf();
-    let target = target.to_path_buf();
-    Ok(if metadata.is_dir() {
-        ProjectedEntry::Directory { source, target }
-    } else {
-        ProjectedEntry::File { source, target }
-    })
+    // Three kinds are projectable and every other one is refused. Anything
+    // else — a device node, a FIFO, a socket — would be carried into the
+    // private root as itself, because a bind mount reproduces the object and a
+    // read-only remount only forbids writing *through* it.
+    if metadata.is_dir() {
+        accept_tree(source)?;
+        return Ok(ProjectedEntry::Directory {
+            source: source.to_path_buf(),
+            target: target.to_path_buf(),
+        });
+    }
+    if metadata.is_file() {
+        return Ok(ProjectedEntry::File {
+            source: source.to_path_buf(),
+            target: target.to_path_buf(),
+        });
+    }
+    Err(unprojectable(source, &metadata))
 }
 
 #[cfg(test)]
@@ -450,7 +626,7 @@ mod tests {
         assert!(
             failure
                 .to_string()
-                .contains("could not be read: No such file"),
+                .contains("could not be projected: No such file"),
             "{failure}"
         );
         assert_eq!(failure.clone(), failure);
@@ -501,6 +677,202 @@ mod tests {
             root.join(".dockerenv"),
             "the first entry in name order is where it stopped"
         );
+        assert!(failure.detail().contains("denied"), "{failure}");
+    }
+
+    /// The whole-tree hole `SandboxSpec::validate` cannot close: `/usr` is not
+    /// named by the specification at all, it is a name the realization happens
+    /// to supply, and a scope beneath it would need its mount point created
+    /// inside a read-only bind of the shared realization tree. Refused once the
+    /// tree has been read, before the helper binds anything.
+    #[test]
+    fn a_scope_beneath_a_whole_tree_projected_directory_is_refused_where_the_tree_is_read() {
+        let held = rootfs();
+        let nested = |node: &str| {
+            spec(held.path()).granting(vec![ScopeGrant::new(
+                ViewPath::new(node).unwrap(),
+                PathBuf::from("/views/w0/out"),
+                Writability::Writable,
+            )])
+        };
+
+        let conflicting = nested("/usr/local/out");
+        conflicting
+            .validate()
+            .expect("the specification alone cannot tell that /usr is projected");
+        let failure = projected_entries(&conflicting)
+            .expect_err("the realization supplies /usr, and it is bound read-only");
+        assert_eq!(failure.path(), held.path().join("usr"));
+        assert!(
+            failure.detail().contains(
+                "/usr/local/out is declared beneath the projected /usr, where its mount point \
+                 cannot be created because the projected userspace is read-only"
+            ),
+            "{failure}"
+        );
+
+        projected_entries(&nested("/app/out"))
+            .expect("this realization supplies no /app, so the scope stands on the tmpfs root");
+        projected_entries(&nested("/out"))
+            .expect("a top-level scope is created on the tmpfs root and overmounts what is there");
+        projected_entries(&nested("/etc"))
+            .expect("a scope at a projected path is an overmount, not a nested mount point");
+    }
+
+    /// The same rule between two projections: a placed projection beneath a
+    /// name the whole-tree form supplied has no mount point either, and the
+    /// pair is refused rather than discovered as an `EROFS`.
+    #[test]
+    fn a_projection_beneath_a_whole_tree_projected_directory_is_refused() {
+        let held = rootfs();
+        let root = held.path();
+        let stacked = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            Vec::new(),
+            Duration::from_secs(1),
+        )
+        .projecting(vec![
+            RuntimeProjection::new(root.to_path_buf(), PathBuf::from("/")),
+            RuntimeProjection::new(root.join("lib"), PathBuf::from("/usr/local/lib")),
+        ]);
+        stacked
+            .validate()
+            .expect("neither target settles it: /usr is the realization's own name");
+
+        let failure =
+            projected_entries(&stacked).expect_err("its mount point is inside read-only /usr");
+        assert_eq!(failure.path(), root.join("usr"));
+        assert!(
+            failure.detail().contains(
+                "the runtime projection at /usr/local/lib lies beneath the projected /usr"
+            ),
+            "{failure}"
+        );
+
+        let beside = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            Vec::new(),
+            Duration::from_secs(1),
+        )
+        .projecting(vec![
+            RuntimeProjection::new(root.to_path_buf(), PathBuf::from("/")),
+            RuntimeProjection::new(root.join("lib"), PathBuf::from("/nix/store/")),
+        ]);
+        beside
+            .validate()
+            .expect("a name the realization does not supply");
+        assert_eq!(
+            projected_entries(&beside).unwrap().len(),
+            8,
+            "the whole tree's seven entries and the placed one, none of them nested in another"
+        );
+    }
+
+    /// Creates a FIFO, which is the cheapest special file to make without
+    /// privilege and stands for the whole class a projection must refuse.
+    fn fifo(at: &Path) {
+        nix::unistd::mkfifo(
+            at,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .unwrap();
+    }
+
+    /// A read-only bind does not neutralize a special file: it reproduces one.
+    /// Whatever kind it is, it is refused where it was found rather than
+    /// projected as though it were an ordinary file.
+    #[test]
+    fn a_special_file_at_the_top_level_is_refused_rather_than_projected_as_a_file() {
+        let held = rootfs();
+        let root = held.path();
+        let pipe = root.join("pipe");
+        fifo(&pipe);
+
+        let failure =
+            projected_entries(&spec(root)).expect_err("a FIFO is not projectable userspace");
+        assert_eq!(failure.path(), pipe);
+        assert!(
+            failure.detail().contains("neither a regular file"),
+            "{failure}"
+        );
+        assert!(failure.detail().contains("FIFO, or socket"), "{failure}");
+
+        let named = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            Vec::new(),
+            Duration::from_secs(1),
+        )
+        .projecting(vec![RuntimeProjection::new(
+            pipe.clone(),
+            PathBuf::from("/opt/pipe"),
+        )]);
+        assert_eq!(
+            projected_entries(&named)
+                .expect_err("naming its own target does not make it projectable")
+                .path(),
+            pipe,
+            "the non-whole-tree form is classified by the same rule"
+        );
+    }
+
+    /// The defect a top-level check alone cannot see: a directory is bound
+    /// recursively, so a device node, FIFO, or socket anywhere beneath it
+    /// arrives inside the private root. The whole tree is walked before the
+    /// directory is accepted.
+    #[test]
+    fn a_special_file_nested_inside_a_projected_directory_is_refused() {
+        let held = rootfs();
+        let root = held.path();
+        fs::create_dir(root.join("usr").join("share")).unwrap();
+        let pipe = root.join("usr").join("share").join("pipe");
+        fifo(&pipe);
+
+        let failure = projected_entries(&spec(root))
+            .expect_err("a recursive bind would carry the FIFO in with the directory");
+        assert_eq!(failure.path(), pipe);
+        assert!(
+            failure.detail().contains("neither a regular file"),
+            "{failure}"
+        );
+
+        let named = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            Vec::new(),
+            Duration::from_secs(1),
+        )
+        .projecting(vec![RuntimeProjection::new(
+            root.join("usr"),
+            PathBuf::from("/usr"),
+        )]);
+        assert_eq!(
+            projected_entries(&named)
+                .expect_err("the same tree, named at its own target")
+                .path(),
+            pipe
+        );
+    }
+
+    /// The walk reads every directory beneath a projected one, so a subtree
+    /// that cannot be listed is the same all-or-nothing fact as a realization
+    /// that cannot be listed — named at the subtree, not at the root.
+    #[test]
+    fn a_subtree_that_cannot_be_listed_fails_the_whole_projection() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let held = rootfs();
+        let root = held.path();
+        let closed = root.join("usr").join("private");
+        fs::create_dir(&closed).unwrap();
+        let mut permissions = fs::metadata(&closed).unwrap().permissions();
+        permissions.set_mode(0o000);
+        fs::set_permissions(&closed, permissions.clone()).unwrap();
+
+        let failure = projected_entries(&spec(root)).expect_err("the walk cannot see inside it");
+
+        permissions.set_mode(0o755);
+        fs::set_permissions(&closed, permissions).unwrap();
+
+        assert_eq!(failure.path(), closed);
         assert!(failure.detail().contains("denied"), "{failure}");
     }
 

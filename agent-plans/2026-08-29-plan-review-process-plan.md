@@ -534,7 +534,32 @@ The scripts operate on PR-controlled JSON, so tests must cover hostile path/revi
 - Git revisions accepted only as full commit SHAs for Git-backed rounds;
 - no execution of `command` evidence;
 - no command substitution or path interpretation from record strings;
-- deterministic diagnostics naming the offending round/id.
+- deterministic diagnostics naming the offending round/id;
+- every check below is bounded by the pre-parse resource limits, so a hostile review history cannot exhaust the trusted verifier's time or memory before a single structural check runs.
+
+### Pre-parse resource limits
+
+The trusted `pull_request_target` verifier runs shell+`jq` over a PR-controlled review history with no other sandbox around it, so its own resource consumption is part of the trust boundary, not only its parsing correctness. Before any round file is parsed, the verifier walks the candidate review directory against a fixed, deterministic set of numeric limits and refuses the whole input with a clear diagnostic — naming the limit and the offending file — the moment any bound is exceeded. No round is parsed, and no `jq` invocation touches file content, until the walk completes clean.
+
+The limits (defaults below; each is a named constant at the top of `scripts/verify-plan-review.sh`, tunable without changing the check structure):
+
+- **round-file count** per review directory: 500;
+- **per-file size**: 1 MiB;
+- **total review-directory size**: 32 MiB;
+- **JSON nesting depth** (objects/arrays combined): 32;
+- **findings per round**: 200;
+- **evidence entries (`source`/`doc`/`command`) per finding**: 50;
+- **string field length** (any single JSON string value, including quotes/paths/messages): 8192 bytes.
+
+Enforcement notes:
+
+- file count and per-file/total size are checked with `find`/`stat` before any file is opened for parsing;
+- nesting depth is checked by a bounded, non-recursive-descent structural pass (`jq`'s own recursion is not trusted to fail safely on adversarial depth — the pre-check exists precisely so `jq` is never invoked on a file that could make it recurse unbounded) before the schema/semantic passes run;
+- findings-per-round and evidence-per-finding counts are read once via a single bounded `jq` query per file and compared against the limit before whole-history reconstruction begins, so reconstruction never iterates an attacker-chosen number of records;
+- string length is enforced as part of the same bounded structural pass that checks nesting depth, not as a separate re-scan;
+- verification never reparses the same round file more than once per invocation: the structural/limits pass, schema pass, and semantic/citation passes share one parsed representation per file rather than re-invoking `jq` per check, so per-file cost is linear in that file's (already bounded) size and the whole-history cost is linear in the (already bounded) round count.
+
+These are availability limits, not review-semantics limits: a review history that legitimately needs a larger bound is a process/tooling change to the named constants, reviewed like any other verifier change under §3.5's trusted-bootstrap rule, not a runtime override a candidate PR can request for itself.
 
 ### What the verifier deliberately cannot prove
 
@@ -759,7 +784,8 @@ Every implementation slice is red-first. Shell scripts are tested by `.test.sh` 
 
 ### R0 — process, immutable round schema, verifier, add-round
 
-- [ ] Write failing `scripts/verify-plan-review.test.sh` cases first. Cover at minimum: valid multi-round convergence; filename SHA-256 matching exact stored bytes; changed whitespace changing the raw-file hash without breaking schema interpretation; bad predecessor hash; malformed JSON/schema; wrong/unsupported process version; missing/gapped/duplicate round numbers; unknown vocabularies; duplicate finding ids; impossible/unknown lifecycle transitions; reopened finding that remains outstanding; false `converged` verdict; source quote mismatch; doc heading/quote mismatch; plan `content_hash` mismatch; review-content normalization accepting only status/check/deferred-marker bookkeeping; substantive prose/checklist change invalidating current-plan freshness; Capture-only round accepted structurally/convergently but refused by `--require-ci-verifiable`; a CRLF-mangled round failing with a line-ending diagnostic; a proposed Git revision whose pristine re-capture digest differs being refused attachment; `--candidate` accepting an unlinked finalized round and rejecting one placed in a `.review/` line; malicious path/revision/string inputs; and proof that `command` evidence is never executed.
+- [ ] Write failing `scripts/verify-plan-review.test.sh` cases first. Cover at minimum: valid multi-round convergence; filename SHA-256 matching exact stored bytes; changed whitespace changing the raw-file hash without breaking schema interpretation; bad predecessor hash; malformed JSON/schema; wrong/unsupported process version; missing/gapped/duplicate round numbers; unknown vocabularies; duplicate finding ids; impossible/unknown lifecycle transitions; reopened finding that remains outstanding; false `converged` verdict; source quote mismatch; doc heading/quote mismatch; plan `content_hash` mismatch; review-content normalization accepting only status/check/deferred-marker bookkeeping; substantive prose/checklist change invalidating current-plan freshness; Capture-only round accepted structurally/convergently but refused by `--require-ci-verifiable`; a CRLF-mangled round failing with a line-ending diagnostic; a proposed Git revision whose pristine re-capture digest differs being refused attachment; `--candidate` accepting an unlinked finalized round and rejecting one placed in a `.review/` line; malicious path/revision/string inputs; proof that `command` evidence is never executed; and one case per §6 pre-parse resource limit (round-file count, per-file size, total directory size, JSON nesting depth, findings-per-round, evidence-per-finding, string length) each refused with a diagnostic naming the limit before any `jq` parse of the offending content.
+- [ ] Implement the §6 pre-parse resource-limit pass as the verifier's first stage: named, tunable constants at the top of the script; file-count/size checks via `find`/`stat` before any parse; a bounded non-recursive-descent structural pass enforcing nesting depth and string length; a single bounded `jq` query per file enforcing findings/evidence counts before whole-history reconstruction runs; and no round file parsed more than once per invocation.
 - [ ] Write `workflows/plan-review/PROCESS.md` from §2 and pin an explicit process/schema version relationship.
 - [ ] Write `workflows/plan-review/round.schema.json` for one round body, including the process-version field and documenting the frozen serialization convention beside it. Do not add a self-hash field or restrict ordinary JSON merely to emulate JCS.
 - [ ] Add `.gitattributes` declaring only immutable review artifacts byte-exact (`agent-plans/*.review/*.json -text` and `workflows/plan-review/acceptance/**/*.json -text`), with a test proving a CRLF-mangled round fails verification with a line-ending diagnostic.
@@ -846,6 +872,7 @@ Complete when all of the following are true:
 - round hashing never requires a second JCS/canonical semantic encoder and is documented as repository integrity rather than GIWRI semantic content identity;
 - round records identify the governing process/schema contract and verifier behavior refuses unsupported versions rather than silently reinterpreting them;
 - the verifier reconstructs finding lifecycle across the whole review line, including reopenings, and refuses false convergence;
+- the verifier rejects a review history exceeding any §6 pre-parse resource limit (round-file count, per-file/total byte size, JSON nesting depth, findings-per-round, evidence-per-finding, string length) with a diagnostic naming the limit, before parsing the offending content, and never reparses a round file more than once per invocation;
 - `--require-converged` expresses convergence alone, while `--require-ci-verifiable` separately expresses whether repository CI can mechanically re-check the evidence;
 - repository evidence citations are mechanically checked against the exact reviewed snapshot wherever the verifier has authoritative access to those bytes;
 - a GIWRI-native round records `project.capture` as authoritative reviewed input provenance and never invents Git correspondence from later `HEAD` state; where a Git revision is attached, a pristine checkout of it re-captures to the same `tree:` digest;

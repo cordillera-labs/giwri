@@ -4,9 +4,12 @@
 # rather than by an honour-system sentence.
 
 [advisories]
-# Fail on any RustSec advisory or unmaintained crate in the graph.
+# Fail on any RustSec advisory or unmaintained crate in the graph. Explicit
+# rather than relying on the tool default, so the policy this comment
+# describes is the policy actually enforced.
 version = 2
 yanked = "deny"
+unmaintained = "all"
 
 [licenses]
 # The workspace is Apache-2.0. Every dependency must carry a license on this

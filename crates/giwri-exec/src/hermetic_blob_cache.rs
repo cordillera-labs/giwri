@@ -44,7 +44,11 @@
 //! # Trusted only after re-hashing
 //!
 //! [`BlobCache::held`] re-hashes what it finds before answering `true`, and
-//! removes an entry whose bytes disagree with its own name. The spike provoked
+//! removes an entry whose bytes disagree with its own name. Convergence obeys
+//! the same law: a writer that finds its name taken re-hashes the winner
+//! before agreeing it lost, and a published tree is reused only when the name
+//! is a directory here rather than a link to one elsewhere. A name is
+//! evidence of nothing until what wears it has been read. The spike provoked
 //! exactly this by appending seven bytes to a cached blob (§6.2): the entry
 //! must be caught and refetched, never used. A cache that trusted its own file
 //! names would be a way for corruption to become a realization.
@@ -170,14 +174,19 @@ impl BlobCache {
     /// materialization.
     ///
     /// Publication is create-if-absent: the complete temporary is linked to
-    /// the final name, and a writer that finds the name already taken has
-    /// been beaten to identical content and discards its own copy.
+    /// the final name, and a writer that finds the name already taken reads
+    /// what took it before agreeing it was beaten. A taken name is only a
+    /// winner when it holds a regular file whose complete bytes hash to
+    /// `digest`; anything else standing there — a directory, a link, bytes
+    /// that disagree — is a fault, because this answers a path a realization
+    /// will read without re-hashing it.
     ///
     /// # Errors
     ///
     /// Returns [`io::ErrorKind::InvalidData`] when `bytes` do not hash to
-    /// `digest`, and the operating system's own refusal when the entry cannot
-    /// be written or published.
+    /// `digest`, and when the name is held by something that is not the blob
+    /// it promises; and the operating system's own refusal when the entry
+    /// cannot be written or published.
     pub(crate) fn store(&self, digest: &OciDigest, bytes: &[u8]) -> io::Result<PathBuf> {
         if sha256_of(bytes) != digest.as_str() {
             return Err(io::Error::new(
@@ -191,7 +200,9 @@ impl BlobCache {
         fs::write(&partial, bytes)?;
         let linked = fs::hard_link(&partial, &published);
         drop(fs::remove_file(&partial));
-        linked.or_else(already_published)?;
+        if let Err(refused) = linked {
+            already_published(&published, digest, refused)?;
+        }
         Ok(published)
     }
 
@@ -246,19 +257,68 @@ impl BlobCache {
     /// construction, because it was renamed into place only once it was.
     /// Re-walking every extracted file to answer it would cost more than
     /// materializing the tree again.
+    ///
+    /// It must be a directory *itself*, not a link leading to one. The answer
+    /// is both the provider's reuse decision and the losing publisher's
+    /// winner check, and the path it blesses becomes the userspace a Waking
+    /// runs against.
     pub(crate) fn materialized(&self, digest: &OciDigest) -> bool {
         let path = self.root_filesystem(digest);
-        path.is_dir() && fs::read_dir(&path).is_ok_and(|mut entries| entries.next().is_some())
+        is_directory_itself(&path)
+            && fs::read_dir(&path).is_ok_and(|mut entries| entries.next().is_some())
     }
 }
 
-/// Reads a refused link as convergence when the name was already taken —
-/// another writer published identical content first — and as the refusal it
-/// is otherwise.
-fn already_published(refused: io::Error) -> io::Result<()> {
-    (refused.kind() == io::ErrorKind::AlreadyExists)
-        .then_some(())
-        .ok_or(refused)
+/// Reads a refused link as convergence when the name was already taken *and*
+/// what took it is the blob the name promises, and as a refusal otherwise.
+///
+/// A taken name is not by itself a winner. `link` refuses an existing name
+/// whatever stands there — a directory, a symlink, a file of somebody else's
+/// bytes, the truncated remains of a crash under an older layout — and
+/// [`BlobCache::store`] answers this path to a caller that will read it
+/// without hashing it again. So the winner is read back and re-hashed here,
+/// which is the same law [`BlobCache::held`] applies to a cache hit.
+///
+/// What is refused is left exactly where it is. Removing it and retrying
+/// would race a concurrent writer whose freshly linked, entirely valid object
+/// is briefly indistinguishable from stale state; a refusal a caller can read
+/// and refetch behind costs one transfer, and destroys nothing.
+fn already_published(published: &Path, digest: &OciDigest, refused: io::Error) -> io::Result<()> {
+    if refused.kind() != io::ErrorKind::AlreadyExists {
+        return Err(refused);
+    }
+    if holds_blob(published, digest) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{} is already held by something that does not hash to {digest}",
+            published.display()
+        ),
+    ))
+}
+
+/// Whether `path` is itself a regular file whose complete bytes hash to
+/// `digest`.
+///
+/// The metadata is read without following links: a symlink wearing a blob's
+/// name is not that blob, however good the bytes at the other end are, because
+/// what the name points at can be changed under a reader that trusted it.
+fn holds_blob(path: &Path, digest: &OciDigest) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|entry| entry.is_file())
+        && fs::read(path).is_ok_and(|bytes| sha256_of(&bytes) == digest.as_str())
+}
+
+/// Whether `path` is itself a directory, rather than something that merely
+/// leads to one.
+///
+/// A published tree becomes a Waking's userspace, so following a link here
+/// would let an arbitrary host directory wear a manifest's name and be
+/// realized as its root filesystem. The rename that publishes a tree protects
+/// the moment of publication; this protects every reading after it.
+fn is_directory_itself(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir())
 }
 
 /// The digest as one path component: `sha256:0f…` becomes `sha256-0f…`.
@@ -435,6 +495,115 @@ mod tests {
 
         assert!(cache.store(&digest, b"layer bytes").is_ok());
         assert_eq!(cache.held(&digest), Some(stored));
+    }
+
+    /// A name already holding the very bytes being stored is the ordinary
+    /// convergence: the winner is read back, re-hashed, and accepted.
+    #[test]
+    fn a_name_already_holding_the_same_bytes_converges() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"layer bytes");
+        fs::create_dir_all(cache.root.join(BLOBS)).expect("a writable cache");
+        fs::write(cache.blob(&digest), b"layer bytes").expect("a winner published first");
+
+        let stored = cache
+            .store(&digest, b"layer bytes")
+            .expect("converges rather than failing");
+        assert_eq!(stored, cache.blob(&digest));
+        assert_eq!(cache.held(&digest), Some(stored));
+        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+    }
+
+    /// A name already taken by bytes that are not the ones it names is not a
+    /// winner to converge on: acquisition refuses rather than answering a path
+    /// whose content disagrees with its own name. The foreign entry is left
+    /// where it is — removing it could destroy a concurrent writer's object.
+    #[test]
+    fn a_name_already_holding_foreign_bytes_is_never_read_as_convergence() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"layer bytes");
+        fs::create_dir_all(cache.root.join(BLOBS)).expect("a writable cache");
+        fs::write(cache.blob(&digest), b"somebody else's bytes").expect("writable");
+
+        let refused = cache
+            .store(&digest, b"layer bytes")
+            .expect_err("a path whose bytes disagree with its name is never handed back");
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        assert!(refused.to_string().contains(digest.as_str()));
+        assert_eq!(
+            fs::read(cache.blob(&digest)).unwrap(),
+            b"somebody else's bytes",
+            "a refusal removes nothing: the entry could be another writer's live object"
+        );
+        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+
+        // Nor is an entry that cannot be read at all: unread bytes are never
+        // bytes that agree with their name.
+        fs::set_permissions(cache.blob(&digest), fs::Permissions::from_mode(0o000))
+            .expect("the entry is ours");
+        assert_eq!(
+            cache
+                .store(&digest, b"layer bytes")
+                .expect_err("what cannot be re-hashed is never converged on")
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        fs::set_permissions(cache.blob(&digest), fs::Permissions::from_mode(0o644))
+            .expect("restored");
+    }
+
+    /// Nor is a directory standing where a blob's name belongs: a blob is a
+    /// file, and anything else at that name is a fault, not a winner.
+    #[test]
+    fn a_directory_standing_at_a_blob_name_is_never_read_as_convergence() {
+        let (_directory, cache) = cache();
+        let digest = digest_of(b"layer bytes");
+        fs::create_dir_all(cache.blob(&digest)).expect("a directory where a blob would be");
+
+        let refused = cache
+            .store(&digest, b"layer bytes")
+            .expect_err("only a regular file can be the blob its name promises");
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        assert!(cache.blob(&digest).is_dir(), "a refusal removes nothing");
+        assert!(residue_in(&cache.root.join(BLOBS)).is_empty());
+    }
+
+    /// A symlink wearing a published tree's name is not that tree. Following
+    /// it would make an arbitrary host directory the userspace a realization
+    /// runs against, so neither the reuse question nor the losing publisher's
+    /// winner check may follow it.
+    #[test]
+    fn a_symlink_wearing_a_root_filesystem_name_is_not_materialized() {
+        let (directory, cache) = cache();
+        let digest = digest_of(b"a manifest");
+        let elsewhere = directory.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).expect("a directory somewhere else");
+        fs::write(elsewhere.join("bin"), b"host userspace").expect("writable");
+        fs::create_dir_all(cache.root.join(ROOTS)).expect("a writable cache");
+        std::os::unix::fs::symlink(&elsewhere, cache.root_filesystem(&digest))
+            .expect("the cache is ours");
+
+        assert!(
+            !cache.materialized(&digest),
+            "a link to a directory is not a directory published here"
+        );
+
+        let staging = cache.staging(&digest).expect("a writable cache");
+        fs::write(staging.join("bin"), b"userspace").expect("writable");
+        drop(
+            cache
+                .publish(&staging, &digest)
+                .expect_err("a symlink is never the winner a loser converges on"),
+        );
+        assert!(
+            staging.join("bin").exists(),
+            "a refused publication discards nothing"
+        );
+        assert_eq!(
+            fs::read(elsewhere.join("bin")).unwrap(),
+            b"host userspace",
+            "and disturbs nothing outside the cache"
+        );
     }
 
     /// An entry that cannot be read at all is not held, and this answers
@@ -748,6 +917,14 @@ mod tests {
         );
         assert!(is_dead_residue("sha256-0f.partial.garbage"));
         assert!(process_exists(std::process::id()));
+
+        let refused = already_published(
+            Path::new("/cache/blobs/sha256-0f"),
+            &digest,
+            io::Error::from(io::ErrorKind::PermissionDenied),
+        )
+        .expect_err("a refusal that is not a taken name is the refusal it is");
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
 
         assert_eq!(file_name_of(Path::new("/")), String::new());
         assert_eq!(

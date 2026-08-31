@@ -33,6 +33,7 @@ pub struct InitPayload {
 /// uncommenting it (with real values) must always yield a configuration the
 /// current schema accepts.
 fn starter_configuration(name: &str) -> String {
+    let name = escape_toml_basic_string(name);
     format!(
         r#"# giwri project configuration.
 #
@@ -95,6 +96,46 @@ fn implied_name(project_root: &Path) -> String {
     )
 }
 
+/// Escapes `value` as the body of a TOML basic string (the quotes are not
+/// included).
+///
+/// The project label is a free-form human description (see [`Project::name`]
+/// in `giwri-definition`), not a constrained identity, so any string is
+/// representable — the starter configuration only needs to spell it back as
+/// valid TOML rather than splicing it in raw. Backslashes and double quotes
+/// are escaped, and control characters (including newlines and tabs) are
+/// escaped either by their short form or as a `\u00XX` escape, matching the
+/// TOML basic-string grammar.
+fn escape_toml_basic_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\u{8}' => escaped.push_str("\\b"),
+            '\t' => escaped.push_str("\\t"),
+            '\n' => escaped.push_str("\\n"),
+            '\u{c}' => escaped.push_str("\\f"),
+            '\r' => escaped.push_str("\\r"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                use std::fmt::Write as _;
+                write!(escaped, "\\u{:04X}", c as u32).expect("a String accepts every write");
+            }
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+/// The one spelling of "this configuration could not be written", shared by
+/// the create fallback and the write itself so both failures read alike.
+fn unwritable(configuration: &std::path::Path, source: &std::io::Error) -> GiwriError {
+    GiwriError::from(CliError::new(
+        configuration.display().to_string(),
+        CliErrorKind::UnwritableProjectConfiguration(source.to_string()),
+    ))
+}
+
 fn summary_line(payload: &InitPayload) -> String {
     format!(
         "initialized project '{}': {} written",
@@ -117,20 +158,29 @@ pub fn run(json: bool, project_root: &Path) -> Result<String, GiwriError> {
         )));
     }
     let configuration = project_root.join("giwri.toml");
-    if configuration.exists() {
-        return Err(GiwriError::from(CliError::new(
-            configuration.display().to_string(),
-            CliErrorKind::ProjectAlreadyInitialized,
-        )));
-    }
-
     let name = implied_name(project_root);
-    std::fs::write(&configuration, starter_configuration(&name)).map_err(|source| {
-        GiwriError::from(CliError::new(
-            configuration.display().to_string(),
-            CliErrorKind::UnwritableProjectConfiguration(source.to_string()),
-        ))
-    })?;
+
+    // Create the file atomically: `create_new` fails with `AlreadyExists`
+    // when anything is already at that path — including a dangling symlink,
+    // which on Linux `create_new` refuses rather than following (unlike a
+    // separate `exists()` check, which follows symlinks and would report a
+    // dangling one as absent). That refusal is the single authority for
+    // "already initialized"; there is no separate pre-check, so there is no
+    // TOCTOU window between checking and writing.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&configuration)
+        .and_then(|mut file| {
+            std::io::Write::write_all(&mut file, starter_configuration(&name).as_bytes())
+        })
+        .map_err(|source| match source.kind() {
+            std::io::ErrorKind::AlreadyExists => GiwriError::from(CliError::new(
+                configuration.display().to_string(),
+                CliErrorKind::ProjectAlreadyInitialized,
+            )),
+            _ => unwritable(&configuration, &source),
+        })?;
 
     let payload = InitPayload {
         project: name,
@@ -265,5 +315,85 @@ mod tests {
     #[test]
     fn a_nameless_root_still_names_its_project() {
         assert_eq!(implied_name(Path::new("/")), "project");
+    }
+
+    /// A dangling `giwri.toml` symlink must never be followed: `init` refuses
+    /// exactly as it would for a real existing configuration, and the link's
+    /// target is never created or truncated.
+    #[test]
+    fn a_dangling_configuration_symlink_is_refused_without_following_it() {
+        use std::os::unix::fs::symlink;
+        let root = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let target = outside.path().join("escaped.toml");
+        assert!(!target.exists());
+        symlink(&target, root.path().join("giwri.toml")).unwrap();
+
+        let error = run(false, root.path()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "project_already_initialized"
+        );
+        assert!(
+            !target.exists(),
+            "the dangling symlink's target must never be created by init"
+        );
+    }
+
+    /// The plain existing-file case (no symlink involved) still refuses, now
+    /// via the atomic-create path rather than a separate `exists()` check.
+    #[test]
+    fn init_still_refuses_a_plain_existing_configuration() {
+        let root = TempDir::new().unwrap();
+        fs::write(root.path().join("giwri.toml"), "not a real config").unwrap();
+        let error = run(false, root.path()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "project_already_initialized"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("giwri.toml")).unwrap(),
+            "not a real config",
+            "an existing file's content must never be overwritten"
+        );
+    }
+
+    /// A quote in the directory name must not break out of the TOML string:
+    /// the written configuration still parses, and the name round-trips.
+    #[test]
+    fn a_quote_bearing_directory_name_escapes_into_valid_toml() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("we\"ird");
+        fs::create_dir(&root).unwrap();
+        let rendered = run(false, &root).unwrap();
+        assert!(rendered.contains("initialized project"));
+        let written = fs::read_to_string(root.join("giwri.toml")).unwrap();
+        let config = ProjectConfig::parse(&written)
+            .expect("an escaped quote in the name must still parse as valid TOML");
+        assert_eq!(config.project.name, "we\"ird");
+    }
+
+    /// A newline (and other control characters) in the directory name must be
+    /// escaped rather than splicing a raw line break into the TOML string.
+    /// Every short-form escape arm, plus the numeric fallback, spelled out
+    /// and parsed back.
+    #[test]
+    fn every_control_escape_form_round_trips() {
+        let name = "a\u{8}b\tc\u{c}d\re\u{1}f";
+        assert_eq!(escape_toml_basic_string(name), "a\\bb\\tc\\fd\\re\\u0001f");
+        let configuration = starter_configuration(name);
+        let parsed = giwri_definition::ProjectConfig::parse(&configuration)
+            .expect("every escaped control character parses back");
+        assert_eq!(parsed.project.name, name);
+    }
+
+    #[test]
+    fn a_newline_bearing_name_is_escaped() {
+        assert_eq!(escape_toml_basic_string("a\nb"), "a\\nb");
+        assert_eq!(escape_toml_basic_string("a\\b\"c"), "a\\\\b\\\"c");
+        assert_eq!(escape_toml_basic_string("a\u{1}b"), "a\\u0001b");
+
+        let config = ProjectConfig::parse(&starter_configuration("line\nbreak")).unwrap();
+        assert_eq!(config.project.name, "line\nbreak");
     }
 }

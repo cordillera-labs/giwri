@@ -49,7 +49,7 @@
 use giwri_definition::ViewPath;
 use giwri_sandbox::{
     Availability, DeliveredSecret, LinuxNamespaceSandbox, RuntimeProjection, Sandbox, SandboxSpec,
-    ScopeGrant, SecretDelivery, TerminalOutcome, Writability, probe,
+    ScopeGrant, SecretDelivery, TerminalOutcome, UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -90,14 +90,41 @@ fn kernel_sandbox(criterion: &str) -> Option<LinuxNamespaceSandbox> {
 }
 
 /// Always runs, always asserts: the fact that keeps every skip above honest.
+///
+/// A skip is only legitimate when the host is what refused. These five reasons
+/// name a host facility an operator controls — no helper binary, a helper the
+/// host will not confine, no unprivileged user namespace (the `AppArmor`
+/// default this repository develops on), a namespace whose mount topology the
+/// host forbids, or a kernel without enforcing Landlock. Every other reason —
+/// a protocol mismatch, a helper that died mid-setup, a probe that failed
+/// somewhere naming no host facility — is GIWRI's own defect wearing an
+/// unavailability's clothes, and it fails this binary rather than skipping it
+/// silently.
 #[test]
 fn availability_is_measured() {
+    const HOST_LIMITATIONS: [UnavailableReason; 5] = [
+        UnavailableReason::HelperMissing,
+        UnavailableReason::HelperUnconfined,
+        UnavailableReason::UsernsDenied,
+        UnavailableReason::MountDenied,
+        UnavailableReason::LandlockUnavailable,
+    ];
+
     match availability() {
         Availability::Available => {
             println!("this host provides unprivileged kernel-enforced isolation");
         }
         Availability::Unavailable(unavailability) => {
             println!("fail-closed — {unavailability}");
+            assert!(
+                HOST_LIMITATIONS.contains(&unavailability.reason()),
+                "the criteria below skip for a host limitation, and {:?} is not one: {unavailability}",
+                unavailability.reason()
+            );
+            assert!(
+                !unavailability.diagnosis().is_empty(),
+                "an unavailability an operator cannot act on is not a diagnosis: {unavailability}"
+            );
         }
     }
 }

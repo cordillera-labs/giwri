@@ -160,13 +160,20 @@ facilities are excluded from a whole-tree projection outright rather than mounte
 over it, because GIWRI writes *into* `/dev` and into the secret facility while
 building the root and cannot write into a read-only bind of an image's own `./dev`;
 a materialized scope is not excluded, because binding it over its projected path
-is an ordinary overmount. Three arrangements are refused before anything is
+is an ordinary overmount. Five arrangements are refused before anything is
 launched rather than discovered halfway through building a root: a projection
 that would cover a GIWRI facility, one that would sit beneath a facility and be
-hidden by it, and a materialized filesystem scope declared *beneath* a projected
-path, whose mount point would have to be created inside read-only userspace.
-An effect-authority label that materializes no object does not enter that mount
-precedence relation.
+hidden by it, a materialized filesystem scope declared *beneath* a projected
+path — whole-tree projections included, judged against the expanded top-level
+entries the realization actually ships — whose mount point would have to be
+created inside read-only userspace, two projections whose normalized targets
+stand in an ancestor/descendant relation and so could not both survive the
+mount ordering, and a projection carrying anything other than directories,
+regular files, and symlinks: a device node, FIFO, or socket anywhere in a
+projected tree — the walk inspects it entirely before accepting it — is host
+authority no read-only bind neutralizes, and is refused with the object's mode
+named. An effect-authority label that materializes no object does not enter
+that mount precedence relation.
 
 The projection is read-only without exception, and the second `MS_RDONLY` remount
 matters more here than anywhere else: the realization's tree is engine-private and
@@ -178,12 +185,14 @@ it omits upwards, and is recorded as `SandboxKind::Unsandboxed`, but running a
 payload against the host's own `/usr` while its Waking records a hermetic
 realization would make the recorded Runtime a fiction.
 
-`runtime` is a version-2 request field rather than a version bump. A request that
-carries none is byte-identical to what version 2 already carried, the transport and
-escaping are unchanged, and the decoder's vocabulary is closed — a helper of an
-older build handed a `runtime` line refuses at the `protocol-decode` step before
-creating a namespace, so the failure a version bump exists to prevent (a helper
-silently ignoring authority it does not understand) is unreachable.
+`runtime` is an ordinary request field that claimed no protocol revision of its
+own. A request that carries none is byte-identical to one without the field, the
+transport and escaping are unchanged, and the decoder's vocabulary is closed — a
+helper of an older build handed a `runtime` line refuses at the `protocol-decode`
+step before creating a namespace, so the failure a version bump exists to prevent
+(a helper silently ignoring authority it does not understand) is unreachable.
+The protocol's actual revisions are the transport moves: the request onto the
+standard-input pipe, and the payload-started marker between request and report.
 
 **The ephemeral secret facility is a mount, not a copy.** A Waking whose Runtime
 declares a file-delivered secret gets one more GIWRI-created `tmpfs`, mounted
