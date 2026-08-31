@@ -1,0 +1,19 @@
+[package]
+name = "giwri-complexity"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Report-only complexity metrics for GIWRI: modified and classic cyclomatic per function."
+
+[[bin]]
+name = "giwri-complexity"
+path = "src/main.rs"
+
+[dependencies]
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+walkdir = "2"
+
+# Its own workspace: a report-only dev tool, out of the stable engine workspace
+# like lints/giwri_lints, so it never touches the coverage gate or forbid-unsafe.
+[workspace]
