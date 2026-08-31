@@ -1,15 +1,15 @@
 {
   "subsystem": "Core Domain and Definitions",
   "specialization": "Maintainability & Patterns",
-  "summary": "The changes centralize several domain contracts effectively. One maintainability hazard remains: closed-vocabulary encoding tables are described as compiler-checked but are not exhaustive, so future enum extensions can silently produce invalid canonical keywords.",
+  "summary": "The new domain types are documented and mostly follow consistent local patterns. The definition crate now adds a runtime JSON dependency, increasing the dependency and supply-chain surface and should be treated as an explicit architectural choice.",
   "findings": [
     {
       "claim_id": "CDD-M1",
-      "title": "Vocabulary tables are not actually exhaustive",
+      "title": "[New Dependency] Runtime serde_json dependency added to the definition crate",
       "severity": "Minor",
-      "location": "crates/giwri-definition/src/authority_envelope.rs",
-      "description": "The module says the fixed-size arrays let the compiler check that every enum variant is covered, but Rust only checks the declared array length; it does not compare the table entries with an enum. Adding a new variant without updating a table therefore compiles, and keyword() returns the empty string for that variant. The resulting canonical record can contain an empty vocabulary value and acquire an identity rather than failing at the extension point. The tests iterate the tables themselves, so they also do not detect a newly added enum variant omitted from a table.",
-      "suggestion": "Use exhaustive match functions for each enum (or a macro that generates both the enum-to-keyword match and the reverse table), so adding a variant causes a compile error until its spelling is defined. At minimum, add explicit tests over every enum variant and make an unmapped value return a typed error instead of an empty string."
+      "location": "crates/giwri-definition/Cargo.toml:17",
+      "description": "The change adds `serde` and `serde_json` as normal dependencies of `giwri-definition` so `CanonicalJson::parse` can scan external JSON. This is a new runtime/library dependency for the crate, not merely a test dependency: it expands the build graph, transitive supply-chain surface, and long-term compatibility obligations of the canonical-identity layer. Because this crate defines bytes that are digested as identity, upgrades to the parser can also affect accepted input and error behavior even when the handwritten encoder is unchanged. The dependency is reasonable for the stated parser, but it should be recorded and governed as part of the canonicalization contract rather than treated as an incidental implementation detail.",
+      "suggestion": "Document the dependency and its version/upgrade policy alongside the canonicalization contract, and keep conformance tests running against the supported serde_json versions. If the intended architecture is to minimize runtime dependencies in the identity layer, isolate JSON scanning behind a small adapter or use the already-approved workspace parser consistently."
     }
   ]
 }

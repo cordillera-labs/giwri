@@ -2,38 +2,39 @@
 
 **PR:** #40 by @AlexSCFraser
 **Branch:** code-review-pr-40
-**Reviewed:** 8f02d24964 (branch tip) against af99149d1f (merge base with origin/main)
+**Reviewed:** 4402b023ea (branch tip) against af99149d1f (merge base with origin/main)
 **Merge Base:** `af99149d1f0ed047fe43c08d8c03e13f3285b3ac`
 **Date:** 2026-08-30
-**Files changed:** 164
+**Files changed:** 218
 
 ## Executive Summary
 
-This PR needs changes before merge. Validation confirmed 19 finding(s), including 1 critical and 13 major issue(s), so the risk is not limited to auditor noise.
+This PR needs changes before merge. Validation confirmed 24 finding(s), including 1 critical and 14 major issue(s), so the risk is not limited to auditor noise.
 
-Validation summary: 19 validated, 4 fallback redispatch, 5 review limitations.
+Validation summary: 24 validated, 2 dismissed, 4 fallback redispatch, 6 review limitations. Dismissed claims were excluded from the final findings and should not drive the merge recommendation.
 
 Recommendation: needs changes before merge.
 
-- **[SHI-S1]** A user-controlled helper can spoof the availability probe and bypass isolation (Sandbox and Host Integration) — Critical
-- **[CWD-F1]** Event-stream write failures are silently ignored (CLI Workflows and Diagnostics) — Major
-- **[CDD-F1]** Public canonical-object constructor permits duplicate members (Core Domain and Definitions) — Major
-- **[CDD-F2]** Integral reader saturates large JSON numbers into a false i64 (Core Domain and Definitions) — Major
-- **[DSH-F1]** Decoder accepts non-canonical control characters and negative zero (Durable Storage and History) — Major
-- **[ERE-F2]** AttemptCoordinates permits contradictory first-attempt metadata (Execution and Recovery Engine) — Major
-- **[ERE-F1]** Safe ambiguous retry can reuse the exhausted ordinal (Execution and Recovery Engine) — Major
-- **[ERE-F3]** Harvested symlink evidence is stored in the file-content domain (Execution and Recovery Engine) — Major
-- **[ERE-S1]** Terminal records can be admitted without an authorized Waking (Execution and Recovery Engine) — Major
-- **[SHI-F2]** The Linux-only helper binary is still compiled on non-Linux targets (Sandbox and Host Integration) — Major
-- **[SHI-F1]** Nested scopes can fail when a parent is mounted before its child (Sandbox and Host Integration) — Major
-- **[SHI-S2]** Scope source validation and binding are vulnerable to path races (Sandbox and Host Integration) — Major
-- **[WPV-M3]** Roadmap declares M2 implemented despite documented unfulfilled gates (Workspace Plans and Verification) — Major
+- **[SHI-S1]** Untrusted helper paths can bypass the claimed isolation boundary (Sandbox and Host Integration) — Critical
+- **[CDD-S1]** ProjectPath bindings bypass the reserved engine-private root (Core Domain and Definitions) — Major
+- **[DSH-F1]** establish_grimoire accepts a non-root or mismatched root (Durable Storage and History) — Major
+- **[DSH-S1]** Registry admissions are not checked against the record digest domain (Durable Storage and History) — Major
+- **[DSH-F2]** The decoder accepts non-canonical object member order (Durable Storage and History) — Major
+- **[ERE-F3]** The recorded execution envelope drops resolved-view semantics (Execution and Recovery Engine) — Major
+- **[ERE-F1]** Terminal groups do not validate or preserve resolution references (Execution and Recovery Engine) — Major
+- **[ERE-F2]** Harvested symlinks are preserved in the file-content domain (Execution and Recovery Engine) — Major
+- **[ERE-S1]** Terminal authorization does not bind a decoded Waking to its registry key (Execution and Recovery Engine) — Major
+- **[SHI-F1]** Recursive read-only remount disables writable nested scopes (Sandbox and Host Integration) — Major
+- **[SHI-S2]** The helper does not validate decoded requests before mounting them (Sandbox and Host Integration) — Major
+- **[SHI-F2]** A reportless helper termination is recorded as a payload outcome (Sandbox and Host Integration) — Major
+- **[WPV-M5]** Canonical review skill is resolved from an external sibling path (Workspace Plans and Verification) — Major
+- **[WPV-M4]** Sandbox spike reports all criteria satisfied despite explicit failures and caveats (Workspace Plans and Verification) — Major
 - **[WPV-M2]** Architecture-check method exemption admits arbitrary local `commit` calls (Workspace Plans and Verification) — Major
 
 **Validated findings by severity:**
 - Critical: 1
-- Major: 13
-- Minor: 5
+- Major: 14
+- Minor: 9
 - Trivial: 0
 
 ## Review Limitations
@@ -75,217 +76,260 @@ Recommendation: needs changes before merge.
 - **Details:** Merged pre-read was kept as the default cost tier; omitted files were not reviewed by read-on-demand tools.
 - **Recommendation:** Rerun with --cascade-routing for broader auditor context
 
+### Default pre-read omitted part of the subsystem context
+- **Subsystem:** Workspace Plans and Verification
+- **Type:** default-pre-read-truncated
+- **Mode:** default-pre-read
+- **Details:** Merged pre-read was kept as the default cost tier; omitted files were not reviewed by read-on-demand tools.
+- **Recommendation:** Rerun with --cascade-routing for broader auditor context
+
+---
+
+## CLI Workflows and Diagnostics (CLI)
+
+Command-line entry points, user-facing workflows, error/reporting infrastructure, provenance output, and CLI integration tests.
+
+### Validated Findings
+
+**[CLI-M1] [New Dependency] tempfile is promoted to a runtime dependency** — Minor
+- **Location:** crates/giwri-cli/Cargo.toml:25
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The change removes tempfile from [dev-dependencies] and adds it to [dependencies] in crates/giwri-cli/Cargo.toml. This is a real production dependency change: the accompanying comment states that awaken uses TempDir to stage a private execution workspace and relies on its drop behavior for cleanup, so the dependency is needed by runtime code rather than tests alone. Promoting it increases the CLI's resolved and shipped dependency/supply-chain surface and should be treated as an intentional packaging and reproducibility decision. The concern is minor because the dependency is directly justified by the runtime cleanup requirement; retain it if TempDir is the required guarantee, and document or validate the production dependency as part of package review.
+
+**[CLI-F3] Event-stream write failures are silently ignored** — Minor
+- **Location:** crates/giwri-cli/src/awaken_command.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The concern is valid. In crates/giwri-cli/src/awaken_command.rs, write_event constructs an event and then explicitly discards the result of writeln!(out, ...). Both ActivationDecider::decide and skip call write_event and return Ok afterward, so a broken stdout pipe or any other sink error cannot reach traverse or run. The command may therefore report a successful or otherwise authoritative execution while its NDJSON stream is truncated. The issue is appropriately minor because it affects event delivery and observability rather than the execution records or disposition itself. write_event should return io::Result<()>, and decide/skip should propagate that failure through the existing ExecError path so output failure makes the invocation fail.
+
+**[CLI-F1] Awaken payload reports invocation arguments instead of effective entries** — Minor
+- **Location:** crates/giwri-cli/src/awaken_command.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The payload's `entries` field is populated from the raw `entry` slice (`entry.to_vec()`), while traversal receives a deduplicated `BTreeSet` and is responsible for automatic selection. Consequently, when a Ritual has one declared entry and the caller supplies no `--entry`, traversal can visit and execute that entry but the terminal payload reports `entries: []`. Repeated duplicate `--entry` values have the inverse mismatch: traversal executes the entry once because the set deduplicates it, while the payload preserves duplicates. The visit list shows what was visited but does not provide the effective selected-entry set directly, so machine consumers cannot use `entries` as a reliable account of the entries selected for execution. The concern is therefore valid and minor because execution itself is not changed, but the machine-readable diagnostic is misleading. The payload should be built from the resolved/effective entry selection (with raw arguments retained separately only if that distinction is intentional), and tests should cover implicit single-entry selection and duplicate arguments.
+
+**[CLI-F2] Execution commands bypass configured Capture warnings** — Minor
+- **Location:** crates/giwri-cli/src/execute.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The concern is present in crates/giwri-cli/src/execute.rs. The shared project configuration path calls load_project followed by capture_warnings only after document-command resolution, so it applies to validate, inspect, and static why. The execution-surface branches return earlier: awaken initializes an empty warning vector and only receives warnings produced by awaken_command, while capture and publish call their command runners and pass Vec::new() to report_error on failure. Thus Capture-boundary warnings derived from giwri.toml, including inert include/exclude narrowing warnings, are not rendered or included in success or error envelopes for these commands. This is a minor diagnostics/reporting issue because execution and exit status remain unaffected, but configured warnings can be silently lost. The fix is to load the applicable project configuration for commands whose --project denotes the project root, derive capture_warnings, print them in human mode, and carry them through both success and error rendering where that configuration is part of the command contract.
+
 ---
 
 ## Core Domain and Definitions (CDD)
 
-Foundational identities, principals, records, time, trees, and authored document/graph definitions. These files establish the domain types and normalization rules consumed by storage, history, execution, and CLI layers.
+Foundational domain types, identity and record primitives, canonicalization, authored documents, graph/ritual definitions, planning structures, and protocol-facing definitions.
 
 ### Validated Findings
 
-**[CDD-F1] Public canonical-object constructor permits duplicate members** — Major
-- **Location:** crates/giwri-definition/src/canonical_json.rs
+**[CDD-S1] ProjectPath bindings bypass the reserved engine-private root** — Major
+- **Location:** crates/giwri-core/src/authority.rs
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-CanonicalJson::object_of_distinct_members is public in crates/giwri-definition/src/canonical_json.rs, accepts an arbitrary Vec<(String, Self)>, and only sorts the members; it does not check for duplicate names. The internal Value::Object can therefore contain repeated keys, and to_canonical_bytes() writes every pair verbatim. This violates the module's documented invariant that object member names are distinct and allows callers to produce bytes such as {"a":1,"a":2}, even though parse() rejects duplicate-key JSON through CanonicalJson::object. Because CanonicalJson is a foundational identity-bearing type and the public infallible constructor bypasses the invariant, major severity is appropriate. The constructor should remain crate-private/internal or become fallible and delegate to CanonicalJson::object; any infallible helper should not be exposed as a public construction boundary.
+The concern is valid. In crates/giwri-core/src/authority.rs, AuthorityTarget::class returns Delegable for every ProjectPath, and WorkflowBinding::new accepts every ProjectPath without consulting EnginePrivateRoot::classifies. The same file explicitly classifies .giwri itself and descendants such as .giwri/store/blob as EngineReserved, while .giwri-old remains delegable. Therefore a caller can construct a LogicalPath under .giwri, wrap it in AuthorityTarget::ProjectPath, and obtain a WorkflowBinding despite the intended structural protection for engine-owned state. This can allow downstream code relying on the binding or target class to expose engine-managed state. The appropriate fix is to perform the canonical reserved-root check during authoritative binding construction (and align target classification with it), with tests covering .giwri, descendants, lookalikes, and ordinary project paths. Major severity is appropriate because this is an authority-boundary bypass affecting protected engine state.
 
-**[CDD-F2] Integral reader saturates large JSON numbers into a false i64** — Major
-- **Location:** crates/giwri-definition/src/canonical_json.rs
+**[CDD-M1] [New Dependency] Runtime serde_json dependency added to the definition crate** — Minor
+- **Location:** crates/giwri-definition/Cargo.toml:17
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-CanonicalJson::integral in crates/giwri-definition/src/canonical_json.rs checks only whether the stored f64 has zero fractional part, then casts it directly to i64. Rust's float-to-integer cast saturates out-of-range finite values, so an integral value such as 1e20 is returned as Some(i64::MAX), while a sufficiently negative value is returned as Some(i64::MIN), rather than being rejected or reported as unavailable. The parser reaches this state because exponent-form JSON is passed to CanonicalJson::number, which accepts any finite f64 without an i64-range check. Thus authored JSON can silently change a numeric field when callers use integral(). The major severity is appropriate because this is a lossy, silent value interpretation at a shared canonical-value boundary. integral() should perform a checked range conversion and return None (or expose a typed conversion error), with boundary tests around both i64 limits and large exponent values.
-
-**[CDD-F3] Pre-epoch millisecond conversion misses i64::MIN** — Minor
-- **Location:** crates/giwri-core/src/time.rs
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (optimized)
-
-The pre-epoch conversion in crates/giwri-core/src/time.rs is off by one at the negative bound. utc_millis first saturates any Duration whose millisecond magnitude exceeds i64::MAX to i64::MAX, then the Before branch computes -magnitude. Consequently, an offset of i64::MAX + 1 milliseconds (which is representable as a Duration/SystemTime offset) returns -i64::MAX instead of the mathematically correct saturated i64::MIN. The After branch is correctly saturated, but the signed range is asymmetric. Handle the Before case explicitly by returning i64::MIN when the millisecond magnitude exceeds i64::MAX, and add a regression test for an offset of i64::MAX as u64 + 1 milliseconds. Minor severity is appropriate because this affects only an extreme pre-epoch timestamp and does not cause ordinary conversions to fail.
-
-**[CDD-M1] Vocabulary tables are not actually exhaustive** — Minor
-- **Location:** crates/giwri-definition/src/authority_envelope.rs
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (optimized)
-
-The concern is valid. In crates/giwri-definition/src/authority_envelope.rs, each vocabulary is represented by a fixed-size array, but Rust checks only the array's declared length; it does not verify that the entries correspond one-for-one with all variants of the associated enum. The keyword function searches the table and returns an empty string when the value is absent, so a newly added ClockQuality, PrincipalKind, SelectionSource, Assurance, or Interface variant could compile without a table update and be serialized as an empty vocabulary string. The current every_vocabulary_variant_has_a_spelling test iterates the tables themselves, so it would also pass while an enum variant is omitted. This can produce a canonical envelope containing an empty vocabulary value rather than failing at the extension point. The appropriate severity is minor because the issue is latent and requires adding a new enum variant, but it weakens a stated compile-time invariant and can affect canonical identity. Exhaustive match-based encoders, or generated enum/table definitions, should make omissions a compile error; at minimum, unmapped values should be represented by a typed encoding error and tests should enumerate the enum variants independently of the tables.
-
----
-
-## Durable Storage and History (DSH)
-
-Object storage, registries, durability and recovery semantics, historical records, lore persistence, and legacy migration. These files collectively define how records are encoded, persisted, validated, queried, and migrated across revisions.
-
-### Validated Findings
-
-**[DSH-F1] Decoder accepts non-canonical control characters and negative zero** — Major
-- **Location:** crates/giwri-history/src/record_body.rs
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (optimized)
-
-The concern is valid. In crates/giwri-history/src/record_body.rs, Scanner::string handles every unescaped character other than quote and backslash with `value.push(other)`, and it has no rejection for U+0000..U+001F. Consequently raw tab and newline bytes inside a JSON string are accepted and decoded directly, even though BodyWriter's CanonicalJson encoder emits them as \t and \n. This permits a non-canonical body spelling to reach typed consumers, including the optional authority message field. Scanner::whole_number likewise accepts an optional minus followed by digits and parses the complete spelling as i64; there is no special case for `-0`, so it is admitted as zero despite the writer emitting `0`. Because BodyReader::body and the higher-level history decoding use this scanner, these alternate spellings can be accepted as valid record bytes and undermine the canonical-byte/CAS and auditability invariant. The appropriate fix is to reject raw control characters in string scanning and reject the exact negative-zero spelling before parsing, with regression tests for raw tab/newline and `-0` plus canonical forms. Major severity is appropriate because this affects the integrity of the persisted canonical representation rather than merely diagnostics or presentation.
+The concern is valid: crates/giwri-definition/Cargo.toml adds serde and serde_json under [dependencies], so these are runtime dependencies of the definition library rather than test-only dependencies. The surrounding comment explicitly confirms that serde_json is used to scan ordinary external JSON before the crate's handwritten canonical encoder processes it. This expands the crate's dependency graph and makes parser-version changes part of the canonicalization layer's compatibility surface, including potentially accepted inputs and errors, even though the encoder itself remains local. The dependency is justified by the stated parsing role, so the appropriate severity is minor. The project should document this boundary and its upgrade/conformance policy, and keep canonicalization tests covering supported serde_json versions or otherwise isolate the scanner behind a clearly governed adapter.
 
 ---
 
 ## Execution and Recovery Engine (ERE)
 
-Capture, activation, scheduling, waking, execution records, input resolution, materialization, projections, publishing, terminal state, and execution-view assembly. The grouped plans and semantics documentation describe the behavioral changes implemented by this crate.
+Activation, scheduling, capture, input resolution, execution records and views, projection/materialization, publishing, waking, terminal states, and recovery behavior.
 
 ### Validated Findings
 
-**[ERE-F2] AttemptCoordinates permits contradictory first-attempt metadata** — Major
-- **Location:** crates/giwri-exec/src/activation.rs
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (optimized)
-
-AttemptCoordinates::after in crates/giwri-exec/src/activation.rs accepts any u32 ordinal while always setting previous to Some(previous). Therefore AttemptCoordinates::after(0, waking) constructs a state that simultaneously identifies ordinal zero and follows another Waking. ActivationPlan::at then copies that unchecked value into the plan without validation. The existing tests cover only the valid ordinal-one case and do not enforce the invariant. This allows malformed first-attempt metadata to reach Waking construction/encoding; the coordinate API should enforce that ordinal zero has no predecessor and that every nonzero ordinal has one, preferably through a checked constructor or validation in the plan boundary and decode path. The issue is major because it can persist contradictory retry relationships in durable execution history and impair reconstruction.
-
-**[ERE-F1] Safe ambiguous retry can reuse the exhausted ordinal** — Major
-- **Location:** crates/giwri-exec/src/ambiguous.rs
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (optimized)
-
-The concern is valid. In crates/giwri-exec/src/ambiguous.rs, ReplayDecision::of maps every AmbiguousRetry::Safe value to ReplayPermission::Fenced and computes the successor ordinal with saturating_add(1). For an ambiguous Waking at ordinal u32::MAX, the returned permission is therefore Fenced(AttemptCoordinates::after(u32::MAX, waking_id)), and both replays() and fencing() continue to indicate that automatic replay is allowed. The test the_successor_follows_the_recorded_attempt_ordinal explicitly exercises this boundary and asserts the saturated ordinal, but does not assert that replay stops; its comment describes stopping while the implementation still authorizes a successor. The successor may have a distinct previous_waking ID, but it has no strictly greater representable ordinal, so repeated recovery can produce a chain of attempts sharing the exhausted ordinal and violates the stated ordinal progression invariant. Overflow should be handled as an exhausted/blocked decision, for example by using checked_add(1) and returning a non-replaying permission when it yields None, with a test asserting replays() is false at u32::MAX.
-
-**[ERE-F3] Harvested symlink evidence is stored in the file-content domain** — Major
+**[ERE-F3] The recorded execution envelope drops resolved-view semantics** — Major
 - **Location:** crates/giwri-exec/src/exec_records.rs
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The issue is present in `crates/giwri-exec/src/exec_records.rs`. `harvest_evidence` preserves every non-directory candidate through `preserve_leaf`, and `preserve_leaf` always calls `store.preserve(DigestDomain::FileContent, &bytes)`. However, symlink entries are read by `leaf_content` as their raw unresolved target bytes and are classified as `TreeEntryKind::Symlink`; the capture-side identity contract uses the entry kind's child domain for such values. Consequently, a harvested symlink is recorded with kind `Symlink` but its value digest is in the file-content domain rather than the symlink-target domain. Since the digest domain is part of content identity, the harvested value does not match the identity expected for a symlink and can be rejected or misinterpreted by consumers that use the entry kind to materialize or validate it. The existing test checks the symlink target bytes but not the digest domain. `preserve_leaf` should select the domain from the observed entry kind, using the symlink-target domain for symlinks and the appropriate file/executable domain for other leaf kinds, with a regression assertion for a harvested symlink's domain. The major severity is appropriate because this can make changed symlink evidence unusable despite successful harvesting and recording.
+EnvelopeScope stores only a ViewPath and BindingKind. EnvelopeSummary::of_view maps each ExecutionView scope to those two fields and discards the scope's resolved content identity and provenance, while canonical encoding and decoding preserve only path and binding kind. Consequently, two executions with identical paths and binding kinds but different inherited content or materialized values produce indistinguishable envelope data. The envelope therefore cannot establish what content was visible at a scope or whether it was inherited versus freshly created, despite the documented resolved-view contract. This is a durable-record correctness gap affecting recovery, inspection, and any reuse decision that depends on the execution envelope. The severity is major because the missing semantics undermine the identity and auditability of the recorded execution contract. EnvelopeScope and its canonical representation should include the required semantic identity, visibility/mutability, and origin fields populated from ExecutionView, while continuing to exclude host materialization paths.
 
-**[ERE-S1] Terminal records can be admitted without an authorized Waking** — Major
+**[ERE-F1] Terminal groups do not validate or preserve resolution references** — Major
+- **Location:** crates/giwri-exec/src/exec_records.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The terminal recording path validates only result.referenced_values() before constructing the transaction. For a resolved fate, it then preserves fate.to_canonical_bytes() and admits that body without checking fate.resolution().referenced_values() against ContentStore::contains. ActivationResolution::new is public and accepts an arbitrary slot vector, while agree() checks only activation, disposition, and basis. Therefore an authorized result can be paired with a resolution based on the same waking but containing a different or missing digest, and the resolution can become authoritative while naming unavailable content or values not reported by the attempt. This violates the documented preserve-before-record invariant and can leave downstream resolution data dangling or semantically ungrounded. The issue is major: it compromises durable data integrity and recovery/dataflow correctness, although it does not by itself imply broader process or system compromise. record_terminal should validate every resolution reference and ensure the resolution slots match the satisfied candidates before preserving and admitting the fate.
+
+**[ERE-F2] Harvested symlinks are preserved in the file-content domain** — Major
+- **Location:** crates/giwri-exec/src/exec_records.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The concern is valid. In crates/giwri-exec/src/exec_records.rs, preserve_leaf calls leaf_content, which observes the entry kind and raw bytes, but discards the returned kind and always calls store.preserve(DigestDomain::FileContent, &bytes). For a symlink, those bytes are the unresolved target text, and the tree identity rule uses TreeEntryKind::Symlink.child_domain() for that payload. Thus an Added or Modified symlink in HarvestedValue can name a FileContent digest instead of the Symlink target-domain digest named by the corresponding tree entry. Consumers resolving the harvested value by tree identity can therefore fail to locate the preserved content or observe a mismatched identity. The existing harvest test also encodes the problem by asserting a symlink target with the generic file-content digest helper. preserve_leaf should retain the observed TreeEntryKind and preserve with kind.child_domain(). The severity is major because it breaks durable harvested evidence resolution for symlink changes, although it is limited to symlink entries rather than all harvesting.
+
+**[ERE-S1] Terminal authorization does not bind a decoded Waking to its registry key** — Major
 - **Location:** crates/giwri-exec/src/exec_records.rs
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (full-context)
 
-The issue exists in crates/giwri-exec/src/exec_records.rs:1573-1610. record_terminal checks only result/fate consistency, referenced-content presence, and then admits the WakingResult and optional fate; it never looks up result.waking() or requires proof that the corresponding Waking record was admitted. WakingResult::new is public and accepts arbitrary WakingId and ActivationId (lines 842-868), while ActivationResolution::new and TerminalDisposition::new are also public. The module's own test at lines 2327-2342 constructs a result with a freshly generated WakingId, does not call record_waking, and successfully records a resolved terminal group, demonstrating that the registry accepts the impossible history. The generic RecordRegistry admission layer only enforces preserved bodies and RecordId-to-digest integrity, not relationships between record families. Full frontier reconstruction does later detect a missing Waking in instance_recovery.rs:610-623 and returns UnauthorizedExecution, so this is not silently accepted by that particular recovery path; however, the invalid records have already become authoritative and lower-level readers such as recorded_family can expose them. The authorization invariant should be enforced at record_terminal by requiring an admitted Waking or registry-backed authorization proof and checking its WakingId, ActivationId, and attempt coordinates against the result. Major severity is appropriate because this permits durable forged execution history and bypasses the stated launch-authorization boundary.
+The authorization boundary remains vulnerable to mismatched registry key/body pairs. In crates/giwri-exec/src/exec_records.rs:1677-1697, authorize_attempt enumerates Waking admissions, loads and decodes each body, and accepts the first body whose internal waking() and activation() match the WakingResult. It never compares waking.id() with registered.id(). ContentStore::load verifies only the digest, while the RecordRegistry implementations store the supplied RecordId and digest independently; RecordTransaction::admit does not decode or validate the body (crates/giwri-store/src/memory_registry.rs:187-197 and durable_registry.rs:355-365). Thus a valid Waking body can be preserved and admitted under a different Waking RecordId through the public low-level registry API, and a terminal result for the body’s internal WakingId passes authorization. Recovery has the same gap: instance_recovery.rs:610-623 checks only the decoded WakingId against the result, not the admission key. The claim’s statement that enumerate can supply a wrong-family key is overstated for the shipped adapters because enumerate(Some(RecordKind::Waking)) filters/indexes by the key’s kind; likewise, record_waking uses the same Waking.id() for both serialization and admission. Those details do not remove the core missing binding, since direct admission and other import/recovery paths can create the malformed pair. This can make forged or misattributed execution history authoritative, so major severity is appropriate. Validate the Waking family at admission and require the decoded body identity to equal the registry key both during terminal authorization and recovery decoding.
 
-**[ERE-M1] [New Dependency] Additions expand the crate dependency surface** — Minor
+**[ERE-M1] [New Dependency] Execution crate adds multiple new workspace and test dependencies** — Minor
 - **Location:** crates/giwri-exec/Cargo.toml
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The concern is valid. crates/giwri-exec/Cargo.toml adds tempfile.workspace = true under [dev-dependencies], making tempfile a direct external dependency for this crate's test/build surface. Because it is a dev-dependency, it does not enter production artifacts, and the internal workspace dependencies are implementation edges rather than the newly introduced external supply-chain edge. The addition is reasonable if the filesystem and materialization tests require isolated temporary directories, but it should still be included in dependency review and covered by the workspace lockfile and CI policy. The original minor severity is appropriate.
+crates/giwri-exec/Cargo.toml now adds direct path dependencies on giwri-core, giwri-definition, giwri-store, and giwri-sandbox, plus the workspace tempfile dependency for tests. These entries materially expand the crate's dependency graph and coupling at the execution boundary; tempfile also expands the external test dependency graph. The workspace path dependencies are plausibly required by the new execution implementation and the sandbox comment documents an intentional boundary, so this is not a correctness defect and does not justify a higher severity. Nevertheless, the dependency additions should be reviewed against the workspace dependency policy and the external dev dependency should be included in routine dependency/supply-chain review.
+
+---
+
+## Durable Storage and History (DSH)
+
+Content-addressed objects, registries, durability and crash recovery, history records and revisions, lore persistence, legacy import, and storage/history conformance tests.
+
+### Validated Findings
+
+**[DSH-F1] establish_grimoire accepts a non-root or mismatched root** — Major
+- **Location:** crates/giwri-history/src/history_validation.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+`establish_grimoire` only clones the current history and calls `HistoryClosure::absorb` for the supplied Grimoire and revision before preserving and admitting both records. `HistoryClosure::absorb` explicitly accepts `Ancestry::Unresolved`, so an unresolved revision belonging to the new Grimoire can pass the proposed-closure validation and be finalized as the supposed initial revision. The function also does not compare the revision's `grimoire()` with the newly supplied Grimoire ID. A foreign root is rejected only when its Grimoire is absent from the existing closure; if that foreign Grimoire is already present, `absorb` accepts the root and the transaction admits the unrelated pair. Thus the documented atomic creation invariant is not enforced: creation can finalize a rootless Grimoire or pair a Grimoire with another Grimoire's root. The issue is major because it corrupts the foundational history association at creation time. The function should explicitly require `root.ancestry()` to be `Ancestry::Root`, require `root.grimoire() == grimoire.id()`, and reject conflicts before preservation and transaction creation, while retaining closure validation for the rest of the proposed history.
+
+**[DSH-S1] Registry admissions are not checked against the record digest domain** — Major
+- **Location:** crates/giwri-history/src/history_validation.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (full-context)
+
+The issue is present in crates/giwri-history/src/history_validation.rs. preserve_record uses record.digest_domain() when creating normal admissions (around lines 701-709), but read_records loads the registry-supplied digest and passes only its bytes to HistoryRecord::decode (lines 808-821). HistoryRecord::decode selects a decoder from the RecordId kind and checks only that the decoded body carries the same RecordId (lines 149-180); it never compares the admission digest domain with record.digest_domain(). ContentStore::load verifies bytes against the supplied digest, including that digest's own domain, so it will accept a Grimoire body preserved under another domain. The decoded body can then pass HistoryClosure absorption, and verify_history reuses the same unchecked read path, leaving both ordinary loading and verification accepting the cross-domain admission. This breaks the intended domain-separation invariant and can be created through the public preserve/admit APIs by preserving the canonical body under the wrong domain before admitting it. Severity major is appropriate because durable authoritative history can contain an identity-domain-mismatched record while all existing integrity and semantic checks report success. After decoding, compare admission.digest().domain() with record.digest_domain() and return a located integrity error; apply the same shared check in the verification path through read_records and add a regression test covering both load and verify.
+
+**[DSH-F2] The decoder accepts non-canonical object member order** — Major
+- **Location:** crates/giwri-history/src/record_body.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The concern is valid. `BodyWriter` constructs objects through `CanonicalJson::object_of_distinct_members`, so emitted object members are canonically ordered. In contrast, `BodyReader::body` parses with `Scanner::object`, which checks syntax and duplicate names but never compares each member name with the preceding name or otherwise enforces RFC 8785 ordering. It then stores members in input order, and `BodyReader` claims them by name via `position`, so reordering top-level members does not affect decoding. Nested objects have the same behavior because `Scanner::value` recursively calls `object()` and `BodyReader::nested` preserves the resulting member list without a canonicality check. The existing checks for duplicate members, number spellings, escapes, and array ordering do not address object member order. Consequently, a syntactically valid closed body can be accepted in bytes different from the canonical bytes emitted by the writer, allowing distinct byte representations and therefore distinct content digests for the same decoded record semantics. Decoding should either enforce RFC 8785 member ordering recursively or canonicalize the parsed closed value and require an exact byte-for-byte match before returning it. Major severity is appropriate because this undermines the stated canonical-byte and content-identity invariant across persisted history records.
+
+**[DSH-S2] Unvalidated Bloodline lookup input can forge log lines** — Minor
+- **Location:** crates/giwri-history/src/history_query.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+`bloodline_by_name` accepts an arbitrary `&str` and, when no match exists (or when multiple matches exist), copies that input into both the `HistoryError` location via `format!("{grimoire}:{name}")` and the `UnknownBloodlineName`/`AmbiguousBloodlineName` error kind. There is no `HistoryName` construction or control-character validation on this lookup path. Consequently, a missing or ambiguous name containing a newline, tab, or other log-control character is retained in the error data and can be emitted raw by callers that display or log the error, allowing log-line injection or malformed structured output. The concern is therefore real at `crates/giwri-history/src/history_query.rs` in `bloodline_by_name`; severity Minor is appropriate because exploitation requires an attacker-controlled lookup string and a caller that logs the resulting error. Validate the lookup with the same `HistoryName` rules before constructing the error, or escape/control-encode untrusted text in error locations and displays, with tests covering newline and tab input.
+
+**[DSH-F3] verify_history reports only the first semantic fault** — Minor
+- **Location:** crates/giwri-history/src/history_validation.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The issue is present in crates/giwri-history/src/history_validation.rs. HistoryClosure::assemble processes records until a dependency-related UnknownReferent can be deferred, but returns immediately on any other semantic rejection. verify_history calls assemble once and, when it returns an error, constructs findings as vec![fault], so the report can contain only the first semantic fault encountered. The decoder does process all records before assembly succeeds, but independent semantic faults after the first rejection are never evaluated or reported. Consequently, HistoryVerificationReport::findings is not exhaustive despite its documentation and API description. This is appropriately minor: the report is not falsely clean and identifies a real problem, but it omits diagnostic coverage and may require repeated repair-and-verify cycles. Remediation should preserve decoding and dependency deferral while changing semantic validation to accumulate independent faults, continuing after semantic rejections and reserving early termination for storage failures or otherwise unrecoverable read errors.
 
 ---
 
 ## Sandbox and Host Integration (SHI)
 
-Sandbox availability, namespace isolation, helper protocol and supervision, installation and packaging, unsandboxed fallback, kernel/package tests, and host integration policy.
+Sandbox availability, namespace isolation, helper protocol and supervision, installation and packaging integration, unsandboxed fallback behavior, and host-level integration tests.
 
 ### Validated Findings
 
-**[SHI-S1] A user-controlled helper can spoof the availability probe and bypass isolation** — Critical
-- **Location:** crates/giwri-sandbox/src/installation.rs
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (full-context)
-
-The concern is valid and remains critical. HelperSearch::resolve in crates/giwri-sandbox/src/installation.rs:355-381 accepts any absolute existing regular file supplied through GIWRI_SANDBOX_HELPER and any existing helper in the development layout, recording the result as Override or Development. HelperOrigin::is_confinable() correctly reports that those origins are not confinable, but that metadata is not enforced: crates/giwri-cli/src/awaken_command.rs:135-146 ignores the origin and constructs LinuxNamespaceSandbox from only installed.path(). The CLI then selects that sandbox based only on the probe result. availability.rs:92-96 treats a successful SandboxHandle::wait with TerminalOutcome::Exited { code: 0 } as Available. boundary.rs:164-169 decodes the helper's stdout and converts a readable Exited report into a terminal outcome without checking that the helper actually performed namespace setup or even that its process exit status agrees with the report. Thus an executable override or writable development-layout replacement can emit the expected protocol header and an Exited 0 report during the no-payload probe, causing the CLI to select it as LinuxNamespaces; the same malicious helper can then execute the requested payload without creating the kernel boundary. The build fingerprint protects protocol compatibility, not executable authenticity. A writable helper can also be replaced between probing and a later launch, so a successful probe does not bind the later execution to the profiled packaged binary. Production selection should require the fixed packaged path or authenticate a root-owned, non-user-writable helper and reject mutable or symlinked overrides. Development helpers should be an explicit insecure mode that cannot satisfy the production availability gate, and the probe should run only after helper provenance has been authenticated.
-
-**[SHI-F2] The Linux-only helper binary is still compiled on non-Linux targets** — Major
-- **Location:** crates/giwri-sandbox/Cargo.toml:11
+**[SHI-S1] Untrusted helper paths can bypass the claimed isolation boundary** — Critical
+- **Location:** crates/giwri-sandbox/src/linux_namespaces.rs
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The concern is valid. crates/giwri-sandbox/Cargo.toml declares giwri-sandbox-helper as an unconditional [[bin]] target, while landlock and nix are available only under target.'cfg(target_os = "linux")'. The helper implementation uses those Linux-only crates unconditionally, so compiling the binary on a non-Linux target cannot resolve its imports. The cfg-gated library modules do not affect separately declared binary targets. This contradicts the manifest comment promising that non-Linux workspace builds can compile the crate's portable isolation vocabulary. The issue is major because commands such as cargo check --workspace --all-targets fail on non-Linux hosts; the helper target or implementation needs matching target gating, such as a Linux-only implementation plus a non-Linux stub or an appropriately gated Cargo target.
+LinuxNamespaceSandbox::at accepts an arbitrary PathBuf and launch passes it directly to Command::new. There is no requirement that the path correspond to a packaged HelperOrigin, no check of InstalledHelper::trust or parent-directory writability, and no stable identity check between any probe and execution. The engine therefore labels every such launch LinuxNamespaces and returns a handle through SandboxHandle::of_helper, regardless of whether the executable actually performs namespace, mount, or Landlock setup. The module's own tests demonstrate the impact: stand_in creates an ordinary user-controlled shell script, and a script can print an encoded HelperReport::Exited { code: 0 } and exit 42; the wait path accepts the report as the terminal outcome without validating the helper's exit status. Consequently, a replaceable or development/override helper can run the payload outside the intended kernel boundary while producing a plausible report. The severity is critical because this defeats the primary security contract. Production construction should enforce the package-managed helper origin and reject writable path components, with a deployment or identity mechanism that closes any probe-to-launch replacement window; development stand-ins should remain explicitly separate from the kernel-enforced mode.
 
-**[SHI-F1] Nested scopes can fail when a parent is mounted before its child** — Major
-- **Location:** crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (full-context)
-
-The helper has an order-dependent mount construction bug in crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs. build iterates spec.scopes() in the supplied order (lines 269-271), and bind_scope immediately creates the target path, performs the bind, and remounts read-only (lines 305-349). If an existing directory scope such as /app is mounted read-only before a nested scope /app/out whose target directory is not already present in the parent source, the child’s create_dir_all/File::create at lines 315-321 runs through the read-only mount and can fail with EROFS. SandboxSpec::validate (lines 420-442) rejects duplicate/root scopes but does not reject nested scopes, so this is a valid specification rather than an invalid-input case. The issue is also relevant to the execution-view contract: view assembly explicitly permits settled nested refinements and sorts scopes broadest-first at crates/giwri-exec/src/view_assembly.rs:509, and waking conversion preserves that order at crates/giwri-exec/src/waking.rs:119. The concrete auditor example is imprecise: the current kernel test uses /in and /out, while the /app nesting appears in view-assembly tests, and assembled fresh child directories may already exist in the parent source. That does not remove the helper defect, because independently valid ScopeGrant values can use distinct existing host paths for a parent and nested view path, leaving the child target absent after the parent bind. Mount-point creation should be made independent of read-only remounts: pre-create all required target nodes before binding/remounting, or perform the bind topology in a safe depth-aware phase and apply read-only remounts only after all targets are materialized. This is a major correctness issue because a valid nested authorization can fail during sandbox setup based on scope order.
-
-**[SHI-S2] Scope source validation and binding are vulnerable to path races** — Major
+**[SHI-F1] Recursive read-only remount disables writable nested scopes** — Major
 - **Location:** crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The concern is valid. In crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs, bind_scope first resolves and inspects the source with fs::metadata(source), which follows symlinks, but later passes the original source path to mount. The target type and preparation are also based on that earlier metadata result: directories get a directory target and non-directories get a file target. Between metadata, target creation, and the mount call, an attacker able to modify the source path or its symlink components can replace the resolved object or redirect traversal. The bind can therefore attach an object different from the one inspected and authorized, including a path outside the intended scope. The comment explicitly chooses symlink-following semantics but does not stabilize the resolution or revalidate the object. The issue is a major sandbox boundary problem because it can turn an authorized scope grant into unintended host reachability. Remediation should use stable descriptor/openat-style resolution and a descriptor-based bind where supported, or otherwise enforce a clear symlink policy with canonicalization and immediate revalidation, together with a race-focused test.
+The concern is valid. In crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs, build first bind-mounts every scope and then calls remount_read_only for each read-only scope. That function uses MS_BIND | MS_REC | MS_REMOUNT | MS_RDONLY. For a read-only parent such as /app with a writable child mount at /app/out, the recursive remount applies the read-only mount flag to the entire mount tree below /app, including the already-created child mount. The later code does not restore writable descendants to read-write, and the Landlock writable rule cannot make a read-only mount writable again. Consequently, writes under an explicitly authorized writable nested scope can fail with EROFS. This is a major functional authorization failure because valid nested scope combinations do not behave as specified. The remount should be non-recursive for the targeted mount, or the implementation should explicitly preserve or restore writable descendant mounts, with kernel coverage for parent-read-only/child-writable combinations.
 
-**[SHI-M1] [New Dependency] Adds direct landlock and nix dependencies** — Minor
-- **Location:** crates/giwri-sandbox/Cargo.toml:20
+**[SHI-S2] The helper does not validate decoded requests before mounting them** — Major
+- **Location:** crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The new crate declares direct dependencies on the external `landlock` and `nix` crates in `crates/giwri-sandbox/Cargo.toml:20-21`. Although both entries correctly use workspace-managed versions and are gated to Linux, they still expand the workspace's dependency, supply-chain, version-resolution, and maintenance surface for Linux builds. The target gating limits non-Linux compilation impact but does not remove the need to review the selected versions/features against the workspace MSRV and supported Linux kernels, or to ensure CI covers both the Linux implementation and non-Linux target gating. This is a real maintainability concern, appropriately assessed as minor rather than a functional defect.
+The helper decodes the request and immediately dispatches the reconstructed SandboxSpec to create_namespaces or construct_root in crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs. There is no helper-side SandboxSpec::validate call between decode_request and either namespace creation or root construction. Consequently, any structurally decodable but invalid spec can reach mount operations such as bind_scope and pivot. This is a security-relevant executable-boundary gap: validation performed by the engine before encode_request does not protect standalone helper invocations, compromised or stale stage transitions, or future callers that construct the protocol directly. The helper should validate the decoded spec before dispatch and report failures as a structured protocol/setup failure, while retaining engine-side validation as an early rejection. Major severity is appropriate because invalid mount authorization can affect the isolation topology and host-path exposure.
 
----
+**[SHI-F2] A reportless helper termination is recorded as a payload outcome** — Major
+- **Location:** crates/giwri-sandbox/src/boundary.rs
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (full-context)
 
-## CLI Workflows and Diagnostics (CWD)
+The concern is valid. In crates/giwri-sandbox/src/boundary.rs:166-183, LinuxNamespaceSandbox first tries to decode the helper's captured report, but when no readable report exists it converts RunOutcome::Signalled or RunOutcome::TimedOut directly into TerminalOutcome::Signalled or TerminalOutcome::TimedOut. The supervised process is stage 1, not the payload: stage 1 creates namespaces and waits for stage 2, while stage 2 performs root construction before crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs:523 starts the payload and only then returns a payload report. The engine backstop in linux_namespaces.rs:28-34 and :92-96 supervises the whole helper, so it can kill a helper stalled or terminated during namespace creation or root construction. The existing tests in linux_namespaces.rs:369-400 explicitly accept a helper killed before reporting and a helper that never reports as successful terminal outcomes, confirming the ambiguity. After authorization, crates/giwri-exec/src/waking.rs:281-287 maps those Ok outcomes to AttemptOutcome::Ended, and terminal.rs treats them as payload signal/timeout facts, even though no payload may have started. This conflicts with the documented invariant that setup failures are not terminal outcomes and can produce misleading WakingResult evidence and disposition. The major severity is appropriate because infrastructure failure is silently converted into an apparently real execution result. A reportless helper termination should remain an infrastructure/unavailability or setup error, or the protocol must carry an explicit helper phase/state proving payload start before deriving a payload terminal outcome.
 
-Command-line parsing, execution and document loading, capture/publish/awaken/ritual/why workflows, identity and provenance presentation, error codes, and user-facing warning/error reports.
-
-### Validated Findings
-
-**[CWD-F1] Event-stream write failures are silently ignored** — Major
-- **Location:** crates/giwri-cli/src/awaken_command.rs
+**[SHI-M1] [New Dependency] Adds landlock and nix to the Linux build** — Minor
+- **Location:** crates/giwri-sandbox/Cargo.toml
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The concern is present in crates/giwri-cli/src/awaken_command.rs: write_event constructs the NDJSON envelope and executes writeln!(out, "{rendered}") through `let _ =`, discarding any io::Error. Both ActivationDecider::decide and skip call write_event and then return Ok, so a failed event write cannot reach traverse or run_observed as an execution error. Traversal may therefore continue to later Summons, render its terminal payload, and return success even though the requested event stream was only partially delivered. This is a major reliability issue for the --events contract because downstream consumers cannot distinguish a complete authoritative stream from one truncated by a broken pipe or other output failure. The write result should be propagated through write_event, decide, and skip, with the top-level command reporting the failure; if broken pipes are intentionally tolerated, that policy should be explicit rather than silently producing success.
+The new crate adds the external landlock and nix crates as Linux-only dependencies and tempfile as a development dependency in crates/giwri-sandbox/Cargo.toml. These dependencies are directly used to implement the sandbox mechanisms, so their inclusion is justified, but it nonetheless expands the workspace's dependency supply-chain, licensing, and Linux/platform compatibility surface. The target-specific gating and portable-check/CI coverage reduce the risk for non-Linux builds but do not replace dependency/version and transitive-graph review. Recording the selected versions and supported Linux API ranges, reviewing the lockfile and licenses, and retaining the Linux and portable build checks are appropriate release-maintenance measures. Minor severity is appropriate because this is an operational and maintainability burden rather than a demonstrated functional defect.
 
 ---
 
 ## Workspace Plans and Verification (WPV)
 
-Workspace metadata, dependency wiring, deferred decisions, cross-cutting implementation plans, engineering guidance, roadmap, and architecture-check scripts.
+Workspace-wide manifests and configuration, engineering plans and deferred work, repository guidance, architecture checks, and generated review metadata and reports.
 
 ### Validated Findings
 
-**[WPV-M3] Roadmap declares M2 implemented despite documented unfulfilled gates** — Major
-- **Location:** docs/roadmap.md:2
+**[WPV-M5] Canonical review skill is resolved from an external sibling path** — Major
+- **Location:** .agents/skills/code-review:1
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (full-context)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The completion wording is materially overbroad. `docs/roadmap.md:96` states that the rest of the original M2 list is implemented, including sandboxed execution and the execution guarantees, while the same roadmap requires basic resource/concurrency ceilings for V1 (`docs/roadmap.md:32`). The frozen execution document records that the sandbox has a real `setrlimit` seam but the executor currently supplies no ceilings, so only the wall-clock timeout is enforced. The coordination wrap-up independently lists the resource-ceiling seam, native sandbox validation blocked by `apparmor_restrict_unprivileged_userns`, and tier-3 power-loss validation as known gaps. The reviewed tree also preserves these as pending in `DEFERRED.md`: device-level power-loss validation and clean-host AppArmor kernel-behavior validation. The implementation code and lower-level tests may therefore be present, but the promised resource enforcement and the required durability/sandbox validation are not complete or established. Because these are explicit V1/M2 correctness, resource-safety, isolation, and durability commitments, leaving the authoritative milestone statement unqualified can cause an incorrect release-readiness interpretation; major severity is appropriate. The roadmap should distinguish implemented code from validated/available guarantees, link the pending gates, and avoid presenting M2 as fully complete until those gates are satisfied or explicitly removed from scope.
+The repository's canonical review-skill entry is a symlink whose target is ../../../corpbook_records/.agents/skills/code-review. From .agents/skills/code-review, that target resolves outside the repository, and .claude/skills/code-review is only a forwarding symlink to the externalized canonical entry. Therefore a clean or isolated checkout that does not also provide the corpbook_records sibling cannot resolve the prescribed review skill. When the sibling is present, the workflow content and any referenced scripts are mutable independently of this repository commit, so the review boundary and results are not reproducible from the reviewed tree alone. This is a real repository-process and verification-integrity issue, and major severity is appropriate because it can prevent required review automation from running or silently substitute externally changed instructions. The skill should be vendored into the repository or supplied as an explicitly pinned, integrity-checked dependency, with a clean-checkout validation that reports missing provisioning clearly.
+
+**[WPV-M4] Sandbox spike reports all criteria satisfied despite explicit failures and caveats** — Major
+- **Location:** agent-plans/2026-08-27-m2-sandbox-spike-report.md:1
+- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
+- **Validator Harness:** codex / gpt-5.6-luna (optimized)
+
+The recommendation at the start of agent-plans/2026-08-27-m2-sandbox-spike-report.md states that all ten pass criteria were satisfied, but the report's own evidence does not support that unconditional conclusion. Section 3 explicitly records criterion 2 as failing on the native Ubuntu host because AppArmor prevents the unprivileged user namespace from acquiring the capabilities needed for the sandbox. Section 2 also limits criteria 3–10 to a privileged container, so those results demonstrate mechanism behavior under altered privileges rather than native unprivileged host support. In addition, section 5's criterion 5 heading says the network criterion passes while its body acknowledges that the granted path simply retains the engine's network namespace and therefore does not satisfy the documented graduated contract of access only to the declared extent; section 6.5 calls that grant unsolved. The follow-on checklist further confirms that native revalidation, AppArmor validation, and graduated network design remain undone. Because this report unblocks S12 and is used to justify closing the lightweight-sandbox work, the unconditional GO and 'all ten' statement can cause readers to treat failed or unverified guarantees as proven. The recommendation should be conditional and should include a per-criterion status table distinguishing native host evidence, privileged-container mechanism evidence, and unmet criteria; criterion 2 and the graduated-network portion of criterion 5 should remain explicitly unsatisfied and linked to the deferred S12 work. Major severity is appropriate because the misstatement affects the security/isolation acceptance decision, even though the limitations are disclosed elsewhere in the report.
 
 **[WPV-M2] Architecture-check method exemption admits arbitrary local `commit` calls** — Major
 - **Location:** scripts/architecture-check.sh:58
 - **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
 - **Validator Harness:** codex / gpt-5.6-luna (optimized)
 
-The concern is valid. In scripts/architecture-check.sh, the sed rule `s/\.commit\(/.<exempt-method>(/gI` masks every case-insensitive textual `.commit(` occurrence before the remaining line is scanned. It does not establish that the receiver is a third-party backend object, so a GIWRI-local type or ordinary local value with a `commit` method call is exempted just like an approved adapter call. Consequently, the architecture check can pass source containing an in-repository `commit` method invocation even though the surrounding policy says this persistence terminology is forbidden. The existing residue scan prevents a second occurrence on the same line from being hidden, but it does not address this false negative. The severity is major because this is a direct bypass of a blocking architecture check. The exemption should be narrowed to explicitly approved call forms or locations, and the test fixtures should include a locally declared `commit` method and call that must fail.
-
-**[WPV-M1] [New Dependency] Additions expand the workspace supply-chain and build surface** — Minor
-- **Location:** Cargo.toml:33
-- **Auditor Harness:** codex / gpt-5.6-luna (merged-pre-read)
-- **Validator Harness:** codex / gpt-5.6-luna (optimized)
-
-Cargo.toml adds three new direct workspace dependencies: landlock, nix, and redb. The nix declaration also enables eight feature groups (sched, mount, process, resource, signal, user, hostname, and fs), and Cargo.lock records the associated transitive packages. These additions are used by the new giwri-sandbox and giwri-store crates, so the supply-chain and build surface genuinely grows even though workspace dependencies are not automatically compiled into every crate; individual members must opt into them. The dependency declarations provide version ranges but no local rationale for the selected nix capabilities or an explicit supported-platform boundary. A concise rationale and dependency/version review policy would improve future maintenance and make changes to this security- and persistence-sensitive surface visible. Minor severity is appropriate because the dependencies are needed by landed functionality and the issue is governance/documentation risk rather than a demonstrated runtime defect.
+The architecture check is vulnerable to the stated false negative. In scripts/architecture-check.sh, the sed filter globally replaces every textual occurrence matching .commit( with an exempt marker before the remaining line is scanned. That pattern identifies only syntax, not whether the receiver is a permitted third-party adapter or a GIWRI-authored type. Consequently, a locally defined method such as fn commit(&self) and a call such as transaction.commit() are treated as allowed, even though the check is intended to reject the vocabulary. The existing residue scan prevents an exempt occurrence from hiding a second occurrence on the same line, but it does not address this receiver/type ambiguity. A locally declared method-and-call fixture should be added, and the exemption should be narrowed to explicitly approved forms or locations (or its lexical limitation should be documented). The issue is a real bypass in a blocking architecture check and merits major severity.
 
 ---
 
 ## Decomposition Strategy
 
-The PR was split into 6 subsystem(s): **Core Domain and Definitions** (29 files), **Durable Storage and History** (49 files), **Execution and Recovery Engine** (28 files), **Sandbox and Host Integration** (25 files), **CLI Workflows and Diagnostics** (21 files), **Workspace Plans and Verification** (12 files).
+The PR was split into 6 subsystem(s): **CLI Workflows and Diagnostics** (25 files), **Core Domain and Definitions** (39 files), **Execution and Recovery Engine** (31 files), **Durable Storage and History** (49 files), **Sandbox and Host Integration** (30 files), **Workspace Plans and Verification** (44 files).
 
-The changes form six functional areas: domain definitions, persistence/history, execution, sandbox integration, CLI workflows, and workspace-level planning/tooling. The crate boundaries reinforce these groupings, while tightly coupled interfaces, implementations, tests, and relevant documentation are kept together; broad project plans and root configuration remain in a dedicated integration subsystem.
+The changes form six cohesive areas aligned with the workspace crates and the review's existing subsystem taxonomy: CLI, core definitions, execution/recovery, durable storage/history, sandbox/host integration, and workspace planning/verification. Review artifacts are grouped with their corresponding implementation area, while shared review metadata, plans, documentation, manifests, and tooling remain in workspace verification; the mirrored .claude code-review path is not treated as a separate subsystem.
 
 ---
 
 ## Pipeline Details
 
 **Validation mode:** pre-injected context
-**Fallback re-dispatches:** 4 of 19 claims (21%)
+**Fallback re-dispatches:** 4 of 26 claims (15%)
 **Auditor routing mode:** default merged pre-read
 **Planner attempts:** 0
 **Planner failures:** 0
 **Planner terminal failures:** 0
 **Routing branches:** merged-pre-read=6
 **Merged RoD confidence:** high=0, medium=0, low=0
-**Review limitations:** 5
+**Review limitations:** 6
 **Recommendations:**
 - Rerun with --cascade-routing for broader auditor context
+**Dismissed claims:** 2 of 26 (8%) — see dismissed-claims.md for details
 
 | Phase      | Cost | Agents | Time    |
 |------------|------|--------|---------|
-| **Total**  | —    | 30     | 10m 54s |
+| **Total**  | —    | 37     | 13m 13s |
 |            |      |        |         |
-| Surveyor   | —    | 1      | 1m 41s  |
-| Auditors   | —    | 6      | 4m 15s  |
-| Validators | —    | 23     | 4m 56s  |
+| Surveyor   | —    | 1      | 1m 44s  |
+| Auditors   | —    | 6      | 5m 11s  |
+| Validators | —    | 30     | 6m 18s  |
 
-*7,785,591 input + 100,439 output tokens, 6,337,792 cache read, 0 cache write*
+*7,497,971 input + 115,097 output tokens, 5,767,424 cache read, 0 cache write*

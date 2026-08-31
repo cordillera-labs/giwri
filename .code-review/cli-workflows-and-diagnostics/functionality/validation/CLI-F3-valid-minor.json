@@ -1,0 +1,7 @@
+{
+  "claim_id": "CLI-F3",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "Event-stream write failures are silently ignored",
+  "analysis": "The concern is valid. In crates/giwri-cli/src/awaken_command.rs, write_event constructs an event and then explicitly discards the result of writeln!(out, ...). Both ActivationDecider::decide and skip call write_event and return Ok afterward, so a broken stdout pipe or any other sink error cannot reach traverse or run. The command may therefore report a successful or otherwise authoritative execution while its NDJSON stream is truncated. The issue is appropriately minor because it affects event delivery and observability rather than the execution records or disposition itself. write_event should return io::Result<()>, and decide/skip should propagate that failure through the existing ExecError path so output failure makes the invocation fail."
+}

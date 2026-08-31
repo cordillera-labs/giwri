@@ -1,7 +1,0 @@
-{
-  "claim_id": "CDD-F3",
-  "verdict": "valid",
-  "severity": "minor",
-  "title": "Pre-epoch millisecond conversion misses i64::MIN",
-  "analysis": "The pre-epoch conversion in crates/giwri-core/src/time.rs is off by one at the negative bound. utc_millis first saturates any Duration whose millisecond magnitude exceeds i64::MAX to i64::MAX, then the Before branch computes -magnitude. Consequently, an offset of i64::MAX + 1 milliseconds (which is representable as a Duration/SystemTime offset) returns -i64::MAX instead of the mathematically correct saturated i64::MIN. The After branch is correctly saturated, but the signed range is asymmetric. Handle the Before case explicitly by returning i64::MIN when the millisecond magnitude exceeds i64::MAX, and add a regression test for an offset of i64::MAX as u64 + 1 milliseconds. Minor severity is appropriate because this affects only an extreme pre-epoch timestamp and does not cause ordinary conversions to fail."
-}

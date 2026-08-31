@@ -2,6 +2,6 @@
   "claim_id": "ERE-M1",
   "verdict": "valid",
   "severity": "minor",
-  "title": "[New Dependency] Additions expand the crate dependency surface",
-  "analysis": "The concern is valid. crates/giwri-exec/Cargo.toml adds tempfile.workspace = true under [dev-dependencies], making tempfile a direct external dependency for this crate's test/build surface. Because it is a dev-dependency, it does not enter production artifacts, and the internal workspace dependencies are implementation edges rather than the newly introduced external supply-chain edge. The addition is reasonable if the filesystem and materialization tests require isolated temporary directories, but it should still be included in dependency review and covered by the workspace lockfile and CI policy. The original minor severity is appropriate."
+  "title": "[New Dependency] Execution crate adds multiple new workspace and test dependencies",
+  "analysis": "crates/giwri-exec/Cargo.toml now adds direct path dependencies on giwri-core, giwri-definition, giwri-store, and giwri-sandbox, plus the workspace tempfile dependency for tests. These entries materially expand the crate's dependency graph and coupling at the execution boundary; tempfile also expands the external test dependency graph. The workspace path dependencies are plausibly required by the new execution implementation and the sandbox comment documents an intentional boundary, so this is not a correctness defect and does not justify a higher severity. Nevertheless, the dependency additions should be reviewed against the workspace dependency policy and the external dev dependency should be included in routine dependency/supply-chain review."
 }

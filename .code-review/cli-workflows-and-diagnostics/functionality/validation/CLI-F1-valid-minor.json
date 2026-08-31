@@ -1,0 +1,7 @@
+{
+  "claim_id": "CLI-F1",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "Awaken payload reports invocation arguments instead of effective entries",
+  "analysis": "The payload's `entries` field is populated from the raw `entry` slice (`entry.to_vec()`), while traversal receives a deduplicated `BTreeSet` and is responsible for automatic selection. Consequently, when a Ritual has one declared entry and the caller supplies no `--entry`, traversal can visit and execute that entry but the terminal payload reports `entries: []`. Repeated duplicate `--entry` values have the inverse mismatch: traversal executes the entry once because the set deduplicates it, while the payload preserves duplicates. The visit list shows what was visited but does not provide the effective selected-entry set directly, so machine consumers cannot use `entries` as a reliable account of the entries selected for execution. The concern is therefore valid and minor because execution itself is not changed, but the machine-readable diagnostic is misleading. The payload should be built from the resolved/effective entry selection (with raw arguments retained separately only if that distinction is intentional), and tests should cover implicit single-entry selection and duplicate arguments."
+}

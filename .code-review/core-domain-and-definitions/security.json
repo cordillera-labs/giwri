@@ -1,6 +1,15 @@
 {
   "subsystem": "Core Domain and Definitions",
   "specialization": "Security",
-  "summary": "No direct injection, credential, authentication-middleware, or secret-handling vulnerability is evident in the supplied core and definition changes. The canonical parser rejects malformed and duplicate-key JSON, and user text is escaped by the canonical encoder.",
-  "findings": []
+  "summary": "The supplied authority model documents reserved engine namespaces, but the binding constructor does not enforce the private `.giwri` root. As written, a workflow can construct a project-path binding into engine-owned state, undermining the isolation invariant.",
+  "findings": [
+    {
+      "claim_id": "CDD-S1",
+      "title": "ProjectPath bindings bypass the reserved engine-private root",
+      "severity": "Major",
+      "location": "crates/giwri-core/src/authority.rs",
+      "description": "`WorkflowBinding::new` accepts every `AuthorityTarget::ProjectPath(path)` and returns `Ok`, while `AuthorityTarget::class` likewise labels every project path as `Delegable`. The same module defines `EnginePrivateRoot::giwri_state()` and `EnginePrivateRoot::classifies`, which explicitly classify `.giwri` and its descendants as `EngineReserved`, but that classifier is never consulted by the binding path. Consequently, code can create `LogicalPath::new(\".giwri/store/blob\")`, wrap it as `AuthorityTarget::ProjectPath`, and obtain a workflow-visible binding despite the documented claim that engine-owned state is structurally unavailable to workflows. Any downstream authority enforcement that trusts `WorkflowBinding` or `AuthorityTarget::class` can therefore expose CAS, provenance, definition-history, or other engine state to authored workflows.",
+      "suggestion": "Make reserved-root rejection part of the authoritative construction path. For example, have `AuthorityTarget::ProjectPath` classify the path against the canonical `EnginePrivateRoot::giwri_state()` and have `WorkflowBinding::new` return an engine-reserved error for the root itself and descendants. Add tests that attempt both `.giwri` and `.giwri/<child>` bindings and verify they are rejected, while `.giwri-old/...` and ordinary project paths remain delegable."
+    }
+  ]
 }

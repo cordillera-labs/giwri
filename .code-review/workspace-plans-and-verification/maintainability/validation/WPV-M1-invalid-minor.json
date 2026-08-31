@@ -1,0 +1,7 @@
+{
+  "claim_id": "WPV-M1",
+  "verdict": "invalid",
+  "severity": "minor",
+  "title": "[New Dependency] Additions expand the workspace supply-chain and build surface",
+  "analysis": "The dependencies do add the expected package and transitive dependency surface, but the asserted lack of rationale is not present. The exact `nix` feature set is documented in `agent-plans/2026-08-27-m2-sandbox-spike-report.md:440-452`, with each feature mapped to the APIs used by the helper. The same report records the Linux mechanism and host/platform requirements, while `docs/execution-sandbox-isolation.md:60-63` documents the roles of `nix` and `landlock`, and `agent-plans/2026-08-27-m2-implementation-plan.md:1063-1067` records the Linux 5.13, hardened-host, and macOS boundaries. The `redb` choice is also justified against alternatives in `agent-plans/2026-08-27-m2-s4-registry-adapter-matrix.md:43-101`, and `crates/giwri-store/Cargo.toml:12-18` links that rationale from the member manifest. `crates/giwri-sandbox/Cargo.toml:17-24` additionally documents the target gating and portable-check CI coverage. Therefore, although the root workspace manifest itself is intentionally concise, future maintainers already have a project-level record explaining the versions, capabilities, and supported-platform boundary; adding another governance note or dependency-update policy is optional maintenance improvement rather than a defect in this change."
+}

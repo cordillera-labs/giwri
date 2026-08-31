@@ -1,7 +1,0 @@
-{
-  "claim_id": "WPV-M1",
-  "verdict": "valid",
-  "severity": "minor",
-  "title": "[New Dependency] Additions expand the workspace supply-chain and build surface",
-  "analysis": "Cargo.toml adds three new direct workspace dependencies: landlock, nix, and redb. The nix declaration also enables eight feature groups (sched, mount, process, resource, signal, user, hostname, and fs), and Cargo.lock records the associated transitive packages. These additions are used by the new giwri-sandbox and giwri-store crates, so the supply-chain and build surface genuinely grows even though workspace dependencies are not automatically compiled into every crate; individual members must opt into them. The dependency declarations provide version ranges but no local rationale for the selected nix capabilities or an explicit supported-platform boundary. A concise rationale and dependency/version review policy would improve future maintenance and make changes to this security- and persistence-sensitive surface visible. Minor severity is appropriate because the dependencies are needed by landed functionality and the issue is governance/documentation risk rather than a demonstrated runtime defect."
-}
