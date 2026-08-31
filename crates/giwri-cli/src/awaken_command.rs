@@ -986,6 +986,16 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use tempfile::TempDir;
 
+    /// A file with the packaged helper's trust shape — a regular, non-symlink
+    /// file owned by root and writable by neither group nor other — that every
+    /// Linux host has by construction. procfs creates this entry root:root
+    /// 0444 and it can never be a symlink, so it stands in for a helper the
+    /// host will confine without this suite needing to create a root-owned
+    /// file. A distribution binary such as `/bin/true` does not: its ownership
+    /// and symlink-ness follow the host's filesystem layout, which made these
+    /// tests pass locally and fail on hosts laid out differently.
+    const TRUSTED_FILE: &str = "/proc/version";
+
     /// Aborts the registry transaction the `n`th time it reaches `point`,
     /// letting every earlier occurrence proceed. This is how the two ways
     /// [`Executor::execute`] can fail *after* a Waking has been authorized —
@@ -2576,10 +2586,14 @@ mod tests {
     fn a_helper_the_host_confines_is_selected_without_a_trust_warning() {
         let scratch = TempDir::new().unwrap();
         let mut warnings = Vec::new();
-        let installed = InstalledHelper::new("/bin/true", giwri_sandbox::HelperOrigin::Packaged);
+        let installed = InstalledHelper::new(TRUSTED_FILE, giwri_sandbox::HelperOrigin::Packaged);
         let refused = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings)
-            .expect_err("/bin/true answers no report, so the probe refuses it");
-        assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
+            .expect_err("a trusted file that is not a helper answers no report");
+        assert_eq!(
+            crate::error_code::code(&refused),
+            "sandbox_unavailable",
+            "{refused:?}"
+        );
         assert!(
             warnings.is_empty(),
             "a helper the host confines warns about nothing: {warnings:?}"

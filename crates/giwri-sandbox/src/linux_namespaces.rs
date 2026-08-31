@@ -150,6 +150,16 @@ pub(crate) mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
+    /// A file with the packaged helper's trust shape — a regular, non-symlink
+    /// file owned by root and writable by neither group nor other — that every
+    /// Linux host has by construction. procfs creates this entry root:root
+    /// 0444 and it can never be a symlink, so it stands in for a helper the
+    /// host will confine without this suite needing to create a root-owned
+    /// file. A distribution binary such as `/bin/true` does not: its ownership
+    /// and symlink-ness follow the host's filesystem layout, which made these
+    /// tests pass locally and fail on hosts laid out differently.
+    const TRUSTED_FILE: &str = "/proc/version";
+
     /// A stand-in stage-1 helper: an ordinary program at an ordinary path,
     /// reached exactly the way an installed one is. Nothing about the engine
     /// side is bypassed, so these tests exercise the real launch path.
@@ -277,12 +287,17 @@ pub(crate) mod tests {
     fn a_confined_sandbox_accepts_a_root_owned_untouchable_file() {
         // Root-owned, non-symlink, not group- or other-writable: the trust
         // shape the packaged helper ships with, reached without this suite
-        // having to create a root-owned file of its own.
+        // having to create a root-owned file of its own. The kernel's own
+        // `/proc/version` is that shape on every Linux host by construction —
+        // procfs creates it root:root 0444 and it can never be a symlink —
+        // whereas a distribution binary's ownership and symlink-ness vary with
+        // the host's filesystem layout, which made this a host-dependent test.
         let installed =
-            InstalledHelper::new("/bin/true", crate::installation::HelperOrigin::Packaged);
-        let sandbox = LinuxNamespaceSandbox::confined(&installed)
-            .expect("a root-owned, unwritable file is one the host can confine");
-        assert_eq!(sandbox.helper(), Path::new("/bin/true"));
+            InstalledHelper::new(TRUSTED_FILE, crate::installation::HelperOrigin::Packaged);
+        let sandbox = LinuxNamespaceSandbox::confined(&installed).unwrap_or_else(|refusal| {
+            panic!("a root-owned, unwritable file is one the host can confine: {refusal:?}")
+        });
+        assert_eq!(sandbox.helper(), Path::new(TRUSTED_FILE));
     }
 
     #[test]
