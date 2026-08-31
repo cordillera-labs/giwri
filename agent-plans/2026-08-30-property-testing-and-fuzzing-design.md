@@ -48,7 +48,7 @@ Each target ships a **seed corpus** (real canonical encodings from the unit fixt
 
 - **Coverage (100% line/function).** proptest tests are `#[cfg(test)]` and count toward coverage like any test; a fixed `ProptestConfig { cases, .. }` and a committed `proptest-regressions/` keep them deterministic so the gate does not flake. The fuzz crate is **excluded from the workspace** (its own `Cargo.toml`, like `lints/giwri_lints`), so it never enters `cargo llvm-cov` and cannot perturb the gate.
 - **`forbid(unsafe_code)`.** proptest/arbitrary are safe; the fuzz crate — which links libFuzzer and needs a sanitizer — is outside the workspace and outside the workspace lint table, so the forbid stays absolute where it matters.
-- **CI and the self-hosted runner** (`giwri-ci-runner-constraint`). proptest runs inside the existing `cargo test` step, no new job. Fuzzing does **not** join the fast gate (it is unbounded): a short bounded smoke run (`cargo fuzz run <target> -- -max_total_time=60 -runs=…`) can run as a separate, non-blocking job, and a longer campaign is manual/scheduled. cargo-fuzz needs nightly + a sanitizer; whether the self-hosted runner can provide that, or whether the smoke job pins a GitHub-hosted `ubuntu-24.04` (the runner-constraint pattern), is an open decision (§7).
+- **CI and the self-hosted runner** (`giwri-ci-runner-constraint`). proptest runs inside the existing `cargo test` step, no new job. Fuzzing does **not** join the fast gate (it is unbounded): a short bounded smoke run (`cargo fuzz run <target> -- -max_total_time=60 -runs=…`) can run as a separate, non-blocking job, and a longer campaign is manual/scheduled. cargo-fuzz needs nightly + a sanitizer; whether the self-hosted runner can provide that, or whether the smoke job pins a GitHub-hosted `ubuntu-24.04` (the runner-constraint pattern), is an open decision (§8).
 
 ## 6. Dependencies and layout
 
@@ -57,7 +57,57 @@ Each target ships a **seed corpus** (real canonical encodings from the unit fixt
 - A top-level `fuzz/` crate (own workspace, own `Cargo.toml`, `cargo fuzz init` layout), git-tracked, excluded from the root workspace `members`/added to `exclude`, with `cargo-fuzz` documented like `cargo-dylint` is. A `scripts/fuzz.sh` mirrors `scripts/dylint.sh`.
 - New deps go through the §5 `cargo deny check` gate (licenses/advisories) as part of adding them.
 
-## 7. Open decisions to settle before implementation
+## 7. Hybrid fuzzing / concolic on the codec leaves — a spike, not a commitment
+
+Coverage-guided fuzzing (§4) is the right tool for the *dispatchers* — a text
+protocol like `decode_request` selects an arm by tokenizing (`split(' ')` then a
+slice pattern match), and those conditions are string-structural, which pure
+symbolic execution handles poorly. Where concolic (concrete + symbolic:
+`SymCC`-style, which runs opaque calls concretely and reasons symbolically only
+where it can) could add reach is one layer down, on the **codec leaves whose
+branch conditions are numeric or character-level** — exactly where the confirmed
+PR #40 bugs already lived:
+
+- the canonical-JSON number codec — `CanonicalJson::integral` / `number` /
+  `exact_integer` / `serialize_number`, the ±(2^53−1) exact-integer boundary and
+  the exponential-form switch (**CDD-F2** lived here);
+- the record-body scanner's number and string paths — `whole_number` (`-0`,
+  leading zero, i64 fit) and `string` (the `< 0x20` control-character boundary)
+  (**DSH-F1** lived here);
+- the value parsers `decode_request` calls — `number`, `unescape` (escape at
+  end-of-input), `absolute_path` / `view_path` (`.` / `..` / non-leading-`/`);
+- `compare_utf16_code_units` — the surrogate-pair ordering edge (RFC 8785 §3.2.3).
+
+A solver constructs these boundary inputs directly; a fuzzer finds them only
+stochastically. But **Rust concolic tooling is not turnkey** — `SymCC` + Rust is
+usable because it is concolic (it does not choke on the tokenizer), but building
+it against heap-heavy `std` code (`String`, `BTreeMap`) is where it may fall
+over, and it needs LLVM instrumentation and a toolchain the runner constraint
+(`giwri-ci-runner-constraint`) may not welcome. So this is not adopted on
+belief; it is **spiked and decided on evidence**.
+
+**The spike (throwaway, time-boxed).**
+- Stand up `SymCC` against a minimal Rust harness for **one** leaf (`number` or
+  `unescape`) to prove the toolchain builds and runs at all.
+- Re-plant the known boundary bugs (**CDD-F2**, **DSH-F1**) as regressions and
+  measure whether `SymCC` **independently rediscovers** them — the sharp success
+  criterion: if it finds the boundaries we found by hand, it can find the next
+  one we miss.
+- Run it as a **hybrid** assist to the §4 fuzzer on the number codec and the
+  scanner, and measure whether it reaches branches/inputs the coverage-guided
+  fuzzer plateaus on within a bounded budget.
+
+**Go / no-go.** Commit to hybrid fuzzing only if the spike shows (a) `SymCC`
+builds and runs against these Rust harnesses without disproportionate fighting,
+(b) it rediscovers the planted boundary bugs or reaches branches the fuzzer
+does not, and (c) the toolchain cost is bearable under the runner constraint —
+otherwise the codec boundaries stay covered by property tests (§2, §3) plus
+coverage-guided fuzzing, which already retire the DSH-F1/CDD-F1/CDD-F2 classes,
+and concolic is recorded as tried-and-declined rather than carried as intent.
+The spike itself is throwaway evidence, like the M2 sandbox spike (PR #24): its
+output is a recommendation and a report, not merged tooling.
+
+## 8. Open decisions to settle before implementation
 
 1. **Fuzz-in-CI shape.** Smoke-run every target briefly on each PR (needs a nightly+sanitizer host — GitHub-hosted per the runner constraint), or keep fuzzing entirely manual/scheduled with only the seed/regression corpora committed and replayed as ordinary tests on the stable toolchain? The latter needs no nightly in CI and still re-pins every past crash.
 2. **Generator ownership.** `Arbitrary` derives on the real domain types (a small `arbitrary` dependency in the production crates, feature-gated) versus hand-written `Strategy`/`Arbitrary` in the test modules only (no production dependency, more code). Leaning to the latter to keep the production dependency surface unchanged — consistent with the `cargo-deny` discipline just added.
@@ -69,4 +119,5 @@ Each target ships a **seed corpus** (real canonical encodings from the unit fixt
 - [ ] _(deferred)_ Slice 1: proptest for the §3 canonical oracle + §2.1/§2.3 round-trips (canonical JSON, record decoders, CAS), with committed regression files; wire `proptest.workspace`.
 - [ ] _(deferred)_ Slice 2: the out-of-workspace `fuzz/` crate, seed corpora for the §4 decoders, `scripts/fuzz.sh`, and the replay-as-test path on stable.
 - [ ] _(deferred)_ Slice 3: merge-algebra (§2.5) and crash-model (§2 + recovery) properties.
+- [ ] _(deferred, evidence-gated)_ Spike (§7): time-boxed SymCC evaluation on one codec leaf, with the CDD-F2/DSH-F1 bugs re-planted, then a go/no-go recommendation on hybrid fuzzing — throwaway, not merged unless the evidence says commit.
 - [ ] _(deferred)_ Docs: an `engineering-rules.md` section placing property/fuzz beside the dylint and cargo-deny gates, and the `fault-injection` doc's existing forward reference made concrete.
