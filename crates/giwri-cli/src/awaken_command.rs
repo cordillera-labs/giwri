@@ -2681,19 +2681,21 @@ mod tests {
 
         /// Succeeds for a budget of complete lines, then refuses: the shape a
         /// consumer disappearing mid-stream leaves behind.
-        struct FailsAfter {
-            remaining: usize,
-        }
-        impl std::io::Write for FailsAfter {
+        // Fails only on the write that carries the `activation_skipped` event,
+        // so the `skip` path's propagation is exercised deterministically —
+        // independent of the order in which the terminal and skip events reach
+        // the stream, which is not a stable property to count writes against.
+        struct FailOnSkip;
+        impl std::io::Write for FailOnSkip {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                if self.remaining == 0 {
+                if buf
+                    .windows(b"activation_skipped".len())
+                    .any(|w| w == b"activation_skipped")
+                {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::BrokenPipe,
-                        "the consumer went away mid-stream",
+                        "the consumer went away before the skip event",
                     ));
-                }
-                if buf.contains(&b'\n') {
-                    self.remaining -= 1;
                 }
                 Ok(buf.len())
             }
@@ -2746,7 +2748,7 @@ mod tests {
             "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
         );
         let path = write_ritual(project.path(), text);
-        let mut sink = FailsAfter { remaining: 1 };
+        let mut sink = FailOnSkip;
         assert!(std::io::Write::flush(&mut sink).is_ok());
 
         let refused = run(

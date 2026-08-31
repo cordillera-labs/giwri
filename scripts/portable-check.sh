@@ -7,13 +7,15 @@ set -euo pipefail
 # blake3 uses its pure-Rust backend off Linux (crates/giwri-core/Cargo.toml), so
 # this needs no cross C toolchain or cross linker — only the target's std.
 #
-# Scoped to `giwri-sandbox` on purpose: it is the crate the promise is about, and
-# checking it alone avoids the OCI provider's C crypto dependencies (aws-lc-sys,
-# zstd-sys, …) that a whole-workspace foreign-target check would drag in.
+# Scoped to `giwri-sandbox`, and to its lib + bins (no `--all-targets`), on
+# purpose: the helper binary is the SHI-F2 subject, and excluding the crate's
+# TLS test dev-dependencies (rustls/rcgen → aws-lc-sys) keeps a C crypto library
+# out of the cross check, which an ordinary Linux host cannot build for a
+# non-Linux target.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 TARGET="${GIWRI_PORTABLE_TARGET:-aarch64-apple-darwin}"
 
 rustup target add "${TARGET}" >/dev/null 2>&1 || true
-cargo check -p giwri-sandbox --all-targets --target "${TARGET}"
+cargo check -p giwri-sandbox --target "${TARGET}"
