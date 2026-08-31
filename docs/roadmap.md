@@ -256,3 +256,9 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Treat closed-loop self-development as an integration specimen: candidate source/workflow descendants may be generated and evaluated automatically, but evaluation does not itself grant authority to change the selected project/workflow head.
 - Keep promotion policy explicit and outside the execution kernel; it may be automated under a declared policy or require a Vigil/human decision, but the promoted descendant becomes a new explicit historical state rather than silently rewriting the system that evaluated it.
 - Use self-hosting to test composition across source/project history, workflow history, execution evidence, evaluation, and promotion boundaries rather than as a prerequisite for GIWRI's core usefulness.
+
+### Potential future: observable inter-activation communication
+
+Direct communication between simultaneously executing Activations is intentionally outside the current roadmap and is not required for V1 or the initial research program. A future extension may investigate explicitly declared, GIWRI-brokered communication between co-executing Activations while preserving isolation as the default execution model.
+
+Any such extension should keep communication connectivity declared and observable rather than permitting arbitrary hidden inter-Activation networking. Supporting it may require coordinated scheduling and explicit resource admission, including for dynamically mapped cardinalities. Its semantics, failure model, provenance requirements, and security boundaries require separate design work before commitment.
