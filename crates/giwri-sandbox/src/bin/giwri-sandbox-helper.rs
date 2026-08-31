@@ -720,6 +720,12 @@ mod linux {
         // backstop — the marker is what lets the engine record the ambiguous
         // end of a running Waking rather than fabricate one for a Waking that
         // never started.
+        //
+        // The discards are deliberate: the payload is already running, and a
+        // broken engine pipe must not abort the supervision duty this stage
+        // owes it — the report write would fail the same way, and the
+        // engine's backstop already classifies a helper it cannot hear.
+        #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
         {
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(encode_payload_started().as_bytes());
