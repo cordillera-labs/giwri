@@ -1,23 +1,41 @@
 {
   "phases": {
+    "surveyor": {
+      "input_tokens": 2,
+      "output_tokens": 16697,
+      "cache_read_input_tokens": 20240,
+      "cache_creation_input_tokens": 28585,
+      "total_cost_usd": 0.297059,
+      "agent_count": 1
+    },
+    "auditors": {
+      "input_tokens": 710,
+      "output_tokens": 271147,
+      "cache_read_input_tokens": 28590621,
+      "cache_creation_input_tokens": 1605578,
+      "total_cost_usd": 16.936133200000004,
+      "agent_count": 22
+    },
     "validators": {
-      "input_tokens": 2773726,
-      "output_tokens": 33993,
-      "cache_read_input_tokens": 2076160,
-      "cache_creation_input_tokens": 0,
-      "total_cost_usd": 0.0,
-      "agent_count": 30
+      "input_tokens": 50,
+      "output_tokens": 15998,
+      "cache_read_input_tokens": 973792,
+      "cache_creation_input_tokens": 341356,
+      "total_cost_usd": 1.8855884,
+      "agent_count": 11
     }
   },
   "total": {
-    "input_tokens": 2773726,
-    "output_tokens": 33993,
-    "cache_read_input_tokens": 2076160,
-    "cache_creation_input_tokens": 0,
-    "total_cost_usd": 0.0,
-    "agent_count": 30
+    "input_tokens": 762,
+    "output_tokens": 303842,
+    "cache_read_input_tokens": 29584653,
+    "cache_creation_input_tokens": 1975519,
+    "total_cost_usd": 19.118780600000004,
+    "agent_count": 34
   },
   "phase_timings": {
-    "validators": 245.2
+    "surveyor": 139.4,
+    "auditors": 826.8,
+    "validators": 81.6
   }
 }

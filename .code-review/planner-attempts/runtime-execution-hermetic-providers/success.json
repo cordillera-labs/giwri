@@ -1,0 +1,58 @@
+{
+  "attempt": 1,
+  "plan": {
+    "reason": "Grouped by usage-graph clusters: hermetic provider/runtime resolution+realization, capture/publish/waking lifecycle plumbing rooted at lib.rs, and process-environment/secret/record encoding utilities.",
+    "shards": [
+      {
+        "estimated_input_tokens": 159824,
+        "files": [
+          "crates/giwri-exec/src/bootstrap_runtime.rs",
+          "crates/giwri-exec/src/hermetic_blob_cache.rs",
+          "crates/giwri-exec/src/hermetic_conformance.rs",
+          "crates/giwri-exec/src/hermetic_least_authority_conformance.rs",
+          "crates/giwri-exec/src/hermetic_provider.rs",
+          "crates/giwri-exec/src/hermetic_registry_fixture.rs",
+          "crates/giwri-exec/src/hermetic_resolution.rs",
+          "crates/giwri-exec/src/runtime_conformance.rs",
+          "crates/giwri-exec/src/runtime_fixture.rs",
+          "crates/giwri-exec/src/runtime_realization.rs",
+          "crates/giwri-exec/src/runtime_resolution.rs",
+          "crates/giwri-exec/tests/public_registry.rs"
+        ],
+        "name": "hermetic-runtime-realization"
+      },
+      {
+        "estimated_input_tokens": 97364,
+        "files": [
+          "crates/giwri-exec/Cargo.toml",
+          "crates/giwri-exec/src/activation.rs",
+          "crates/giwri-exec/src/ambiguous.rs",
+          "crates/giwri-exec/src/capture.rs",
+          "crates/giwri-exec/src/capture_walk.rs",
+          "crates/giwri-exec/src/instance_recovery.rs",
+          "crates/giwri-exec/src/lib.rs",
+          "crates/giwri-exec/src/publish.rs",
+          "crates/giwri-exec/src/scheduler.rs",
+          "crates/giwri-exec/src/terminal.rs",
+          "crates/giwri-exec/src/waking.rs"
+        ],
+        "name": "capture-publish-waking-lifecycle"
+      },
+      {
+        "estimated_input_tokens": 69928,
+        "files": [
+          "crates/giwri-exec/src/exec_records.rs",
+          "crates/giwri-exec/src/process_environment.rs",
+          "crates/giwri-exec/src/record_encoding.rs",
+          "crates/giwri-exec/src/secret_placement.rs",
+          "crates/giwri-exec/src/secret_resolution.rs",
+          "crates/giwri-exec/tests/environment_text_conformance.rs"
+        ],
+        "name": "process-env-secrets-records"
+      }
+    ],
+    "status": "ok"
+  },
+  "raw_output": "{\"duration_api_ms\":27651,\"stop_reason\":\"end_turn\",\"session_id\":\"4011747c-0cbd-4467-b2af-1ab94a3ea1a0\",\"total_cost_usd\":0.1049448,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":17043,\"cache_read_input_tokens\":24414,\"output_tokens\":2468,\"output_tokens_details\":{\"thinking_tokens\":1536},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":17043,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":2468,\"cache_read_input_tokens\":24414,\"cache_creation_input_tokens\":17043,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":17043},\"type\":\"message\"}],\"speed\":\"standard\"},\"modelUsage\":{\"claude-haiku-4-5-20251001\":{\"inputTokens\":7126,\"outputTokens\":16,\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":0,\"webSearchRequests\":0,\"costUSD\":0.007206000000000001,\"contextWindow\":200000,\"maxOutputTokens\":32000,\"canonicalModel\":\"claude-haiku-4-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"},\"claude-sonnet-5\":{\"inputTokens\":2,\"outputTokens\":2468,\"cacheReadInputTokens\":24414,\"cacheCreationInputTokens\":17043,\"webSearchRequests\":0,\"costUSD\":0.0977388,\"contextWindow\":1000000,\"maxOutputTokens\":64000,\"canonicalModel\":\"claude-sonnet-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":1,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"```json\\n{\\n  \\\"status\\\": \\\"ok\\\",\\n  \\\"shards\\\": [\\n    {\\n      \\\"name\\\": \\\"hermetic-runtime-realization\\\",\\n      \\\"files\\\": [\\n        \\\"crates/giwri-exec/src/bootstrap_runtime.rs\\\",\\n        \\\"crates/giwri-exec/src/hermetic_blob_cache.rs\\\",\\n        \\\"crates/giwri-exec/src/hermetic_conformance.rs\\\",\\n        \\\"crates/giwri-exec/src/hermetic_least_authority_conformance.rs\\\",\\n        \\\"crates/giwri-exec/src/hermetic_provider.rs\\\",\\n        \\\"crates/giwri-exec/src/hermetic_registry_fixture.rs\\\",\\n        \\\"crates/giwri-exec/src/hermetic_resolution.rs\\\",\\n        \\\"crates/giwri-exec/src/runtime_conformance.rs\\\",\\n        \\\"crates/giwri-exec/src/runtime_fixture.rs\\\",\\n        \\\"crates/giwri-exec/src/runtime_realization.rs\\\",\\n        \\\"crates/giwri-exec/src/runtime_resolution.rs\\\",\\n        \\\"crates/giwri-exec/tests/public_registry.rs\\\"\\n      ]\\n    },\\n    {\\n      \\\"name\\\": \\\"capture-publish-waking-lifecycle\\\",\\n      \\\"files\\\": [\\n        \\\"crates/giwri-exec/Cargo.toml\\\",\\n        \\\"crates/giwri-exec/src/activation.rs\\\",\\n        \\\"crates/giwri-exec/src/ambiguous.rs\\\",\\n        \\\"crates/giwri-exec/src/capture.rs\\\",\\n        \\\"crates/giwri-exec/src/capture_walk.rs\\\",\\n        \\\"crates/giwri-exec/src/instance_recovery.rs\\\",\\n        \\\"crates/giwri-exec/src/lib.rs\\\",\\n        \\\"crates/giwri-exec/src/publish.rs\\\",\\n        \\\"crates/giwri-exec/src/scheduler.rs\\\",\\n        \\\"crates/giwri-exec/src/terminal.rs\\\",\\n        \\\"crates/giwri-exec/src/waking.rs\\\"\\n      ]\\n    },\\n    {\\n      \\\"name\\\": \\\"process-env-secrets-records\\\",\\n      \\\"files\\\": [\\n        \\\"crates/giwri-exec/src/exec_records.rs\\\",\\n        \\\"crates/giwri-exec/src/process_environment.rs\\\",\\n        \\\"crates/giwri-exec/src/record_encoding.rs\\\",\\n        \\\"crates/giwri-exec/src/secret_placement.rs\\\",\\n        \\\"crates/giwri-exec/src/secret_resolution.rs\\\",\\n        \\\"crates/giwri-exec/tests/environment_text_conformance.rs\\\"\\n      ]\\n    }\\n  ],\\n  \\\"reason\\\": \\\"Grouped by usage-graph clusters: hermetic provider/runtime resolution+realization, capture/publish/waking lifecycle plumbing rooted at lib.rs, and process-environment/secret/record encoding utilities.\\\"\\n}\\n```\",\"ttft_ms\":21234,\"type\":\"result\",\"duration_ms\":26663,\"uuid\":\"32cb9c93-e3d8-4a03-acff-fd4355cdd419\",\"ttft_stream_ms\":9711,\"time_to_request_ms\":104,\"queued_turn_count\":0}\n",
+  "raw_output_truncated": false
+}

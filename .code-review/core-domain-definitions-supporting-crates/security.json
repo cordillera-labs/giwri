@@ -1,0 +1,6 @@
+{
+  "subsystem": "Core Domain, Definitions & Supporting Crates",
+  "specialization": "Security",
+  "summary": "The new secret-requirement surface (secret_requirement.rs) is structurally sound: a secret value has no representation on the authored surface (a requirement is exactly two names), SecretFileName rejects path separators, relative components, control characters, whitespace, and non-NFC text so an authored file name cannot be used to escape the engine-owned secret directory, and EnvironmentVariableName is restricted to a portable ASCII set. No injection, path-traversal, or secret-exposure issues were found in the reviewed files.",
+  "findings": []
+}

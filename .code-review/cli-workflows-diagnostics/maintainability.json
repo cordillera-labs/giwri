@@ -1,0 +1,15 @@
+{
+  "subsystem": "CLI Workflows & Diagnostics",
+  "specialization": "Maintainability & Patterns",
+  "summary": "The example Ritual documents follow the codebase's established authoring conventions (keyed headers, inline-table arrays, dotted slot keys) and match the worked examples in docs/authored-surface-schema.md. One recurring, harmless-but-confusing escaping pattern is worth a note.",
+  "findings": [
+    {
+      "claim_id": "CWD-M1",
+      "title": "TOML string escapes double-interpreted as shell escapes in printf commands",
+      "severity": "Trivial",
+      "location": "examples/least-authority/ritual.toml",
+      "description": "Three `command` entries embed `\\n` inside a TOML basic (double-quoted) string, e.g.:\n\n```toml\ncommand = [\"/bin/sh\", \"-c\", \"printf 'model=%s publish-token=%s\\n' \\\"${MODEL_API_KEY:+present}\\\" ... > /work/patch.txt\"]\n```\n\nTOML basic strings interpret `\\n` as an escape for an actual newline character before the shell ever sees the argument, so the `printf` format string that reaches `/bin/sh -c` already contains a literal embedded newline rather than the two-character sequence `\\n`. The output is byte-identical to what the author intended (printf still emits one trailing newline), so this is not a functional bug, but a reader skimming the TOML source and reasoning about it as a shell command would reasonably expect `printf` itself to be interpreting `\\n`, which it is not \u2014 the escape is consumed one layer earlier than it looks.",
+      "suggestion": "Use a TOML literal string for the `-c` argument where practical (single quotes, no escape processing), or add a short comment noting that `\\n` here is a TOML newline escape, not a shell one, to avoid confusing future edits to these commands."
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "attempt": 2,
+  "plan": {
+    "reason": "Kept the helper binary with its direct kernel-isolation/packaged-helper test consumers per usage graph; grouped the two new conformance suites with the protocol/failure types they exercise, in input order; consolidated remaining core library modules into one bucket. All file orderings are subsequences of the planner input order.",
+    "shards": [
+      {
+        "estimated_input_tokens": 27017,
+        "files": [
+          "crates/giwri-sandbox/Cargo.toml",
+          "crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs",
+          "crates/giwri-sandbox/tests/kernel_isolation.rs",
+          "crates/giwri-sandbox/tests/packaged_helper.rs"
+        ],
+        "name": "helper-binary-and-tests"
+      },
+      {
+        "estimated_input_tokens": 46545,
+        "files": [
+          "crates/giwri-sandbox/src/failure.rs",
+          "crates/giwri-sandbox/src/protocol.rs",
+          "crates/giwri-sandbox/tests/least_authority_conformance.rs",
+          "crates/giwri-sandbox/tests/network_conformance.rs"
+        ],
+        "name": "conformance-and-protocol"
+      },
+      {
+        "estimated_input_tokens": 55017,
+        "files": [
+          "crates/giwri-sandbox/src/lib.rs",
+          "crates/giwri-sandbox/src/linux_namespaces.rs",
+          "crates/giwri-sandbox/src/runtime_projection.rs",
+          "crates/giwri-sandbox/src/spec.rs",
+          "crates/giwri-sandbox/src/supervision.rs",
+          "crates/giwri-sandbox/src/unsandboxed.rs"
+        ],
+        "name": "core-lib-and-projection"
+      }
+    ],
+    "status": "ok"
+  },
+  "raw_output": "{\"duration_api_ms\":11608,\"stop_reason\":\"end_turn\",\"session_id\":\"27441ff2-211a-4f7b-9b04-eb4b242ab905\",\"total_cost_usd\":0.0879486,\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":14841,\"cache_read_input_tokens\":62993,\"output_tokens\":1141,\"output_tokens_details\":{\"thinking_tokens\":580},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":14841,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"not_available\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":510,\"cache_read_input_tokens\":38579,\"cache_creation_input_tokens\":676,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":676},\"type\":\"message\"}],\"speed\":\"standard\"},\"modelUsage\":{\"claude-haiku-4-5-20251001\":{\"inputTokens\":4488,\"outputTokens\":16,\"cacheReadInputTokens\":0,\"cacheCreationInputTokens\":0,\"webSearchRequests\":0,\"costUSD\":0.004568,\"contextWindow\":200000,\"maxOutputTokens\":32000,\"canonicalModel\":\"claude-haiku-4-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"},\"claude-sonnet-5\":{\"inputTokens\":4,\"outputTokens\":1141,\"cacheReadInputTokens\":62993,\"cacheCreationInputTokens\":14841,\"webSearchRequests\":0,\"costUSD\":0.0833806,\"contextWindow\":1000000,\"maxOutputTokens\":64000,\"canonicalModel\":\"claude-sonnet-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"is_error\":false,\"num_turns\":2,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"{\\\"status\\\":\\\"ok\\\",\\\"shards\\\":[{\\\"name\\\":\\\"helper-binary-and-tests\\\",\\\"files\\\":[\\\"crates/giwri-sandbox/Cargo.toml\\\",\\\"crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs\\\",\\\"crates/giwri-sandbox/tests/kernel_isolation.rs\\\",\\\"crates/giwri-sandbox/tests/packaged_helper.rs\\\"]},{\\\"name\\\":\\\"conformance-and-protocol\\\",\\\"files\\\":[\\\"crates/giwri-sandbox/src/failure.rs\\\",\\\"crates/giwri-sandbox/src/protocol.rs\\\",\\\"crates/giwri-sandbox/tests/least_authority_conformance.rs\\\",\\\"crates/giwri-sandbox/tests/network_conformance.rs\\\"]},{\\\"name\\\":\\\"core-lib-and-projection\\\",\\\"files\\\":[\\\"crates/giwri-sandbox/src/lib.rs\\\",\\\"crates/giwri-sandbox/src/linux_namespaces.rs\\\",\\\"crates/giwri-sandbox/src/runtime_projection.rs\\\",\\\"crates/giwri-sandbox/src/spec.rs\\\",\\\"crates/giwri-sandbox/src/supervision.rs\\\",\\\"crates/giwri-sandbox/src/unsandboxed.rs\\\"]}],\\\"reason\\\":\\\"Kept the helper binary with its direct kernel-isolation/packaged-helper test consumers per usage graph; grouped the two new conformance suites with the protocol/failure types they exercise, in input order; consolidated remaining core library modules into one bucket. All file orderings are subsequences of the planner input order.\\\"}\",\"ttft_ms\":6068,\"type\":\"result\",\"duration_ms\":10774,\"uuid\":\"8dfa7ce9-852e-420d-8265-e9ff30e5fd7a\",\"ttft_stream_ms\":1338,\"time_to_request_ms\":90,\"queued_turn_count\":0}\n",
+  "raw_output_truncated": false
+}

@@ -1,0 +1,15 @@
+{
+  "subsystem": "Sandbox & Host Isolation",
+  "specialization": "Maintainability & Patterns",
+  "summary": "The new code is well commented and follows existing conventions (StepFailure/at() plumbing, dylint suppressions with justification comments). The main maintainability concern is that project()'s bind+remount-readonly logic duplicates bind_scope/remount_read_only with a subtly different recursion flag, which is exactly the kind of divergence that produced the ordering bug flagged separately in functionality.",
+  "findings": [
+    {
+      "claim_id": "SHI-M1",
+      "title": "project() duplicates bind_scope/remount_read_only's mount-point-creation and read-only-remount logic with a differing (and undocumented-as-such) recursion flag",
+      "severity": "Minor",
+      "location": "crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs",
+      "description": "`project()` re-implements, inline, the same three steps `bind_scope` + `remount_read_only` already perform for scope grants: create the mount point (directory or file) under the sandbox root, MS_BIND (optionally MS_REC) the source onto it, then remount it read-only. The two implementations differ in one load-bearing way \u2014 `bind_scope`/`remount_read_only` pointedly does the read-only remount non-recursively (with a multi-paragraph comment explaining why: to avoid flattening a nested writable scope's mount flags), while `project()`'s remount uses MS_REC. That difference is correct here (a projected realization entry has no nested submounts yet when it is remounted), but the two near-identical blocks living in different functions with no shared helper makes it easy for a future edit to one to miss the other, or to copy the wrong recursion flag when generalizing either path. This is the same family of assumption (mount-then-remount ordering) that produced the cross-pass ordering issue in SHI-F1.",
+      "suggestion": "Factor the create-mount-point + MS_BIND + (optional recursive) MS_REMOUNT|MS_RDONLY sequence into a single helper parameterized by whether the remount is recursive, and have both bind_scope/remount_read_only and project() call it. This also makes it natural to split the helper into separate bind/remount phases when fixing the ordering issue in SHI-F1."
+    }
+  ]
+}

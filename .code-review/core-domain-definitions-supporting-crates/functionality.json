@@ -1,0 +1,15 @@
+{
+  "subsystem": "Core Domain, Definitions & Supporting Crates",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The Runtime-definition split (capabilities/env/secrets/source moved off Summon onto a named, Ritual-scoped RuntimeDefinition) is implemented carefully, with strong duplicate-delivery-target and canonicalization-collision checks for secret requirements, and the OCI reference parser correctly separates registry ports from tags. One real gap: the OCI tag and repository grammars have no maximum-length bound, unlike the digest which is exactly bounded to 64 hex characters.",
+  "findings": [
+    {
+      "claim_id": "CDD-F1",
+      "title": "OciTag and repository components accept unbounded length",
+      "severity": "Minor",
+      "location": "crates/giwri-definition/src/runtime_source.rs:100",
+      "description": "OciDigest::parse enforces an exact length of 64 lowercase hex characters, but OciTag::parse and validate_repository only check character sets, not length. The real OCI/Docker tag grammar caps a tag at 128 characters, and registry/repository components have their own length limits. An authored `source = { oci = \"...\" }` with, e.g., a several-kilobyte tag string will parse successfully here and only fail once a provider actually attempts to resolve it against a registry, rather than being caught at authoring time the way the digest form already is. This is inconsistent with the module's own stated goal (doc comment: providers hand this same acceptance rule digests obtained from a registry, so the acceptance rule is meant to be the single source of truth) and with the digest form's precision.",
+      "suggestion": "Add a maximum length check to OciTag::parse (128 is the conventional Docker/OCI limit) and, if repository component length matters downstream, a similar bound in validate_repository, with a new OciReferenceError variant (e.g. TagTooLong) rather than silently accepting arbitrary-length input."
+    }
+  ]
+}

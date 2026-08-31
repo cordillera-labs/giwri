@@ -1,0 +1,6 @@
+{
+  "subsystem": "Build Tooling, Lints & Repo Infrastructure",
+  "specialization": "Security",
+  "summary": "This shard is developer-facing build tooling (shell scripts and a local complexity-analysis CLI) with no network access, no secrets handling, and no untrusted external input — it only reads source files from the local checkout and writes report files. No security findings.",
+  "findings": []
+}

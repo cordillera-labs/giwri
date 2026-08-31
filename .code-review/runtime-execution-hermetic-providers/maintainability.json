@@ -1,0 +1,15 @@
+{
+  "subsystem": "Runtime Execution & Hermetic Providers",
+  "specialization": "Maintainability & Patterns",
+  "summary": "The lifecycle code itself (activation.rs, ambiguous.rs, instance_recovery.rs, terminal.rs, waking.rs) is well-factored and consistent with the crate's existing conventions (no logging framework, deterministic composition, const fns where possible). The only notable item in this shard is the set of new dependencies pulled in by crates/giwri-exec/Cargo.toml for the OCI hermetic provider.",
+  "findings": [
+    {
+      "claim_id": "REP-M1",
+      "title": "[New Dependency] giwri-exec now depends on oci-client, ocirender, sha2, tokio, tempfile (prod), and tar/serde_json (dev, Linux)",
+      "severity": "Minor",
+      "location": "crates/giwri-exec/Cargo.toml:19",
+      "description": "This PR adds oci-client, ocirender, sha2, and tokio as target-gated (`cfg(target_os = \"linux\")`) production dependencies, promotes tempfile from dev-only to a regular dependency, and adds tar/serde_json as Linux-only dev-dependencies. Each of these expands giwri-exec's supply-chain surface: oci-client and ocirender in particular pull in a registry HTTP client (reqwest/hyper-rustls) and a container-layer decompression/application engine, which are non-trivial dependency subtrees to audit and keep patched. None of this is a defect \u2014 the additions are the expected cost of the OCI hermetic-provider milestone (hermetic_provider.rs / hermetic_resolution.rs, reviewed under the sibling files list) and the versions are pinned to specific major/minor ranges rather than left floating. It is flagged per the review policy that all new dependencies be called out regardless of severity.",
+      "suggestion": "No action required beyond normal supply-chain hygiene (the repo's `deny.toml`/`about.toml` gates, reviewed under Build Tooling, should be confirmed to cover the new crates)."
+    }
+  ]
+}
