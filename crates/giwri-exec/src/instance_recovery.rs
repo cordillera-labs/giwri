@@ -809,14 +809,14 @@ mod tests {
     /// One project on disk: a real object layout, a real registry file, and the
     /// materialization cache an executor needs.
     struct Project {
-        scratch: tempfile::TempDir,
+        scratch: crate::execution_view::Scratch,
         crash: CrashProject,
         cache: MaterializationCache,
     }
 
     impl Project {
         fn new() -> Self {
-            let scratch = tempfile::tempdir().expect("a scratch directory");
+            let scratch = crate::execution_view::Scratch::new();
             let root = scratch.path().join("project");
             std::fs::create_dir_all(&root).expect("the project root is created");
             let cache =

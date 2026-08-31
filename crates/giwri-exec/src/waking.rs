@@ -1164,14 +1164,14 @@ mod tests {
 
     /// One engine, complete enough to run attempts against real processes.
     struct Engine {
-        _scratch: tempfile::TempDir,
+        _scratch: crate::execution_view::Scratch,
         root: PathBuf,
         store: Store,
         cache: MaterializationCache,
     }
 
     fn engine() -> Engine {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
+        let scratch = crate::execution_view::Scratch::new();
         let root = scratch.path().to_path_buf();
         let cache = MaterializationCache::with_mechanism(&root, CopyMechanism::Copying);
         Engine {

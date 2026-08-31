@@ -272,7 +272,7 @@ pub use exec_records::{
     record_terminal, record_waking,
 };
 pub use execution_view::{
-    Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
+    Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
 };
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
 pub use harvest::{

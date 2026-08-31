@@ -440,12 +440,59 @@ impl ExecutionView {
 }
 
 /// Restores write authority throughout `root` and removes it.
-pub(crate) fn discard_tree(root: &Path) -> io::Result<()> {
+///
+/// Public because sealing is not private to view assembly: anything that
+/// disposes of a tree GIWRI made read-only needs this walk, and a second
+/// implementation of it would be a second answer to "may this be removed".
+///
+/// # Errors
+///
+/// Returns the operating system's refusal when the tree cannot be relaxed or
+/// removed. Removing an absent tree succeeds.
+pub fn discard_tree(root: &Path) -> io::Result<()> {
     if !root.exists() {
         return Ok(());
     }
     relax(root)?;
     fs::remove_dir_all(root)
+}
+
+/// A scratch directory that disposes of what a test assembled inside it.
+///
+/// An assembled view is read-only by contract, and a read-only directory
+/// refuses the removal of its own children — so a bare [`tempfile::TempDir`]
+/// holding one cannot delete it. `TempDir` reports nothing when its cleanup
+/// fails, so every such test used to leave its whole tree behind in the
+/// system temporary directory, silently, on every run.
+///
+/// The disposal is [`discard_tree`], the same primitive
+/// [`ExecutionView::discard`] uses in the product path, for the reason stated
+/// there: write authority is restored first so read scopes cannot refuse their
+/// own disposal. A test that assembles a view therefore cleans up the way the
+/// engine does, rather than through a second implementation of the same walk.
+#[cfg(test)]
+pub(crate) struct Scratch(tempfile::TempDir);
+
+#[cfg(test)]
+impl Scratch {
+    pub(crate) fn new() -> Self {
+        Self(tempfile::tempdir().expect("a scratch directory"))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+#[cfg(test)]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // Relaxed rather than removed: `TempDir` still owns the removal, and
+        // this only ensures nothing in the tree can refuse it. A failure here
+        // is not worth a panic during unwinding — the tree is temporary either
+        // way — but it is worth not leaving behind.
+        drop(discard_tree(self.0.path()));
+    }
 }
 
 /// Grants the owner write and traverse authority over every directory and file

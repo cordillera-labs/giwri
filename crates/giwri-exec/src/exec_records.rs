@@ -2489,7 +2489,7 @@ mod tests {
     /// mechanism, so moving where a value was materialized cannot perturb it.
     #[test]
     fn the_envelope_states_the_view_and_never_where_it_lives() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::execution_view::Scratch::new();
         let store = store();
         let cache = MaterializationCache::with_mechanism(scratch.path(), CopyMechanism::Copying);
         let view = assemble(
@@ -3136,7 +3136,7 @@ mod tests {
     /// because nothing here can reach it to exclude it.
     #[test]
     fn scratch_never_enters_the_candidate_set_even_under_maximal_retention() {
-        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch_dir = crate::execution_view::Scratch::new();
         let store = store();
         let cache =
             MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);
@@ -3209,7 +3209,7 @@ mod tests {
     /// left alone, because it is input rather than product.
     #[test]
     fn every_kind_of_difference_is_harvested_against_the_state_it_started_from() {
-        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch_dir = crate::execution_view::Scratch::new();
         let store = store();
         let cache =
             MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);
@@ -3306,7 +3306,7 @@ mod tests {
     /// is the engine failing to observe, not a difference it may quietly omit.
     #[test]
     fn an_entry_that_cannot_be_read_while_harvesting_is_reported_rather_than_skipped() {
-        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch_dir = crate::execution_view::Scratch::new();
         let store = store();
         let cache =
             MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);
@@ -3343,7 +3343,7 @@ mod tests {
     /// re-preserved merely for having appeared in a view.
     #[test]
     fn read_content_is_never_harvested_however_much_of_it_a_view_holds() {
-        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch_dir = crate::execution_view::Scratch::new();
         let store = store();
         let cache =
             MaterializationCache::with_mechanism(scratch_dir.path(), CopyMechanism::Copying);

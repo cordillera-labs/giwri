@@ -758,15 +758,15 @@ mod tests {
     }
 
     struct Fixture {
-        _project: tempfile::TempDir,
-        _views: tempfile::TempDir,
+        _project: crate::execution_view::Scratch,
+        _views: crate::execution_view::Scratch,
         cache: MaterializationCache,
         root: PathBuf,
     }
 
     fn fixture(mechanism: CopyMechanism) -> Fixture {
-        let project = tempfile::tempdir().unwrap();
-        let views = tempfile::tempdir().unwrap();
+        let project = crate::execution_view::Scratch::new();
+        let views = crate::execution_view::Scratch::new();
         let cache = MaterializationCache::with_mechanism(project.path(), mechanism);
         let root = views.path().join("w0");
         Fixture {
@@ -1425,8 +1425,8 @@ mod tests {
     #[test]
     fn a_view_that_would_alias_engine_storage_is_refused() {
         let store = store();
-        let project = tempfile::tempdir().unwrap();
-        let views = tempfile::tempdir().unwrap();
+        let project = crate::execution_view::Scratch::new();
+        let views = crate::execution_view::Scratch::new();
         let cache = MaterializationCache::under(project.path());
         let objects = cache.engine_root().join("store").join("objects");
         fs::create_dir_all(&objects).unwrap();
