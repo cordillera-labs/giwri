@@ -1,4 +1,250 @@
 //! Execution, artifact-store, and local scheduling boundary for GIWRI.
 //!
-//! Executable behavior begins in Milestone 2. The crate exists now so ownership
-//! boundaries are established before implementation pressure blurs them.
+//! This crate's first responsibility is the one
+//! `docs/storage-and-execution-view-semantics.md` §4 places between storage and
+//! a running process:
+//!
+//! ```text
+//! logical content
+//!       |
+//! physical object store          (giwri-store)
+//!       |
+//! disposable materialization cache
+//!       |
+//! execution-view assembly
+//!       |
+//! ordinary files and directories
+//!       |
+//! Waking process
+//! ```
+//!
+//! Four modules divide that responsibility:
+//!
+//! - [`materialization_cache`] expands immutable values into ordinary files
+//!   once, beneath the engine-private root, and copies them into views. It is
+//!   acceleration state and holds no evidence; deleting it changes nothing
+//!   observable.
+//! - [`execution_view`] is the assembled tree itself, the scopes that govern
+//!   it, and [`ExecutionView::aliases`] — the checkable form of §4's ban on any
+//!   alias from a process-visible path into engine-authoritative storage.
+//! - [`view_assembly`] composes declared scopes through the definition layer's
+//!   settled path algebra, materializes what they inherit, and applies the
+//!   authority each grants. It hands back a complete view or a typed rejection,
+//!   never a half-built tree.
+//! - [`harvest`] observes what a Waking changed in the persistence-eligible
+//!   scopes. Observation only: nothing here preserves, records, or reaches a
+//!   registry.
+//!
+//! # What this layer deliberately is not
+//!
+//! It is not a sandbox. Read-only permission bits are the portable floor §5
+//! asks for, not an enforcement boundary; kernel-level isolation — namespaces,
+//! Landlock, seccomp — is a separate concern and a separate crate. Nor does
+//! anything here classify a terminal outcome, evaluate a retention policy, or
+//! admit a record: §13 splits harvesting into eligibility and retention, and
+//! only eligibility lives here.
+
+//! # Before any of that: what the inputs even are
+//!
+//! Three further modules sit *before* view assembly rather than beneath it, and
+//! implement `docs/state-transition-and-dataflow-semantics.md` §§3–6:
+//!
+//! - [`projection`] is the composition algebra — whether two immutable values
+//!   bound into one view can both be true at once. Agreement composes,
+//!   disagreement is witnessed, and neither case merges anything.
+//! - [`input_resolution`] routes declared bindings to the exact values their
+//!   predecessors' recorded facts supply, and produces either one
+//!   [`ResolvedInputSet`] or the fact that the projections contradict — never a
+//!   partially valid set. A coherent set becomes durable through
+//!   [`record_resolved_inputs`] before the Waking that names it, because §4.1
+//!   requires an Activation's semantic inputs to be reconstructable rather than
+//!   rediscovered.
+//! - [`input_conflict`] carries that contradiction as a deterministic witness
+//!   and records it, atomically with the `input_conflicted` terminal
+//!   disposition, with no Waking anywhere in the picture.
+//!
+//! [`record_encoding`] holds the canonical body frame those three share.
+//!
+//! Nothing here plans reuse, authorizes a Waking, or schedules anything. This
+//! layer answers only the question that must be settled first: *what immutable
+//! values does this Activation execute against, and can they all be true?*
+
+//! # And before *that*: how anything becomes immutable at all
+//!
+//! One more group sits ahead of the inputs, at the boundary
+//! `docs/storage-and-execution-view-semantics.md` §15 places above this whole
+//! layer — where the ordinary mutable project root, which is not a
+//! materialization and not authoritative execution state, crosses into GIWRI:
+//!
+//! - [`capture_walk`] is the canonical filesystem walk and the durable Preserve
+//!   of what it observed, bounded by `giwri.toml` and nothing else.
+//! - [`git_provenance`] observes what Git says about where that state came from.
+//!   Annotation, always optional, never content identity.
+//! - [`capture`] composes them into the one operation that preserves the
+//!   content and then records one observation of it — with no `GraphInstance`,
+//!   Activation, or Waking anywhere in its signature, because §11 requires a
+//!   standalone Capture to be possible without inventing any.
+//!
+//! And one module crosses back outward:
+//!
+//! - [`publish`] applies a preserved tree to an external mutable filesystem in
+//!   §13.1's create-only safe mode, refusing every collision before it writes
+//!   anything and recording one `PublishAttempt` that states what actually
+//!   happened. It is an explicit effect: nothing else in this crate reaches it,
+//!   and no Preserve or Record implies it.
+//!
+//! Merge and force publication, which displace existing destination state and
+//! therefore carry §15's preservation-first obligations, are not implemented.
+
+//! # And above all of it: the layer that actually runs something
+//!
+//! Everything above answers a question that must be settled *before* a process
+//! exists. Six more modules compose those answers into the one operation that
+//! lets one exist, implementing the ordering
+//! `docs/control-execution-semantics.md` freezes:
+//!
+//! ```text
+//! resolve Activation inputs            (input_resolution, input_conflict)
+//!         |
+//!  reuse planning                      (activation)
+//!         |
+//!  assemble and materialize the view   (view_assembly)
+//!         |
+//!  record the Waking                   (exec_records)   <- authorization
+//!         |
+//!  spawn, wait, classify               (waking, terminal)
+//!         |
+//!  observe slots, harvest, clean up    (slot_observation, exec_records)
+//!         |
+//!  record the terminal group           (exec_records)
+//! ```
+//!
+//! - [`activation`] is the effective envelope one attempt executes under, and
+//!   the reuse decision that stands between a coherent input set and a Waking.
+//! - [`exec_records`] holds the three execution record families and the two
+//!   moments they become authoritative: the Waking alone, and the terminal
+//!   group atomically.
+//! - [`terminal`] classifies one attempt into the closed disposition
+//!   vocabulary and the frozen detail-code registry beneath it.
+//! - [`slot_observation`] reads the Summon's declared result contract off the
+//!   terminal view, per slot and independently.
+//! - [`waking`] is the lifecycle itself — the one place in GIWRI a process
+//!   comes into being, and the only place a `SandboxSpec` is built.
+//! - [`scheduler`] walks the elaborated graph's derived edges, one Activation
+//!   at a time, routing each producer's effective output policy.
+//!
+//! This is where the crate stops being able to say it is not a sandbox: it
+//! composes one. The mechanism still is not here — `giwri-sandbox` owns
+//! namespaces, Landlock, and process supervision, and knows nothing about
+//! Wakings, views, or records. What this layer adds is the authority under
+//! which that mechanism may be used at all.
+
+//! # And afterwards: reading it all back
+//!
+//! Two more modules run the whole of the above backwards, because restart must
+//! reconstruct unresolved work "from the exact recorded frontier" rather than
+//! from a scheduler that no longer exists:
+//!
+//! - [`instance_recovery`] walks a reopened project through the ordinary
+//!   trusted verifier and the decoders that sit beside each family's encoder,
+//!   and places every Activation on one row of the inferred-state table. It
+//!   writes nothing, and it fails closed on every recovered state the
+//!   durability contract calls invalid. [`recorded_family`] is that same read
+//!   offered one family at a time, for a caller that wants to explain one
+//!   recorded fact rather than reconstruct a whole frontier.
+//! - [`ambiguous`] owns the one row that cannot be read off the records alone:
+//!   a Waking that never reported. The effective `ambiguous_retry` policy
+//!   *recorded on that Waking* decides whether another attempt may follow, and
+//!   nothing there can synthesize a terminal result to make ordinary retry
+//!   policy apply instead.
+
+mod activation;
+mod ambiguous;
+mod capture;
+mod capture_walk;
+mod exec_records;
+mod execution_view;
+mod git_provenance;
+mod harvest;
+mod input_conflict;
+mod input_resolution;
+mod instance_recovery;
+mod materialization_cache;
+mod projection;
+mod publish;
+mod record_encoding;
+mod scheduler;
+mod slot_observation;
+mod terminal;
+mod view_assembly;
+
+// The Waking lifecycle composes a sandbox, and `giwri-sandbox` provides a
+// mechanism on Linux and a vocabulary everywhere. Gating by target keeps a
+// non-Linux build compiling everything that is not a running process.
+#[cfg(target_os = "linux")]
+mod waking;
+
+#[cfg(test)]
+mod dataflow_fixture;
+
+pub use activation::{
+    ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
+};
+pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
+pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
+pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
+pub use exec_records::{
+    ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
+    EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
+    HarvestedChange, HarvestedValue, RecordedSlot, TerminalGroupError, Waking, WakingResult,
+    WakingResultEvidence, WakingResultFacts, harvest_evidence, record_terminal, record_waking,
+};
+pub use execution_view::{
+    Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope,
+};
+pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
+pub use harvest::{
+    CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
+};
+pub use input_conflict::{
+    ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
+    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
+};
+pub use input_resolution::{
+    InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
+    RoutedInput, record_resolved_inputs, resolve_inputs,
+};
+pub use instance_recovery::{
+    ActivationFrontier, ExecutionFrontier, FrontierState, RecoveryFailure, ResumedContinuation,
+    reconstruct, recorded_family,
+};
+pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
+pub use publish::{
+    Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
+    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,
+};
+
+pub use record_encoding::RecordDecodeError;
+
+pub use projection::{
+    Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
+    relation_keyword,
+};
+pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
+pub use slot_observation::{
+    SlotCandidate, SlotFailure, SlotObservation, SlotObservationError, observe_slots,
+};
+pub use terminal::{
+    AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
+    EvidenceShape, TerminalClassification, TerminalEvidence, classify,
+};
+pub use view_assembly::{
+    AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,
+    assemble,
+};
+
+#[cfg(target_os = "linux")]
+pub use waking::{
+    Attempt, ExecutionFailure, Executor, observed_slots, retained_evidence, sandbox_spec,
+    scope_grant,
+};

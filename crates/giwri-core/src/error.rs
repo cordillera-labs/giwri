@@ -1,4 +1,4 @@
-use crate::ReservedNamespace;
+use crate::{LogicalPath, ReservedNamespace};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -18,13 +18,18 @@ pub enum ErrorCode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingError {
     EngineReserved(ReservedNamespace),
+    /// The named path lies beneath the engine-private root, which is
+    /// structurally unavailable to workflows.
+    EngineReservedPath(LogicalPath),
 }
 
 impl BindingError {
     #[must_use]
     pub const fn code(&self) -> ErrorCode {
         match self {
-            Self::EngineReserved(_) => ErrorCode::EngineReservedAuthority,
+            Self::EngineReserved(_) | Self::EngineReservedPath(_) => {
+                ErrorCode::EngineReservedAuthority
+            }
         }
     }
 }
@@ -36,6 +41,12 @@ impl fmt::Display for BindingError {
                 write!(
                     f,
                     "workflow bindings cannot acquire engine-reserved {namespace:?} authority"
+                )
+            }
+            Self::EngineReservedPath(path) => {
+                write!(
+                    f,
+                    "workflow bindings cannot acquire engine-reserved authority over '{path}'"
                 )
             }
         }
@@ -81,6 +92,14 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "workflow bindings cannot acquire engine-reserved Provenance authority"
+        );
+
+        let path = LogicalPath::new(".giwri/store").unwrap();
+        let refused = BindingError::EngineReservedPath(path);
+        assert_eq!(refused.code(), ErrorCode::EngineReservedAuthority);
+        assert_eq!(
+            refused.to_string(),
+            "workflow bindings cannot acquire engine-reserved authority over '.giwri/store'"
         );
     }
 }

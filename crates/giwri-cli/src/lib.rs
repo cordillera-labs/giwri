@@ -31,11 +31,24 @@
 //!   `--json` prints [`giwri_protocol::MachineEnvelope`] around
 //!   [`why_command::WhyEdge`], [`why_command::WhySummon`], or
 //!   [`why_command::WhySkippedIf`] respectively.
+//! - `giwri why waking <waking-id>` / `giwri why activation <activation-id>` /
+//!   `giwri why input-conflict <activation-id>` — a causal explanation over
+//!   the project's *recorded execution facts*: one attempt, one Activation's
+//!   place on the reconstructed frontier, or the deterministic witness of one
+//!   input contradiction. These name no Ritual document — they read recorded
+//!   history rather than a definition — and read `--project` as the project
+//!   root, exactly as `awaken`/`capture`/`publish` do. `--json` prints
+//!   [`giwri_protocol::MachineEnvelope`] around
+//!   [`why_execution_command::WhyWaking`],
+//!   [`why_execution_command::WhyActivation`], or
+//!   [`why_execution_command::WhyInputConflict`] respectively.
 //!
-//! Every subcommand accepts the Ritual document positionally or as `--file`,
-//! and a global `--project <giwri.toml>` that is parsed and validated (V1
-//! static analysis of a Ritual does not otherwise depend on it) and a global
-//! `--json`.
+//! Every document-analysis subcommand accepts the Ritual document positionally
+//! or as `--file`, and a global `--project <giwri.toml>` that is parsed and
+//! validated (V1 static analysis of a Ritual does not otherwise depend on it)
+//! and a global `--json`. The commands that touch the project's own durable
+//! state — `awaken`, `capture`, `publish`, and the recorded-history `why`
+//! questions — read `--project` as the project *root directory* instead.
 //!
 //! A `--project` configuration whose Capture boundary is valid but has no
 //! effect is reported without failing: [`capture_warnings`] names each inert
@@ -56,17 +69,24 @@
 //! on stderr, `--json` or not, matching how `clap` reports its own usage
 //! errors.
 
+mod awaken_command;
+mod capture_command;
 mod capture_warning_report;
 mod cli;
 mod cli_error;
 mod document_loading;
 mod error_code;
+mod exec_error;
 mod execute;
 mod identity_payload;
 mod inspect_command;
+mod provenance;
+mod publish_command;
 mod ritual_command;
+mod sandbox_warning_report;
 mod validate_command;
 mod why_command;
+mod why_execution_command;
 
 pub use capture_warning_report::{capture_warnings, warning_line};
 pub use cli::{Cli, Command, RitualCommand, WhyQuestion};

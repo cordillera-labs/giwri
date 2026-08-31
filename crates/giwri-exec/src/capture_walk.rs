@@ -1,0 +1,1081 @@
+//! The canonical filesystem walk Capture is built on: mutable directory state
+//! in, one durably preserved [`TreeRecord`] out.
+//!
+//! `docs/state-transition-and-dataflow-semantics.md` §11 fixes the pipeline and
+//! its order:
+//!
+//! ```text
+//! mutable filesystem tree
+//!         |
+//! canonical filesystem walk
+//!         |
+//! Merkle/content identity
+//!         |
+//! store novel immutable objects
+//! ```
+//!
+//! This module is those three stages and stops there. It records nothing, mints
+//! no observation identity, and reaches no registry — the fact *about* what it
+//! preserved belongs to [`crate::capture`].
+//!
+//! # Why the walk is deterministic
+//!
+//! Nothing here consults anything that could differ between two runs over one
+//! unchanged tree. Directory entries are sorted bytewise by name before any of
+//! them is opened, so `read_dir`'s arbitrary order never reaches the encoding;
+//! the four closed entry kinds are decided from `symlink_metadata` alone; the
+//! only mode bit consulted is owner-execute; and no timestamp, inode, owner, or
+//! size participates. Two walks of one tree therefore produce byte-identical
+//! records, and two different roots holding identical content converge on one
+//! `TreeDigest` — which is what makes structure sharing free: an unchanged
+//! subtree is already preserved under the digest it had before.
+//!
+//! # Preserve is bottom-up, and that is the durability contract
+//!
+//! [`giwri_store::ContentStore::preserve_tree`] takes a [`Preserved`] proof for
+//! every child a tree names, so a directory's record cannot be preserved until
+//! every file, link, and subtree beneath it already is. Recursing depth-first
+//! and preserving on the way back up is not an implementation preference — it
+//! is the only order that discipline admits, and it is why an interrupted walk
+//! can leave unreferenced residue but never a tree naming content the store
+//! cannot produce.
+//!
+//! # Symlinks are read, never followed
+//!
+//! A link's identity is the digest of its raw, unresolved target bytes. The walk
+//! therefore never calls anything that resolves one, which is also why it
+//! terminates: a link pointing at its own parent, or at somewhere outside the
+//! root entirely, is a leaf holding some bytes rather than a door.
+//!
+//! # What the boundary consumes rather than re-decides
+//!
+//! `giwri.toml` alone decides participation — there is no `.giwriignore` and no
+//! ambient ignore file — and the entries it carries are the node-and-descendants
+//! scopes [`CapturePattern`] already defines, not globs. The engine-reserved
+//! directories are excluded here by *consuming* that type: a project-relative
+//! node whose first segment is `.giwri` or `.git` has no `CapturePattern` at
+//! all, so the same rejection that stops an author from listing one stops the
+//! walk from entering one. There is no second reserved-name list in this file.
+
+use giwri_core::{TreeEntry, TreeEntryKind, TreeError, TreeRecord};
+use giwri_definition::{
+    Capture, CapturePattern, CapturePatternError, Containment, capture_containment,
+};
+use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
+use std::fmt;
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+
+/// The owner-execute bit, the only mode information a tree record carries.
+const OWNER_EXECUTE: u32 = 0o100;
+
+/// What stopped a Capture from observing the mutable root truthfully.
+///
+/// Every variant is a refusal rather than an omission. A walk that cannot read,
+/// name, locate, or represent one entry must not hand back a tree that silently
+/// lacks it: the digest would name a project state that never existed.
+#[derive(Debug)]
+pub enum CaptureError {
+    /// The operating system refused a directory listing, an entry's metadata,
+    /// a file's bytes, or a link's target.
+    Unreadable {
+        /// The entry that could not be read.
+        path: PathBuf,
+        /// What the operating system said.
+        source: io::Error,
+    },
+    /// An entry's name is not valid UTF-8, so GIWRI cannot state what it is
+    /// called, in a record or in a diagnostic.
+    UnnameableBytes {
+        /// The entry, as the operating system spells it.
+        path: PathBuf,
+    },
+    /// An entry's name cannot name an entry of a canonical tree.
+    Unnameable {
+        /// The entry that cannot be named.
+        path: PathBuf,
+        /// Which rule the name broke.
+        source: TreeError,
+    },
+    /// An entry's project-relative path is not a portable Capture scope, so no
+    /// configuration could address it and no record could locate it.
+    Unlocatable {
+        /// The entry that cannot be located.
+        path: PathBuf,
+        /// Which portability rule the path broke.
+        source: CapturePatternError,
+    },
+    /// An entry is none of the four kinds the frozen tree vocabulary admits —
+    /// a socket, a fifo, or a device node. Widening that vocabulary is a schema
+    /// version, so the entry is refused rather than dropped.
+    Unrepresentable {
+        /// The entry with no canonical tree kind.
+        path: PathBuf,
+    },
+    /// Preserving observed content did not complete durably.
+    Storage(StoreError),
+}
+
+impl fmt::Display for CaptureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable { path, source } => {
+                write!(f, "{} could not be read: {source}", path.display())
+            }
+            Self::UnnameableBytes { path } => write!(
+                f,
+                "{} is named in bytes that are not valid UTF-8",
+                path.display()
+            ),
+            Self::Unnameable { path, source } => {
+                write!(f, "{} cannot name a tree entry: {source}", path.display())
+            }
+            Self::Unlocatable { path, source } => write!(
+                f,
+                "{} has no portable project-relative scope: {source}",
+                path.display()
+            ),
+            Self::Unrepresentable { path } => write!(
+                f,
+                "{} is not a file, executable file, symbolic link, or directory",
+                path.display()
+            ),
+            Self::Storage(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for CaptureError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unreadable { source, .. } => Some(source),
+            Self::Unnameable { source, .. } => Some(source),
+            Self::Unlocatable { source, .. } => Some(source),
+            Self::Storage(error) => Some(error),
+            Self::UnnameableBytes { .. } | Self::Unrepresentable { .. } => None,
+        }
+    }
+}
+
+impl From<StoreError> for CaptureError {
+    fn from(error: StoreError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+/// What the authored boundary says about one project-relative node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Participation {
+    /// The node itself participates, along with everything beneath it that a
+    /// narrower exclude does not remove.
+    Take,
+    /// The node itself does not participate, but an include sits beneath it, so
+    /// a directory here must still be entered. A directory reached only this way
+    /// appears in its parent only if something under it participates: it was
+    /// traversed to reach an include, not selected.
+    Traverse,
+    /// Nothing at or beneath this node participates.
+    Skip,
+}
+
+/// The effective Capture boundary, as the walk asks it.
+///
+/// It holds the authored [`Capture`] and nothing derived: the include/exclude
+/// algebra is [`capture_containment`]'s, applied per node, so an exclude refines
+/// every level of the walk rather than only the level it was written against.
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureBoundary<'a> {
+    capture: &'a Capture,
+}
+
+impl<'a> CaptureBoundary<'a> {
+    /// The boundary `capture` authored.
+    #[must_use]
+    pub const fn new(capture: &'a Capture) -> Self {
+        Self { capture }
+    }
+
+    /// What the boundary says about the node `pattern` names.
+    ///
+    /// Excludes are consulted first and win outright, which is what makes a
+    /// narrower exclude refine a broader include. With no explicit `include`,
+    /// everything that survives the excludes participates — the
+    /// preservation-first whole-root default. With one, a node participates when
+    /// an include equals or contains it, and is merely traversed when it is
+    /// itself an ancestor of one.
+    fn participation(self, pattern: &CapturePattern) -> Participation {
+        let covers = |scope: &CapturePattern| {
+            matches!(
+                capture_containment(scope, pattern),
+                Some(Containment::Equal | Containment::Contains)
+            )
+        };
+        if self.capture.exclude.iter().any(covers) {
+            return Participation::Skip;
+        }
+        let Some(include) = self.capture.include.as_ref() else {
+            return Participation::Take;
+        };
+        if include.iter().any(covers) {
+            return Participation::Take;
+        }
+        if include
+            .iter()
+            .any(|scope| capture_containment(scope, pattern) == Some(Containment::ContainedBy))
+        {
+            return Participation::Traverse;
+        }
+        Participation::Skip
+    }
+}
+
+/// One preserved subtree and whether anything actually participates in it.
+struct Subtree {
+    preserved: Preserved,
+    populated: bool,
+}
+
+/// Walks `root` under `boundary`, preserving every observed value bottom-up, and
+/// returns the durable proof of the root tree.
+///
+/// The root itself always participates: it is the project state being observed,
+/// not an entry a boundary selects. An intentionally empty Capture
+/// (`include = []`) therefore preserves the empty tree rather than nothing at
+/// all, which is exactly the distinction the definition layer keeps between an
+/// omitted `[capture]` and an explicitly empty one.
+///
+/// # Errors
+///
+/// Returns [`CaptureError`] when any entry beneath `root` cannot be read, named,
+/// located, or represented, or when preserving an observed value fails. Nothing
+/// is ever omitted to keep the walk going.
+pub fn preserve_root<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    root: &Path,
+    boundary: CaptureBoundary<'_>,
+) -> Result<Preserved, CaptureError> {
+    preserve_directory(store, root, "", boundary).map(|subtree| subtree.preserved)
+}
+
+/// Preserves the directory at `host`, whose project-relative node is `prefix`
+/// (empty for the root itself).
+fn preserve_directory<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    host: &Path,
+    prefix: &str,
+    boundary: CaptureBoundary<'_>,
+) -> Result<Subtree, CaptureError> {
+    let mut entries = Vec::new();
+    let mut children = Vec::new();
+
+    for name in sorted_names(host)? {
+        let child = host.join(&name);
+        TreeEntry::check_name(&name).map_err(unnameable(&child))?;
+        let relative = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+
+        // Consuming `CapturePattern` here is what excludes `.giwri` and `.git`
+        // unconditionally: the engine-reserved rejection the definition layer
+        // already enforces against configuration is the same rejection the walk
+        // reads as "never enter this".
+        let pattern = match CapturePattern::new(&relative) {
+            Ok(pattern) => pattern,
+            Err(CapturePatternError::EngineReserved(_)) => continue,
+            Err(source) => {
+                return Err(CaptureError::Unlocatable {
+                    path: child,
+                    source,
+                });
+            }
+        };
+        let participation = boundary.participation(&pattern);
+        if participation == Participation::Skip {
+            continue;
+        }
+
+        if let Some(entry) = observe(store, &child, &name, &relative, participation, boundary)? {
+            children.push(entry.child);
+            entries.push(entry.entry);
+        }
+    }
+
+    let populated = !entries.is_empty();
+    // Names were sorted before anything was opened, and every entry that
+    // survived kept its name, so the record is already in canonical order.
+    let record = TreeRecord::new(entries).map_err(unnameable(host))?;
+    Ok(Subtree {
+        preserved: store.preserve_tree(&record, &children)?,
+        populated,
+    })
+}
+
+/// One observed entry and the proof its child value is durable.
+struct Observed {
+    entry: TreeEntry,
+    child: Preserved,
+}
+
+/// Observes one entry, preserving whatever value it names, or reports that a
+/// merely-traversed node contributes nothing.
+fn observe<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    host: &Path,
+    name: &str,
+    relative: &str,
+    participation: Participation,
+    boundary: CaptureBoundary<'_>,
+) -> Result<Option<Observed>, CaptureError> {
+    let metadata = fs::symlink_metadata(host).map_err(unreadable(host))?;
+
+    if metadata.is_symlink() {
+        return leaf(participation, || {
+            let target = fs::read_link(host).map_err(unreadable(host))?;
+            let bytes = target.as_os_str().as_bytes();
+            let child = store.preserve(TreeEntryKind::Symlink.child_domain(), bytes)?;
+            let entry = TreeEntry::symlink(name, bytes).map_err(unnameable(host))?;
+            Ok(Observed { entry, child })
+        });
+    }
+
+    if metadata.is_dir() {
+        let subtree = preserve_directory(store, host, relative, boundary)?;
+        // A directory reached only because an include sits beneath it is not
+        // itself selected, so it appears only if something under it does.
+        if participation == Participation::Traverse && !subtree.populated {
+            return Ok(None);
+        }
+        let entry = TreeEntry::new(name, TreeEntryKind::Directory, subtree.preserved.digest())
+            .map_err(unnameable(host))?;
+        return Ok(Some(Observed {
+            entry,
+            child: subtree.preserved,
+        }));
+    }
+
+    if metadata.is_file() {
+        let kind = if metadata.permissions().mode() & OWNER_EXECUTE == 0 {
+            TreeEntryKind::File
+        } else {
+            TreeEntryKind::ExecutableFile
+        };
+        return leaf(participation, || {
+            let bytes = fs::read(host).map_err(unreadable(host))?;
+            let child = store.preserve(kind.child_domain(), &bytes)?;
+            let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(host))?;
+            Ok(Observed { entry, child })
+        });
+    }
+
+    Err(CaptureError::Unrepresentable {
+        path: host.to_path_buf(),
+    })
+}
+
+/// The refusal an operating-system read failure at `path` becomes.
+///
+/// Every site that reads the mutable root shares this one constructor rather
+/// than restating the variant, so a listing, a metadata call, a link target, and
+/// a file's bytes all refuse in exactly the same shape.
+fn unreadable(path: &Path) -> impl FnOnce(io::Error) -> CaptureError + use<'_> {
+    move |source| CaptureError::Unreadable {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+/// The refusal a name that cannot name a canonical tree entry becomes.
+///
+/// Shared for the same reason: the walk asks the tree layer's one name rule
+/// before it reads an entry, and asks it again at every point a name reaches a
+/// record, and every one of those answers is the same refusal.
+fn unnameable(path: &Path) -> impl FnOnce(TreeError) -> CaptureError + use<'_> {
+    move |source| CaptureError::Unnameable {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+/// Observes a leaf only when it participates in its own right.
+///
+/// Nothing sits beneath a file or a link, so a node reached only on the way to
+/// an include has nothing there to reach: `Traverse` contributes no leaf, and
+/// the bytes are never read.
+fn leaf(
+    participation: Participation,
+    observe: impl FnOnce() -> Result<Observed, CaptureError>,
+) -> Result<Option<Observed>, CaptureError> {
+    match participation {
+        Participation::Take => observe().map(Some),
+        // `Skip` was already handled by the caller; only `Traverse` reaches
+        // here, and it selects nothing at a leaf.
+        Participation::Traverse | Participation::Skip => Ok(None),
+    }
+}
+
+/// Every entry name in `host`, in bytewise order, read before any of them is
+/// opened.
+fn sorted_names(host: &Path) -> Result<Vec<String>, CaptureError> {
+    let listing = fs::read_dir(host).map_err(unreadable(host))?;
+    let mut names = Vec::new();
+    for entry in listing {
+        let entry = entry.map_err(unreadable(host))?;
+        let raw = entry.file_name();
+        let name = raw
+            .into_string()
+            .map_err(|raw| CaptureError::UnnameableBytes {
+                path: host.join(raw),
+            })?;
+        names.push(name);
+    }
+    // Rust's `String` ordering is already bytewise over UTF-8, which is the
+    // order the frozen tree encoding requires.
+    names.sort_unstable();
+    Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use giwri_definition::ProjectConfig;
+    use giwri_store::AssumedDurable;
+    use giwri_store::MemoryObjectStore;
+    use std::os::unix::net::UnixListener;
+    use tempfile::TempDir;
+
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
+
+    fn store() -> Store {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
+    }
+
+    fn config(capture: &str) -> ProjectConfig {
+        ProjectConfig::parse(&format!(
+            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n{capture}"
+        ))
+        .expect("the fixture configuration parses")
+    }
+
+    fn write(root: &Path, relative: &str, contents: &[u8]) {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("the fixture directory is created");
+        }
+        fs::write(&path, contents).expect("the fixture file is written");
+    }
+
+    /// A small project holding every leaf kind, a nested directory, and both
+    /// engine-reserved directories.
+    fn project() -> TempDir {
+        let root = TempDir::new().expect("a temporary root");
+        let path = root.path();
+        write(path, "README.md", b"readme\n");
+        write(path, "run.sh", b"#!/bin/sh\nexit 0\n");
+        fs::set_permissions(path.join("run.sh"), fs::Permissions::from_mode(0o755))
+            .expect("the fixture is made executable");
+        write(path, "src/lib.rs", b"pub fn main() {}\n");
+        write(path, "src/generated/table.rs", b"// generated\n");
+        write(path, "target/debris.o", b"\0\0");
+        std::os::unix::fs::symlink("README.md", path.join("link"))
+            .expect("the fixture link is created");
+        write(path, ".giwri/store/object", b"engine state");
+        write(path, ".git/config", b"[core]\n");
+        root
+    }
+
+    fn digest_of(store: &Store, root: &Path, capture: &str) -> giwri_core::ContentDigest {
+        let config = config(capture);
+        preserve_root(store, root, CaptureBoundary::new(&config.capture))
+            .expect("the fixture walks")
+            .digest()
+    }
+
+    fn names(store: &Store, digest: &giwri_core::ContentDigest) -> Vec<String> {
+        store
+            .load_tree(digest)
+            .expect("the preserved tree loads")
+            .entries()
+            .iter()
+            .map(|entry| entry.name().to_owned())
+            .collect()
+    }
+
+    /// Invariant 1: the walk is a function of the tree alone. Two walks agree,
+    /// and two different roots holding identical content converge on one
+    /// identity — which is also what makes an unchanged subtree keep its digest.
+    #[test]
+    fn two_walks_of_one_tree_and_two_roots_of_one_content_all_agree() {
+        let store = store();
+        let root = project();
+
+        let first = digest_of(&store, root.path(), "");
+        let second = digest_of(&store, root.path(), "");
+        assert_eq!(first, second, "the walk consults nothing that varies");
+
+        let elsewhere = project();
+        assert_ne!(root.path(), elsewhere.path());
+        assert_eq!(
+            digest_of(&store, elsewhere.path(), ""),
+            first,
+            "content identity does not depend on where the content sits"
+        );
+
+        // An unchanged subtree keeps its digest when a sibling changes: that is
+        // structure sharing, and it falls out of Merkle identity rather than
+        // being arranged here.
+        let unchanged = store
+            .load_tree(&first)
+            .expect("loads")
+            .lookup("src")
+            .expect("src participates")
+            .child()
+            .to_owned();
+        write(root.path(), "README.md", b"a different readme\n");
+        let changed = digest_of(&store, root.path(), "");
+        assert_ne!(changed, first);
+        assert_eq!(
+            store
+                .load_tree(&changed)
+                .expect("loads")
+                .lookup("src")
+                .expect("src still participates")
+                .child(),
+            &unchanged
+        );
+    }
+
+    /// Invariant 1 again, at the leaf: the executable bit is recorded and is the
+    /// only mode information that is, and a link is its unresolved target bytes.
+    #[test]
+    fn leaf_kinds_record_the_execute_bit_and_the_unresolved_link_target() {
+        let store = store();
+        let root = project();
+        let tree = store
+            .load_tree(&digest_of(&store, root.path(), ""))
+            .expect("loads");
+
+        assert_eq!(
+            tree.lookup("run.sh").expect("present").kind(),
+            TreeEntryKind::ExecutableFile
+        );
+        assert_eq!(
+            tree.lookup("README.md").expect("present").kind(),
+            TreeEntryKind::File
+        );
+        let link = tree.lookup("link").expect("present");
+        assert_eq!(link.kind(), TreeEntryKind::Symlink);
+        assert_eq!(
+            link.child(),
+            TreeEntry::symlink("link", b"README.md")
+                .expect("a valid link")
+                .child(),
+            "a link is identified by what it points at, textually"
+        );
+
+        // Clearing the execute bit changes the kind and therefore the identity,
+        // while an ordinary permission change that is not that bit does not.
+        let executable = digest_of(&store, root.path(), "");
+        fs::set_permissions(
+            root.path().join("run.sh"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .expect("the bit is cleared");
+        assert_ne!(digest_of(&store, root.path(), ""), executable);
+        fs::set_permissions(
+            root.path().join("README.md"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .expect("an unrelated mode change");
+        assert_eq!(
+            digest_of(&store, root.path(), ""),
+            digest_of(&store, root.path(), ""),
+            "modes other than owner-execute are outside tree identity"
+        );
+    }
+
+    /// A link pointing outside the root is captured as its target bytes and is
+    /// never followed, so nothing above the root can be dragged in and the walk
+    /// cannot wander.
+    #[test]
+    fn a_link_out_of_the_root_is_captured_as_bytes_rather_than_followed() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        let outside = TempDir::new().expect("somewhere else entirely");
+        write(outside.path(), "secret.txt", b"not part of the project\n");
+
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.txt"),
+            root.path().join("escape"),
+        )
+        .expect("the escaping link is created");
+        std::os::unix::fs::symlink("..", root.path().join("upward"))
+            .expect("the parent link is created");
+        std::os::unix::fs::symlink("nowhere-at-all", root.path().join("dangling"))
+            .expect("the dangling link is created");
+
+        let tree = store
+            .load_tree(&digest_of(&store, root.path(), ""))
+            .expect("loads");
+        assert_eq!(
+            names(&store, &digest_of(&store, root.path(), "")),
+            vec![
+                "dangling".to_owned(),
+                "escape".to_owned(),
+                "upward".to_owned()
+            ]
+        );
+        for name in ["dangling", "escape", "upward"] {
+            assert_eq!(
+                tree.lookup(name).expect("present").kind(),
+                TreeEntryKind::Symlink
+            );
+        }
+        assert_eq!(
+            tree.lookup("escape").expect("present").child(),
+            TreeEntry::symlink(
+                "escape",
+                outside.path().join("secret.txt").as_os_str().as_bytes()
+            )
+            .expect("a valid link")
+            .child(),
+            "the absolute target is the identity; the file it names is not read"
+        );
+        assert!(
+            !store
+                .contains(&giwri_core::ContentDigest::compute(
+                    giwri_core::DigestDomain::FileContent,
+                    b"not part of the project\n",
+                ))
+                .expect("reads"),
+            "nothing outside the root was preserved"
+        );
+    }
+
+    /// Invariant 2: the engine-reserved directories never participate, and the
+    /// definition layer is what refuses to let configuration say otherwise.
+    #[test]
+    fn the_engine_reserved_directories_are_never_captured_and_never_configurable() {
+        let store = store();
+        let root = project();
+
+        for capture in ["", "[capture]\ninclude = [\"src/\"]\n"] {
+            let listed = names(&store, &digest_of(&store, root.path(), capture));
+            assert!(!listed.contains(&".giwri".to_owned()), "{listed:?}");
+            assert!(!listed.contains(&".git".to_owned()), "{listed:?}");
+        }
+
+        // Attempting to include one is not a boundary this module evaluates: it
+        // is a configuration the definition layer refuses outright, which is why
+        // there is no second reserved-name check here to keep in agreement.
+        for attempt in [".giwri/", ".git/", ".git/config"] {
+            assert!(
+                ProjectConfig::parse(&format!(
+                    "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n[capture]\ninclude = [\"{attempt}\"]\n"
+                ))
+                .is_err(),
+                "{attempt} must not be listable"
+            );
+        }
+
+        // A `.git` that is not the project root's own is ordinary content: the
+        // reserved rule is anchored at the first segment exactly as
+        // `CapturePattern` anchors it, so configuration and walk agree.
+        write(root.path(), "src/.git/keep", b"a vendored fixture\n");
+        let src = store
+            .load_tree(&digest_of(&store, root.path(), ""))
+            .expect("loads")
+            .lookup("src")
+            .expect("present")
+            .child()
+            .to_owned();
+        assert!(names(&store, &src).contains(&".git".to_owned()));
+        assert!(CapturePattern::new("src/.git").is_ok());
+    }
+
+    /// Invariant 3: the four authored configurations, each producing the
+    /// boundary the authored-surface schema states.
+    #[test]
+    fn the_four_authored_boundaries_each_select_what_they_say() {
+        let store = store();
+        let root = project();
+
+        // Omitted: the whole root minus the reserved paths.
+        assert_eq!(
+            names(&store, &digest_of(&store, root.path(), "")),
+            vec![
+                "README.md".to_owned(),
+                "link".to_owned(),
+                "run.sh".to_owned(),
+                "src".to_owned(),
+                "target".to_owned(),
+            ]
+        );
+
+        // An explicitly empty Capture: an intentionally empty project state,
+        // which is a real preserved tree rather than nothing at all.
+        let empty = digest_of(&store, root.path(), "[capture]\ninclude = []\n");
+        assert!(names(&store, &empty).is_empty());
+        assert_eq!(
+            empty,
+            TreeRecord::new([]).expect("the empty record").digest(),
+            "an empty Capture is the empty tree, and converges with every other"
+        );
+        assert_ne!(
+            empty,
+            digest_of(&store, root.path(), ""),
+            "omission and an explicit empty include are different boundaries"
+        );
+
+        // Include refined by a narrower exclude, at every level of the walk.
+        let refined = digest_of(
+            &store,
+            root.path(),
+            "[capture]\ninclude = [\"src/\", \"README.md\"]\nexclude = [\"src/generated/\"]\n",
+        );
+        assert_eq!(
+            names(&store, &refined),
+            vec!["README.md".to_owned(), "src".to_owned()]
+        );
+        let src = store
+            .load_tree(&refined)
+            .expect("loads")
+            .lookup("src")
+            .expect("present")
+            .child()
+            .to_owned();
+        assert_eq!(names(&store, &src), vec!["lib.rs".to_owned()]);
+
+        // An exclude also refines the whole-root default, without an include.
+        let defaulted = digest_of(&store, root.path(), "[capture]\nexclude = [\"target/\"]\n");
+        assert_eq!(
+            names(&store, &defaulted),
+            vec![
+                "README.md".to_owned(),
+                "link".to_owned(),
+                "run.sh".to_owned(),
+                "src".to_owned(),
+            ]
+        );
+    }
+
+    /// A directory entered only to reach an include beneath it is not itself
+    /// selected: it appears when something under it participates and vanishes
+    /// when nothing does, rather than being preserved as an empty stub.
+    #[test]
+    fn a_directory_traversed_to_reach_an_include_appears_only_if_something_does() {
+        let store = store();
+        let root = project();
+
+        let reached = digest_of(
+            &store,
+            root.path(),
+            "[capture]\ninclude = [\"src/generated/table.rs\"]\n",
+        );
+        assert_eq!(names(&store, &reached), vec!["src".to_owned()]);
+        let src = store
+            .load_tree(&reached)
+            .expect("loads")
+            .lookup("src")
+            .expect("present")
+            .child()
+            .to_owned();
+        assert_eq!(names(&store, &src), vec!["generated".to_owned()]);
+
+        // A *selected* directory emptied by an exclude beneath it still
+        // participates: the author named that node, and an empty directory is
+        // real project content. Only the directories traversed to reach it
+        // depend on something being there.
+        let emptied = digest_of(
+            &store,
+            root.path(),
+            concat!(
+                "[capture]\ninclude = [\"src/generated/\"]\n",
+                "exclude = [\"src/generated/table.rs\"]\n",
+            ),
+        );
+        let generated = store
+            .load_tree(&emptied)
+            .expect("loads")
+            .lookup("src")
+            .expect("src was traversed to reach the include")
+            .child()
+            .to_owned();
+        assert_eq!(names(&store, &generated), vec!["generated".to_owned()]);
+        assert!(
+            names(
+                &store,
+                store
+                    .load_tree(&generated)
+                    .expect("loads")
+                    .lookup("generated")
+                    .expect("present")
+                    .child()
+            )
+            .is_empty(),
+            "the selected directory survives its exclude as an empty directory"
+        );
+
+        // Nothing selected and nothing beneath: the traversed directory is not
+        // preserved as a stub, and the root holds nothing.
+        let nothing = digest_of(
+            &store,
+            root.path(),
+            "[capture]\ninclude = [\"src/absent/\"]\n",
+        );
+        assert!(names(&store, &nothing).is_empty());
+
+        // An include naming a file selects the file and not its siblings, and a
+        // sibling *file* on the way is never read.
+        let one_file = digest_of(
+            &store,
+            root.path(),
+            "[capture]\ninclude = [\"src/lib.rs\"]\n",
+        );
+        let src = store
+            .load_tree(&one_file)
+            .expect("loads")
+            .lookup("src")
+            .expect("present")
+            .child()
+            .to_owned();
+        assert_eq!(names(&store, &src), vec!["lib.rs".to_owned()]);
+    }
+
+    /// A boundary that narrows nothing is still a boundary: the walk applies it
+    /// and succeeds, and the warning about it is the definition layer's to
+    /// report. A useless narrowing is never a rejection.
+    #[test]
+    fn a_useless_narrowing_captures_and_warns_rather_than_failing() {
+        let store = store();
+        let root = project();
+        let inert = config("[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n");
+
+        let warnings = inert.capture.useless_narrowing();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0].location(), "capture.exclude[0]");
+
+        let preserved = preserve_root(&store, root.path(), CaptureBoundary::new(&inert.capture))
+            .expect("an inert exclude never fails a Capture");
+        assert_eq!(
+            names(&store, &preserved.digest()),
+            vec!["src".to_owned()],
+            "the include still selects exactly what it says"
+        );
+
+        // An include some exclude swallows whole captures nothing, and is a
+        // warning at the include rather than a refusal.
+        let swallowed = config("[capture]\ninclude = [\"src/lib.rs\"]\nexclude = [\"src/\"]\n");
+        assert_eq!(swallowed.capture.useless_narrowing().len(), 1);
+        let empty = preserve_root(
+            &store,
+            root.path(),
+            CaptureBoundary::new(&swallowed.capture),
+        )
+        .expect("an emptied include never fails a Capture");
+        assert!(names(&store, &empty.digest()).is_empty());
+    }
+
+    /// Invariant 6: an entry the walk cannot read, name, locate, or represent is
+    /// a typed refusal. A tree that silently lacked it would name a project
+    /// state that never existed.
+    #[test]
+    fn an_entry_that_cannot_be_observed_is_refused_rather_than_dropped() {
+        let store = store();
+
+        let unreadable = TempDir::new().expect("a temporary root");
+        write(unreadable.path(), "secret", b"unreadable\n");
+        fs::set_permissions(
+            unreadable.path().join("secret"),
+            fs::Permissions::from_mode(0o000),
+        )
+        .expect("the fixture is made unreadable");
+        let refused = walk_err(&store, unreadable.path());
+        assert_eq!(refusal(&refused), ("unreadable", true));
+        assert!(refused.to_string().contains("secret could not be read"));
+
+        // A directory that cannot be listed refuses just as loudly as a file
+        // that cannot be read.
+        let unlistable = TempDir::new().expect("a temporary root");
+        fs::create_dir(unlistable.path().join("closed")).expect("the fixture directory");
+        fs::set_permissions(
+            unlistable.path().join("closed"),
+            fs::Permissions::from_mode(0o000),
+        )
+        .expect("the fixture is closed");
+        let refused = walk_err(&store, unlistable.path());
+        assert_eq!(refusal(&refused), ("unreadable", true));
+        assert!(refused.to_string().contains("closed could not be read"));
+        fs::set_permissions(
+            unlistable.path().join("closed"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("the fixture is reopened so the temporary root can be removed");
+
+        // A directory that can be listed but not entered: the names are known
+        // and the entries behind them are not, which is still a refusal.
+        let unsearchable = TempDir::new().expect("a temporary root");
+        fs::create_dir(unsearchable.path().join("listed")).expect("the fixture directory");
+        write(unsearchable.path(), "listed/inside", b"x");
+        fs::set_permissions(
+            unsearchable.path().join("listed"),
+            fs::Permissions::from_mode(0o400),
+        )
+        .expect("the fixture is made unsearchable");
+        let refused = walk_err(&store, unsearchable.path());
+        assert_eq!(refusal(&refused), ("unreadable", true));
+        assert!(refused.to_string().contains("inside could not be read"));
+        fs::set_permissions(
+            unsearchable.path().join("listed"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("the fixture is reopened so the temporary root can be removed");
+
+        let unnameable = TempDir::new().expect("a temporary root");
+        write(unnameable.path(), "bell\u{7}name", b"x");
+        let refused = walk_err(&store, unnameable.path());
+        assert_eq!(refusal(&refused), ("unnameable", true));
+        assert!(refused.to_string().contains("must not contain control"));
+
+        let unlocatable = TempDir::new().expect("a temporary root");
+        write(unlocatable.path(), "C:drive", b"x");
+        let refused = walk_err(&store, unlocatable.path());
+        assert_eq!(refusal(&refused), ("unlocatable", true));
+        assert!(refused.to_string().contains("Windows drive prefix"));
+
+        let raw = TempDir::new().expect("a temporary root");
+        let invalid = std::ffi::OsStr::from_bytes(b"not\xffutf8");
+        fs::write(raw.path().join(invalid), b"x").expect("the fixture is written");
+        let refused = walk_err(&store, raw.path());
+        assert_eq!(refusal(&refused), ("unnameable_bytes", false));
+        assert!(refused.to_string().contains("not valid UTF-8"));
+
+        let odd = TempDir::new().expect("a temporary root");
+        let _socket = UnixListener::bind(odd.path().join("socket")).expect("the fixture socket");
+        let refused = walk_err(&store, odd.path());
+        assert_eq!(refusal(&refused), ("unrepresentable", false));
+        assert!(refused.to_string().contains("not a file, executable file"));
+    }
+
+    /// Which refusal this is, and whether it carries the cause underneath it.
+    ///
+    /// Reported as one comparable value so a mismatch says which refusal
+    /// actually happened rather than only that the expected one did not.
+    fn refusal(error: &CaptureError) -> (&'static str, bool) {
+        let named = match error {
+            CaptureError::Unreadable { .. } => "unreadable",
+            CaptureError::UnnameableBytes { .. } => "unnameable_bytes",
+            CaptureError::Unnameable { .. } => "unnameable",
+            CaptureError::Unlocatable { .. } => "unlocatable",
+            CaptureError::Unrepresentable { .. } => "unrepresentable",
+            CaptureError::Storage(_) => "storage",
+        };
+        (named, std::error::Error::source(error).is_some())
+    }
+
+    fn walk_err(store: &Store, root: &Path) -> CaptureError {
+        let whole_root = config("");
+        preserve_root(store, root, CaptureBoundary::new(&whole_root.capture))
+            .expect_err("this fixture cannot be observed truthfully")
+    }
+
+    /// A leaf reached only because an include names something *below* it has
+    /// nothing there to reach, so its bytes are never read.
+    #[test]
+    fn a_leaf_traversed_toward_an_include_beneath_it_contributes_nothing() {
+        let store = store();
+        let root = project();
+
+        let through_a_file = digest_of(
+            &store,
+            root.path(),
+            "[capture]\ninclude = [\"README.md/deeper\"]\n",
+        );
+        assert!(
+            names(&store, &through_a_file).is_empty(),
+            "a file has nothing beneath it, so the include selects nothing"
+        );
+        assert_eq!(
+            through_a_file,
+            TreeRecord::new([]).expect("the empty record").digest()
+        );
+    }
+
+    /// Preserve is bottom-up because it must be: an interrupted walk leaves
+    /// unreferenced residue, never a tree naming content the store cannot
+    /// produce. The observer stops the very first leaf, so nothing above it
+    /// could have been preserved.
+    #[test]
+    fn an_interrupted_walk_preserves_no_tree_naming_absent_content() {
+        use giwri_store::{DurabilityObservation, FailPoint, RecordingDurability};
+        use std::sync::Arc;
+
+        let observer = Arc::new(RecordingDurability::aborting_at(
+            FailPoint::BeforeAcknowledgement,
+        ));
+        let store = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            DurabilityObservation::by(observer.clone()),
+        );
+        let root = project();
+        let config = config("");
+
+        let refused = preserve_root(&store, root.path(), CaptureBoundary::new(&config.capture))
+            .expect_err("the observer stops the first Preserve");
+        assert_eq!(refusal(&refused), ("storage", true));
+        assert!(
+            observer
+                .reached()
+                .contains(&FailPoint::BeforeAcknowledgement)
+        );
+
+        // Nothing survived, so in particular no tree survived that could name
+        // content the store cannot provide.
+        assert!(
+            !store
+                .contains(&TreeRecord::new([]).expect("the empty record").digest())
+                .expect("reads"),
+            "no tree was preserved at all"
+        );
+
+        // Without the interruption the same walk completes, and every value the
+        // root tree names is present.
+        let store = self::store();
+        let preserved = preserve_root(&store, root.path(), CaptureBoundary::new(&config.capture))
+            .expect("the walk completes");
+        let tree = store.load_tree(&preserved.digest()).expect("loads");
+        let absent: Vec<&str> = tree
+            .entries()
+            .iter()
+            .filter(|entry| !store.contains(entry.child()).expect("reads"))
+            .map(giwri_core::TreeEntry::name)
+            .collect();
+        assert_eq!(
+            absent,
+            Vec::<&str>::new(),
+            "every value the root tree names is present"
+        );
+    }
+
+    #[test]
+    fn a_root_that_is_not_a_directory_is_an_ordinary_read_refusal() {
+        let store = store();
+        let root = TempDir::new().expect("a temporary root");
+        write(root.path(), "file", b"x");
+        let refused = walk_err(&store, &root.path().join("file"));
+        assert_eq!(refusal(&refused), ("unreadable", true));
+    }
+
+    #[test]
+    fn a_storage_failure_carries_the_stores_own_error() {
+        let error = StoreError::new("somewhere", giwri_store::StoreErrorKind::MissingContent);
+        let wrapped = CaptureError::from(error.clone());
+        assert_eq!(wrapped.to_string(), error.to_string());
+        assert!(std::error::Error::source(&wrapped).is_some());
+        assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+}

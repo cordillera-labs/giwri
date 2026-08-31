@@ -1,57 +1,83 @@
-//! The authoritative definition-revision store.
+//! The Ritual-history domain facade over the one persistence architecture.
 //!
-//! The store keeps three kinds of durable thing beneath the engine-private
-//! root, and exactly one of them is mutable:
+//! Everything durable here is an ordinary history-authority record: a canonical
+//! body preserved into the logical CAS, named by a `RecordId` the
+//! `RecordRegistry` admits. There is no second byte store, no second record
+//! encoding, and no directory of JSON files this crate writes.
 //!
 //! ```text
-//! .giwri/lore/revisions/<revision-uuid>.json   immutable authoring events
-//! .giwri/lore/rituals/<lineage-uuid>.json      the head pointer, per Ritual
-//! .giwri/lore/snapshots/<definition-text-hex>  the exact authored bytes
+//! `LoreStore`              Ritual-facing operations: track, status, record,
+//!                        snapshot, import, verify
+//!        |
+//!        v
+//! giwri-history          Grimoire, `RitualRevision`, `TetherResolution`,
+//!                        Bloodline, `BloodlineAdvance`, `GrimoireDerivation`
+//!        |
+//!        v
+//! `RecordRegistry`         `RecordId` -> ContentDigest, transactionally
+//!        |
+//!        v
+//! `ContentStore`           all immutable content, including record bodies and
+//!                        the exact authored definition bytes
 //! ```
 //!
-//! Revision records are immutable and identified by observation identity, so
-//! writing one that is already stored is an idempotent no-op and writing
-//! different bytes under an identity the store already knows is corruption,
-//! never an update. The head pointer moves only through a compare-and-set
-//! against the revision the caller expected to find, so two authors working
-//! from one parent produce sibling revisions instead of overwriting each
-//! other.
+//! # What replaced the store-wide mutation lock
 //!
-//! Snapshots are content-addressed under the `definition-text` digest of the
-//! whole root document, because an unbound or apocryphal revision has to
-//! preserve the definition itself and not merely a digest of it: execution may
-//! proceed with unbound lineage; it should not proceed without preserving the
-//! definition.
+//! The M1 store moved one mutable head by compare-and-set, and a compare-and-set
+//! is only a compare-and-set if nothing lands between the compare and the set —
+//! so every mutating operation took one advisory lock on `lore/mutation.lock`
+//! and held it across the whole sequence.
 //!
-//! # Why one store-wide mutation lock
+//! There is no mutable head any more, so there is nothing to serialize. Scion is
+//! *derived* from immutable `BloodlineAdvance` observations, each recording the
+//! exact frontier it observed. Two authors advancing from one frontier no longer
+//! race: both observations are true, both are kept, and the Bloodline is
+//! reported as having rival Scion claimants until its succession is explicitly
+//! settled. Atomicity where it is genuinely required — a Grimoire and its
+//! initial Root — is a registry transaction, not a lock. Last-writer-wins was
+//! the thing the lock existed to prevent, and the model no longer has a writer
+//! that could win.
 //!
-//! A compare-and-set is only a compare-and-set if nothing can land between the
-//! compare and the set. Every mutating operation here —
-//! [`LoreStore::track`], [`LoreStore::record_revision`],
-//! [`LoreStore::snapshot_unbound`], [`LoreStore::import`], and
-//! [`LoreStore::absorb_revision`] — therefore takes one advisory lock on
-//! `lore/mutation.lock` and holds it across its whole read-check-write
-//! sequence. Read paths take nothing.
+//! # Truthful partial completion
 //!
-//! The granularity is deliberately the coarsest available: one lock for the
-//! whole store rather than one per lineage or per record. Definition authoring
-//! events are rare — a human edits a Ritual and records it — so there is no
-//! throughput to win by finer locking, while a per-lineage scheme would have
-//! to reason about lock ordering across the registration and revision files a
-//! single operation touches. Correctness first; the store keeps historical
-//! facts, and two authors both being told they won is not a fact.
+//! Only one multi-record group is atomic: a Grimoire and its affirmative Root,
+//! so ordinary creation can never finalize a rootless Grimoire. Everything else
+//! composes as porcelain, and a partially completed composition is a valid
+//! history rather than corruption. `track` therefore reports the Grimoire it
+//! established even when establishing the maintained continuation afterwards
+//! failed, and `record` reports the `RitualRevision` it recorded even when the
+//! Bloodline advancement was refused — because refusing to select something has
+//! never made the authoring observation false.
 
-use crate::divergence::{Divergence, RitualStatus};
+use crate::divergence::{BoundRitual, Divergence, RitualStatus};
 use crate::lore_error::{LoreError, LoreErrorKind, LoreResult};
-use crate::revision_records::{
-    BindingStatus, DefinitionRevisionRecord, ProvenanceNote, RegisteredRitual, RevisionOrigin,
+use giwri_core::{AuthorityContext, ContentDigest, DigestDomain, EnginePrivateRoot, RecordId};
+use giwri_definition::{DocumentIdentity, Name, RitualBinding, SchemaVersion};
+use giwri_history::{
+    Ancestry, Bloodline, BloodlineAdvance, BloodlineAdvanceId, BloodlineId, Grimoire, GrimoireId,
+    HistoryClosure, HistoryError, HistoryErrorKind, HistoryIdentity, HistoryName, HistoryRecord,
+    NormalizedDomains, ObservedFrontier, ParentSet, RitualRevision, RitualRevisionId, Selection,
+    SourceEvidence, advance_frontier, establish_grimoire, load_history, record_observation, scion,
+    verify_history,
 };
-use crate::store_files::{
-    REVISIONS_DIRECTORY, RITUALS_DIRECTORY, SNAPSHOTS_DIRECTORY, StoreFiles, giwri_root_of, joined,
-};
-use giwri_core::{ContentDigest, DefinitionRevisionId, LogicalPath, WorkflowLineageId};
-use giwri_definition::{DocumentIdentity, Name};
-use std::path::Path;
+use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The engine-private subtree every durable GIWRI state lives beneath.
+pub const ENGINE_STATE_DIRECTORY: &str = ".giwri";
+
+/// The name `track` gives the maintained continuation it establishes.
+///
+/// One spelling, so a project that never chose a Bloodline name still has a
+/// predictable one to bind to. Choosing another is a Bloodline-vocabulary CLI
+/// question that remains deliberately unfrozen.
+pub const DEFAULT_BLOODLINE_NAME: &str = "stable";
+
+/// Where an import's bytes came from, preserved as opaque descriptive text
+/// because an origin GIWRI parsed would be a claim about history it never
+/// observed.
+const APOCRYPHAL_ORIGIN: &str = "apocryphal import: origin not locally verifiable";
 
 /// Whether a record of byte-identical content is an authoring event or a
 /// mistake.
@@ -64,56 +90,168 @@ pub enum IdenticalContentPolicy {
     Record,
 }
 
-/// What an import should do with a provenance-incomplete definition.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImportPlan {
-    /// Preserve the exact revision and mark it apocryphal: valid, possibly
-    /// executable, of uncertain origin, and attached to no established
-    /// lineage.
-    PreserveApocryphal,
-    /// Establish the definition as the root of a new local lineage, tracked at
-    /// this path under this name.
-    EstablishNewRoot {
-        tracked_path: LogicalPath,
-        name: Name,
-    },
+/// Whether an author has knowingly accepted creating a rival Scion claimant.
+///
+/// A stale observed frontier does not make the newly authored revision false,
+/// and proceeding from one is a legitimate choice — but it is never made
+/// automatically. Machine-readable operation surfaces the choice and refuses to
+/// take it on the author's behalf.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RivalPolicy {
+    /// Refuse the advancement and report the divergence. The revision stands.
+    Refuse,
+    /// Proceed from the stale frontier, knowingly creating a rival claimant.
+    Accept,
 }
 
-/// A tracked Ritual and the root revision that established it.
+/// What an import should do with a definition of incomplete provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportPlan {
+    /// Preserve the exact revision as the Root of a fresh Grimoire with no
+    /// maintained continuation: valid, possibly executable, of uncertain
+    /// origin, and continued by nothing.
+    PreserveApocryphal,
+    /// Establish the definition as the Root of a fresh Grimoire and maintain a
+    /// continuation through it under this label.
+    EstablishNewRoot { name: Name },
+}
+
+/// The maintained continuation a registration established.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Continuation {
+    pub bloodline: BloodlineId,
+    pub advance: BloodlineAdvanceId,
+}
+
+/// A newly established Grimoire, its Root revision, and the continuation
+/// through it where one was established.
+///
+/// The Grimoire and the Root finalize together. The continuation is a separate
+/// pair of finalizations afterwards, so [`Self::incomplete`] carries the
+/// refusal when a truthfully partial registration is what actually happened.
+#[derive(Debug, Clone, PartialEq)]
 pub struct RitualRegistration {
-    pub ritual: RegisteredRitual,
-    pub root_revision: DefinitionRevisionRecord,
+    pub grimoire: GrimoireId,
+    pub root_revision: Box<RitualRevision>,
+    pub continuation: Option<Continuation>,
+    /// Why no continuation was established, when the caller asked for one and
+    /// it did not finalize.
+    pub incomplete: Option<LoreError>,
+}
+
+impl RitualRegistration {
+    /// Whether everything the operation set out to establish finalized.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.incomplete.is_none()
+    }
 }
 
 /// What an import did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ImportOutcome {
-    /// Exact authored bytes already occur in one or more revision observations.
-    /// Nothing was written because this import plan only asked the store to
-    /// preserve the content. The matches establish correspondence, never
-    /// historical origin or lineage.
-    ContentMatched(Vec<DefinitionRevisionRecord>),
-    /// A new local lineage was established with this definition at its root.
+    /// The exact authored bytes already occur in these revision observations.
+    /// Nothing was recorded, because this plan asked only that the content be
+    /// preserved. The matches establish correspondence, never origin.
+    ContentMatched(Vec<RitualRevisionId>),
+    /// A fresh Grimoire was established with a maintained continuation.
     RootEstablished(Box<RitualRegistration>),
-    /// The exact revision was preserved and marked apocryphal.
-    ApocryphalPreserved(Box<DefinitionRevisionRecord>),
+    /// A fresh Grimoire was established with no maintained continuation: the
+    /// revision is preserved forever and continued by nothing.
+    ApocryphalPreserved(Box<RitualRegistration>),
 }
 
-/// What an audit found: what the store holds, and everything wrong with it.
+impl ImportOutcome {
+    /// What the import established, absent when it recorded nothing because the
+    /// bytes already occur in local history.
+    #[must_use]
+    pub fn registration(&self) -> Option<&RitualRegistration> {
+        match self {
+            Self::RootEstablished(registration) | Self::ApocryphalPreserved(registration) => {
+                Some(registration)
+            }
+            Self::ContentMatched(_) => None,
+        }
+    }
+
+    /// The revision observations carrying exactly these bytes, empty unless
+    /// that is what the import found. Correspondence only, never origin.
+    #[must_use]
+    pub fn content_matches(&self) -> &[RitualRevisionId] {
+        match self {
+            Self::ContentMatched(matches) => matches,
+            Self::RootEstablished(_) | Self::ApocryphalPreserved(_) => &[],
+        }
+    }
+}
+
+/// What the Bloodline half of a composed `record` did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AdvanceOutcome {
+    /// The Bloodline advanced onto the newly recorded revision.
+    Advanced(BloodlineAdvanceId),
+    /// The author knowingly proceeded from a stale observed frontier, so this
+    /// Bloodline now has rival Scion claimants.
+    RivalCreated(BloodlineAdvanceId),
+    /// Advancement was refused. The recorded revision remains truthful history.
+    Refused(Box<LoreError>),
+}
+
+impl AdvanceOutcome {
+    /// The selection observation this recorded, absent when it was refused.
+    #[must_use]
+    pub const fn advance(&self) -> Option<BloodlineAdvanceId> {
+        match self {
+            Self::Advanced(id) | Self::RivalCreated(id) => Some(*id),
+            Self::Refused(_) => None,
+        }
+    }
+
+    /// Why the advancement was refused, absent when it was not.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&LoreError> {
+        match self {
+            Self::Refused(error) => Some(error),
+            Self::Advanced(_) | Self::RivalCreated(_) => None,
+        }
+    }
+
+    /// Whether this selection knowingly created a rival Scion claimant.
+    #[must_use]
+    pub const fn created_a_rival(&self) -> bool {
+        matches!(self, Self::RivalCreated(_))
+    }
+}
+
+/// A recorded `RitualRevision` and, separately, what became of the selection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordOutcome {
+    pub revision: Box<RitualRevision>,
+    pub advance: AdvanceOutcome,
+}
+
+impl RecordOutcome {
+    /// Whether the composed operation completed both halves.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        !matches!(self.advance, AdvanceOutcome::Refused(_))
+    }
+}
+
+/// What an exhaustive walk of a reopened history found.
 ///
-/// The problems are ordinary located store rejections, the same values every
-/// other operation reports, so an auditor and an author are told about a
-/// broken record in exactly the same words.
+/// The counts and problems compose the substrate's own walk, the history
+/// domain's walk, and the one derived-identity check this crate owns. Nothing
+/// here re-implements any of the three.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StoreAudit {
-    /// Revision records that decoded.
+    /// Registry admissions whose bodies were present and verified.
+    pub admissions: usize,
+    /// History record bodies decoded through the one decoder.
+    pub records: usize,
+    /// `RitualRevision` records whose preserved definition was present and whose derived
+    /// identity claims recompute from it.
     pub revisions: usize,
-    /// Tracked-Ritual registrations that decoded.
-    pub rituals: usize,
-    /// Distinct preserved definitions that were present and verified against
-    /// the digest naming them.
-    pub snapshots: usize,
     /// Everything the walk found wrong, in the order it was found.
     pub problems: Vec<LoreError>,
 }
@@ -126,2842 +264,2188 @@ impl StoreAudit {
     }
 }
 
-/// The definition-revision store rooted at one project's engine-private
-/// subtree.
-#[derive(Debug)]
+/// The Ritual history of one project, over that project's durable substrate.
 pub struct LoreStore {
-    files: StoreFiles,
+    content: Arc<ContentStore<LocalObjectStore>>,
+    registry: DurableRecordRegistry,
+    history: HistoryClosure,
+}
+
+/// What one composed [`LoreStore::record`] was asked to do beyond preserving
+/// the revision itself.
+///
+/// Recording the revision is unconditional; these three are the *selection*
+/// decisions, and they are gathered here because they belong to the same
+/// question — what should happen to the maintained continuation — rather than
+/// being three unrelated flags on one long call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordIntent {
+    /// The Scion the author observed, when they observed one. Absent means
+    /// "whatever this replica currently resolves to".
+    pub expected: Option<RitualRevisionId>,
+    /// Whether byte-identical content is an authoring event or a mistake.
+    pub identical: IdenticalContentPolicy,
+    /// Whether the author has accepted creating a rival Scion claimant.
+    pub rivals: RivalPolicy,
+}
+
+impl RecordIntent {
+    /// The ordinary editing path: continue whatever is selected, refuse a
+    /// no-op, and never create a rival without being asked.
+    #[must_use]
+    pub const fn ordinary() -> Self {
+        Self {
+            expected: None,
+            identical: IdenticalContentPolicy::Refuse,
+            rivals: RivalPolicy::Refuse,
+        }
+    }
+}
+
+impl std::fmt::Debug for LoreStore {
+    /// The substrate handles are deliberately not shown: they are backend
+    /// mechanism, and the only thing a reader of this wants is how much history
+    /// is loaded.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoreStore")
+            .field("records", &self.history.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl LoreStore {
-    /// Creates the store layout beneath an engine-private root, or adopts the
-    /// layout already there.
+    /// Creates the durable substrate beneath a project root, or adopts the one
+    /// already there, and loads every history record it has admitted.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::UnwritableStore`] when a store directory
-    /// cannot be created.
-    pub fn initialize(giwri_root: &Path) -> LoreResult<Self> {
-        let files = StoreFiles::new(giwri_root);
-        files.create_directories()?;
-        Ok(Self { files })
+    /// Returns the storage failure that prevented the substrate from opening,
+    /// or the first history record that would make the loaded history false.
+    pub fn initialize(project_root: &Path) -> LoreResult<Self> {
+        Self::observed_by(project_root, DurabilityObservation::unobserved())
     }
 
-    /// Opens the store beneath an engine-private root that already has one.
+    /// Creates or adopts the substrate with `observation` watching every
+    /// durability boundary beneath it.
+    ///
+    /// This is how a caller establishes what a composed operation leaves behind
+    /// when it is interrupted partway. `track` and `record` are porcelain over
+    /// several finalizations, and "the revision is recorded but nothing selected
+    /// it" is a state the model says is valid — an observation that stops the
+    /// second transaction is the only way to reach it deliberately rather than
+    /// waiting for a real crash.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::StoreNotInitialized`] when no store has been
-    /// created there.
-    pub fn open(giwri_root: &Path) -> LoreResult<Self> {
-        let files = StoreFiles::new(giwri_root);
-        if files.is_initialized() {
-            Ok(Self { files })
+    /// As [`Self::initialize`].
+    pub fn observed_by(
+        project_root: &Path,
+        observation: DurabilityObservation,
+    ) -> LoreResult<Self> {
+        let content = Arc::new(ContentStore::observed_by(
+            LocalObjectStore::observed_by(project_root, observation.clone())?,
+            observation.clone(),
+        ));
+        let registry =
+            DurableRecordRegistry::observed_by(project_root, content.clone(), observation)?;
+        let history = load_history(content.as_ref(), &registry)?;
+        Ok(Self {
+            content,
+            registry,
+            history,
+        })
+    }
+
+    /// Opens the substrate beneath a project root that already has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoreErrorKind::StoreNotInitialized`] when no substrate has been
+    /// created there, and otherwise as [`Self::initialize`].
+    pub fn open(project_root: &Path) -> LoreResult<Self> {
+        if registry_file(project_root).is_file() {
+            Self::initialize(project_root)
         } else {
             Err(LoreError::new(
-                giwri_root.display().to_string(),
+                engine_root(project_root).display().to_string(),
                 LoreErrorKind::StoreNotInitialized,
             ))
         }
     }
 
-    /// Creates the store in the engine-private subtree of a project root.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::initialize`].
-    pub fn initialize_project(project_root: &Path) -> LoreResult<Self> {
-        Self::initialize(&giwri_root_of(project_root))
+    /// Everything this project's history holds.
+    #[must_use]
+    pub const fn history(&self) -> &HistoryClosure {
+        &self.history
     }
 
-    /// Opens the store in the engine-private subtree of a project root.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::open`].
-    pub fn open_project(project_root: &Path) -> LoreResult<Self> {
-        Self::open(&giwri_root_of(project_root))
+    /// The logical CAS every preserved definition and record body lives in.
+    #[must_use]
+    pub fn content(&self) -> &ContentStore<LocalObjectStore> {
+        self.content.as_ref()
     }
 
-    /// Registers a tracked Ritual and records its root revision.
+    /// Whether this history already holds exactly this record.
+    ///
+    /// A record it holds with a *different* body is not "held": that is an
+    /// integrity failure, and admitting it is what reports it.
+    #[must_use]
+    pub fn holds(&self, record: &HistoryRecord) -> bool {
+        self.history.converges(record).unwrap_or(false)
+    }
+
+    /// Records one already-built history observation.
+    ///
+    /// This is the seam the one-way legacy importer admits through, so a
+    /// migrated record meets exactly the validation an authored one does.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a
-    /// Ritual root document, [`LoreErrorKind::RitualAlreadyTracked`] when the
-    /// path is already registered, and any store read or write rejection.
+    /// Returns the domain rejection when the record would contradict this
+    /// history, or the storage failure that stopped it becoming durable.
+    pub fn admit(&mut self, record: &HistoryRecord) -> LoreResult<()> {
+        record_observation(
+            self.content.as_ref(),
+            &self.registry,
+            &mut self.history,
+            record,
+        )?;
+        Ok(())
+    }
+
+    /// Establishes a Grimoire, its Root revision, and a maintained continuation
+    /// through it.
+    ///
+    /// The Grimoire and its Root finalize in one registry transaction. The
+    /// Bloodline and its first selection are separate finalizations afterwards,
+    /// because recording history and maintaining a continuation through it are
+    /// separate authorities. A registration whose continuation did not finalize
+    /// is truthful partial completion, not corruption.
+    ///
+    /// # Errors
+    ///
+    /// Returns the identity rejection when `text` is not a Ritual root document,
+    /// or the storage or history failure that stopped the atomic pair.
     pub fn track(
-        &self,
-        tracked_path: &LogicalPath,
-        name: &Name,
+        &mut self,
+        authority: &AuthorityContext,
+        label: &Name,
+        location: &str,
         text: &str,
     ) -> LoreResult<RitualRegistration> {
-        let identity = identity_of(tracked_path.as_str(), text)?;
-        let _lock = self.files.lock_mutations()?;
-        self.establish_root(
-            tracked_path,
-            name,
-            text,
-            &identity,
-            RevisionOrigin::Registered,
-        )
+        let identity = identity_of(location, text)?;
+        self.establish(authority, Some(label), &identity, text, None)
     }
 
-    /// Reports what the store knows about the working definition at
-    /// `tracked_path`.
-    ///
-    /// A registered path reports its head and the two-level divergence of the
-    /// working text against it. An unregistered path reports every revision
-    /// whose exact authored bytes equal the working bytes, as correspondence
-    /// only.
+    /// Reports what this history knows about one working definition.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a
-    /// Ritual root document — an unparseable file has no identity to compare —
-    /// and any store read rejection.
-    pub fn status(&self, tracked_path: &LogicalPath, text: &str) -> LoreResult<RitualStatus> {
-        let identity = identity_of(tracked_path.as_str(), text)?;
-        match self.registered_ritual(tracked_path)? {
-            Some(ritual) => {
-                let head = self.revision(ritual.head)?;
-                let divergence = Divergence::between(&head, &identity);
+    /// Returns the identity rejection when `text` is not a Ritual root document
+    /// — an unparseable file has no identity to compare — the binding rejection
+    /// when the alias names identities this history does not hold, and any
+    /// storage failure.
+    pub fn status(
+        &self,
+        binding: Option<(&str, &RitualBinding)>,
+        location: &str,
+        text: &str,
+    ) -> LoreResult<RitualStatus> {
+        let identity = identity_of(location, text)?;
+        let Some((alias, binding)) = binding else {
+            return Ok(RitualStatus::Untracked {
+                content_matches: self.revisions_with_exact_content(identity.definition_text()),
+                definition_text: identity.definition_text(),
+            });
+        };
+        let bound = self.resolve(alias, binding)?;
+        match scion(&self.history, bound.bloodline) {
+            Selection::Unselected => Ok(RitualStatus::Unselected {
+                bound,
+                definition_text: identity.definition_text(),
+            }),
+            Selection::Rival(claimants) => Ok(RitualStatus::RivalScions { bound, claimants }),
+            Selection::Scion(revision) => {
+                let scion = self.require_revision(revision)?;
+                let divergence = Divergence::between(&scion, &identity);
                 Ok(RitualStatus::Tracked {
-                    ritual,
-                    head: Box::new(head),
+                    bound,
+                    scion: Box::new(scion),
                     divergence,
                 })
             }
-            None => Ok(RitualStatus::Untracked {
-                content_matches: self.revisions_with_exact_content(identity.definition_text())?,
-                definition_text: identity.definition_text(),
-            }),
         }
     }
 
-    /// Records a new revision of a tracked Ritual against the exact revision
-    /// the caller expected to find at its head, and moves the head to it.
+    /// Records one `RitualRevision` and, as a separate finalization, advances the
+    /// Bloodline onto it.
+    ///
+    /// `expected` is the Scion the author observed. It is not a compare-and-set:
+    /// a stale expectation does not make the new revision false, so the revision
+    /// is recorded either way and only the *selection* is governed by the
+    /// stale-frontier rules. Proceeding from a stale frontier creates a rival
+    /// Scion claimant and is never done on the author's behalf.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::RitualNotTracked`] for an unregistered path,
-    /// [`LoreErrorKind::ExpectedHeadMismatch`] when the head is not the
-    /// expected revision — nothing is written, and the caller may create a
-    /// sibling against the head it now sees — [`LoreErrorKind::IdenticalContent`]
-    /// when the working text is byte-identical to the head under
-    /// [`IdenticalContentPolicy::Refuse`], [`LoreErrorKind::UnidentifiableDocument`]
-    /// when `text` is not a document, and any store rejection.
-    pub fn record_revision(
-        &self,
-        tracked_path: &LogicalPath,
+    /// Returns [`LoreErrorKind::BloodlineUnselected`] when the Bloodline has
+    /// nominated nothing to build on, [`HistoryErrorKind::DivergentBloodline`]
+    /// when its succession must be reconciled first,
+    /// [`LoreErrorKind::ExpectedScionMismatch`] when `expected` names a revision
+    /// this Bloodline never selected, [`LoreErrorKind::IdenticalContent`] under
+    /// [`IdenticalContentPolicy::Refuse`], and any storage or history failure
+    /// that stopped the revision from being recorded.
+    pub fn record(
+        &mut self,
+        authority: &AuthorityContext,
+        bound: &BoundRitual,
+        location: &str,
         text: &str,
-        expected_head: DefinitionRevisionId,
-        identical: IdenticalContentPolicy,
-    ) -> LoreResult<DefinitionRevisionRecord> {
-        let _lock = self.files.lock_mutations()?;
-        let ritual = self.require_registered(tracked_path)?;
-        if ritual.head != expected_head {
-            return Err(LoreError::new(
-                ritual_relative(ritual.lineage),
-                LoreErrorKind::ExpectedHeadMismatch {
-                    expected: expected_head,
-                    found: ritual.head,
-                },
-            ));
-        }
-        let head = self.revision(ritual.head)?;
-        let identity = identity_of(tracked_path.as_str(), text)?;
-        if identity.definition_text() == head.definition_text
-            && identical == IdenticalContentPolicy::Refuse
+        intent: &RecordIntent,
+    ) -> LoreResult<RecordOutcome> {
+        let identity = identity_of(location, text)?;
+        let (base, observed) = self.observed_selection(bound, intent.expected)?;
+        let parent = self.require_revision(base)?;
+        if parent.document_snapshot() == identity.definition_text()
+            && intent.identical == IdenticalContentPolicy::Refuse
         {
-            return Err(LoreError::new(
-                tracked_path.as_str().to_owned(),
-                LoreErrorKind::IdenticalContent,
-            ));
+            return Err(LoreError::new(location, LoreErrorKind::IdenticalContent));
         }
 
-        let record = revision_record(
-            ritual.lineage,
-            vec![expected_head],
-            BindingStatus::Bound,
-            RevisionOrigin::Authored,
-            &identity,
-            None,
-        );
-        self.preserve(&record, text)?;
-        self.write_ritual(&RegisteredRitual {
-            head: record.revision,
-            ..ritual
-        })?;
-        Ok(record)
+        let ancestry = Ancestry::Parents(ParentSet::assert(location, vec![base])?);
+        let revision =
+            self.record_revision(authority, bound.grimoire, ancestry, &identity, text)?;
+        let advance = self.advance_onto(authority, bound, &revision, observed, intent.rivals);
+        Ok(RecordOutcome {
+            revision: Box::new(revision),
+            advance,
+        })
     }
 
-    /// Preserves the exact working definition of a tracked Ritual as an
-    /// **unbound** revision.
+    /// Preserves the exact working definition as a `RitualRevision` whose
+    /// placement in its Grimoire's ancestry is unresolved.
     ///
-    /// The revision records the lineage it was taken against without claiming
-    /// any parent as trusted, and the head does not move. A raw edit to a
-    /// tracked definition is not "no history"; it is history whose attachment
-    /// has not been reconciled yet.
+    /// The revision belongs to the Grimoire and its bytes are preserved
+    /// exactly; what is missing is the historical interpretation of where it
+    /// attaches. That is a fact about ancestry alone: no Bloodline moves, and
+    /// an untethered revision cannot be selected until an additive
+    /// `TetherResolution` places it.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::RitualNotTracked`] for an unregistered path,
-    /// [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a document,
-    /// and any store rejection.
-    pub fn snapshot_unbound(
-        &self,
-        tracked_path: &LogicalPath,
+    /// Returns the identity rejection when `text` is not a Ritual root document,
+    /// and any storage or history failure.
+    pub fn snapshot_unresolved(
+        &mut self,
+        authority: &AuthorityContext,
+        grimoire: GrimoireId,
+        location: &str,
         text: &str,
-        note: Option<&ProvenanceNote>,
-    ) -> LoreResult<DefinitionRevisionRecord> {
-        let _lock = self.files.lock_mutations()?;
-        let ritual = self.require_registered(tracked_path)?;
-        let identity = identity_of(tracked_path.as_str(), text)?;
-        let record = revision_record(
-            ritual.lineage,
-            Vec::new(),
-            BindingStatus::Unbound,
-            RevisionOrigin::UnboundSnapshot,
-            &identity,
-            note,
-        );
-        self.preserve(&record, text)?;
-        Ok(record)
+    ) -> LoreResult<RitualRevision> {
+        let identity = identity_of(location, text)?;
+        self.record_revision(authority, grimoire, Ancestry::Unresolved, &identity, text)
     }
 
     /// Takes in a definition that arrived without locally verifiable history.
     ///
-    /// Exact content identity may show that the bytes already occur in local
-    /// revision history. Such equality is correspondence only; it never
-    /// supplies an origin or lineage claim. A preservation-only import may
-    /// therefore report existing matches without writing another record,
-    /// while establishing a new root always records that new root as an
-    /// apocryphal import unless separate provenance evidence exists.
+    /// Exact content identity may show the bytes already occur in local history.
+    /// Such equality is correspondence only; it never supplies an origin. Where
+    /// no trustworthy prior Grimoire identity exists, an import establishes a
+    /// fresh Grimoire root — which is what "the origin is not known" honestly
+    /// looks like in a model where every revision belongs to exactly one
+    /// Grimoire.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::UnidentifiableDocument`] when `text` is not a
-    /// document, [`LoreErrorKind::RitualAlreadyTracked`] when a new root would
-    /// claim an already-registered path, and any store rejection.
+    /// Returns the identity rejection when `text` is not a Ritual root document,
+    /// and any storage or history failure.
     pub fn import(
-        &self,
+        &mut self,
+        authority: &AuthorityContext,
+        location: &str,
         text: &str,
         plan: &ImportPlan,
-        note: Option<&ProvenanceNote>,
     ) -> LoreResult<ImportOutcome> {
-        let identity = identity_of(IMPORT_LOCATION, text)?;
-        let _lock = self.files.lock_mutations()?;
+        let identity = identity_of(location, text)?;
+        let source = SourceEvidence::new(HistoryName::new(location, APOCRYPHAL_ORIGIN)?);
         match plan {
             ImportPlan::PreserveApocryphal => {
-                let matches = self.revisions_with_exact_content(identity.definition_text())?;
+                let matches = self.revisions_with_exact_content(identity.definition_text());
                 if matches.is_empty() {
-                    self.preserve_apocryphal(text, &identity, note)
+                    self.establish(authority, None, &identity, text, Some(source))
+                        .map(|registration| {
+                            ImportOutcome::ApocryphalPreserved(Box::new(registration))
+                        })
                 } else {
                     Ok(ImportOutcome::ContentMatched(matches))
                 }
             }
-            ImportPlan::EstablishNewRoot { tracked_path, name } => self
-                .establish_root(
-                    tracked_path,
-                    name,
-                    text,
-                    &identity,
-                    RevisionOrigin::ApocryphalImport,
-                )
+            ImportPlan::EstablishNewRoot { name } => self
+                .establish(authority, Some(name), &identity, text, Some(source))
                 .map(|registration| ImportOutcome::RootEstablished(Box::new(registration))),
         }
     }
 
-    /// Takes in a revision record copied from elsewhere, together with the
-    /// definition it names.
+    /// Walks everything this project holds and reports what is wrong with it.
     ///
-    /// Copied records reconverge by identity: absorbing a record the store
-    /// already holds is a no-op, and absorbing different bytes under an
-    /// identity it already holds is corruption.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LoreErrorKind::SnapshotDigestMismatch`] when `text` is not the
-    /// definition the record names,
-    /// [`LoreErrorKind::RecordedIdentityMismatch`] when a normalized identity
-    /// or the schema version the record declares is not what the definition
-    /// actually computes to, [`LoreErrorKind::UnidentifiableDocument`] when
-    /// `text` is not a document at all,
-    /// [`LoreErrorKind::UnknownParentRevision`] when a parent is not in the
-    /// store, [`LoreErrorKind::ConflictingRevisionRecord`] when the identity
-    /// already names different bytes, and any store rejection.
-    pub fn absorb_revision(&self, record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
-        if !record.definition_text.verifies(text.as_bytes()) {
-            return Err(LoreError::new(
-                snapshot_relative(record.definition_text),
-                LoreErrorKind::SnapshotDigestMismatch,
-            ));
-        }
-        verify_recorded_identity(record, text.as_bytes())?;
-        let _lock = self.files.lock_mutations()?;
-        for parent in &record.parents {
-            if self.revision_if_present(*parent)?.is_none() {
-                return Err(LoreError::new(
-                    revision_relative(record.revision),
-                    LoreErrorKind::UnknownParentRevision(*parent),
-                ));
+    /// The walk composes three verifiers and re-implements none of them:
+    /// [`giwri_store::verify`] establishes that every admission's body is
+    /// present and verifies under the identity that named it,
+    /// [`giwri_history::verify_history`] decodes each body through the one
+    /// decoder and assembles them through the one validator, and this crate adds
+    /// the one check neither can make — that each `RitualRevision`'s *derived*
+    /// identity claims still recompute from the definition it names. A record
+    /// whose claims do not hold would otherwise go on answering every later
+    /// divergence comparison with a lie.
+    #[must_use]
+    pub fn verify(&self) -> StoreAudit {
+        let report = verify_history(self.content.as_ref(), &self.registry);
+        let mut audit = StoreAudit {
+            admissions: report.substrate().admissions_verified(),
+            records: report.records_decoded(),
+            revisions: 0,
+            problems: report
+                .substrate()
+                .findings()
+                .iter()
+                .cloned()
+                .map(LoreError::from)
+                .chain(report.findings().iter().cloned().map(LoreError::from))
+                .collect(),
+        };
+        for revision in self.history.revisions() {
+            match self.check_derived_identity(revision) {
+                Ok(()) => audit.revisions += 1,
+                Err(problem) => audit.problems.push(problem),
             }
         }
-        self.preserve(record, text)
+        audit
     }
 
-    /// The record of one revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LoreErrorKind::MissingRevisionRecord`] when the store holds no
-    /// such revision, and any record rejection.
-    pub fn revision(&self, revision: DefinitionRevisionId) -> LoreResult<DefinitionRevisionRecord> {
-        self.revision_if_present(revision)?.ok_or_else(|| {
-            LoreError::new(
-                revision_relative(revision),
-                LoreErrorKind::MissingRevisionRecord(revision),
-            )
-        })
-    }
-
-    /// Every revision the store holds, in observation-identity order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LoreErrorKind::UnexpectedStoreEntry`] for a file the layout
-    /// does not define, and any store or record rejection.
-    pub fn revisions(&self) -> LoreResult<Vec<DefinitionRevisionRecord>> {
-        let mut records = Vec::new();
-        for name in self.files.entry_names(REVISIONS_DIRECTORY)? {
-            let revision = revision_id_of_entry(REVISIONS_DIRECTORY, &name)?;
-            records.push(self.revision(revision)?);
-        }
-        Ok(records)
-    }
-
-    /// Every revision whose exact authored bytes equal `definition_text`.
+    /// Every revision whose exact authored bytes equal `definition_text`, in
+    /// canonical identity order.
     ///
     /// Exact content equality establishes correspondence only. It does not
-    /// identify which historical observation, if any, supplied these bytes to
-    /// the caller and never creates lineage or provenance authority.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::revisions`].
+    /// identify which historical observation, if any, supplied these bytes and
+    /// never creates ancestry or provenance authority.
+    #[must_use]
     pub fn revisions_with_exact_content(
         &self,
         definition_text: ContentDigest,
-    ) -> LoreResult<Vec<DefinitionRevisionRecord>> {
-        Ok(self
-            .revisions()?
-            .into_iter()
-            .filter(|record| record.definition_text == definition_text)
-            .collect())
+    ) -> Vec<RitualRevisionId> {
+        let mut matches: Vec<RitualRevisionId> = self
+            .history
+            .revisions()
+            .filter(|revision| revision.document_snapshot() == definition_text)
+            .map(RitualRevision::id)
+            .collect();
+        matches.sort_unstable();
+        matches
     }
 
-    /// The exact authored bytes preserved under a snapshot digest.
+    /// The exact authored bytes one revision names.
     ///
     /// # Errors
     ///
-    /// Returns [`LoreErrorKind::MissingSnapshotPayload`] when the payload is
-    /// absent and [`LoreErrorKind::SnapshotDigestMismatch`] when the stored
-    /// bytes are not the bytes the digest names.
-    pub fn snapshot(&self, definition_text: ContentDigest) -> LoreResult<Vec<u8>> {
-        let relative = snapshot_relative(definition_text);
-        let bytes = self.files.read(&relative)?.ok_or_else(|| {
-            LoreError::new(relative.clone(), LoreErrorKind::MissingSnapshotPayload)
+    /// Returns the storage failure when the definition is absent from the CAS or
+    /// does not verify under the digest that named it.
+    pub fn definition_of(&self, revision: &RitualRevision) -> LoreResult<Vec<u8>> {
+        Ok(self.content.load(&revision.document_snapshot())?)
+    }
+
+    /// Resolves one project binding into the durable identities it names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryErrorKind::RecordKindMismatch`] when a reference names
+    /// the wrong record family, [`LoreErrorKind::NoDefaultBloodline`] when the
+    /// binding maintains no continuation,
+    /// [`HistoryErrorKind::UnknownReferent`] when this history does not hold
+    /// what the binding names, and
+    /// [`HistoryErrorKind::AdvanceTargetOutsideGrimoire`] when the two
+    /// references are individually valid but do not belong together.
+    pub fn resolve(&self, alias: &str, binding: &RitualBinding) -> LoreResult<BoundRitual> {
+        let grimoire = GrimoireId::adopt(alias, binding.grimoire)?;
+        let bloodline = binding.default_bloodline.ok_or_else(|| {
+            LoreError::new(alias, LoreErrorKind::NoDefaultBloodline(alias.to_owned()))
         })?;
-        if definition_text.verifies(&bytes) {
-            Ok(bytes)
+        let bloodline = BloodlineId::adopt(alias, bloodline)?;
+        self.require_held(alias, grimoire.as_record_id())?;
+        self.require_held(alias, bloodline.as_record_id())?;
+        // A Bloodline is a continuation *through one Grimoire*, so a binding
+        // naming one Grimoire and another's Bloodline is incoherent. Refusing it
+        // here says exactly that, instead of letting it surface later as a
+        // confusing cross-Grimoire parentage refusal on the author's next edit.
+        if self
+            .history
+            .bloodline(bloodline)
+            .is_some_and(|held| held.grimoire() != grimoire)
+        {
+            return Err(
+                HistoryError::new(alias, HistoryErrorKind::AdvanceTargetOutsideGrimoire).into(),
+            );
+        }
+        Ok(BoundRitual {
+            alias: alias.to_owned(),
+            grimoire,
+            bloodline,
+        })
+    }
+
+    /// The Grimoire one binding names, without requiring a continuation.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`], minus the continuation requirement.
+    pub fn resolve_grimoire(&self, alias: &str, binding: &RitualBinding) -> LoreResult<GrimoireId> {
+        let grimoire = GrimoireId::adopt(alias, binding.grimoire)?;
+        self.require_held(alias, grimoire.as_record_id())?;
+        Ok(grimoire)
+    }
+
+    fn require_held(&self, alias: &str, id: RecordId) -> LoreResult<()> {
+        let held = match id.kind() {
+            giwri_core::RecordKind::Grimoire => GrimoireId::adopt(alias, id)
+                .is_ok_and(|grimoire| self.history.grimoire(grimoire).is_some()),
+            _ => BloodlineId::adopt(alias, id)
+                .is_ok_and(|bloodline| self.history.bloodline(bloodline).is_some()),
+        };
+        if held {
+            Ok(())
         } else {
-            Err(LoreError::new(
-                relative,
-                LoreErrorKind::SnapshotDigestMismatch,
-            ))
+            Err(HistoryError::new(alias, HistoryErrorKind::UnknownReferent(id)).into())
         }
     }
 
-    /// The registration tracking `tracked_path`, if there is one.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::registered_rituals`].
-    pub fn registered_ritual(
+    /// The revision the author's selection expectation resolves to, and the
+    /// exact advancement frontier that expectation observed.
+    fn observed_selection(
         &self,
-        tracked_path: &LogicalPath,
-    ) -> LoreResult<Option<RegisteredRitual>> {
-        Ok(self
-            .registered_rituals()?
-            .into_iter()
-            .find(|ritual| &ritual.tracked_path == tracked_path))
-    }
+        bound: &BoundRitual,
+        expected: Option<RitualRevisionId>,
+    ) -> LoreResult<(RitualRevisionId, ObservedFrontier)> {
+        let selection = scion(&self.history, bound.bloodline);
+        // Once a succession has rival claimants, ordinary advancement is
+        // unavailable until it is explicitly reconciled — and a reconciliation
+        // must observe the *entire* rival frontier it resolves, which is not
+        // something an ordinary authoring command may do on the author's
+        // behalf. `Selection::resolved` is the one statement of that rule.
+        let current = selection.resolved(bound.bloodline.to_string())?;
+        let frontier = advance_frontier(&self.history, bound.bloodline);
 
-    /// Every tracked Ritual in the project, in tracked-path order.
-    ///
-    /// A project may track any number of Rituals. Registrations are keyed by
-    /// lineage identity, which never changes, and looked up by tracked path,
-    /// which is the handle an author actually has; the store enforces that one
-    /// path is tracked at most once.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LoreErrorKind::UnexpectedStoreEntry`] for a file the layout
-    /// does not define, and any store or record rejection.
-    pub fn registered_rituals(&self) -> LoreResult<Vec<RegisteredRitual>> {
-        let mut rituals = Vec::new();
-        for name in self.files.entry_names(RITUALS_DIRECTORY)? {
-            rituals.push(self.registration_of_entry(&name)?);
-        }
-        rituals.sort_by(|left, right| left.tracked_path.cmp(&right.tracked_path));
-        Ok(rituals)
-    }
+        let Some(expected) = expected else {
+            // No expectation: the author observed whatever this replica
+            // currently resolves to.
+            let current = current
+                .ok_or_else(|| LoreError::new(&bound.alias, LoreErrorKind::BloodlineUnselected))?;
+            return Ok((
+                current,
+                ObservedFrontier::from_canonical(bound.bloodline.to_string(), frontier)?,
+            ));
+        };
 
-    /// Walks everything the store holds and reports what is wrong with it.
-    ///
-    /// The audit orchestrates shared trusted primitives rather than
-    /// reimplementing their invariants: every keyed record is read through the
-    /// same keyed reader ordinary lookups use, every content-addressed
-    /// definition is verified through the same snapshot reader, and every
-    /// derivable identity claim is validated through the shared semantic
-    /// validator. A future Bloodline/Scion/Chronicle verifier will compose
-    /// the same layers rather than adding `audit_*` copies.
-    ///
-    /// The walk collects independent problems — an audit that gave up at the
-    /// first broken file would leave the rest of the store unexamined — and
-    /// fails the audit operation itself only when a namespace enumeration
-    /// cannot complete, because a partial walk cannot claim completeness.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LoreErrorKind::UnreadableStore`] when a store directory
-    /// cannot be listed at all: that is not a problem *within* the store, it
-    /// is the audit being unable to run.
-    pub fn audit(&self) -> LoreResult<StoreAudit> {
-        let mut audit = StoreAudit::default();
-        let mut examined_snapshots: Vec<ContentDigest> = Vec::new();
-        let mut revision_ids: Vec<DefinitionRevisionId> = Vec::new();
-        let mut parent_edges: Vec<(DefinitionRevisionId, DefinitionRevisionId)> = Vec::new();
-
-        for name in self.files.entry_names(REVISIONS_DIRECTORY)? {
-            match revision_id_of_entry(REVISIONS_DIRECTORY, &name)
-                .and_then(|revision| self.revision(revision))
-            {
-                Err(problem) => audit.problems.push(problem),
-                Ok(record) => {
-                    audit.revisions += 1;
-                    revision_ids.push(record.revision);
-                    for parent in &record.parents {
-                        parent_edges.push((record.revision, *parent));
-                        if let Err(problem) = self.revision(*parent) {
-                            audit.problems.push(problem);
-                        }
-                    }
-                    if !examined_snapshots.contains(&record.definition_text) {
-                        examined_snapshots.push(record.definition_text);
-                        match self.snapshot(record.definition_text) {
-                            Ok(bytes) => {
-                                audit.snapshots += 1;
-                                if let Err(problem) = verify_recorded_identity(&record, &bytes) {
-                                    audit.problems.push(problem);
-                                }
-                            }
-                            Err(problem) => audit.problems.push(problem),
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(cycle_member) = detect_cycle(&revision_ids, &parent_edges) {
-            audit.problems.push(LoreError::new(
-                revision_relative(cycle_member),
-                LoreErrorKind::RevisionParentCycle(cycle_member),
+        if current == Some(expected) {
+            return Ok((
+                expected,
+                ObservedFrontier::from_canonical(bound.bloodline.to_string(), frontier)?,
             ));
         }
 
-        for name in self.files.entry_names(RITUALS_DIRECTORY)? {
-            match self.registration_of_entry(&name) {
-                Err(problem) => audit.problems.push(problem),
-                Ok(ritual) => {
-                    audit.rituals += 1;
-                    if let Err(problem) = self.revision(ritual.head) {
-                        audit.problems.push(problem);
-                    }
-                }
-            }
-        }
-
-        for name in self.files.entry_names(SNAPSHOTS_DIRECTORY)? {
-            let relative = joined(SNAPSHOTS_DIRECTORY, &name);
-            let digest = match snapshot_digest_of_entry(&name) {
-                Ok(digest) => digest,
-                Err(problem) => {
-                    audit.problems.push(problem);
-                    continue;
-                }
-            };
-            if examined_snapshots.contains(&digest) {
-                continue;
-            }
-            match self.snapshot(digest) {
-                Ok(_) => audit.snapshots += 1,
-                Err(problem) => {
-                    let _ = relative;
-                    audit.problems.push(problem);
-                }
-            }
-        }
-
-        Ok(audit)
-    }
-
-    fn registration_of_entry(&self, name: &str) -> LoreResult<RegisteredRitual> {
-        let lineage = lineage_id_of_entry(RITUALS_DIRECTORY, name)?;
-        let relative = ritual_relative(lineage);
-        let bytes = self.files.read_listed(&relative)?;
-        let record = RegisteredRitual::decode(&relative, &bytes)?;
-        if record.lineage != lineage {
+        // The expectation is not current. It is still legitimate authoring
+        // context if this Bloodline ever selected it: the author worked from
+        // what they saw, and preserving that is the whole point.
+        let superseded: Vec<BloodlineAdvanceId> = self
+            .history
+            .advances_of(bound.bloodline)
+            .into_iter()
+            .filter(|advance| advance.target() == expected)
+            .map(BloodlineAdvance::id)
+            .collect();
+        if superseded.is_empty() {
             return Err(LoreError::new(
-                relative,
-                LoreErrorKind::StorageKeyMismatch {
-                    expected: lineage.to_string(),
-                    found: record.lineage.to_string(),
+                &bound.alias,
+                LoreErrorKind::ExpectedScionMismatch {
+                    expected: expected.to_string(),
+                    found: selection
+                        .claimants()
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
                 },
             ));
         }
-        Ok(record)
+        Ok((
+            expected,
+            ObservedFrontier::observe(bound.bloodline.to_string(), superseded)?,
+        ))
     }
 
-    fn preserve_apocryphal(
-        &self,
-        text: &str,
-        identity: &DocumentIdentity,
-        note: Option<&ProvenanceNote>,
-    ) -> LoreResult<ImportOutcome> {
-        let record = revision_record(
-            WorkflowLineageId::generate(),
-            Vec::new(),
-            BindingStatus::Unbound,
-            RevisionOrigin::ApocryphalImport,
-            identity,
-            note,
+    /// Records the selection half of a composed operation, keeping the already
+    /// recorded revision truthful whatever it decides.
+    fn advance_onto(
+        &mut self,
+        authority: &AuthorityContext,
+        bound: &BoundRitual,
+        revision: &RitualRevision,
+        observed: ObservedFrontier,
+        rivals: RivalPolicy,
+    ) -> AdvanceOutcome {
+        let advance = BloodlineAdvance::new(
+            BloodlineAdvanceId::generate(),
+            bound.bloodline,
+            revision.id(),
+            observed,
+            authority.clone(),
         );
-        self.preserve(&record, text)?;
-        Ok(ImportOutcome::ApocryphalPreserved(Box::new(record)))
+        let stale = self.history.check_advance(&advance).is_err();
+        if stale && rivals == RivalPolicy::Refuse {
+            return AdvanceOutcome::Refused(Box::new(
+                HistoryError::new(
+                    advance.id().to_string(),
+                    HistoryErrorKind::StaleObservedFrontier,
+                )
+                .into(),
+            ));
+        }
+        match record_observation(
+            self.content.as_ref(),
+            &self.registry,
+            &mut self.history,
+            &HistoryRecord::BloodlineAdvance(advance.clone()),
+        ) {
+            Ok(_) if stale => AdvanceOutcome::RivalCreated(advance.id()),
+            Ok(_) => AdvanceOutcome::Advanced(advance.id()),
+            Err(fault) => AdvanceOutcome::Refused(Box::new(fault.into())),
+        }
     }
 
-    fn establish_root(
-        &self,
-        tracked_path: &LogicalPath,
-        name: &Name,
-        text: &str,
+    /// Establishes a Grimoire and its Root, then optionally a continuation.
+    fn establish(
+        &mut self,
+        authority: &AuthorityContext,
+        label: Option<&Name>,
         identity: &DocumentIdentity,
-        origin: RevisionOrigin,
+        text: &str,
+        source: Option<SourceEvidence>,
     ) -> LoreResult<RitualRegistration> {
-        if self.registered_ritual(tracked_path)?.is_some() {
-            return Err(LoreError::new(
-                tracked_path.as_str().to_owned(),
-                LoreErrorKind::RitualAlreadyTracked(tracked_path.as_str().to_owned()),
-            ));
-        }
-        let lineage = WorkflowLineageId::generate();
-        let root_revision = revision_record(
-            lineage,
-            Vec::new(),
-            BindingStatus::Bound,
-            origin,
+        let grimoire_id = GrimoireId::generate();
+        let label = label
+            .map(|name| HistoryName::new(grimoire_id.to_string(), name.as_str()))
+            .transpose()?;
+        let grimoire = Grimoire::new(grimoire_id, authority.clone(), label.clone());
+        let root = self.build_revision(
+            grimoire_id,
+            Ancestry::Root,
             identity,
-            None,
-        );
-        let ritual = RegisteredRitual {
-            lineage,
-            name: name.clone(),
-            tracked_path: tracked_path.clone(),
-            head: root_revision.revision,
+            authority,
+            source,
+            text,
+        )?;
+        establish_grimoire(
+            self.content.as_ref(),
+            &self.registry,
+            &mut self.history,
+            grimoire,
+            root.clone(),
+        )?;
+
+        let mut registration = RitualRegistration {
+            grimoire: grimoire_id,
+            root_revision: Box::new(root.clone()),
+            continuation: None,
+            incomplete: None,
         };
-        self.preserve(&root_revision, text)?;
-        self.write_ritual(&ritual)?;
-        Ok(RitualRegistration {
-            ritual,
-            root_revision,
+        if label.is_none() {
+            // A preservation-only import maintains no continuation: the
+            // revision is preserved forever and continued by nothing.
+            return Ok(registration);
+        }
+        match self.begin_continuation(authority, grimoire_id, &root) {
+            Ok(continuation) => registration.continuation = Some(continuation),
+            Err(fault) => registration.incomplete = Some(fault),
+        }
+        Ok(registration)
+    }
+
+    /// Creates a Bloodline and records its first selection, as two separate
+    /// finalizations after the atomic Grimoire pair.
+    fn begin_continuation(
+        &mut self,
+        authority: &AuthorityContext,
+        grimoire: GrimoireId,
+        root: &RitualRevision,
+    ) -> LoreResult<Continuation> {
+        let bloodline = Bloodline::new(
+            BloodlineId::generate(),
+            grimoire,
+            HistoryName::new(grimoire.to_string(), DEFAULT_BLOODLINE_NAME)?,
+            authority.clone(),
+        );
+        self.history.check_bloodline_creation(&bloodline)?;
+        let id = bloodline.id();
+        record_observation(
+            self.content.as_ref(),
+            &self.registry,
+            &mut self.history,
+            &HistoryRecord::Bloodline(bloodline),
+        )?;
+
+        let advance = BloodlineAdvance::new(
+            BloodlineAdvanceId::generate(),
+            id,
+            root.id(),
+            ObservedFrontier::first_selection(),
+            authority.clone(),
+        );
+        let advance_id = advance.id();
+        record_observation(
+            self.content.as_ref(),
+            &self.registry,
+            &mut self.history,
+            &HistoryRecord::BloodlineAdvance(advance),
+        )?;
+        Ok(Continuation {
+            bloodline: id,
+            advance: advance_id,
         })
     }
 
-    fn require_registered(&self, tracked_path: &LogicalPath) -> LoreResult<RegisteredRitual> {
-        self.registered_ritual(tracked_path)?.ok_or_else(|| {
-            LoreError::new(
-                tracked_path.as_str().to_owned(),
-                LoreErrorKind::RitualNotTracked(tracked_path.as_str().to_owned()),
-            )
-        })
+    /// Preserves the definition and records one `RitualRevision` naming it.
+    fn record_revision(
+        &mut self,
+        authority: &AuthorityContext,
+        grimoire: GrimoireId,
+        ancestry: Ancestry,
+        identity: &DocumentIdentity,
+        text: &str,
+    ) -> LoreResult<RitualRevision> {
+        let revision = self.build_revision(grimoire, ancestry, identity, authority, None, text)?;
+        record_observation(
+            self.content.as_ref(),
+            &self.registry,
+            &mut self.history,
+            &HistoryRecord::RitualRevision(revision.clone()),
+        )?;
+        Ok(revision)
     }
 
-    fn revision_if_present(
+    /// Preserves the exact authored bytes, then builds the observation naming
+    /// them.
+    ///
+    /// Preserve completes before the record that names it is ever admitted,
+    /// which is the ordering law the substrate enforces structurally: the
+    /// registry accepts only content whose Preserve returned.
+    fn build_revision(
         &self,
-        revision: DefinitionRevisionId,
-    ) -> LoreResult<Option<DefinitionRevisionRecord>> {
-        let relative = revision_relative(revision);
-        match self.files.read(&relative)? {
-            None => Ok(None),
-            Some(bytes) => {
-                let record = DefinitionRevisionRecord::decode(&relative, &bytes)?;
-                if record.revision != revision {
-                    return Err(LoreError::new(
-                        relative,
-                        LoreErrorKind::StorageKeyMismatch {
-                            expected: revision.to_string(),
-                            found: record.revision.to_string(),
-                        },
-                    ));
-                }
-                Ok(Some(record))
-            }
-        }
-    }
-
-    fn preserve(&self, record: &DefinitionRevisionRecord, text: &str) -> LoreResult<()> {
-        self.write_snapshot(record.definition_text, text)?;
-        self.write_revision(record)
-    }
-
-    fn write_snapshot(&self, definition_text: ContentDigest, text: &str) -> LoreResult<()> {
-        let relative = snapshot_relative(definition_text);
-        match self.files.read(&relative)? {
-            Some(preserved) if preserved == text.as_bytes() => Ok(()),
-            Some(_) => Err(LoreError::new(
-                relative,
-                LoreErrorKind::SnapshotDigestMismatch,
-            )),
-            None => self.files.write(&relative, text.as_bytes()),
-        }
-    }
-
-    fn write_revision(&self, record: &DefinitionRevisionRecord) -> LoreResult<()> {
-        let relative = revision_relative(record.revision);
-        let bytes = record.encode();
-        match self.files.read(&relative)? {
-            Some(stored) if stored == bytes => Ok(()),
-            Some(_) => Err(LoreError::new(
-                relative,
-                LoreErrorKind::ConflictingRevisionRecord,
-            )),
-            None => self.files.write(&relative, &bytes),
-        }
-    }
-
-    fn write_ritual(&self, ritual: &RegisteredRitual) -> LoreResult<()> {
-        let relative = ritual_relative(ritual.lineage);
-        let bytes = ritual.encode();
-        self.files.write(&relative, &bytes)
-    }
-}
-
-const IMPORT_LOCATION: &str = "import";
-
-fn revision_record(
-    lineage: WorkflowLineageId,
-    parents: Vec<DefinitionRevisionId>,
-    binding: BindingStatus,
-    origin: RevisionOrigin,
-    identity: &DocumentIdentity,
-    note: Option<&ProvenanceNote>,
-) -> DefinitionRevisionRecord {
-    DefinitionRevisionRecord {
-        revision: DefinitionRevisionId::generate(),
-        lineage,
-        parents,
-        binding,
-        origin,
-        definition_text: identity.definition_text(),
-        normalized_definition: identity.normalized_definition(),
-        normalized_fault_overlay: identity.normalized_fault_overlay(),
-        normalized_run_metadata: identity.normalized_run_metadata(),
-        definition_schema_version: giwri_definition::SCHEMA_VERSION.to_owned(),
-        provenance_note: note.cloned(),
-    }
-}
-
-fn verify_recorded_identity(record: &DefinitionRevisionRecord, bytes: &[u8]) -> LoreResult<()> {
-    let located = revision_relative(record.revision);
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        LoreError::new(
-            located.clone(),
-            LoreErrorKind::UnidentifiableDocument(
-                giwri_definition::DocumentIdentity::compute("")
-                    .expect_err("empty text has no identity"),
-            ),
+        grimoire: GrimoireId,
+        ancestry: Ancestry,
+        identity: &DocumentIdentity,
+        authority: &AuthorityContext,
+        source: Option<SourceEvidence>,
+        text: &str,
+    ) -> LoreResult<RitualRevision> {
+        let preserved = self
+            .content
+            .preserve(DigestDomain::DefinitionText, text.as_bytes())?;
+        let id = RitualRevisionId::generate();
+        Ok(RitualRevision::new(
+            id,
+            grimoire,
+            ancestry,
+            preserved.digest(),
+            normalized_domains(id, identity),
+            schema_version(),
+            authority.clone(),
+            None,
+            source,
         )
-    })?;
-    let identity = identity_of(&located, text)?;
-    let claims = [
-        (
-            "normalized_definition",
-            record.normalized_definition == identity.normalized_definition(),
-        ),
-        (
-            "normalized_fault_overlay",
-            record.normalized_fault_overlay == identity.normalized_fault_overlay(),
-        ),
-        (
-            "normalized_run_metadata",
-            record.normalized_run_metadata == identity.normalized_run_metadata(),
-        ),
-        (
-            "definition_schema_version",
-            record.definition_schema_version == giwri_definition::SCHEMA_VERSION,
-        ),
-    ];
-    for (member, holds) in claims {
-        if !holds {
-            return Err(LoreError::new(
-                format!("{located}:{member}"),
-                LoreErrorKind::RecordedIdentityMismatch(member.to_owned()),
-            ));
-        }
+        .expect("the snapshot was just preserved in the definition-text domain"))
     }
-    Ok(())
+
+    fn require_revision(&self, id: RitualRevisionId) -> LoreResult<RitualRevision> {
+        self.history.revision(id).cloned().ok_or_else(|| {
+            HistoryError::new(
+                id.to_string(),
+                HistoryErrorKind::UnknownReferent(id.as_record_id()),
+            )
+            .into()
+        })
+    }
+
+    /// The one place a revision's derived identity claims are checked against
+    /// the definition it names.
+    ///
+    /// A revision's normalized digests and normalization schema are *derived*
+    /// from its authored bytes, so they are never taken on trust: a record whose
+    /// claims do not recompute would answer every later divergence comparison
+    /// with a lie. Both the one-way legacy importer and exhaustive verification
+    /// go through this, so a forged claim fails the same way whichever door it
+    /// arrived through.
+    ///
+    /// # Errors
+    ///
+    /// Returns the storage failure when the definition is unavailable, and the
+    /// identity rejection when the preserved bytes are not a document or do not
+    /// compute to what the record declares.
+    pub fn check_derived_identity(&self, revision: &RitualRevision) -> LoreResult<()> {
+        let bytes = self.definition_of(revision)?;
+        let location = revision.id().to_string();
+        let text = std::str::from_utf8(&bytes).map_err(|_| not_a_document(&location))?;
+        let identity = identity_of(&location, text)?;
+        let claimed = revision.normalized();
+        let recomputed = normalized_domains(revision.id(), &identity);
+        if claimed != &recomputed {
+            return Err(HistoryError::new(
+                format!("{location}:normalized"),
+                HistoryErrorKind::MalformedMemberValue(
+                    "the record's normalized identities are not what the definition it names computes to".to_owned(),
+                ),
+            )
+            .into());
+        }
+        if revision.normalization_schema() != schema_version() {
+            return Err(HistoryError::new(
+                format!("{location}:normalization_schema"),
+                HistoryErrorKind::MalformedMemberValue(
+                    "the record's normalization schema is not the version this build normalizes under".to_owned(),
+                ),
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+fn engine_root(project_root: &Path) -> PathBuf {
+    project_root.join(EnginePrivateRoot::giwri_state().location().as_str())
+}
+
+fn registry_file(project_root: &Path) -> PathBuf {
+    engine_root(project_root)
+        .join("store")
+        .join("registry.giwri")
+}
+
+/// The normalized domains one working document pins, checked into their
+/// identity domains by the frozen record shape.
+fn normalized_domains(id: RitualRevisionId, identity: &DocumentIdentity) -> NormalizedDomains {
+    NormalizedDomains::new(
+        format!("{id}:normalized"),
+        identity.normalized_definition(),
+        identity.normalized_fault_overlay(),
+        identity.normalized_run_metadata(),
+    )
+    .expect("a document identity's digests are already in the domains this pins")
+}
+
+/// The authored-surface version this build normalizes under.
+fn schema_version() -> SchemaVersion {
+    SchemaVersion::new(giwri_definition::SCHEMA_VERSION)
+        .expect("the build's own schema constant is well-formed")
 }
 
 fn identity_of(location: &str, text: &str) -> LoreResult<DocumentIdentity> {
     DocumentIdentity::compute(text)
         .map(|(identity, _)| identity)
-        .map_err(|error| {
-            LoreError::new(
-                location.to_owned(),
-                LoreErrorKind::UnidentifiableDocument(error),
-            )
-        })
+        .map_err(|error| LoreError::new(location, LoreErrorKind::UnidentifiableDocument(error)))
 }
 
-fn revision_relative(revision: DefinitionRevisionId) -> String {
-    joined(REVISIONS_DIRECTORY, &format!("{revision}.json"))
-}
-
-fn ritual_relative(lineage: WorkflowLineageId) -> String {
-    joined(RITUALS_DIRECTORY, &format!("{lineage}.json"))
-}
-
-fn snapshot_relative(definition_text: ContentDigest) -> String {
-    joined(SNAPSHOTS_DIRECTORY, &digest_hex(definition_text))
-}
-
-fn digest_hex(digest: ContentDigest) -> String {
-    const HEX: [char; 16] = [
-        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-    ];
-    let mut rendered = String::with_capacity(64);
-    for byte in digest.bytes() {
-        rendered.push(HEX[usize::from(byte >> 4)]);
-        rendered.push(HEX[usize::from(byte & 0x0f)]);
-    }
-    rendered
-}
-
-fn unexpected_entry(directory: &str, name: &str) -> LoreError {
+/// Bytes that verify under their digest but are not text at all still have no
+/// identity to check, and the reason names the same rejection a caller would
+/// have seen from an unparseable file.
+fn not_a_document(location: &str) -> LoreError {
     LoreError::new(
-        joined(directory, name),
-        LoreErrorKind::UnexpectedStoreEntry(name.to_owned()),
+        location,
+        LoreErrorKind::UnidentifiableDocument(
+            DocumentIdentity::compute("").expect_err("empty text has no identity"),
+        ),
     )
-}
-
-fn record_stem<'a>(directory: &str, name: &'a str) -> LoreResult<&'a str> {
-    name.strip_suffix(".json")
-        .ok_or_else(|| unexpected_entry(directory, name))
-}
-
-fn revision_id_of_entry(directory: &str, name: &str) -> LoreResult<DefinitionRevisionId> {
-    record_stem(directory, name)?
-        .parse()
-        .map_err(|_| unexpected_entry(directory, name))
-}
-
-fn lineage_id_of_entry(directory: &str, name: &str) -> LoreResult<WorkflowLineageId> {
-    record_stem(directory, name)?
-        .parse()
-        .map_err(|_| unexpected_entry(directory, name))
-}
-
-fn snapshot_digest_of_entry(name: &str) -> LoreResult<ContentDigest> {
-    let canonical = format!(
-        "{}:{}:{name}",
-        giwri_core::DigestDomain::DefinitionText,
-        giwri_core::DigestAlgorithm::Blake3,
-    );
-    canonical
-        .parse()
-        .map_err(|_| unexpected_entry(SNAPSHOTS_DIRECTORY, name))
-}
-
-fn detect_cycle(
-    revision_ids: &[DefinitionRevisionId],
-    parent_edges: &[(DefinitionRevisionId, DefinitionRevisionId)],
-) -> Option<DefinitionRevisionId> {
-    use std::collections::{HashMap, HashSet};
-
-    #[derive(Clone, Copy, PartialEq)]
-    enum Color {
-        White,
-        Gray,
-        Black,
-    }
-
-    let present: HashSet<DefinitionRevisionId> = revision_ids.iter().copied().collect();
-    let mut children: HashMap<DefinitionRevisionId, Vec<DefinitionRevisionId>> = HashMap::new();
-    for &(child, parent) in parent_edges {
-        if present.contains(&parent) {
-            children.entry(child).or_default().push(parent);
-        }
-    }
-
-    let mut color: HashMap<DefinitionRevisionId, Color> =
-        revision_ids.iter().map(|&id| (id, Color::White)).collect();
-
-    for &start in revision_ids {
-        if color[&start] != Color::White {
-            continue;
-        }
-        let mut stack: Vec<(DefinitionRevisionId, bool)> = vec![(start, false)];
-        while let Some((node, returning)) = stack.pop() {
-            if returning {
-                color.insert(node, Color::Black);
-                continue;
-            }
-            if color[&node] == Color::Black {
-                continue;
-            }
-            color.insert(node, Color::Gray);
-            stack.push((node, true));
-            if let Some(parents) = children.get(&node) {
-                for &parent in parents {
-                    if color.get(&parent) == Some(&Color::Gray) {
-                        return Some(parent);
-                    }
-                    if color.get(&parent) == Some(&Color::White) {
-                        stack.push((parent, false));
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::divergence::DivergedDomain;
-    use crate::store_files::{ENGINE_STATE_DIRECTORY, MUTATION_LOCK};
+    use crate::history_probe::{Probe, authority, identity, name};
+    use giwri_history::{Selection, tethered};
     use std::fs;
-    use std::path::PathBuf;
-    use tempfile::TempDir;
 
-    const BASE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
-        "[ritual.summon.only]\ncommand = [\"make\"]\n",
-    );
-
-    fn unidentifiable_document() -> giwri_definition::IdentityError {
-        DocumentIdentity::compute("not a document").expect_err("has no identity")
-    }
-
-    #[track_caller]
-    fn assert_kind(error: &LoreError, expected: &LoreErrorKind) {
+    /// The reserved subtree has exactly one definition, and this constant is
+    /// bound to it rather than being a second spelling of the same path.
+    #[test]
+    fn the_engine_state_directory_is_the_reserved_subtree() {
         assert_eq!(
-            std::mem::discriminant(error.kind()),
-            std::mem::discriminant(expected)
+            ENGINE_STATE_DIRECTORY,
+            EnginePrivateRoot::giwri_state().location().as_str()
         );
     }
 
-    struct Fixture {
-        root: TempDir,
-        store: LoreStore,
-    }
-
-    impl Fixture {
-        fn new() -> Self {
-            let root = TempDir::new().expect("a temporary directory");
-            let store = LoreStore::initialize_project(root.path()).expect("initializes");
-            Self { root, store }
-        }
-
-        fn file(&self, relative: &str) -> PathBuf {
-            self.root.path().join(ENGINE_STATE_DIRECTORY).join(relative)
-        }
-
-        fn track(&self, path: &LogicalPath, text: &str) -> RitualRegistration {
-            self.store
-                .track(path, &name("ci"), text)
-                .expect("tracks the document")
-        }
-    }
-
-    fn path(value: &str) -> LogicalPath {
-        LogicalPath::new(value).expect("a portable path")
-    }
-
-    fn name(value: &str) -> Name {
-        Name::new(value).expect("an authored name")
-    }
-
-    fn note(value: &str) -> ProvenanceNote {
-        ProvenanceNote::new(value).expect("a preservable note")
-    }
-
-    fn commented() -> String {
-        format!("# the pipeline everything else waits on\n{BASE}")
-    }
-
-    fn edited() -> String {
-        BASE.replace("[\"make\"]", "[\"make\", \"release\"]")
-    }
-
     #[test]
-    fn a_store_must_be_initialized_before_it_can_be_opened() {
-        let root = TempDir::new().expect("a temporary directory");
-        let giwri_root = root.path().join(ENGINE_STATE_DIRECTORY);
-
-        let error = LoreStore::open_project(root.path()).expect_err("nothing is there yet");
-        assert_eq!(error.location(), giwri_root.display().to_string());
+    fn a_substrate_must_be_initialized_before_it_can_be_opened() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let error = LoreStore::open(directory.path()).unwrap_err();
         assert_eq!(error.kind(), &LoreErrorKind::StoreNotInitialized);
+        assert_eq!(error.code(), "store_not_initialized");
+        assert_eq!(
+            error.location(),
+            directory
+                .path()
+                .join(ENGINE_STATE_DIRECTORY)
+                .display()
+                .to_string()
+        );
 
-        LoreStore::initialize(&giwri_root).expect("initializes");
-        let store = LoreStore::open(&giwri_root).expect("opens what was initialized");
-        assert!(store.registered_rituals().expect("lists").is_empty());
-        assert!(format!("{store:?}").contains("LoreStore"));
-        LoreStore::open_project(root.path()).expect("opens by project root too");
+        drop(LoreStore::initialize(directory.path()).unwrap());
+        let opened = LoreStore::open(directory.path()).unwrap();
+        assert!(opened.history().is_empty());
+        assert!(format!("{opened:?}").contains("LoreStore"));
     }
 
+    /// The atomic pair, then two separate finalizations. `track` is porcelain
+    /// over three authorities, not one operation pretending to be atomic.
     #[test]
-    fn tracking_registers_a_ritual_and_records_its_root_revision() {
-        let fixture = Fixture::new();
-        let tracked = path("rituals/ci.toml");
+    fn tracking_establishes_a_grimoire_its_root_and_a_continuation() {
+        let probe = Probe::new();
+        let history = probe.store.history();
 
-        let registration = fixture.track(&tracked, giwri_definition::WORKED_EXAMPLE);
-        let root = &registration.root_revision;
-
-        assert_eq!(registration.ritual.head, root.revision);
-        assert_eq!(registration.ritual.tracked_path, tracked);
-        assert_eq!(registration.ritual.name, name("ci"));
-        assert_eq!(root.lineage, registration.ritual.lineage);
-        assert_eq!(root.parents, Vec::new());
-        assert_eq!(root.binding, BindingStatus::Bound);
-        assert_eq!(root.origin, RevisionOrigin::Registered);
+        let root = history.revision(probe.root).expect("the Root is held");
+        assert_eq!(root.grimoire(), probe.grimoire);
         assert_eq!(
-            root.definition_schema_version,
-            giwri_definition::SCHEMA_VERSION
+            root.ancestry(),
+            &Ancestry::Root,
+            "the first revision affirmatively claims to be the Grimoire root"
         );
-        assert!(root.normalized_fault_overlay.is_some());
-        assert!(root.normalized_run_metadata.is_some());
-        assert_eq!(root.provenance_note, None);
-
+        assert!(root.is_root());
         assert_eq!(
-            fixture.store.revision(root.revision).expect("reads back"),
-            *root
+            giwri_history::grimoire_root(history, probe.grimoire),
+            Some(probe.root)
         );
+        assert!(tethered(history, probe.root));
         assert_eq!(
-            fixture
-                .store
-                .snapshot(root.definition_text)
-                .expect("the definition is preserved"),
-            giwri_definition::WORKED_EXAMPLE.as_bytes()
+            history
+                .grimoire(probe.grimoire)
+                .unwrap()
+                .label()
+                .map(ToString::to_string),
+            Some("ci".to_owned())
         );
         assert_eq!(
-            fixture.store.registered_ritual(&tracked).expect("looks up"),
-            Some(registration.ritual.clone())
+            history.bloodline(probe.bloodline).unwrap().name().as_str(),
+            DEFAULT_BLOODLINE_NAME
+        );
+        assert_eq!(probe.scion(), Selection::Scion(probe.root));
+        assert_eq!(
+            probe.store.definition_of(root).unwrap(),
+            Probe::BASE.as_bytes(),
+            "the exact authored bytes are preserved, not merely digested"
+        );
+        assert_eq!(
+            history.len(),
+            4,
+            "a Grimoire, its Root, a Bloodline, and its first selection"
         );
     }
 
+    /// The Grimoire and its Root share a durability boundary; the continuation
+    /// does not. A registration reports which parts actually finalized.
     #[test]
-    fn a_snapshot_is_addressed_by_the_bare_hex_of_its_digest() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let digest = registration.root_revision.definition_text;
-        let hex = digest_hex(digest);
-
-        assert_eq!(hex.len(), 64);
-        assert!(digest.to_string().ends_with(&hex));
-        assert!(fixture.file(&joined(SNAPSHOTS_DIRECTORY, &hex)).is_file());
-    }
-
-    #[test]
-    fn one_path_is_tracked_at_most_once() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        fixture.track(&tracked, BASE);
-
-        let error = fixture
-            .store
-            .track(&tracked, &name("ci"), &edited())
-            .expect_err("the path is taken");
-        assert_eq!(error.location(), "ci.toml");
-        assert_eq!(
-            error.kind(),
-            &LoreErrorKind::RitualAlreadyTracked("ci.toml".to_owned())
-        );
-        assert_eq!(fixture.store.revisions().expect("lists").len(), 1);
+    fn a_registration_reports_what_it_established() {
+        let (directory, mut store) = Probe::bare();
+        let registration = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .unwrap();
+        assert!(registration.is_complete());
+        assert!(registration.continuation.is_some());
+        assert!(registration.incomplete.is_none());
+        assert!(format!("{registration:?}").contains("RitualRegistration"));
+        drop(directory);
     }
 
     #[test]
     fn a_project_may_track_any_number_of_rituals() {
-        let fixture = Fixture::new();
-        let second = fixture.track(&path("rituals/z.toml"), BASE);
-        let first = fixture.track(&path("rituals/a.toml"), &edited());
-
-        assert_eq!(
-            fixture.store.registered_rituals().expect("lists"),
-            vec![first.ritual.clone(), second.ritual.clone()]
-        );
-        assert_ne!(first.ritual.lineage, second.ritual.lineage);
-        assert_eq!(
-            fixture
-                .store
-                .registered_ritual(&path("rituals/absent.toml"))
-                .expect("looks up"),
-            None
-        );
+        let (directory, mut store) = Probe::bare();
+        let one = store
+            .track(&authority(), &name("a"), "a.toml", Probe::BASE)
+            .unwrap();
+        let two = store
+            .track(&authority(), &name("b"), "b.toml", &Probe::edited())
+            .unwrap();
+        assert_ne!(one.grimoire, two.grimoire);
+        assert_ne!(one.root_revision.id(), two.root_revision.id());
+        assert_eq!(store.history().len(), 8);
+        drop(directory);
     }
 
     #[test]
-    fn a_tracked_document_reports_two_level_divergence_against_its_head() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-
+    fn status_reports_two_level_divergence_against_the_scion() {
+        let probe = Probe::new();
+        let binding = probe.binding();
         for (text, expected) in [
-            (BASE.to_owned(), Divergence::Clean),
-            (commented(), Divergence::TextuallyDiverged),
+            (Probe::BASE.to_owned(), Divergence::Clean),
+            (Probe::commented(), Divergence::TextuallyDiverged),
             (
-                edited(),
-                Divergence::SemanticallyDiverged(vec![DivergedDomain::Ritual]),
+                Probe::edited(),
+                Divergence::SemanticallyDiverged(vec![crate::DivergedDomain::Ritual]),
             ),
         ] {
+            let status = probe
+                .store
+                .status(Some(("ci", &binding)), "ci.toml", &text)
+                .unwrap();
+            let bound = status.bound().expect("a bound path reports its binding");
+            assert_eq!(bound.alias, "ci");
+            assert_eq!(bound.grimoire, probe.grimoire);
             assert_eq!(
-                fixture.store.status(&tracked, &text).expect("reports"),
-                RitualStatus::Tracked {
-                    ritual: registration.ritual.clone(),
-                    head: Box::new(registration.root_revision.clone()),
-                    divergence: expected,
-                }
+                status
+                    .scion()
+                    .expect("a resolved Bloodline reports one")
+                    .id(),
+                probe.root
             );
+            assert_eq!(status.divergence(), Some(&expected));
+            assert_eq!(
+                status.definition_text(),
+                Some(identity(Probe::BASE).definition_text()),
+                "a resolved status stands against the Scion's own bytes"
+            );
+            assert!(status.claimants().is_empty());
+            assert!(status.content_matches().is_empty());
         }
     }
 
+    /// Exact content equality reports correspondence and never origin.
     #[test]
-    fn an_untracked_document_reports_exact_content_correspondence_without_origin() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let elsewhere = path("copied/ci.toml");
-
-        let recognized = fixture.store.status(&elsewhere, BASE).expect("reports");
+    fn an_unbound_document_reports_exact_content_correspondence_without_origin() {
+        let probe = Probe::new();
+        let matched = probe.store.status(None, "other.toml", Probe::BASE).unwrap();
+        assert_eq!(matched.content_matches(), [probe.root]);
         assert_eq!(
-            recognized,
-            RitualStatus::Untracked {
-                content_matches: vec![registration.root_revision.clone()],
-                definition_text: registration.root_revision.definition_text,
-            }
+            matched.definition_text(),
+            Some(identity(Probe::BASE).definition_text())
         );
+        assert!(matched.bound().is_none());
+        assert!(matched.scion().is_none());
+        assert!(matched.divergence().is_none());
 
-        let unknown = ContentDigest::compute(
-            giwri_core::DigestDomain::DefinitionText,
-            edited().as_bytes(),
-        );
-        assert_ne!(unknown, registration.root_revision.definition_text);
+        let unmatched = probe
+            .store
+            .status(None, "other.toml", &Probe::edited())
+            .unwrap();
+        assert!(unmatched.content_matches().is_empty());
         assert_eq!(
-            fixture
-                .store
-                .status(&elsewhere, &edited())
-                .expect("reports"),
-            RitualStatus::Untracked {
-                content_matches: Vec::new(),
-                definition_text: unknown,
-            }
+            unmatched.definition_text(),
+            Some(identity(&Probe::edited()).definition_text()),
+            "the working identity is reported whether or not anything corresponds"
         );
     }
 
     #[test]
     fn exact_content_correspondence_reports_every_matching_revision() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let second = fixture
+        let mut probe = Probe::new();
+        let bound = probe.bound();
+        let second = probe
             .store
-            .record_revision(
-                &tracked,
-                BASE,
-                registration.ritual.head,
-                IdenticalContentPolicy::Record,
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                Probe::BASE,
+                &RecordIntent {
+                    expected: None,
+                    identical: IdenticalContentPolicy::Record,
+                    rivals: RivalPolicy::Refuse,
+                },
             )
-            .expect("records a distinct observation with equal bytes");
-
-        let matches = fixture
-            .store
-            .revisions_with_exact_content(registration.root_revision.definition_text)
-            .expect("matches");
-        assert_eq!(matches, vec![registration.root_revision, second]);
+            .unwrap()
+            .revision
+            .id();
+        let mut expected = vec![probe.root, second];
+        expected.sort_unstable();
+        assert_eq!(
+            probe
+                .store
+                .revisions_with_exact_content(identity(Probe::BASE).definition_text()),
+            expected,
+            "two observations of one byte sequence are two facts, both reported"
+        );
     }
 
     #[test]
     fn a_document_with_no_identity_cannot_be_reported_on_or_recorded() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
+        let mut probe = Probe::new();
+        let binding = probe.binding();
+        let bound = probe.bound();
+        let grimoire = probe.grimoire;
 
         for error in [
-            fixture
+            probe
                 .store
-                .status(&tracked, "not a document")
-                .expect_err("no identity"),
-            fixture
+                .status(Some(("ci", &binding)), "ci.toml", "not a document")
+                .unwrap_err(),
+            probe
                 .store
-                .record_revision(
-                    &tracked,
+                .record(
+                    &authority(),
+                    &bound,
+                    "ci.toml",
                     "not a document",
-                    registration.ritual.head,
-                    IdenticalContentPolicy::Refuse,
+                    &RecordIntent {
+                        expected: None,
+                        identical: IdenticalContentPolicy::Refuse,
+                        rivals: RivalPolicy::Refuse,
+                    },
                 )
-                .expect_err("no identity"),
-            fixture
+                .unwrap_err(),
+            probe
                 .store
-                .snapshot_unbound(&tracked, "not a document", None)
-                .expect_err("no identity"),
+                .snapshot_unresolved(&authority(), grimoire, "ci.toml", "not a document")
+                .unwrap_err(),
         ] {
             assert_eq!(error.location(), "ci.toml");
-            assert_kind(
-                &error,
-                &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
-            );
+            assert_eq!(error.code(), "unidentifiable_document");
         }
 
-        let imported = fixture
+        let imported = probe
             .store
-            .import("not a document", &ImportPlan::PreserveApocryphal, None)
-            .expect_err("no identity");
+            .import(
+                &authority(),
+                "import",
+                "not a document",
+                &ImportPlan::PreserveApocryphal,
+            )
+            .unwrap_err();
         assert_eq!(imported.location(), "import");
-        assert_kind(
-            &imported,
-            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
-        );
     }
 
     #[test]
-    fn recording_creates_an_authoring_event_and_moves_the_head() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-
-        let record = fixture
+    fn recording_creates_an_authoring_observation_and_advances_the_bloodline() {
+        let mut probe = Probe::new();
+        let bound = probe.bound();
+        let outcome = probe
             .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records");
-
-        assert_eq!(record.parents, vec![registration.ritual.head]);
-        assert_eq!(record.binding, BindingStatus::Bound);
-        assert_eq!(record.origin, RevisionOrigin::Authored);
-        assert_eq!(record.lineage, registration.ritual.lineage);
-        assert_ne!(record.revision, registration.ritual.head);
-        assert_eq!(
-            fixture
-                .store
-                .registered_ritual(&tracked)
-                .expect("looks up")
-                .expect("is tracked")
-                .head,
-            record.revision
-        );
-        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
-        assert_eq!(
-            fixture.store.status(&tracked, &edited()).expect("reports"),
-            RitualStatus::Tracked {
-                ritual: RegisteredRitual {
-                    head: record.revision,
-                    ..registration.ritual
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::edited(),
+                &RecordIntent {
+                    expected: None,
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Refuse,
                 },
-                head: Box::new(record.clone()),
+            )
+            .unwrap();
+
+        assert!(outcome.is_complete());
+        assert!(matches!(outcome.advance, AdvanceOutcome::Advanced(_)));
+        assert_eq!(
+            outcome.revision.ancestry().intrinsic_parents(),
+            [probe.root],
+            "the truthful authoring parent is the revision the author built on"
+        );
+        assert_eq!(outcome.revision.grimoire(), probe.grimoire);
+        assert_eq!(probe.scion(), Selection::Scion(outcome.revision.id()));
+        assert_eq!(
+            probe
+                .store
+                .status(Some(("ci", &probe.binding())), "ci.toml", &Probe::edited())
+                .unwrap(),
+            RitualStatus::Tracked {
+                bound,
+                scion: outcome.revision.clone(),
                 divergence: Divergence::Clean,
             }
         );
     }
 
+    /// The M1 compare-and-set refused before any record was constructed. That
+    /// was the wrong shape: a stale expectation never made the authoring
+    /// observation false. The revision is now recorded either way, and only the
+    /// *selection* is governed by the stale-frontier rules.
     #[test]
-    fn a_stale_expected_head_is_refused_and_changes_nothing() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let stale = registration.ritual.head;
-        let winner = fixture
-            .store
-            .record_revision(&tracked, &edited(), stale, IdenticalContentPolicy::Refuse)
-            .expect("the first author records");
+    fn a_stale_expectation_preserves_the_revision_and_refuses_only_the_advance() {
+        let mut probe = Probe::new();
+        let stale = probe.root;
+        let winner = probe.record(&Probe::edited());
+        assert_eq!(probe.scion(), Selection::Scion(winner));
 
-        let error = fixture
+        let bound = probe.bound();
+        let outcome = probe
             .store
-            .record_revision(
-                &tracked,
-                &commented(),
-                stale,
-                IdenticalContentPolicy::Refuse,
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::commented(),
+                &RecordIntent {
+                    expected: Some(stale),
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Refuse,
+                },
             )
-            .expect_err("the second author is working from a stale head");
+            .unwrap();
 
+        assert!(!outcome.is_complete());
         assert_eq!(
-            error.location(),
-            ritual_relative(registration.ritual.lineage)
+            outcome
+                .advance
+                .refusal()
+                .expect("a stale frontier refuses the advance")
+                .code(),
+            "stale_observed_frontier"
         );
+        assert!(outcome.advance.advance().is_none());
+        assert_eq!(
+            outcome.revision.ancestry().intrinsic_parents(),
+            [stale],
+            "the author's actual parent is preserved, never rewritten to the newer Scion"
+        );
+        assert_eq!(
+            probe.scion(),
+            Selection::Scion(winner),
+            "a refused advance moves nothing"
+        );
+        assert!(
+            probe
+                .store
+                .history()
+                .revision(outcome.revision.id())
+                .is_some(),
+            "the truthful authoring observation survives the refusal"
+        );
+    }
+
+    /// Proceeding from a known stale frontier is a legitimate choice, and it
+    /// produces exactly what the model says it produces.
+    #[test]
+    fn an_accepted_stale_expectation_creates_rival_scion_claimants() {
+        let mut probe = Probe::new();
+        let stale = probe.root;
+        let winner = probe.record(&Probe::edited());
+
+        let bound = probe.bound();
+        let outcome = probe
+            .store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::commented(),
+                &RecordIntent {
+                    expected: Some(stale),
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Accept,
+                },
+            )
+            .unwrap();
+        assert!(outcome.advance.created_a_rival());
+        assert!(outcome.advance.advance().is_some());
+        assert!(
+            outcome.advance.refusal().is_none(),
+            "a selection that happened is not a refusal"
+        );
+
+        let mut expected = vec![winner, outcome.revision.id()];
+        expected.sort_unstable();
+        assert_eq!(probe.scion(), Selection::Rival(expected.clone()));
+
+        let status = probe
+            .store
+            .status(Some(("ci", &probe.binding())), "ci.toml", Probe::BASE)
+            .unwrap();
+        assert_eq!(status.claimants(), expected);
+        assert!(
+            status.definition_text().is_none(),
+            "a divergent succession stands against no single revision"
+        );
+        assert!(status.scion().is_none());
+    }
+
+    /// Once a succession has diverged, ordinary advancement is unavailable: a
+    /// reconciliation must observe the whole rival frontier it resolves.
+    #[test]
+    fn an_ordinary_record_against_a_divergent_bloodline_is_refused() {
+        let mut probe = Probe::new();
+        let stale = probe.root;
+        probe.record(&Probe::edited());
+        let bound = probe.bound();
+        probe
+            .store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::commented(),
+                &RecordIntent {
+                    expected: Some(stale),
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Accept,
+                },
+            )
+            .unwrap();
+
+        for expectation in [None, Some(stale)] {
+            let error = probe
+                .store
+                .record(
+                    &authority(),
+                    &bound,
+                    "ci.toml",
+                    Probe::BASE,
+                    &RecordIntent {
+                        expected: expectation,
+                        identical: IdenticalContentPolicy::Record,
+                        ..RecordIntent::ordinary()
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), "divergent_bloodline");
+        }
+    }
+
+    #[test]
+    fn an_expectation_this_bloodline_never_selected_records_nothing() {
+        let mut probe = Probe::new();
+        let foreign = probe
+            .store
+            .track(&authority(), &name("other"), "o.toml", &Probe::edited())
+            .unwrap()
+            .root_revision
+            .id();
+        let held = probe.store.history().len();
+        let bound = probe.bound();
+        let error = probe
+            .store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::commented(),
+                &RecordIntent {
+                    expected: Some(foreign),
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Refuse,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), "expected_head_mismatch");
         assert_eq!(
             error.kind(),
-            &LoreErrorKind::ExpectedHeadMismatch {
-                expected: stale,
-                found: winner.revision,
+            &LoreErrorKind::ExpectedScionMismatch {
+                expected: foreign.to_string(),
+                found: vec![probe.root.to_string()],
             }
         );
-        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
         assert_eq!(
-            fixture
-                .store
-                .registered_ritual(&tracked)
-                .expect("looks up")
-                .expect("is tracked")
-                .head,
-            winner.revision
+            probe.store.history().len(),
+            held,
+            "an expectation that never held records nothing at all"
         );
+    }
 
-        let sibling = fixture
+    #[test]
+    fn a_bloodline_that_has_selected_nothing_has_no_scion_to_build_on() {
+        let mut probe = Probe::new();
+        let bloodline = Bloodline::new(
+            BloodlineId::generate(),
+            probe.grimoire,
+            HistoryName::new("probe", "second").unwrap(),
+            authority(),
+        );
+        let second = bloodline.id();
+        probe
             .store
-            .record_revision(
-                &tracked,
-                &commented(),
-                winner.revision,
-                IdenticalContentPolicy::Refuse,
+            .admit(&HistoryRecord::Bloodline(bloodline))
+            .unwrap();
+
+        let bound = BoundRitual {
+            alias: "ci".to_owned(),
+            grimoire: probe.grimoire,
+            bloodline: second,
+        };
+        assert_eq!(
+            scion(probe.store.history(), second),
+            Selection::Unselected,
+            "a Bloodline may validly exist before any selection"
+        );
+        let error = probe
+            .store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::edited(),
+                &RecordIntent {
+                    expected: None,
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Refuse,
+                },
             )
-            .expect("the second author creates a sibling against the head it now sees");
-        assert_eq!(sibling.parents, vec![winner.revision]);
+            .unwrap_err();
+        assert_eq!(error.code(), "bloodline_unselected");
+
+        let binding = RitualBinding {
+            default_bloodline: Some(second.as_record_id()),
+            ..probe.binding()
+        };
+        let status = probe
+            .store
+            .status(Some(("ci", &binding)), "ci.toml", Probe::BASE)
+            .unwrap();
+        assert_eq!(
+            status.definition_text(),
+            Some(identity(Probe::BASE).definition_text())
+        );
+        assert!(status.bound().is_some());
+        assert!(status.scion().is_none());
     }
 
     #[test]
     fn an_identical_record_must_be_deliberate() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-
-        let error = fixture
+        let mut probe = Probe::new();
+        let bound = probe.bound();
+        let held = probe.store.history().len();
+        let error = probe
             .store
-            .record_revision(
-                &tracked,
-                BASE,
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                Probe::BASE,
+                &RecordIntent {
+                    expected: None,
+                    identical: IdenticalContentPolicy::Refuse,
+                    rivals: RivalPolicy::Refuse,
+                },
             )
-            .expect_err("nothing changed");
+            .unwrap_err();
+        assert_eq!(error.code(), "identical_content");
         assert_eq!(error.location(), "ci.toml");
-        assert_eq!(error.kind(), &LoreErrorKind::IdenticalContent);
-        assert_eq!(fixture.store.revisions().expect("lists").len(), 1);
+        assert_eq!(probe.store.history().len(), held);
 
-        let deliberate = fixture
+        let outcome = probe
             .store
-            .record_revision(
-                &tracked,
-                BASE,
-                registration.ritual.head,
-                IdenticalContentPolicy::Record,
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                Probe::BASE,
+                &RecordIntent {
+                    expected: None,
+                    identical: IdenticalContentPolicy::Record,
+                    rivals: RivalPolicy::Refuse,
+                },
             )
-            .expect("an authoring event for identical content is legal when explicit");
+            .unwrap();
+        assert!(outcome.is_complete());
         assert_eq!(
-            deliberate.definition_text,
-            registration.root_revision.definition_text
+            outcome.revision.document_snapshot(),
+            identity(Probe::BASE).definition_text()
         );
-        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
     }
 
     #[test]
-    fn an_unregistered_path_has_nothing_to_record_or_snapshot_against() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
+    fn a_binding_must_name_identities_this_history_actually_holds() {
+        let probe = Probe::new();
+        let (other, mut elsewhere) = Probe::bare();
+        let foreign = elsewhere
+            .track(&authority(), &name("x"), "x.toml", Probe::BASE)
+            .unwrap();
 
-        for error in [
-            fixture
+        let unknown = probe
+            .store
+            .resolve(
+                "ci",
+                &RitualBinding {
+                    grimoire: foreign.grimoire.as_record_id(),
+                    ..probe.binding()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(unknown.code(), "unknown_referent");
+
+        let unbound = probe
+            .store
+            .resolve("ci", &probe.binding_without_bloodline())
+            .unwrap_err();
+        assert_eq!(unbound.code(), "no_default_bloodline");
+        assert_eq!(
+            probe
                 .store
-                .record_revision(
-                    &tracked,
-                    BASE,
-                    DefinitionRevisionId::generate(),
-                    IdenticalContentPolicy::Refuse,
+                .resolve_grimoire("ci", &probe.binding_without_bloodline())
+                .unwrap(),
+            probe.grimoire,
+            "a Grimoire may be consumed without maintaining a continuation"
+        );
+        assert_eq!(
+            probe
+                .store
+                .resolve_grimoire(
+                    "ci",
+                    &RitualBinding {
+                        grimoire: foreign.grimoire.as_record_id(),
+                        ..probe.binding()
+                    }
                 )
-                .expect_err("nothing is tracked here"),
-            fixture
-                .store
-                .snapshot_unbound(&tracked, BASE, None)
-                .expect_err("nothing is tracked here"),
-        ] {
-            assert_eq!(error.location(), "ci.toml");
-            assert_eq!(
-                error.kind(),
-                &LoreErrorKind::RitualNotTracked("ci.toml".to_owned())
-            );
-        }
+                .unwrap_err()
+                .code(),
+            "unknown_referent"
+        );
+        drop(other);
     }
 
     #[test]
-    fn a_raw_edit_can_be_preserved_as_an_unbound_revision_without_moving_the_head() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-
-        let preserved = fixture
-            .store
-            .snapshot_unbound(&tracked, &edited(), Some(&note("raw edit, unreconciled")))
-            .expect("preserves the exact definition");
-
-        assert_eq!(preserved.binding, BindingStatus::Unbound);
-        assert_eq!(preserved.origin, RevisionOrigin::UnboundSnapshot);
-        assert_eq!(preserved.parents, Vec::new());
-        assert_eq!(preserved.lineage, registration.ritual.lineage);
+    fn a_binding_reference_must_name_the_record_family_it_stands_for() {
+        let probe = Probe::new();
+        let swapped = RitualBinding {
+            grimoire: probe.bloodline.as_record_id(),
+            ..probe.binding()
+        };
         assert_eq!(
-            preserved.provenance_note,
-            Some(note("raw edit, unreconciled"))
+            probe.store.resolve("ci", &swapped).unwrap_err().code(),
+            "record_kind_mismatch"
         );
         assert_eq!(
-            fixture
+            probe
                 .store
-                .registered_ritual(&tracked)
-                .expect("looks up")
-                .expect("is tracked")
-                .head,
-            registration.ritual.head,
-            "the head does not move"
-        );
-        assert_eq!(
-            fixture
-                .store
-                .snapshot(preserved.definition_text)
-                .expect("the definition itself is preserved"),
-            edited().as_bytes()
+                .resolve(
+                    "ci",
+                    &RitualBinding {
+                        default_bloodline: Some(probe.grimoire.as_record_id()),
+                        ..probe.binding()
+                    }
+                )
+                .unwrap_err()
+                .code(),
+            "record_kind_mismatch"
         );
     }
 
+    /// A raw edit is not "no history". It is history whose placement has not
+    /// been reconciled — and placement is an ancestry fact alone.
     #[test]
-    fn an_unknown_definition_is_preserved_as_an_apocryphal_unbound_revision() {
-        let fixture = Fixture::new();
-
-        let outcome = fixture
+    fn a_raw_edit_is_preserved_as_an_unresolved_revision_without_moving_a_scion() {
+        let mut probe = Probe::new();
+        let grimoire = probe.grimoire;
+        let revision = probe
             .store
-            .import(
-                BASE,
-                &ImportPlan::PreserveApocryphal,
-                Some(&note("pasted from another organization")),
-            )
-            .expect("imports");
+            .snapshot_unresolved(&authority(), grimoire, "ci.toml", &Probe::edited())
+            .unwrap();
 
-        let stored = fixture.store.revisions().expect("lists");
-        let record = stored.first().expect("one revision was preserved");
-        assert_eq!(stored.len(), 1);
+        assert_eq!(revision.ancestry(), &Ancestry::Unresolved);
+        assert_eq!(revision.grimoire(), probe.grimoire);
+        assert!(revision.ancestry().intrinsic_parents().is_empty());
         assert_eq!(
-            outcome,
-            ImportOutcome::ApocryphalPreserved(Box::new(record.clone()))
+            probe.scion(),
+            Selection::Scion(probe.root),
+            "preserving a raw edit selects nothing"
         );
-        assert_eq!(record.binding, BindingStatus::Unbound);
-        assert_eq!(record.origin, RevisionOrigin::ApocryphalImport);
-        assert!(record.parents.is_empty());
         assert_eq!(
-            record.provenance_note,
-            Some(note("pasted from another organization"))
+            probe.store.definition_of(&revision).unwrap(),
+            Probe::edited().as_bytes()
         );
         assert!(
-            fixture
-                .store
-                .registered_rituals()
-                .expect("lists")
-                .is_empty(),
-            "an apocryphal import registers no tracked Ritual"
+            !tethered(probe.store.history(), revision.id()),
+            "its placement into root-connected ancestry is unresolved"
         );
-        assert_eq!(
-            fixture
-                .store
-                .snapshot(record.definition_text)
-                .expect("preserved"),
-            BASE.as_bytes()
-        );
-    }
 
-    #[test]
-    fn a_preservation_only_import_reports_exact_content_correspondence_without_origin() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-
-        let outcome = fixture
+        let frontier = ObservedFrontier::from_canonical(
+            "probe",
+            advance_frontier(probe.store.history(), probe.bloodline),
+        )
+        .unwrap();
+        let refused = probe
             .store
-            .import(BASE, &ImportPlan::PreserveApocryphal, None)
-            .expect("imports");
-
+            .admit(&HistoryRecord::BloodlineAdvance(BloodlineAdvance::new(
+                BloodlineAdvanceId::generate(),
+                probe.bloodline,
+                revision.id(),
+                frontier,
+                authority(),
+            )))
+            .unwrap_err();
         assert_eq!(
-            outcome,
-            ImportOutcome::ContentMatched(vec![registration.root_revision])
+            refused.code(),
+            "advance_target_untethered",
+            "an untethered revision cannot participate in a Bloodline"
         );
-        assert_eq!(fixture.store.revisions().expect("lists").len(), 1);
     }
 
     #[test]
-    fn an_import_may_establish_a_new_local_lineage_root() {
-        let fixture = Fixture::new();
-        let tracked = path("imported/ci.toml");
+    fn an_unknown_definition_is_preserved_as_an_apocryphal_root_continued_by_nothing() {
+        let (directory, mut store) = Probe::bare();
+        let outcome = store
+            .import(
+                &authority(),
+                "import",
+                Probe::BASE,
+                &ImportPlan::PreserveApocryphal,
+            )
+            .unwrap();
+        assert!(outcome.content_matches().is_empty());
+        let registration = outcome
+            .registration()
+            .expect("an unknown definition is preserved apocryphally");
+        assert!(registration.root_revision.is_root());
+        assert!(
+            registration.continuation.is_none(),
+            "an apocryphal import maintains no continuation: preserved forever, continued by nothing"
+        );
+        assert!(registration.is_complete());
+        assert!(
+            registration
+                .root_revision
+                .source()
+                .is_some_and(|source| source.origin().as_str().contains("apocryphal")),
+            "provenance is recorded as evidence, never inferred from content"
+        );
+        assert!(
+            registration.root_revision.authorship().is_none(),
+            "importing pre-existing bytes never assigns authorship to the importer"
+        );
+        assert_eq!(store.history().len(), 2);
+        drop(directory);
+    }
 
-        let outcome = fixture
+    #[test]
+    fn a_preservation_only_import_reports_correspondence_without_recording() {
+        let mut probe = Probe::new();
+        let held = probe.store.history().len();
+        let outcome = probe
             .store
             .import(
-                BASE,
-                &ImportPlan::EstablishNewRoot {
-                    tracked_path: tracked.clone(),
-                    name: name("imported-ci"),
-                },
-                None,
+                &authority(),
+                "import",
+                Probe::BASE,
+                &ImportPlan::PreserveApocryphal,
             )
-            .expect("imports");
-
-        let ritual = fixture
-            .store
-            .registered_ritual(&tracked)
-            .expect("looks up")
-            .expect("the import registered it");
-        let root_revision = fixture.store.revision(ritual.head).expect("reads the root");
-        assert_eq!(
-            outcome,
-            ImportOutcome::RootEstablished(Box::new(RitualRegistration {
-                ritual: ritual.clone(),
-                root_revision: root_revision.clone(),
-            }))
-        );
-        assert_eq!(root_revision.origin, RevisionOrigin::ApocryphalImport);
-        assert_eq!(root_revision.binding, BindingStatus::Bound);
-        assert_eq!(ritual.name, name("imported-ci"));
+            .unwrap();
+        assert_eq!(outcome.content_matches(), [probe.root]);
+        assert!(outcome.registration().is_none());
+        assert_eq!(probe.store.history().len(), held, "nothing was recorded");
     }
 
+    #[test]
+    fn an_import_may_establish_a_grimoire_with_a_maintained_continuation() {
+        let mut probe = Probe::new();
+        let outcome = probe
+            .store
+            .import(
+                &authority(),
+                "import",
+                &Probe::edited(),
+                &ImportPlan::EstablishNewRoot {
+                    name: name("borrowed"),
+                },
+            )
+            .unwrap();
+        let registration = outcome.registration().expect("a new root is established");
+        assert_ne!(registration.grimoire, probe.grimoire);
+        assert!(registration.continuation.is_some());
+        assert!(registration.root_revision.source().is_some());
+    }
+
+    /// Equal bytes are correspondence evidence, never provenance. A new root
+    /// over already-known bytes is a distinct historical observation.
     #[test]
     fn exact_content_does_not_supply_provenance_to_a_new_root() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-
-        let outcome = fixture
+        let mut probe = Probe::new();
+        let outcome = probe
             .store
             .import(
-                BASE,
-                &ImportPlan::EstablishNewRoot {
-                    tracked_path: path("second/ci.toml"),
-                    name: name("second-ci"),
-                },
+                &authority(),
+                "import",
+                Probe::BASE,
+                &ImportPlan::EstablishNewRoot { name: name("copy") },
+            )
+            .unwrap();
+        let registration = outcome.registration().expect("a new root is established");
+        assert_ne!(registration.grimoire, probe.grimoire);
+        assert_ne!(registration.root_revision.id(), probe.root);
+        assert_eq!(
+            registration.root_revision.document_snapshot(),
+            identity(Probe::BASE).definition_text(),
+            "the two observations share content identity and nothing else"
+        );
+    }
+
+    /// Copied observations reconverge by identity; the same identity naming a
+    /// different body is an integrity failure that changes nothing.
+    #[test]
+    fn records_reconverge_by_identity_and_refuse_a_divergent_body() {
+        let mut probe = Probe::new();
+        let root = probe.store.history().revision(probe.root).unwrap().clone();
+        let record = HistoryRecord::RitualRevision(root.clone());
+        assert!(probe.store.holds(&record));
+        let held = probe.store.history().len();
+        probe.store.admit(&record).unwrap();
+        assert_eq!(probe.store.history().len(), held);
+
+        let forged = HistoryRecord::RitualRevision(
+            RitualRevision::new(
+                root.id(),
+                root.grimoire(),
+                Ancestry::Unresolved,
+                root.document_snapshot(),
+                root.normalized().clone(),
+                root.normalization_schema(),
+                root.authority().clone(),
+                None,
                 None,
             )
-            .expect("imports");
-
-        let ritual = fixture
-            .store
-            .registered_ritual(&path("second/ci.toml"))
-            .expect("looks up")
-            .expect("the import registered it");
-        let root_revision = fixture.store.revision(ritual.head).expect("reads the root");
+            .unwrap(),
+        );
+        assert!(!probe.store.holds(&forged));
         assert_eq!(
-            outcome,
-            ImportOutcome::RootEstablished(Box::new(RitualRegistration {
-                ritual: ritual.clone(),
-                root_revision: root_revision.clone(),
-            }))
-        );
-        assert_eq!(root_revision.origin, RevisionOrigin::ApocryphalImport);
-        assert_eq!(
-            root_revision.definition_text, registration.root_revision.definition_text,
-            "content correspondence remains visible through the digest"
-        );
-        assert_ne!(ritual.lineage, registration.ritual.lineage);
-    }
-
-    #[test]
-    fn a_new_root_cannot_claim_an_already_tracked_path() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        fixture.track(&tracked, BASE);
-
-        let error = fixture
-            .store
-            .import(
-                &edited(),
-                &ImportPlan::EstablishNewRoot {
-                    tracked_path: tracked,
-                    name: name("ci"),
-                },
-                None,
-            )
-            .expect_err("the path is taken");
-
-        assert_eq!(
-            error.kind(),
-            &LoreErrorKind::RitualAlreadyTracked("ci.toml".to_owned())
+            probe.store.admit(&forged).unwrap_err().code(),
+            "divergent_record_body"
         );
     }
 
+    /// The intra-Grimoire ancestry law, through the one trusted validator.
     #[test]
-    fn a_copied_record_merges_idempotently_by_identity() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let copy = registration.root_revision.clone();
-        let child = fixture
+    fn ritual_revision_ancestry_never_crosses_a_grimoire_boundary() {
+        let mut probe = Probe::new();
+        let other = probe
             .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records");
-
-        fixture
+            .track(&authority(), &name("other"), "o.toml", &Probe::edited())
+            .unwrap();
+        let working = identity(&Probe::commented());
+        let preserved = probe
             .store
-            .absorb_revision(&copy, BASE)
-            .expect("absorbing a record the store already holds changes nothing");
-        assert_eq!(fixture.store.revisions().expect("lists").len(), 2);
-
-        let elsewhere = Fixture::new();
-        elsewhere
-            .store
-            .absorb_revision(&copy, BASE)
-            .expect("a copied record carries its own identity");
-        elsewhere
-            .store
-            .absorb_revision(&child, &edited())
-            .expect("its child follows, with its parent already known");
-        assert_eq!(
-            elsewhere.store.revision(copy.revision).expect("reads"),
-            copy
-        );
-        assert_eq!(
-            elsewhere.store.revision(child.revision).expect("reads"),
-            child
-        );
-    }
-
-    #[test]
-    fn different_bytes_under_a_known_identity_are_store_corruption() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let forged = DefinitionRevisionRecord {
-            provenance_note: Some(note("not what was recorded")),
-            ..registration.root_revision.clone()
-        };
-
-        let error = fixture
-            .store
-            .absorb_revision(&forged, BASE)
-            .expect_err("a revision identity names one record forever");
-
-        assert_eq!(
-            error.location(),
-            revision_relative(registration.root_revision.revision)
-        );
-        assert_eq!(error.kind(), &LoreErrorKind::ConflictingRevisionRecord);
-    }
-
-    #[test]
-    fn a_copied_record_must_arrive_with_the_definition_it_names() {
-        let fixture = Fixture::new();
-        let registration = Fixture::new().track(&path("ci.toml"), BASE);
-        let record = registration.root_revision;
-
-        let error = fixture
-            .store
-            .absorb_revision(&record, &edited())
-            .expect_err("that is not the definition this record names");
-        assert_eq!(error.location(), snapshot_relative(record.definition_text));
-        assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
-    }
-
-    #[test]
-    fn a_copied_record_may_not_claim_a_parent_the_store_never_saw() {
-        let fixture = Fixture::new();
-        let orphan = DefinitionRevisionRecord {
-            parents: vec![DefinitionRevisionId::generate()],
-            ..Fixture::new().track(&path("ci.toml"), BASE).root_revision
-        };
-
-        let error = fixture
-            .store
-            .absorb_revision(&orphan, BASE)
-            .expect_err("the parent is unknown here");
-
-        assert_eq!(error.location(), revision_relative(orphan.revision));
-        assert_eq!(
-            error.kind(),
-            &LoreErrorKind::UnknownParentRevision(orphan.parents[0])
-        );
-    }
-
-    #[test]
-    fn an_unknown_revision_and_an_unpreserved_definition_are_named_exactly() {
-        let fixture = Fixture::new();
-        let revision = DefinitionRevisionId::generate();
-        let digest =
-            ContentDigest::compute(giwri_core::DigestDomain::DefinitionText, b"never preserved");
-
-        let missing = fixture.store.revision(revision).expect_err("not here");
-        assert_eq!(missing.location(), revision_relative(revision));
-        assert_eq!(
-            missing.kind(),
-            &LoreErrorKind::MissingRevisionRecord(revision)
-        );
-
-        let absent = fixture.store.snapshot(digest).expect_err("not here");
-        assert_eq!(absent.location(), snapshot_relative(digest));
-        assert_eq!(absent.kind(), &LoreErrorKind::MissingSnapshotPayload);
-    }
-
-    #[test]
-    fn a_snapshot_that_does_not_verify_is_an_integrity_failure() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let relative = snapshot_relative(registration.root_revision.definition_text);
-        fs::write(fixture.file(&relative), b"something else entirely").expect("corrupts it");
-
-        let reading = fixture
-            .store
-            .snapshot(registration.root_revision.definition_text)
-            .expect_err("the bytes are not what the digest names");
-        assert_eq!(reading.location(), relative);
-        assert_eq!(reading.kind(), &LoreErrorKind::SnapshotDigestMismatch);
-
-        let preserving = fixture
-            .store
-            .snapshot_unbound(&tracked, BASE, None)
-            .expect_err("the store will not preserve over a corrupted payload");
-        assert_eq!(preserving.location(), relative);
-        assert_eq!(preserving.kind(), &LoreErrorKind::SnapshotDigestMismatch);
-    }
-
-    #[test]
-    fn a_garbled_record_file_is_rejected_where_it_is_read() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let relative = revision_relative(registration.root_revision.revision);
-        fs::write(fixture.file(&relative), br#"{"revision":"#).expect("truncates it");
-
-        let error = fixture
-            .store
-            .revision(registration.root_revision.revision)
-            .expect_err("a truncated record is not a record");
-        assert_eq!(error.location(), relative);
-        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
-    }
-
-    #[test]
-    fn a_garbled_registration_file_is_rejected_where_it_is_read() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let relative = ritual_relative(registration.ritual.lineage);
-        fs::write(fixture.file(&relative), b"nonsense").expect("garbles it");
-
-        let error = fixture
-            .store
-            .registered_rituals()
-            .expect_err("a garbled registration is not a registration");
-        assert_eq!(error.location(), relative);
-        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
-    }
-
-    #[test]
-    fn a_registration_that_cannot_be_read_is_a_located_store_error() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let relative = ritual_relative(registration.ritual.lineage);
-        fs::remove_file(fixture.file(&relative)).expect("removes the record");
-        fs::create_dir(fixture.file(&relative)).expect("puts a directory in its place");
-
-        let error = fixture
-            .store
-            .registered_rituals()
-            .expect_err("a directory is not a registration");
-        assert_eq!(error.location(), relative);
-        assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
-    }
-
-    #[test]
-    fn the_store_layout_admits_no_entries_it_does_not_define() {
-        let fixture = Fixture::new();
-        fixture.track(&path("ci.toml"), BASE);
-
-        for (directory, name) in [
-            (REVISIONS_DIRECTORY, "notes.txt"),
-            (REVISIONS_DIRECTORY, "not-a-uuid.json"),
-            (RITUALS_DIRECTORY, "notes.txt"),
-            (RITUALS_DIRECTORY, "not-a-uuid.json"),
-        ] {
-            let relative = joined(directory, name);
-            fs::write(fixture.file(&relative), b"{}").expect("writes a stray file");
-
-            let error = if directory == REVISIONS_DIRECTORY {
-                fixture.store.revisions().expect_err("the layout is closed")
-            } else {
-                fixture
-                    .store
-                    .registered_rituals()
-                    .expect_err("the layout is closed")
-            };
-            assert_eq!(error.location(), relative);
-            assert_eq!(
-                error.kind(),
-                &LoreErrorKind::UnexpectedStoreEntry(name.to_owned())
-            );
-            fs::remove_file(fixture.file(&relative)).expect("removes the stray file");
-        }
-    }
-
-    #[test]
-    fn an_engine_root_that_is_not_a_directory_cannot_hold_a_store() {
-        let root = TempDir::new().expect("a temporary directory");
-        fs::write(root.path().join(ENGINE_STATE_DIRECTORY), b"not a directory")
-            .expect("a file in the way");
-
-        let error =
-            LoreStore::initialize_project(root.path()).expect_err("nothing can be created there");
-        assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
-    }
-
-    #[test]
-    fn tracking_refuses_a_text_that_is_not_a_document() {
-        let fixture = Fixture::new();
-
-        let error = fixture
-            .store
-            .track(&path("ci.toml"), &name("ci"), "not a document")
-            .expect_err("there is no identity to register");
-
-        assert_eq!(error.location(), "ci.toml");
-        assert_kind(
-            &error,
-            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
-        );
-    }
-
-    #[test]
-    fn a_stray_registration_entry_is_reported_wherever_registrations_are_read() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let stray = joined(RITUALS_DIRECTORY, "notes.txt");
-        fs::write(fixture.file(&stray), b"{}").expect("writes a stray file");
-
-        for error in [
-            fixture
-                .store
-                .status(&tracked, BASE)
-                .expect_err("the registrations cannot be read"),
-            fixture
-                .store
-                .record_revision(
-                    &tracked,
-                    &edited(),
-                    registration.ritual.head,
-                    IdenticalContentPolicy::Refuse,
-                )
-                .expect_err("the registrations cannot be read"),
-            fixture
-                .store
-                .track(&path("second.toml"), &name("second"), BASE)
-                .expect_err("the registrations cannot be read"),
-            fixture
-                .store
-                .registered_ritual(&tracked)
-                .expect_err("the registrations cannot be read"),
-            fixture
-                .store
-                .snapshot_unbound(&tracked, &edited(), None)
-                .expect_err("the registrations cannot be read"),
-        ] {
-            assert_eq!(error.location(), stray);
-            assert_eq!(
-                error.kind(),
-                &LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
-            );
-        }
-
-        fs::remove_file(fixture.file(&stray)).expect("removes the stray file");
-        fs::remove_dir_all(fixture.file(RITUALS_DIRECTORY)).expect("removes the directory");
-        let error = fixture
-            .store
-            .registered_rituals()
-            .expect_err("there is no directory to list");
-        assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
-    }
-
-    #[test]
-    fn a_stray_revision_entry_is_reported_wherever_revisions_are_read() {
-        let fixture = Fixture::new();
-        fixture.track(&path("ci.toml"), BASE);
-        let stray = joined(REVISIONS_DIRECTORY, "notes.txt");
-        fs::write(fixture.file(&stray), b"{}").expect("writes a stray file");
-        let digest = ContentDigest::compute(
-            giwri_core::DigestDomain::DefinitionText,
-            edited().as_bytes(),
-        );
-
-        for error in [
-            fixture
-                .store
-                .status(&path("elsewhere.toml"), &edited())
-                .expect_err("the revisions cannot be read"),
-            fixture
-                .store
-                .import(&edited(), &ImportPlan::PreserveApocryphal, None)
-                .expect_err("the revisions cannot be read"),
-            fixture
-                .store
-                .revisions_with_exact_content(digest)
-                .expect_err("the revisions cannot be read"),
-        ] {
-            assert_eq!(error.location(), stray);
-            assert_eq!(
-                error.kind(),
-                &LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
-            );
-        }
-
-        fs::remove_file(fixture.file(&stray)).expect("removes the stray file");
-        fs::remove_dir_all(fixture.file(REVISIONS_DIRECTORY)).expect("removes the directory");
-        let error = fixture
-            .store
-            .revisions()
-            .expect_err("there is no directory to list");
-        assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
-    }
-
-    #[test]
-    fn a_garbled_revision_is_reported_while_the_revisions_are_walked() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let relative = revision_relative(registration.root_revision.revision);
-        fs::write(fixture.file(&relative), b"nonsense").expect("garbles it");
-
-        let error = fixture.store.revisions().expect_err("that is not a record");
-        assert_eq!(error.location(), relative);
-        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
-    }
-
-    #[test]
-    fn a_head_whose_record_is_gone_is_reported_where_the_head_is_read() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let relative = revision_relative(registration.ritual.head);
-        fs::remove_file(fixture.file(&relative)).expect("removes the head record");
-
-        for error in [
-            fixture
-                .store
-                .status(&tracked, BASE)
-                .expect_err("the head is gone"),
-            fixture
-                .store
-                .record_revision(
-                    &tracked,
-                    &edited(),
-                    registration.ritual.head,
-                    IdenticalContentPolicy::Refuse,
-                )
-                .expect_err("the head is gone"),
-        ] {
-            assert_eq!(error.location(), relative);
-            assert_eq!(
-                error.kind(),
-                &LoreErrorKind::MissingRevisionRecord(registration.ritual.head)
-            );
-        }
-    }
-
-    #[test]
-    fn no_write_preserves_a_definition_over_a_corrupted_snapshot() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let digest = ContentDigest::compute(
-            giwri_core::DigestDomain::DefinitionText,
-            edited().as_bytes(),
-        );
-        let relative = snapshot_relative(digest);
-        fs::write(fixture.file(&relative), b"something else entirely").expect("corrupts it");
-
-        let error = fixture
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect_err("the preserved bytes are not the bytes their digest names");
-        assert_eq!(error.location(), relative);
-        assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
-
-        let elsewhere = Fixture::new();
-        fs::write(
-            elsewhere.file(&snapshot_relative(
-                registration.root_revision.definition_text,
-            )),
-            b"something else entirely",
+            .content()
+            .preserve(DigestDomain::DefinitionText, Probe::commented().as_bytes())
+            .unwrap();
+        let id = RitualRevisionId::generate();
+        let forged = RitualRevision::new(
+            id,
+            probe.grimoire,
+            Ancestry::Parents(ParentSet::assert("forged", vec![other.root_revision.id()]).unwrap()),
+            preserved.digest(),
+            normalized_domains(id, &working),
+            schema_version(),
+            authority(),
+            None,
+            None,
         )
-        .expect("corrupts it");
-        for error in [
-            elsewhere
-                .store
-                .track(&tracked, &name("ci"), BASE)
-                .expect_err("the preserved bytes are not the bytes their digest names"),
-            elsewhere
-                .store
-                .import(BASE, &ImportPlan::PreserveApocryphal, None)
-                .expect_err("the preserved bytes are not the bytes their digest names"),
-        ] {
-            assert_eq!(error.kind(), &LoreErrorKind::SnapshotDigestMismatch);
-        }
-    }
-
-    #[test]
-    fn a_snapshot_path_that_cannot_be_read_is_reported_reading_and_writing() {
-        let fixture = Fixture::new();
-        let digest =
-            ContentDigest::compute(giwri_core::DigestDomain::DefinitionText, BASE.as_bytes());
-        let relative = snapshot_relative(digest);
-        fs::create_dir(fixture.file(&relative)).expect("a directory in the way");
-
-        let reading = fixture
-            .store
-            .snapshot(digest)
-            .expect_err("a directory is not a snapshot");
-        assert_eq!(reading.location(), relative);
-        assert_kind(&reading, &LoreErrorKind::UnreadableStore(String::new()));
-
-        let writing = fixture
-            .store
-            .track(&path("ci.toml"), &name("ci"), BASE)
-            .expect_err("a directory is not a snapshot");
-        assert_eq!(writing.location(), relative);
-        assert_kind(&writing, &LoreErrorKind::UnreadableStore(String::new()));
-    }
-
-    #[test]
-    fn a_revision_path_that_cannot_be_read_is_reported_where_it_is_absorbed() {
-        let fixture = Fixture::new();
-        let record = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
-        let relative = revision_relative(record.revision);
-        fs::create_dir(fixture.file(&relative)).expect("a directory in the way");
-
-        for error in [
-            fixture
-                .store
-                .absorb_revision(&record, BASE)
-                .expect_err("a directory is not a record"),
-            fixture
-                .store
-                .revision(record.revision)
-                .expect_err("a directory is not a record"),
-        ] {
-            assert_eq!(error.location(), relative);
-            assert_kind(&error, &LoreErrorKind::UnreadableStore(String::new()));
-        }
-    }
-
-    #[test]
-    fn a_garbled_parent_record_is_reported_where_the_parent_is_checked() {
-        let source = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = source.track(&tracked, BASE);
-        let child = source
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records");
-
-        let fixture = Fixture::new();
-        let relative = revision_relative(registration.root_revision.revision);
-        fs::write(fixture.file(&relative), b"nonsense").expect("garbles the parent");
-
-        let error = fixture
-            .store
-            .absorb_revision(&child, &edited())
-            .expect_err("the parent is not a record");
-        assert_eq!(error.location(), relative);
-        assert_kind(&error, &LoreErrorKind::MalformedRecordBytes(String::new()));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_registrations_directory_that_cannot_be_written_stops_the_head_from_moving() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let rituals = fixture.file(RITUALS_DIRECTORY);
-        fs::set_permissions(&rituals, fs::Permissions::from_mode(0o555))
-            .expect("makes the directory unwritable");
-
-        let moving = fixture.store.record_revision(
-            &tracked,
-            &edited(),
-            registration.ritual.head,
-            IdenticalContentPolicy::Refuse,
-        );
-        let establishing = fixture
-            .store
-            .track(&path("second.toml"), &name("second"), &commented());
-
-        fs::set_permissions(&rituals, fs::Permissions::from_mode(0o755))
-            .expect("restores the directory");
-
-        for error in [
-            moving.expect_err("the head cannot be written"),
-            establishing.expect_err("the registration cannot be written"),
-        ] {
-            assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
-        }
-    }
-
-    #[test]
-    fn every_mutation_goes_through_the_store_wide_lock_and_no_read_path_does() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let copied = Fixture::new()
-            .track(&path("elsewhere.toml"), &commented())
-            .root_revision;
-        assert!(
-            fixture.file(MUTATION_LOCK).is_file(),
-            "tracking already took the lock"
-        );
-
-        fs::remove_file(fixture.file(MUTATION_LOCK)).expect("removes the lock file");
-        fs::create_dir(fixture.file(MUTATION_LOCK)).expect("a directory in its place");
-
-        for error in [
-            fixture
-                .store
-                .track(&path("second.toml"), &name("second"), BASE)
-                .expect_err("track mutates"),
-            fixture
-                .store
-                .record_revision(
-                    &tracked,
-                    &edited(),
-                    registration.ritual.head,
-                    IdenticalContentPolicy::Refuse,
-                )
-                .expect_err("record mutates"),
-            fixture
-                .store
-                .snapshot_unbound(&tracked, &edited(), None)
-                .expect_err("snapshot mutates"),
-            fixture
-                .store
-                .import(&edited(), &ImportPlan::PreserveApocryphal, None)
-                .expect_err("import mutates"),
-            fixture
-                .store
-                .absorb_revision(&copied, &commented())
-                .expect_err("absorbing mutates"),
-        ] {
-            assert_eq!(error.location(), MUTATION_LOCK);
-            assert_kind(&error, &LoreErrorKind::UnwritableStore(String::new()));
-        }
-
-        fixture
-            .store
-            .status(&tracked, BASE)
-            .expect("reporting takes no lock");
-        fixture.store.revisions().expect("listing takes no lock");
-        fixture.store.audit().expect("auditing takes no lock");
-    }
-
-    #[test]
-    fn a_copied_record_may_not_declare_an_identity_its_definition_does_not_have() {
-        let fixture = Fixture::new();
-        let genuine = Fixture::new()
-            .track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE)
-            .root_revision;
-        let unrelated = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
-
-        let forgeries = [
-            (
-                "normalized_definition",
-                DefinitionRevisionRecord {
-                    normalized_definition: unrelated.normalized_definition,
-                    ..genuine.clone()
-                },
-            ),
-            (
-                "normalized_fault_overlay",
-                DefinitionRevisionRecord {
-                    normalized_fault_overlay: None,
-                    ..genuine.clone()
-                },
-            ),
-            (
-                "normalized_run_metadata",
-                DefinitionRevisionRecord {
-                    normalized_run_metadata: None,
-                    ..genuine.clone()
-                },
-            ),
-            (
-                "definition_schema_version",
-                DefinitionRevisionRecord {
-                    definition_schema_version: "9.9.9".to_owned(),
-                    ..genuine.clone()
-                },
-            ),
-        ];
-
-        for (member, forged) in forgeries {
-            let error = fixture
-                .store
-                .absorb_revision(&forged, giwri_definition::WORKED_EXAMPLE)
-                .expect_err("a record's identities are recomputed, never believed");
-            assert_eq!(
-                error.location(),
-                format!("{}:{member}", revision_relative(genuine.revision))
-            );
-            assert_eq!(
-                error.kind(),
-                &LoreErrorKind::RecordedIdentityMismatch(member.to_owned())
-            );
-        }
-
-        assert!(
-            fixture.store.revisions().expect("lists").is_empty(),
-            "no forgery was preserved"
-        );
-        fixture
-            .store
-            .absorb_revision(&genuine, giwri_definition::WORKED_EXAMPLE)
-            .expect("the genuine record recomputes to exactly what it declares");
-    }
-
-    #[test]
-    fn a_copied_record_whose_definition_is_not_a_document_has_no_identity_to_check() {
-        let fixture = Fixture::new();
-        let record = DefinitionRevisionRecord {
-            definition_text: ContentDigest::compute(
-                giwri_core::DigestDomain::DefinitionText,
-                b"not a document",
-            ),
-            ..Fixture::new().track(&path("ci.toml"), BASE).root_revision
-        };
-
-        let error = fixture
-            .store
-            .absorb_revision(&record, "not a document")
-            .expect_err("the bytes verify, and are still not a definition");
-
-        assert_eq!(error.location(), revision_relative(record.revision));
-        assert_kind(
-            &error,
-            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
-        );
-    }
-
-    #[test]
-    fn an_audit_of_a_sound_store_counts_exactly_what_it_holds() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let child = fixture
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records");
-        fixture
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                child.revision,
-                IdenticalContentPolicy::Record,
-            )
-            .expect("a deliberate identical record shares one preserved definition");
-
-        let audit = fixture.store.audit().expect("audits");
-
+        .unwrap();
         assert_eq!(
-            audit,
-            StoreAudit {
-                revisions: 3,
-                rituals: 1,
-                snapshots: 2,
-                problems: Vec::new(),
-            }
+            probe
+                .store
+                .admit(&HistoryRecord::RitualRevision(forged))
+                .unwrap_err()
+                .code(),
+            "cross_grimoire_parent"
         );
-        assert!(audit.is_clean());
-        assert_eq!(audit.clone(), audit);
-        assert!(format!("{audit:?}").contains("StoreAudit"));
     }
 
     #[test]
-    fn an_audit_reports_a_definition_that_is_missing_or_no_longer_itself() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let child = fixture
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records");
-        fs::remove_file(fixture.file(&snapshot_relative(
-            registration.root_revision.definition_text,
-        )))
-        .expect("removes one preserved definition");
-        fs::write(
-            fixture.file(&snapshot_relative(child.definition_text)),
-            b"something else entirely",
-        )
-        .expect("corrupts the other");
-
-        let audit = fixture.store.audit().expect("a broken store still audits");
-
+    fn verifying_a_sound_history_counts_exactly_what_it_holds() {
+        let mut probe = Probe::new();
+        probe.record(&Probe::edited());
+        let audit = probe.store.verify();
+        assert!(audit.is_clean(), "{:?}", audit.problems);
+        assert_eq!(audit.records, 6);
+        assert_eq!(audit.admissions, 6);
         assert_eq!(audit.revisions, 2);
-        assert_eq!(audit.snapshots, 0);
-        assert!(!audit.is_clean());
-        assert_eq!(
-            audit
-                .problems
-                .iter()
-                .map(|problem| problem.kind().clone())
-                .collect::<Vec<_>>(),
-            vec![
-                LoreErrorKind::MissingSnapshotPayload,
-                LoreErrorKind::SnapshotDigestMismatch,
-            ]
-        );
+        assert!(format!("{audit:?}").contains("StoreAudit"));
+        assert_eq!(audit.clone(), audit);
     }
 
+    /// A record's normalized identities are derived, never taken on trust: a
+    /// forged claim would answer every later divergence comparison with a lie.
     #[test]
-    fn an_audit_reports_a_garbled_record_a_stray_entry_and_a_parent_that_is_gone() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        fixture
+    fn verifying_detects_a_forged_derived_identity_claim() {
+        let mut probe = Probe::new();
+        let preserved = probe
             .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records");
-        let root = revision_relative(registration.root_revision.revision);
-        fs::write(fixture.file(&root), b"nonsense").expect("garbles the root record");
-        fs::write(
-            fixture.file(&joined(REVISIONS_DIRECTORY, "notes.txt")),
-            b"{}",
+            .content()
+            .preserve(DigestDomain::DefinitionText, Probe::BASE.as_bytes())
+            .unwrap();
+        let id = RitualRevisionId::generate();
+        let forged = RitualRevision::new(
+            id,
+            probe.grimoire,
+            Ancestry::Unresolved,
+            preserved.digest(),
+            // The normalized identities of a *different* document, over these
+            // bytes.
+            normalized_domains(id, &identity(&Probe::edited())),
+            schema_version(),
+            authority(),
+            None,
+            None,
         )
-        .expect("writes a stray revision entry");
-        fs::write(fixture.file(&joined(RITUALS_DIRECTORY, "notes.txt")), b"{}")
-            .expect("writes a stray registration entry");
+        .unwrap();
+        probe
+            .store
+            .admit(&HistoryRecord::RitualRevision(forged.clone()))
+            .unwrap();
 
-        let audit = fixture.store.audit().expect("a broken store still audits");
-
-        assert_eq!(audit.revisions, 1, "only the child still decodes");
-        assert_eq!(audit.rituals, 1);
-        let located: Vec<(String, LoreErrorKind)> = audit
-            .problems
-            .iter()
-            .map(|problem| (problem.location().to_owned(), problem.kind().clone()))
-            .collect();
-        assert!(
-            located.contains(&(
-                joined(REVISIONS_DIRECTORY, "notes.txt"),
-                LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
-            )),
-            "problems were {located:?}"
-        );
-        assert!(
-            located.contains(&(
-                joined(RITUALS_DIRECTORY, "notes.txt"),
-                LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned())
-            )),
-            "problems were {located:?}"
-        );
         assert_eq!(
-            located
+            probe
+                .store
+                .check_derived_identity(&forged)
+                .unwrap_err()
+                .code(),
+            "malformed_member_value"
+        );
+        let audit = probe.store.verify();
+        assert!(!audit.is_clean());
+        assert_eq!(audit.revisions, 1, "the sound revision still verifies");
+        assert!(
+            audit
+                .problems
                 .iter()
-                .filter(|(location, _)| location == &root)
-                .filter(|(_, kind)| matches!(kind, LoreErrorKind::MalformedRecordBytes(_)))
-                .count(),
-            2,
-            "the garbled record is reported where it is walked and again as the child's parent"
+                .any(|problem| problem.location().ends_with(":normalized")),
+            "the forged claim is located at the member that carried it"
         );
     }
 
     #[test]
-    fn an_audit_reports_a_head_and_a_registration_that_no_longer_resolve() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let second = fixture.track(&path("second.toml"), &edited());
-        fs::remove_file(fixture.file(&revision_relative(registration.ritual.head)))
-            .expect("removes the record the head names");
-        fs::write(
-            fixture.file(&ritual_relative(second.ritual.lineage)),
-            b"nonsense",
+    fn verifying_detects_a_definition_that_is_no_longer_itself() {
+        let probe = Probe::new();
+        let root = probe.store.history().revision(probe.root).unwrap().clone();
+        let directory = probe.directory;
+        // The registry holds an exclusive lock on its own file, so the substrate
+        // has to be closed before it can be reopened over the damaged content.
+        drop(probe.store);
+        corrupt_object(
+            directory.path(),
+            Probe::BASE.as_bytes(),
+            b"not the definition",
+        );
+
+        let reopened = LoreStore::open(directory.path()).unwrap();
+        let audit = reopened.verify();
+        assert!(!audit.is_clean());
+        assert!(
+            audit
+                .problems
+                .iter()
+                .any(|problem| problem.code() == "content_digest_mismatch"),
+            "{:?}",
+            audit.problems
+        );
+        assert_eq!(
+            reopened.definition_of(&root).unwrap_err().code(),
+            "content_digest_mismatch"
+        );
+    }
+
+    /// Overwrites the stored object whose bytes are `original`.
+    fn corrupt_object(project_root: &Path, original: &[u8], replacement: &[u8]) {
+        let holding = stored_object(project_root, original)
+            .expect("the object holding those bytes is stored somewhere");
+        fs::write(holding, replacement).unwrap();
+    }
+
+    /// The stored object whose bytes are exactly `original`, if the store holds
+    /// one.
+    fn stored_object(project_root: &Path, original: &[u8]) -> Option<PathBuf> {
+        let mut pending = vec![
+            project_root
+                .join(ENGINE_STATE_DIRECTORY)
+                .join("store")
+                .join("objects"),
+        ];
+        let mut found = None;
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if fs::read(&path).unwrap() == original {
+                    found = Some(path);
+                }
+            }
+        }
+        found
+    }
+
+    /// An observer that lets `keep` registry transactions finalize and stops
+    /// every one after that.
+    ///
+    /// This is how the composed operations' partial states are reached
+    /// deliberately rather than by waiting for a real crash: `track` and
+    /// `record` are porcelain over several finalizations, and what they leave
+    /// behind when the second one does not complete is a state the model calls
+    /// valid.
+    #[derive(Debug)]
+    struct StopAfter {
+        keep: usize,
+        registry: bool,
+        seen: std::sync::atomic::AtomicUsize,
+    }
+
+    impl StopAfter {
+        /// Lets `keep` registry transactions finalize and stops the next.
+        fn registry(keep: usize) -> giwri_store::DurabilityObservation {
+            Self::observation(keep, true)
+        }
+
+        /// Lets `keep` physical insertions become durable and stops the next.
+        fn objects(keep: usize) -> giwri_store::DurabilityObservation {
+            Self::observation(keep, false)
+        }
+
+        fn observation(keep: usize, registry: bool) -> giwri_store::DurabilityObservation {
+            giwri_store::DurabilityObservation::by(Arc::new(Self {
+                keep,
+                registry,
+                seen: std::sync::atomic::AtomicUsize::new(0),
+            }))
+        }
+
+        fn decide(&self) -> giwri_store::Continue {
+            if self.seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < self.keep {
+                giwri_store::Continue::Proceed
+            } else {
+                giwri_store::Continue::Abort
+            }
+        }
+    }
+
+    impl giwri_store::DurabilityObserver for StopAfter {
+        fn reach(&self, point: giwri_store::FailPoint) -> giwri_store::Continue {
+            if self.registry || point != giwri_store::FailPoint::BeforeDurabilityBarrier {
+                return giwri_store::Continue::Proceed;
+            }
+            self.decide()
+        }
+
+        fn reach_registry(&self, point: giwri_store::RegistryFailPoint) -> giwri_store::Continue {
+            if !self.registry || point != giwri_store::RegistryFailPoint::BeforeFinalizationBarrier
+            {
+                return giwri_store::Continue::Proceed;
+            }
+            self.decide()
+        }
+    }
+
+    /// The Grimoire and its Root share a durability boundary; the continuation
+    /// does not. A `track` interrupted after the atomic pair reports the
+    /// Grimoire it really established rather than failing outright — the
+    /// author still needs those identities to declare a binding.
+    #[test]
+    fn a_track_interrupted_after_the_atomic_pair_reports_what_it_established() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let mut store = LoreStore::observed_by(directory.path(), StopAfter::registry(1)).unwrap();
+        let registration = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .expect("the atomic Grimoire pair finalized");
+
+        assert!(!registration.is_complete());
+        assert!(registration.continuation.is_none());
+        assert_eq!(
+            registration
+                .incomplete
+                .as_ref()
+                .expect("the refusal is reported, not swallowed")
+                .code(),
+            "transaction_interrupted"
+        );
+        assert!(
+            store.history().grimoire(registration.grimoire).is_some()
+                && store
+                    .history()
+                    .revision(registration.root_revision.id())
+                    .is_some(),
+            "the pair that did finalize is real history"
+        );
+        assert_eq!(
+            store.history().bloodlines_of(registration.grimoire).len(),
+            0,
+            "nothing half-created a continuation"
+        );
+    }
+
+    /// A `record` whose selection is interrupted keeps the revision. Refusing
+    /// to select something has never made the authoring observation false.
+    #[test]
+    fn a_record_interrupted_after_the_revision_keeps_the_revision() {
+        let directory = tempfile::TempDir::new().unwrap();
+        // Let `track`'s three finalizations through, and the revision's, then
+        // stop at the advance.
+        let mut store = LoreStore::observed_by(directory.path(), StopAfter::registry(4)).unwrap();
+        let registration = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .unwrap();
+        assert!(registration.is_complete());
+        let continuation = registration.continuation.clone().unwrap();
+        let bound = BoundRitual {
+            alias: "ci".to_owned(),
+            grimoire: registration.grimoire,
+            bloodline: continuation.bloodline,
+        };
+
+        let outcome = store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::edited(),
+                &RecordIntent::ordinary(),
+            )
+            .expect("the revision itself was recorded");
+        assert!(!outcome.is_complete());
+        assert_eq!(
+            outcome
+                .advance
+                .refusal()
+                .expect("the interrupted selection is reported")
+                .code(),
+            "transaction_interrupted"
+        );
+        assert!(
+            store.history().revision(outcome.revision.id()).is_some(),
+            "the truthful authoring observation survives"
+        );
+        assert_eq!(
+            scion(store.history(), bound.bloodline),
+            Selection::Scion(registration.root_revision.id()),
+            "an interrupted selection moved nothing"
+        );
+    }
+
+    /// Naming the revision that is already selected is the ordinary case, not a
+    /// stale one: it observes exactly the frontier that resolves to it.
+    #[test]
+    fn an_expectation_naming_the_current_scion_advances_ordinarily() {
+        let mut probe = Probe::new();
+        let bound = probe.bound();
+        let outcome = probe
+            .store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::edited(),
+                &RecordIntent {
+                    expected: Some(probe.root),
+                    ..RecordIntent::ordinary()
+                },
+            )
+            .unwrap();
+        assert!(outcome.is_complete());
+        assert!(!outcome.advance.created_a_rival());
+        assert_eq!(
+            outcome.revision.ancestry().intrinsic_parents(),
+            [probe.root]
+        );
+        assert_eq!(probe.scion(), Selection::Scion(outcome.revision.id()));
+    }
+
+    /// A Bloodline is a continuation *through one Grimoire*. A binding naming
+    /// one Grimoire and another's Bloodline is incoherent, and saying so here
+    /// is far clearer than letting it surface as a cross-Grimoire parentage
+    /// refusal on the author's next edit.
+    #[test]
+    fn a_binding_naming_one_grimoire_and_another_continuation_is_incoherent() {
+        let mut probe = Probe::new();
+        let other = probe
+            .store
+            .track(&authority(), &name("other"), "o.toml", &Probe::edited())
+            .unwrap();
+        let elsewhere = other.continuation.clone().unwrap().bloodline;
+        let error = probe
+            .store
+            .resolve(
+                "ci",
+                &RitualBinding {
+                    default_bloodline: Some(elsewhere.as_record_id()),
+                    ..probe.binding()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), "advance_target_outside_grimoire");
+        assert_eq!(error.location(), "ci");
+    }
+
+    /// A revision the history does not hold cannot be built on, whichever way
+    /// a caller arrived at its identity.
+    #[test]
+    fn a_scion_this_history_does_not_hold_is_named_exactly() {
+        let probe = Probe::new();
+        let stranger = RitualRevisionId::generate();
+        let error = probe.store.require_revision(stranger).unwrap_err();
+        assert_eq!(error.code(), "unknown_referent");
+        assert_eq!(error.location(), stranger.to_string());
+    }
+
+    /// Bytes that verify under their digest but are not a document at all still
+    /// have no identity to check.
+    #[test]
+    fn a_preserved_definition_that_is_not_text_has_no_identity_to_check() {
+        let probe = Probe::new();
+        let preserved = probe
+            .store
+            .content()
+            .preserve(DigestDomain::DefinitionText, &[0xff, 0xfe])
+            .unwrap();
+        let id = RitualRevisionId::generate();
+        let revision = RitualRevision::new(
+            id,
+            probe.grimoire,
+            Ancestry::Unresolved,
+            preserved.digest(),
+            normalized_domains(id, &identity(Probe::BASE)),
+            schema_version(),
+            authority(),
+            None,
+            None,
         )
-        .expect("garbles the other registration");
-
-        let audit = fixture.store.audit().expect("a broken store still audits");
-
-        assert_eq!(audit.revisions, 1);
-        assert_eq!(audit.rituals, 1);
-        let kinds: Vec<LoreErrorKind> = audit
-            .problems
-            .iter()
-            .map(|problem| problem.kind().clone())
-            .collect();
-        assert!(
-            kinds.contains(&LoreErrorKind::MissingRevisionRecord(
-                registration.ritual.head
-            )),
-            "problems were {kinds:?}"
-        );
-        assert!(
-            kinds
-                .iter()
-                .any(|kind| matches!(kind, LoreErrorKind::MalformedRecordBytes(_))),
-            "problems were {kinds:?}"
-        );
-    }
-
-    #[test]
-    fn an_audit_cannot_run_without_the_directories_it_walks() {
-        let fixture = Fixture::new();
-        fixture.track(&path("ci.toml"), BASE);
-
-        fs::remove_dir_all(fixture.file(RITUALS_DIRECTORY)).expect("removes the registrations");
-        assert_kind(
-            &fixture
-                .store
-                .audit()
-                .expect_err("there is no registrations directory to walk"),
-            &LoreErrorKind::UnreadableStore(String::new()),
-        );
-
-        fs::remove_dir_all(fixture.file(REVISIONS_DIRECTORY)).expect("removes the revisions");
-        assert_kind(
-            &fixture
-                .store
-                .audit()
-                .expect_err("there is no revisions directory to walk"),
-            &LoreErrorKind::UnreadableStore(String::new()),
-        );
-    }
-
-    #[test]
-    fn an_audit_cannot_run_without_the_snapshots_directory() {
-        let fixture = Fixture::new();
-        fixture.track(&path("ci.toml"), BASE);
-
-        fs::remove_dir_all(fixture.file(SNAPSHOTS_DIRECTORY)).expect("removes the snapshots");
-        assert_kind(
-            &fixture
-                .store
-                .audit()
-                .expect_err("there is no snapshots directory to walk"),
-            &LoreErrorKind::UnreadableStore(String::new()),
-        );
-    }
-
-    #[test]
-    fn a_revision_whose_embedded_identity_disagrees_with_its_storage_key_is_rejected() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let record = &registration.root_revision;
-        let second = fixture
-            .store
-            .record_revision(
-                &path("ci.toml"),
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records a child");
-        let second_bytes = second.encode();
-        let relative = revision_relative(record.revision);
-        fs::write(fixture.file(&relative), &second_bytes).expect("swaps the record bytes");
-
-        let error = fixture
-            .store
-            .revision(record.revision)
-            .expect_err("the embedded revision does not match the storage key");
-        assert_eq!(error.location(), relative);
+        .unwrap();
         assert_eq!(
-            error.kind(),
-            &LoreErrorKind::StorageKeyMismatch {
-                expected: record.revision.to_string(),
-                found: second.revision.to_string(),
-            }
+            probe
+                .store
+                .check_derived_identity(&revision)
+                .unwrap_err()
+                .code(),
+            "unidentifiable_document"
         );
     }
 
+    /// The normalization schema a record was taken under is a derived claim too,
+    /// and this build can only vouch for the surface it normalizes.
     #[test]
-    fn a_registration_whose_embedded_lineage_disagrees_with_its_storage_key_is_rejected() {
-        let fixture = Fixture::new();
-        let first = fixture.track(&path("ci.toml"), BASE);
-        let second = fixture.track(&path("second.toml"), &edited());
-
-        let second_bytes = second.ritual.encode();
-        let relative = ritual_relative(first.ritual.lineage);
-        fs::write(fixture.file(&relative), &second_bytes).expect("swaps the registration bytes");
-
-        let error = fixture
+    fn a_record_normalized_under_another_surface_version_is_not_vouched_for() {
+        let probe = Probe::new();
+        let preserved = probe
             .store
-            .registered_rituals()
-            .expect_err("the embedded lineage does not match the storage key");
-        assert_eq!(error.location(), relative);
+            .content()
+            .preserve(DigestDomain::DefinitionText, Probe::BASE.as_bytes())
+            .unwrap();
+        let id = RitualRevisionId::generate();
+        let revision = RitualRevision::new(
+            id,
+            probe.grimoire,
+            Ancestry::Unresolved,
+            preserved.digest(),
+            normalized_domains(id, &identity(Probe::BASE)),
+            SchemaVersion::new("9.9.9").unwrap(),
+            authority(),
+            None,
+            None,
+        )
+        .unwrap();
+        let error = probe.store.check_derived_identity(&revision).unwrap_err();
+        assert_eq!(error.code(), "malformed_member_value");
+        assert!(error.location().ends_with(":normalization_schema"));
+    }
+
+    /// Every durability boundary the composed operations cross leaves a
+    /// truthful state.
+    ///
+    /// `track` is three finalizations over two preserves-then-records, and each
+    /// prefix of it is a state the model calls valid. Walking the boundaries
+    /// rather than testing one of them is what establishes that no stage leaves
+    /// the in-memory history claiming something the registry never admitted.
+    #[test]
+    fn every_stage_of_a_composed_track_leaves_a_truthful_state() {
+        // Stopping the very first transaction stops the atomic pair, so there
+        // is no Grimoire at all — not a Grimoire with no root.
+        let directory = tempfile::TempDir::new().unwrap();
+        let mut store = LoreStore::observed_by(directory.path(), StopAfter::registry(0)).unwrap();
+        let refused = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .expect_err("the atomic pair did not finalize");
+        assert_eq!(refused.code(), "transaction_interrupted");
+        assert!(
+            store.history().is_empty(),
+            "an abandoned atomic pair leaves neither of its two records"
+        );
+
+        // Stopping the third leaves the Grimoire, its Root, and a Bloodline
+        // that has selected nothing — which is a complete, valid history.
+        let directory = tempfile::TempDir::new().unwrap();
+        let mut store = LoreStore::observed_by(directory.path(), StopAfter::registry(2)).unwrap();
+        let registration = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .expect("the pair and the Bloodline finalized");
+        assert!(!registration.is_complete());
+        assert!(registration.continuation.is_none());
         assert_eq!(
-            error.kind(),
-            &LoreErrorKind::StorageKeyMismatch {
-                expected: first.ritual.lineage.to_string(),
-                found: second.ritual.lineage.to_string(),
-            }
+            store.history().bloodlines_of(registration.grimoire).len(),
+            1,
+            "the Bloodline that did finalize is real"
         );
-    }
-
-    #[test]
-    fn audit_detects_forged_identity_claims_through_the_shared_semantic_validator() {
-        let fixture = Fixture::new();
-        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
-        let unrelated = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
-
-        let forged = DefinitionRevisionRecord {
-            normalized_definition: unrelated.normalized_definition,
-            ..genuine.root_revision.clone()
-        };
-        let relative = revision_relative(genuine.root_revision.revision);
-        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit.problems.iter().any(|problem| matches!(
-                problem.kind(),
-                LoreErrorKind::RecordedIdentityMismatch(member) if member == "normalized_definition"
-            )),
-            "problems were {:?}",
-            audit.problems
-        );
-    }
-
-    #[test]
-    fn audit_detects_forged_fault_overlay_through_the_shared_semantic_validator() {
-        let fixture = Fixture::new();
-        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
-
-        let forged = DefinitionRevisionRecord {
-            normalized_fault_overlay: None,
-            ..genuine.root_revision.clone()
-        };
-        let relative = revision_relative(genuine.root_revision.revision);
-        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit.problems.iter().any(|problem| matches!(
-                problem.kind(),
-                LoreErrorKind::RecordedIdentityMismatch(member) if member == "normalized_fault_overlay"
-            )),
-            "problems were {:?}",
-            audit.problems
-        );
-    }
-
-    #[test]
-    fn audit_detects_forged_run_metadata_through_the_shared_semantic_validator() {
-        let fixture = Fixture::new();
-        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
-
-        let forged = DefinitionRevisionRecord {
-            normalized_run_metadata: None,
-            ..genuine.root_revision.clone()
-        };
-        let relative = revision_relative(genuine.root_revision.revision);
-        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit.problems.iter().any(|problem| matches!(
-                problem.kind(),
-                LoreErrorKind::RecordedIdentityMismatch(member) if member == "normalized_run_metadata"
-            )),
-            "problems were {:?}",
-            audit.problems
-        );
-    }
-
-    #[test]
-    fn audit_detects_false_schema_version_through_the_shared_semantic_validator() {
-        let fixture = Fixture::new();
-        let genuine = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
-
-        let forged = DefinitionRevisionRecord {
-            definition_schema_version: "9.9.9".to_owned(),
-            ..genuine.root_revision.clone()
-        };
-        let relative = revision_relative(genuine.root_revision.revision);
-        fs::write(fixture.file(&relative), forged.encode()).expect("writes the forged record");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit.problems.iter().any(|problem| matches!(
-                problem.kind(),
-                LoreErrorKind::RecordedIdentityMismatch(member) if member == "definition_schema_version"
-            )),
-            "problems were {:?}",
-            audit.problems
-        );
-    }
-
-    #[test]
-    fn audit_detects_a_revision_parent_cycle() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let child = fixture
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records");
-
-        let cyclic_root = DefinitionRevisionRecord {
-            parents: vec![child.revision],
-            ..registration.root_revision.clone()
-        };
-        let relative = revision_relative(registration.root_revision.revision);
-        fs::write(fixture.file(&relative), cyclic_root.encode()).expect("writes the cyclic record");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit
-                .problems
-                .iter()
-                .any(|problem| matches!(problem.kind(), LoreErrorKind::RevisionParentCycle(_))),
-            "problems were {:?}",
-            audit.problems
-        );
-    }
-
-    #[test]
-    fn a_valid_unreferenced_snapshot_is_accepted_as_preservation_residue() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-
-        let orphan_text = &edited();
-        let orphan_digest = ContentDigest::compute(
-            giwri_core::DigestDomain::DefinitionText,
-            orphan_text.as_bytes(),
-        );
-        let orphan_relative = snapshot_relative(orphan_digest);
-        fs::write(fixture.file(&orphan_relative), orphan_text.as_bytes())
-            .expect("writes an orphan snapshot");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(audit.is_clean(), "problems were {:?}", audit.problems);
-        assert_eq!(audit.snapshots, 2);
-        let _ = registration;
-    }
-
-    #[test]
-    fn a_corrupt_unreferenced_snapshot_is_detected_during_exhaustive_verification() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        fixture.track(&tracked, BASE);
-
-        let orphan_digest = ContentDigest::compute(
-            giwri_core::DigestDomain::DefinitionText,
-            edited().as_bytes(),
-        );
-        let orphan_relative = snapshot_relative(orphan_digest);
-        fs::write(fixture.file(&orphan_relative), b"corrupted content")
-            .expect("writes a corrupt orphan snapshot");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit
-                .problems
-                .iter()
-                .any(|problem| matches!(problem.kind(), LoreErrorKind::SnapshotDigestMismatch)),
-            "problems were {:?}",
-            audit.problems
-        );
-    }
-
-    #[test]
-    fn a_valid_sibling_revision_shape_is_never_reported_as_corruption() {
-        let fixture = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = fixture.track(&tracked, BASE);
-        let winner = fixture
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("the first author records");
-        let sibling = fixture
-            .store
-            .record_revision(
-                &tracked,
-                &commented(),
-                winner.revision,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("a sibling from the same parent");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(audit.is_clean(), "siblings are valid: {:?}", audit.problems);
-        assert_eq!(audit.revisions, 3);
-        let _ = sibling;
-    }
-
-    #[test]
-    fn a_valid_multiple_parent_revision_shape_is_accepted_by_audit() {
-        let source = Fixture::new();
-        let tracked = path("ci.toml");
-        let registration = source.track(&tracked, BASE);
-        let branch = source
-            .store
-            .record_revision(
-                &tracked,
-                &edited(),
-                registration.ritual.head,
-                IdenticalContentPolicy::Refuse,
-            )
-            .expect("records a branch");
-
-        let identity = DocumentIdentity::compute(&commented())
-            .expect("computes identity")
-            .0;
-        let merge = DefinitionRevisionRecord {
-            revision: DefinitionRevisionId::generate(),
-            lineage: registration.ritual.lineage,
-            parents: vec![registration.root_revision.revision, branch.revision],
-            binding: BindingStatus::Bound,
-            origin: RevisionOrigin::Authored,
-            definition_text: identity.definition_text(),
-            normalized_definition: identity.normalized_definition(),
-            normalized_fault_overlay: identity.normalized_fault_overlay(),
-            normalized_run_metadata: identity.normalized_run_metadata(),
-            definition_schema_version: giwri_definition::SCHEMA_VERSION.to_owned(),
-            provenance_note: None,
-        };
-        source
-            .store
-            .absorb_revision(&merge, &commented())
-            .expect("absorbs the merge record");
-
-        let audit = source.store.audit().expect("audits");
-
-        assert!(audit.is_clean(), "problems were {:?}", audit.problems);
-        assert_eq!(audit.revisions, 3);
-    }
-
-    #[test]
-    fn detect_cycle_returns_none_for_acyclic_graphs() {
-        let a = DefinitionRevisionId::generate();
-        let b = DefinitionRevisionId::generate();
-        let c = DefinitionRevisionId::generate();
-        assert!(detect_cycle(&[a, b, c], &[(a, b), (b, c)]).is_none());
-        assert!(detect_cycle(&[], &[]).is_none());
-        assert!(detect_cycle(&[a], &[]).is_none());
-    }
-
-    #[test]
-    fn detect_cycle_finds_self_loop_and_longer_cycles() {
-        let a = DefinitionRevisionId::generate();
-        let b = DefinitionRevisionId::generate();
-        let c = DefinitionRevisionId::generate();
-        assert!(detect_cycle(&[a], &[(a, a)]).is_some());
-        assert!(detect_cycle(&[a, b], &[(a, b), (b, a)]).is_some());
-        assert!(detect_cycle(&[a, b, c], &[(a, b), (b, c), (c, a)]).is_some());
-    }
-
-    #[test]
-    fn detect_cycle_ignores_edges_to_absent_nodes() {
-        let a = DefinitionRevisionId::generate();
-        let absent = DefinitionRevisionId::generate();
-        assert!(detect_cycle(&[a], &[(a, absent)]).is_none());
-    }
-
-    #[test]
-    fn snapshot_digest_of_entry_parses_valid_hex_and_rejects_nonsense() {
-        let digest =
-            ContentDigest::compute(giwri_core::DigestDomain::DefinitionText, b"some bytes");
-        let hex = digest_hex(digest);
-
-        let parsed = snapshot_digest_of_entry(&hex).expect("parses a valid hex entry");
-        assert_eq!(parsed, digest);
-
-        let error =
-            snapshot_digest_of_entry("not-hex-at-all").expect_err("nonsense is not a digest");
+        let bloodline = store.history().bloodlines_of(registration.grimoire)[0].id();
         assert_eq!(
-            error.kind(),
-            &LoreErrorKind::UnexpectedStoreEntry("not-hex-at-all".to_owned())
+            scion(store.history(), bloodline),
+            Selection::Unselected,
+            "a Bloodline may validly exist before any selection"
         );
     }
 
+    /// A `record` whose *revision* could not be preserved records nothing, and
+    /// never reaches the selection half at all.
     #[test]
-    fn audit_collects_storage_key_mismatch_as_a_problem_rather_than_aborting() {
-        let fixture = Fixture::new();
-        let first = fixture.track(&path("ci.toml"), BASE);
-        let second = fixture.track(&path("second.toml"), &edited());
+    fn a_record_whose_revision_could_not_be_recorded_selects_nothing() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let mut store = LoreStore::observed_by(directory.path(), StopAfter::registry(3)).unwrap();
+        let registration = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .unwrap();
+        let continuation = registration.continuation.clone().unwrap();
+        let bound = BoundRitual {
+            alias: "ci".to_owned(),
+            grimoire: registration.grimoire,
+            bloodline: continuation.bloodline,
+        };
+        let held = store.history().len();
 
-        let relative = ritual_relative(first.ritual.lineage);
-        fs::write(fixture.file(&relative), second.ritual.encode())
-            .expect("swaps registration bytes");
-
-        let audit = fixture.store.audit().expect("a broken store still audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit
-                .problems
-                .iter()
-                .any(|problem| matches!(problem.kind(), LoreErrorKind::StorageKeyMismatch { .. })),
-            "problems were {:?}",
-            audit.problems
-        );
-        assert!(audit.rituals >= 1);
-    }
-
-    #[test]
-    fn audit_reports_a_stray_file_in_the_snapshot_namespace() {
-        let fixture = Fixture::new();
-        fixture.track(&path("ci.toml"), BASE);
-
-        let stray = joined(SNAPSHOTS_DIRECTORY, "not-a-hex-digest");
-        fs::write(fixture.file(&stray), b"stray content").expect("writes a stray snapshot file");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit.problems.iter().any(|problem| matches!(
-                problem.kind(),
-                LoreErrorKind::UnexpectedStoreEntry(name) if name == "not-a-hex-digest"
-            )),
-            "problems were {:?}",
-            audit.problems
+        let refused = store
+            .record(
+                &authority(),
+                &bound,
+                "ci.toml",
+                &Probe::edited(),
+                &RecordIntent::ordinary(),
+            )
+            .expect_err("the revision's own transaction was stopped");
+        assert_eq!(refused.code(), "transaction_interrupted");
+        assert_eq!(store.history().len(), held, "nothing was recorded");
+        assert_eq!(
+            scion(store.history(), bound.bloodline),
+            Selection::Scion(registration.root_revision.id())
         );
     }
 
+    /// Preserve comes before Record, so a definition that cannot be preserved
+    /// stops the operation before any identity could name it.
     #[test]
-    fn audit_reports_a_snapshot_whose_bytes_are_not_valid_utf8() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), giwri_definition::WORKED_EXAMPLE);
-
-        let relative = snapshot_relative(registration.root_revision.definition_text);
-        fs::write(fixture.file(&relative), [0xFF, 0xFE, 0xFD]).expect("writes invalid UTF-8");
-
-        let audit = fixture.store.audit().expect("audits");
-
-        assert!(!audit.is_clean());
-        assert!(
-            audit
-                .problems
-                .iter()
-                .any(|problem| matches!(problem.kind(), LoreErrorKind::SnapshotDigestMismatch)),
-            "problems were {:?}",
-            audit.problems
-        );
-    }
-
-    #[test]
-    fn verify_recorded_identity_rejects_non_utf8_bytes() {
-        let record = Fixture::new().track(&path("ci.toml"), BASE).root_revision;
-
-        let error = verify_recorded_identity(&record, &[0xFF, 0xFE, 0xFD])
-            .expect_err("non-UTF-8 bytes cannot have an identity");
-        assert_eq!(error.location(), revision_relative(record.revision));
-        assert_kind(
-            &error,
-            &LoreErrorKind::UnidentifiableDocument(unidentifiable_document()),
-        );
-    }
-
-    #[test]
-    fn detect_cycle_handles_convergent_parents_without_false_positive() {
-        let a = DefinitionRevisionId::generate();
-        let b = DefinitionRevisionId::generate();
-        let c = DefinitionRevisionId::generate();
-        assert!(detect_cycle(&[a, b, c], &[(a, b), (a, c), (c, b)]).is_none());
+    fn a_definition_that_cannot_be_preserved_records_nothing() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let mut store = LoreStore::observed_by(directory.path(), StopAfter::objects(0)).unwrap();
+        let refused = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .expect_err("the definition could not be preserved");
+        assert_eq!(refused.code(), "durability_interrupted");
+        assert!(store.history().is_empty());
     }
 
     #[test]
     fn the_public_surface_compares_clones_and_renders() {
-        let fixture = Fixture::new();
-        let registration = fixture.track(&path("ci.toml"), BASE);
-        let plan = ImportPlan::PreserveApocryphal;
-        let outcome = ImportOutcome::ContentMatched(vec![registration.root_revision.clone()]);
-
-        assert_eq!(plan.clone(), plan);
-        assert_ne!(
-            plan,
-            ImportPlan::EstablishNewRoot {
-                tracked_path: path("ci.toml"),
-                name: name("ci"),
-            }
-        );
-        assert!(format!("{plan:?}").contains("PreserveApocryphal"));
-        assert_eq!(outcome.clone(), outcome);
-        assert!(format!("{outcome:?}").contains("ContentMatched"));
-        assert_eq!(registration.clone(), registration);
-        assert!(format!("{registration:?}").contains("RitualRegistration"));
         assert_eq!(
             IdenticalContentPolicy::Refuse,
-            IdenticalContentPolicy::Refuse.clone()
+            IdenticalContentPolicy::Refuse
         );
         assert_ne!(
             IdenticalContentPolicy::Refuse,
             IdenticalContentPolicy::Record
         );
-        assert!(format!("{:?}", IdenticalContentPolicy::Record).contains("Record"));
+        assert_ne!(RivalPolicy::Refuse, RivalPolicy::Accept);
+        assert!(format!("{:?}", RivalPolicy::Accept).contains("Accept"));
+        let plan = ImportPlan::EstablishNewRoot { name: name("x") };
+        assert_eq!(plan.clone(), plan);
+        assert_ne!(plan, ImportPlan::PreserveApocryphal);
+        assert!(format!("{plan:?}").contains("EstablishNewRoot"));
+        let continuation = Continuation {
+            bloodline: BloodlineId::generate(),
+            advance: BloodlineAdvanceId::generate(),
+        };
+        assert_eq!(continuation.clone(), continuation);
+        assert!(format!("{continuation:?}").contains("Continuation"));
+        assert!(StoreAudit::default().is_clean());
     }
 }

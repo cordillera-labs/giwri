@@ -12,6 +12,9 @@
 //! settled default is filled in and made explicit.
 //!
 //! - an omitted `reuse` becomes the explicit [`ReusePolicy::Never`] default;
+//! - an omitted `ambiguous_retry` becomes the explicit effective policy
+//!   [`Summon::effective_ambiguous_retry`] derives from declared
+//!   external-effect authority;
 //! - an omitted `policy` becomes the explicit *effective* policy — every
 //!   disposition class present, routed to the derived successors on
 //!   `resolved` and to nothing otherwise, exactly as
@@ -152,6 +155,15 @@ fn elaborated_summon_record(summon: &Summon, policy: &EffectivePolicy) -> Canoni
         CanonicalJson::string(summon.reuse.unwrap_or_default().keyword()),
     ));
 
+    // The effective policy is always recorded, whether declared or derived:
+    // the elaborated graph is what an instance executes, and recovery consults
+    // one value rather than re-deriving it. Which of the two produced it is a
+    // fact of the authored document, and stays in the normalized record.
+    members.push(member(
+        "ambiguous_retry",
+        CanonicalJson::string(summon.effective_ambiguous_retry().keyword()),
+    ));
+
     let default_runtime = Runtime::default();
     let runtime = summon.runtime.as_ref().unwrap_or(&default_runtime);
     members.push(member("runtime", runtime_record(runtime)));
@@ -252,7 +264,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.1.0\"\n",
         "\n",
         "[ritual]\n",
         "name = \"styled\"\n",
@@ -273,7 +285,7 @@ mod tests {
     /// tables, reordered keys, a differently ordered set, array-of-tables
     /// instead of an inline table, and different whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.1.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -314,9 +326,9 @@ mod tests {
     fn an_explicit_default_and_an_omitted_field_elaborate_identically() {
         use crate::document_identity::DocumentIdentity;
 
-        let omitted = "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
+        let omitted = "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
                         [ritual.summon.only]\ncommand = [\"true\"]\n";
-        let explicit = "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
+        let explicit = "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
                          [ritual.summon.only]\ncommand = [\"true\"]\nreuse = \"never\"\n";
 
         let omitted_digest = elaborated_graph_digest(&graph(omitted));
@@ -344,7 +356,7 @@ mod tests {
 
         let text = |slot: &str, target: &str| {
             format!(
-                "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n\
+                "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n\
                  [ritual.summon.a]\ncommand = [\"true\"]\n\
                  slots.tree = {{ path = \"{slot}\", kind = \"tree\" }}\n\
                  [ritual.summon.b]\ncommand = [\"true\"]\n\
@@ -381,7 +393,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_records_resolved_defaults_rather_than_absence() {
         let text = concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let record = rendered(&graph(text));
@@ -401,15 +413,70 @@ mod tests {
             "an omitted policy is elaborated to its explicit default: {record}"
         );
         assert!(
+            record.contains(r#""ambiguous_retry":"safe""#),
+            "a Summon with no declared external authority elaborates to safe: {record}"
+        );
+        assert!(
             !record.contains("\"after\""),
             "after is redundant with the edge list and is not repeated: {record}"
+        );
+    }
+
+    /// The elaborated record always states the *effective* policy, and the
+    /// authored/derived distinction that the normalized record keeps is exactly
+    /// the one this record deliberately drops — the same two-layer split
+    /// `reuse` already demonstrates, over a default that is derived rather than
+    /// constant.
+    #[test]
+    fn ambiguous_retry_elaborates_to_its_effective_value_however_it_was_reached() {
+        use crate::document_identity::DocumentIdentity;
+
+        let summon = |body: &str| {
+            format!(
+                "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n\
+                 [ritual.summon.only]\ncommand = [\"true\"]\n{body}"
+            )
+        };
+        let effectful = "runtime = { capabilities = [\"network\"] }\n";
+
+        // Derived unsafe and declared unsafe are one elaborated graph.
+        let derived = summon(effectful);
+        let declared = summon(&format!("{effectful}ambiguous_retry = \"unsafe\"\n"));
+        assert!(
+            rendered(&graph(&derived)).contains(r#""ambiguous_retry":"unsafe""#),
+            "declared network authority derives the conservative default"
+        );
+        assert_eq!(
+            elaborated_graph_digest(&graph(&derived)),
+            elaborated_graph_digest(&graph(&declared)),
+            "an explicit declaration equal to the derived value is the same graph"
+        );
+
+        let (derived_identity, _) = DocumentIdentity::compute(&derived).unwrap();
+        let (declared_identity, _) = DocumentIdentity::compute(&declared).unwrap();
+        assert_ne!(
+            derived_identity.normalized_definition(),
+            declared_identity.normalized_definition(),
+            "AR-03/AR-04: the authored document still records that it was declared"
+        );
+
+        // An override that contradicts the derived default reaches the record.
+        let overridden = summon(&format!("{effectful}ambiguous_retry = \"safe\"\n"));
+        assert!(
+            rendered(&graph(&overridden)).contains(r#""ambiguous_retry":"safe""#),
+            "an explicit safe override wins over the effectful default"
+        );
+        assert_ne!(
+            elaborated_graph_digest(&graph(&overridden)),
+            elaborated_graph_digest(&graph(&derived)),
+            "and the two resolve to different graphs"
         );
     }
 
     #[test]
     fn a_wired_pair_elaborates_its_edge_with_no_kind_discriminator() {
         let text = concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -428,7 +495,7 @@ mod tests {
     #[test]
     fn an_order_only_edge_elaborates_with_an_empty_binding_list() {
         let text = concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );
@@ -465,7 +532,7 @@ mod tests {
     #[test]
     fn edge_bindings_are_a_canonical_set_independent_of_authored_order() {
         let forward = concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",
@@ -475,7 +542,7 @@ mod tests {
             "]\n"
         );
         let reversed = concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",

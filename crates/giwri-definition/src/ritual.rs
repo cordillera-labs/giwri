@@ -12,6 +12,7 @@
 //! every [`SlotRef`] are captured as validated names awaiting graph
 //! elaboration.
 
+use crate::authored_duration::AuthoredDuration;
 use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
@@ -52,25 +53,152 @@ impl Keyword for ReusePolicy {
     }
 }
 
+/// Whether replay is permitted after a recorded Waking never produced an
+/// authoritative result.
+///
+/// The policy governs exactly one state — a Waking exists and its
+/// `WakingResult` is absent — and nothing else; a known terminal outcome stays
+/// under ordinary retry policy. See
+/// `docs/effect-ambiguity-and-retry-semantics.md`, AR-INV-02 and AR-INV-03.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AmbiguousRetry {
+    /// The author permits another Waking after an unknown prior outcome. This
+    /// is not a claim of exactly-once external effect (AR-INV-07).
+    Safe,
+    /// GIWRI must not assume the prior process did not execute, so automatic
+    /// replay is blocked. This does not assert that an effect occurred
+    /// (AR-INV-08).
+    Unsafe,
+}
+
+impl AmbiguousRetry {
+    /// The authored `ambiguous_retry` keyword this policy is written as, and
+    /// the spelling every canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Safe => "safe",
+            Self::Unsafe => "unsafe",
+        }
+    }
+
+    /// The policy a recorded keyword names, or `None` when it names none.
+    ///
+    /// Recovery reads the effective policy off the Waking that recorded it
+    /// rather than recomputing it from the definition, so the spelling has to
+    /// be readable as well as writable.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
+    }
+}
+
+impl Keyword for AmbiguousRetry {
+    const EXPECTED: &'static str = "\"safe\", \"unsafe\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "safe" => Some(Self::Safe),
+            "unsafe" => Some(Self::Unsafe),
+            _ => None,
+        }
+    }
+}
+
+/// Whether a granted capability can reach external mutable reality.
+///
+/// This is the whole of V1's effect classification. It says what a Waking was
+/// *authorized* to do, never what arbitrary code did with that authorization
+/// (AR-INV-01), so it stays a two-valued axis rather than growing toward an
+/// external-operation taxonomy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CapabilityClass {
+    /// Grants authority that may change mutable state outside the Waking's
+    /// private execution view.
+    EffectCapable,
+    /// Grants no authority beyond the private execution view, which is
+    /// replayable by construction.
+    Inert,
+}
+
+/// The closed V1 capability vocabulary.
+///
+/// The set is exactly `network`. Closing it is what makes the default
+/// `ambiguous_retry` derivable: an open string list could not be classified
+/// without guessing, and guessing is precisely what AR-INV-01 forbids. Widening
+/// the set is a schema-version change, not a parser relaxation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Capability {
+    Network,
+}
+
+impl Capability {
+    /// Every declarable capability, in the order the vocabulary is stated.
+    const ALL: [Self; 1] = [Self::Network];
+
+    /// The authored `capabilities` keyword this capability is written as, and
+    /// the spelling every canonical record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+        }
+    }
+
+    /// Whether granting this capability can reach external mutable reality.
+    #[must_use]
+    pub const fn class(self) -> CapabilityClass {
+        match self {
+            Self::Network => CapabilityClass::EffectCapable,
+        }
+    }
+}
+
+impl Keyword for Capability {
+    const EXPECTED: &'static str = "\"network\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|capability| capability.keyword() == value)
+    }
+}
+
+impl fmt::Display for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
 /// The V1 runtime/capability contract. The vocabulary is deliberately minimal
 /// and additive; nothing here is a resource-scheduling declaration yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Runtime {
-    pub capabilities: Vec<String>,
-    /// Authored timeout text. The duration grammar is not settled, so it is
-    /// preserved verbatim rather than interpreted here.
-    pub timeout: Option<String>,
+    pub capabilities: Vec<Capability>,
+    /// The authored wall-clock ceiling one Waking runs under.
+    ///
+    /// The duration grammar is settled in [`AuthoredDuration`] and enforced
+    /// here, at parse time: an executor must never be the layer that decides
+    /// what `"15m"` means.
+    pub timeout: Option<AuthoredDuration>,
 }
 
 impl Runtime {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let capabilities = match reader.optional("capabilities") {
-            Some(entry) => entry.strings()?,
+            Some(entry) => entry
+                .array()?
+                .iter()
+                .map(ValueReader::keyword)
+                .collect::<Result<Vec<_>>>()?,
             None => Vec::new(),
         };
         let timeout = match reader.optional("timeout") {
-            Some(entry) => Some(entry.string()?.to_owned()),
+            Some(entry) => Some(
+                AuthoredDuration::parse(entry.string()?)
+                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
+            ),
             None => None,
         };
         reader.finish()?;
@@ -95,6 +223,15 @@ impl AccessMode {
         match self {
             Self::Read => "read",
         }
+    }
+
+    /// The access mode a recorded keyword names, or `None` when it names none.
+    ///
+    /// A recorded `ResolvedInputSet` states how each input was exposed, and
+    /// reading that record back needs the same table that wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
     }
 }
 
@@ -140,6 +277,15 @@ impl BindingKind {
             Self::Scratch => "scratch",
             Self::Effect => "effect",
         }
+    }
+
+    /// The binding kind a recorded keyword names, or `None` when it names none.
+    ///
+    /// A recorded envelope states the scope kinds a Waking ran under, and
+    /// reading that envelope back needs the same table that wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
     }
 }
 
@@ -196,6 +342,15 @@ impl SlotKind {
             Self::Tree => "tree",
             Self::Collection => "collection",
         }
+    }
+
+    /// The slot kind a recorded keyword names, or `None` when it names none.
+    ///
+    /// A recorded `WakingResult` states each satisfied slot's kind, and
+    /// reading that record back needs the same table that wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
     }
 }
 
@@ -352,7 +507,13 @@ impl Disposition {
         }
     }
 
-    fn from_key(key: &str) -> Option<Self> {
+    /// The disposition a recorded key names, or `None` when it names none.
+    ///
+    /// The inverse of [`Self::key`], and public because a recorded terminal
+    /// fact read back from storage has to become this closed vocabulary again
+    /// without a second table of spellings existing to disagree with the first.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|class| class.key() == key)
     }
 }
@@ -394,6 +555,12 @@ pub struct Summon {
     /// declaring it: normalization must be able to tell an omitted field from
     /// an explicitly authored one.
     pub reuse: Option<ReusePolicy>,
+    /// `None` selects the derived default rather than declaring it. The
+    /// distinction is load-bearing beyond normalization: AR-03 and AR-04
+    /// require provenance to record that an *explicit* declaration authorized
+    /// or blocked replay, which is unrecoverable once a default is collapsed
+    /// into the authored fact.
+    pub ambiguous_retry: Option<AmbiguousRetry>,
     pub runtime: Option<Runtime>,
     pub inputs: Vec<InputEntry>,
     pub bindings: Vec<Binding>,
@@ -414,6 +581,10 @@ impl Summon {
             .collect::<Result<Vec<_>>>()?;
 
         let reuse = match reader.optional("reuse") {
+            Some(entry) => Some(entry.keyword()?),
+            None => None,
+        };
+        let ambiguous_retry = match reader.optional("ambiguous_retry") {
             Some(entry) => Some(entry.keyword()?),
             None => None,
         };
@@ -460,6 +631,7 @@ impl Summon {
         Ok(Self {
             command,
             reuse,
+            ambiguous_retry,
             runtime,
             inputs,
             bindings,
@@ -467,6 +639,43 @@ impl Summon {
             policy,
             after,
         })
+    }
+
+    /// Whether this Summon declares any authority capable of changing external
+    /// mutable reality.
+    ///
+    /// This is the one place effective external-effect authority is derived.
+    /// Two declarations grant it: an `effect` binding, and any capability whose
+    /// [`Capability::class`] is [`CapabilityClass::EffectCapable`]. Every other
+    /// declared authority stays inside the Waking's private execution view.
+    #[must_use]
+    pub fn has_external_effect_authority(&self) -> bool {
+        let effect_binding = self
+            .bindings
+            .iter()
+            .any(|binding| binding.kind == BindingKind::Effect);
+        let effect_capability = self.runtime.as_ref().is_some_and(|runtime| {
+            runtime
+                .capabilities
+                .iter()
+                .any(|capability| capability.class() == CapabilityClass::EffectCapable)
+        });
+        effect_binding || effect_capability
+    }
+
+    /// The [`AmbiguousRetry`] policy this Summon actually has.
+    ///
+    /// This is the one place the effective policy is derived: an explicit
+    /// declaration wins (AR-INV-06), and otherwise the default follows declared
+    /// external authority (AR-INV-05). Private execution is replayable by
+    /// construction; external mutation is replayable only by declaration.
+    #[must_use]
+    pub fn effective_ambiguous_retry(&self) -> AmbiguousRetry {
+        match self.ambiguous_retry {
+            Some(declared) => declared,
+            None if self.has_external_effect_authority() => AmbiguousRetry::Unsafe,
+            None => AmbiguousRetry::Safe,
+        }
     }
 }
 
@@ -650,6 +859,7 @@ fn claim_producer_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::authored_duration::AuthoredDurationError;
     use crate::document::RitualDocument;
     use crate::error::DefinitionError;
     use crate::name::{NameError, SlotRefError};
@@ -661,7 +871,7 @@ mod tests {
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.0.1\"\n[ritual]\n{body}\n");
+        let text = format!("giwri_schema = \"0.1.0\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
@@ -682,6 +892,7 @@ mod tests {
         let parsed = summon("").unwrap();
         assert_eq!(parsed.command, vec!["true".to_owned()]);
         assert_eq!(parsed.reuse, None);
+        assert_eq!(parsed.ambiguous_retry, None);
         assert_eq!(parsed.runtime, None);
         assert!(parsed.inputs.is_empty());
         assert!(parsed.bindings.is_empty());
@@ -838,8 +1049,27 @@ mod tests {
             .unwrap()
             .runtime
             .unwrap();
-        assert_eq!(parsed.capabilities, vec!["network".to_owned()]);
-        assert_eq!(parsed.timeout.as_deref(), Some("15m"));
+        assert_eq!(parsed.capabilities, vec![Capability::Network]);
+        assert_eq!(
+            parsed.timeout,
+            Some(AuthoredDuration::parse("15m").unwrap()),
+            "the authored ceiling is interpreted at parse time, never at execution time"
+        );
+
+        // The grammar is enforced here rather than left to an executor, and the
+        // rejection is located at the authored key that failed.
+        assert_eq!(
+            kind_of("runtime = { timeout = \"15\" }\n"),
+            DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::MissingUnit)
+        );
+        assert_eq!(
+            kind_of("runtime = { timeout = \"15d\" }\n"),
+            DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::UnknownUnit("d".to_owned()))
+        );
+        assert_eq!(
+            kind_of("runtime = { timeout = \"0s\" }\n"),
+            DefinitionErrorKind::InvalidTimeout(AuthoredDurationError::ZeroCount)
+        );
 
         assert_eq!(
             summon("runtime = {}\n").unwrap().runtime,
@@ -856,6 +1086,181 @@ mod tests {
                 expected: "a string",
                 found: "integer",
             }
+        );
+    }
+
+    /// The V1 capability set is exactly `{ network }`. A closed vocabulary is
+    /// what makes the `ambiguous_retry` default derivable at all, so an
+    /// unrecognized spelling is a located rejection naming the accepted set
+    /// rather than an inert declaration nothing can classify.
+    #[test]
+    fn the_capability_vocabulary_is_closed_at_exactly_network() {
+        assert_eq!(
+            summon("runtime = { capabilities = [\"network\"] }\n")
+                .unwrap()
+                .runtime
+                .unwrap()
+                .capabilities,
+            vec![Capability::Network]
+        );
+        assert!(
+            summon("runtime = { capabilities = [] }\n")
+                .unwrap()
+                .runtime
+                .unwrap()
+                .capabilities
+                .is_empty(),
+            "an explicitly empty capability list grants nothing"
+        );
+
+        for spelling in ["clock", "gpu", "Network", "network "] {
+            let rejected = summon(&format!(
+                "runtime = {{ capabilities = [\"{spelling}\"] }}\n"
+            ))
+            .err()
+            .unwrap();
+            assert_eq!(
+                (spelling, rejected.location()),
+                (spelling, "ritual.summon.only.runtime.capabilities[0]"),
+                "the rejection names the entry that failed, not the whole table"
+            );
+            assert_eq!(
+                (spelling, rejected.kind()),
+                (
+                    spelling,
+                    &DefinitionErrorKind::UnknownValue {
+                        value: spelling.to_owned(),
+                        expected: "\"network\"",
+                    }
+                ),
+                "the diagnostic enumerates the accepted set"
+            );
+        }
+
+        assert_eq!(
+            kind_of("runtime = { capabilities = [\"network\", 1] }\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            }
+        );
+        assert_eq!(Capability::Network.to_string(), "network");
+    }
+
+    /// `Capability` says what authority was granted, never what the process
+    /// did with it. Classification is therefore the whole of the M2 effect
+    /// surface: two values, and every declarable capability mapped onto one.
+    #[test]
+    fn every_capability_is_classified_by_whether_it_can_reach_external_reality() {
+        assert_eq!(Capability::Network.class(), CapabilityClass::EffectCapable);
+        for capability in Capability::ALL {
+            assert_eq!(
+                (capability, capability.class()),
+                (capability, CapabilityClass::EffectCapable),
+                "every V1 capability is classified, with no unclassified fallthrough"
+            );
+        }
+        assert_ne!(CapabilityClass::EffectCapable, CapabilityClass::Inert);
+        assert!(format!("{:?}", CapabilityClass::Inert).contains("Inert"));
+    }
+
+    /// The closed `ambiguous_retry` pair, and the distinction that survives
+    /// parsing: an omitted field is not an explicitly authored one, because
+    /// AR-03/AR-04 provenance must be able to say a declaration was explicit.
+    #[test]
+    fn ambiguous_retry_is_a_closed_pair_and_omission_is_not_declaration() {
+        assert_eq!(
+            summon("ambiguous_retry = \"safe\"\n")
+                .unwrap()
+                .ambiguous_retry,
+            Some(AmbiguousRetry::Safe)
+        );
+        assert_eq!(
+            summon("ambiguous_retry = \"unsafe\"\n")
+                .unwrap()
+                .ambiguous_retry,
+            Some(AmbiguousRetry::Unsafe)
+        );
+        assert_eq!(summon("").unwrap().ambiguous_retry, None);
+
+        assert_eq!(
+            kind_of("ambiguous_retry = \"maybe\"\n"),
+            DefinitionErrorKind::UnknownValue {
+                value: "maybe".to_owned(),
+                expected: "\"safe\", \"unsafe\"",
+            }
+        );
+        assert_eq!(
+            kind_of("ambiguous_retry = 1\n"),
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            }
+        );
+        assert_eq!(AmbiguousRetry::Safe.keyword(), "safe");
+        assert_eq!(AmbiguousRetry::Unsafe.keyword(), "unsafe");
+    }
+
+    /// AR-INV-05 and AR-INV-06, over the one function that derives the
+    /// effective policy: authority decides the default, and an explicit
+    /// declaration wins in both directions.
+    #[test]
+    fn the_effective_ambiguous_retry_follows_declared_authority_unless_overridden() {
+        let inert = "binding = [{ kind = \"create\", path = \"/dist/\" }]\n";
+        let effect_binding = "binding = [{ kind = \"effect\", path = \"/external/registry\" }]\n";
+        let network = "runtime = { capabilities = [\"network\"] }\n";
+
+        for (body, authority, expected) in [
+            // AR-01: private execution is replayable by construction.
+            ("", false, AmbiguousRetry::Safe),
+            (inert, false, AmbiguousRetry::Safe),
+            (
+                "runtime = { timeout = \"5m\" }\n",
+                false,
+                AmbiguousRetry::Safe,
+            ),
+            (
+                "runtime = { capabilities = [] }\n",
+                false,
+                AmbiguousRetry::Safe,
+            ),
+            // AR-02: any effect-capable authority makes the default unsafe.
+            (effect_binding, true, AmbiguousRetry::Unsafe),
+            (network, true, AmbiguousRetry::Unsafe),
+        ] {
+            let parsed = summon(body).unwrap();
+            assert_eq!(
+                (body, parsed.has_external_effect_authority()),
+                (body, authority)
+            );
+            assert_eq!((body, parsed.effective_ambiguous_retry()), (body, expected));
+        }
+
+        // AR-03: an explicit `safe` authorizes replay despite declared effects.
+        let overridden_safe =
+            summon(&format!("{effect_binding}ambiguous_retry = \"safe\"\n")).unwrap();
+        assert!(overridden_safe.has_external_effect_authority());
+        assert_eq!(
+            overridden_safe.effective_ambiguous_retry(),
+            AmbiguousRetry::Safe
+        );
+
+        // AR-04: an explicit `unsafe` is not silently reinterpreted merely
+        // because the sandbox would make replay mechanically safe.
+        let overridden_unsafe = summon("ambiguous_retry = \"unsafe\"\n").unwrap();
+        assert!(!overridden_unsafe.has_external_effect_authority());
+        assert_eq!(
+            overridden_unsafe.effective_ambiguous_retry(),
+            AmbiguousRetry::Unsafe
+        );
+
+        // An explicit declaration equal to the derived value still wins by the
+        // same rule; only the authored record can tell the two apart.
+        assert_eq!(
+            summon(&format!("{network}ambiguous_retry = \"unsafe\"\n"))
+                .unwrap()
+                .effective_ambiguous_retry(),
+            AmbiguousRetry::Unsafe
         );
     }
 
@@ -1315,7 +1720,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.0.1\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.1.0\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),

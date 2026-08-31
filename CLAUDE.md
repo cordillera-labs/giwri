@@ -29,7 +29,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/storage-and-execution-view-semantics.md` — CAS, execution views, storage boundaries
 - `docs/storage-validation-and-verification.md` — DRY verification law, shared-primitive architecture
 - `docs/persistence-schema-freeze-requirements.md` — schema freeze criteria and policy
-- `docs/definition-revision-store.md` — `giwri-lore` M1 store: revisions, registrations, snapshots, verify
+- `docs/definition-revision-store.md` — `giwri-lore` Ritual-history facade: project binding, derived selection, verify, one-way migration
 
 **History and identity:**
 - `docs/workflow-definition-lineage.md` — revision history, lineage, provenance
@@ -64,6 +64,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology
 - `docs/user-stories.md` — user stories
 - `docs/developer-tooling.md` — `giwri-dev` self-inspection interface
+- `docs/packaging-and-host-integration.md` — install layout, the sandbox helper's AppArmor profile, helper path resolution
 - `docs/lore.md` — lore guide (thematic prose rules)
 
 **Other project-root files:**
@@ -92,6 +93,15 @@ Read the relevant documents below before changing architecture, semantics, termi
 - For Rust changes, the final validation step must include the repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and the repository coverage gate defined by `scripts/coverage.sh`.
 - Plans should state explicit non-goals when adjacent architecture is intentionally excluded. Do not silently broaden a bounded plan into neighboring schema, terminology, storage, or execution work.
 - When a plan is complete, set `**Status:** Complete` only after all non-deferred checklist items and required validation are complete.
+
+## Agent worktree hygiene
+
+Build artifacts are the dominant disk cost of multi-agent work: each worktree's `target/` holds a full workspace build (~2 GiB), and `scripts/coverage.sh` adds a second instrumented build tree, so a worktree that ran the full gate holds roughly two complete builds. The host volume has limited headroom, and exhaustion fails builds mid-gate with misleading errors.
+
+- **Every agent working in a disposable worktree must run `cargo clean` after its final validation gate**, once its commit is made and before reporting completion.
+- A coordinator dispatching agents should check free disk before each dispatch and sweep first when below ~15 GiB.
+- Once a slice's branch is pushed and reviewed, remove the agent worktree entirely (`git worktree remove`), not merely its `target/`.
+- Do not point multiple concurrent agents at one shared `CARGO_TARGET_DIR`: concurrent cargo invocations serialize on the build-directory lock.
 
 ## Refactoring and shared invariants
 

@@ -1,211 +1,173 @@
-//! Located rejections the definition-revision store can report.
+//! Located rejections the Ritual-history facade can report.
 //!
-//! The store keeps durable historical facts, so "the store is broken" is never
-//! an acceptable diagnosis. Every rejection names the exact place that failed —
-//! a store-relative file path, and where the failure is inside a record, the
-//! record member that carried it — beside a kind that says what was wrong.
+//! The facade sits above two taxonomies that already exist and are already
+//! exhaustive: [`giwri_store::StoreError`] answers "the disk could not do
+//! that", and [`giwri_history::HistoryError`] answers "that history would be
+//! false". Neither is flattened into a string here, and neither is restated:
+//! [`LoreErrorKind::Storage`] and [`LoreErrorKind::History`] carry them whole
+//! and delegate their stable machine codes, so one invariant has one code
+//! whichever layer refused it.
+//!
+//! What remains in this enumeration is only what the *domain facade* itself
+//! decides: whether a project binding exists, whether a working document has an
+//! identity to compare, whether an author meant to record identical content,
+//! what a named selection expectation resolved to, and — for the one-way
+//! importer alone — whether the retired M1 layout could be read at all.
+//!
 //! The house style matches [`giwri_definition::DefinitionError`]: location and
 //! kind are carried separately and rendered as `"{location}: {kind}"`.
 
-use crate::revision_records::ProvenanceNoteError;
-use giwri_core::{
-    DefinitionRevisionId, DigestDomain, DigestError, LogicalPathError, ObservationIdError,
-};
-use giwri_definition::{IdentityError, NameError};
+use giwri_definition::IdentityError;
+use giwri_history::HistoryError;
+use giwri_store::StoreError;
 use std::fmt;
 
-/// What was wrong at one store location.
+/// What was wrong at one location.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LoreErrorKind {
-    /// No lore store has been created beneath the engine-private root yet.
+    /// No history store has been created beneath the engine-private root yet.
     StoreNotInitialized,
-    /// The operating system refused a read of a store path.
-    UnreadableStore(String),
-    /// The operating system refused a write, rename, or directory creation.
-    UnwritableStore(String),
-    /// A store directory holds an entry the layout does not define.
-    UnexpectedStoreEntry(String),
-    /// A durable record's bytes are not a well-formed store record.
-    MalformedRecordBytes(String),
-    /// A record declares the same member twice, which I-JSON forbids.
-    DuplicateRecordMember(String),
-    /// A record declares a member no reader of this record kind claims. The
-    /// record surface is closed: unknown members are never ignored.
-    UnknownRecordMember(String),
-    /// A member this record kind requires is absent.
-    MissingRecordMember,
-    /// A member that is only defined for a different record shape is present.
-    MisplacedRecordMember(String),
-    /// A member holds a value of the wrong JSON shape.
-    UnexpectedMemberShape {
-        expected: &'static str,
-        found: &'static str,
-    },
-    /// The record was written by a store format this build does not read.
-    UnsupportedRecordSchema(String),
-    /// A member holds a word outside its closed vocabulary.
-    UnknownVocabulary {
-        value: String,
-        expected: &'static str,
-    },
-    /// A member that must name an observation identity does not.
-    MalformedObservationIdentity(ObservationIdError),
-    /// A member that must name a content digest does not.
-    MalformedDigest(DigestError),
-    /// A digest is well-formed but belongs to another identity domain, so it
-    /// cannot be the identity this member carries.
-    UnexpectedDigestDomain {
-        expected: DigestDomain,
-        found: DigestDomain,
-    },
-    /// A member that must name a Ritual does not hold a valid authored name.
-    MalformedRitualName(NameError),
-    /// A member that must name the tracked document does not hold a portable
-    /// project-relative path.
-    MalformedTrackedPath(LogicalPathError),
-    /// A provenance note holds text the store cannot preserve exactly.
-    MalformedProvenanceNote(ProvenanceNoteError),
-    /// A keyed record's embedded identity does not agree with the storage key
-    /// that located it. A revision record stored under key `R1` must carry
-    /// `revision == R1`; a registration stored under key `L1` must carry
-    /// `lineage == L1`. Disagreement is a storage integrity failure.
-    StorageKeyMismatch { expected: String, found: String },
-    /// The bytes stored under a snapshot digest are not the bytes that digest
-    /// names. Content-addressed storage that fails to verify is an integrity
-    /// failure, never ordinary convergence.
-    SnapshotDigestMismatch,
-    /// A revision names a snapshot whose preserved bytes are absent. Execution
-    /// may proceed with unbound lineage; it may not proceed without the
-    /// definition.
-    MissingSnapshotPayload,
-    /// A revision identity already names different durable bytes. Revision
-    /// records are immutable: copies merge idempotently, rewrites do not.
-    ConflictingRevisionRecord,
-    /// A record declares an identity the definition it names does not actually
-    /// compute to. Every identity a revision record carries is derivable from
-    /// the definition, so a copied record's claims are recomputed rather than
-    /// believed.
-    RecordedIdentityMismatch(String),
-    /// A document is already tracked at this path.
-    RitualAlreadyTracked(String),
-    /// No tracked Ritual is registered at this path.
-    RitualNotTracked(String),
-    /// The head moved between reading it and writing against it. Concurrent
-    /// authors produce sibling revisions; they never overwrite each other.
-    ExpectedHeadMismatch {
-        expected: DefinitionRevisionId,
-        found: DefinitionRevisionId,
-    },
-    /// A revision was created against a parent identity the store never saw.
-    UnknownParentRevision(DefinitionRevisionId),
-    /// A pointer names a revision record that is not in the store.
-    MissingRevisionRecord(DefinitionRevisionId),
-    /// A revision participates in a parent-reference cycle. History must be
-    /// acyclic: a revision cannot be its own ancestor.
-    RevisionParentCycle(DefinitionRevisionId),
-    /// The working text is byte-identical to the head revision. An authoring
-    /// event for identical content is legal, but it must be deliberate.
-    IdenticalContent,
-    /// The working text is not a document, so it has no identity to record.
+    /// The working text is not a Ritual root document, so it has no identity to
+    /// record or compare.
     UnidentifiableDocument(IdentityError),
+    /// No project binding tracks this document, so there is no Grimoire to
+    /// record against.
+    RitualNotTracked(String),
+    /// The project binding names no default Bloodline, so an operation that
+    /// needs a maintained continuation has none to use.
+    NoDefaultBloodline(String),
+    /// The bound Bloodline exists but has recorded no selection at all, so
+    /// there is no Scion to build on.
+    BloodlineUnselected,
+    /// A named selection expectation is not what this Bloodline selects.
+    ExpectedScionMismatch {
+        expected: String,
+        found: Vec<String>,
+    },
+    /// The working definition is byte-identical to the revision the Bloodline
+    /// selects, and recording that authoring event must be explicit.
+    IdenticalContent,
+    /// The retired M1 layout is not present beneath this engine-private root.
+    LegacyStoreAbsent,
+    /// The retired M1 layout could not be read.
+    UnreadableLegacyStore(String),
+    /// The retired M1 layout holds an entry it never defined.
+    UnexpectedLegacyEntry(String),
+    /// A retired M1 record's bytes are not one of that layout's records.
+    MalformedLegacyRecord(String),
+    /// A retired M1 record's embedded identity disagrees with the storage key
+    /// that named it.
+    LegacyStorageKeyMismatch { expected: String, found: String },
+    /// A retired M1 preserved definition is absent.
+    MissingLegacyDefinition,
+    /// A retired M1 preserved definition is not the bytes its content digest
+    /// names.
+    LegacyDefinitionDigestMismatch,
+    /// The storage substrate refused, or could not answer.
+    Storage(StoreError),
+    /// The history domain refused: this record would make the history false.
+    History(HistoryError),
+}
+
+impl LoreErrorKind {
+    /// The stable machine name of this rejection.
+    ///
+    /// Wrapped rejections delegate rather than re-spelling a code, which is
+    /// what keeps `cross_grimoire_parent` one code rather than two.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::StoreNotInitialized => "store_not_initialized",
+            Self::UnidentifiableDocument(_) => "unidentifiable_document",
+            Self::RitualNotTracked(_) => "ritual_not_tracked",
+            Self::NoDefaultBloodline(_) => "no_default_bloodline",
+            Self::BloodlineUnselected => "bloodline_unselected",
+            Self::ExpectedScionMismatch { .. } => "expected_head_mismatch",
+            Self::IdenticalContent => "identical_content",
+            Self::LegacyStoreAbsent => "legacy_store_absent",
+            Self::UnreadableLegacyStore(_) => "unreadable_legacy_store",
+            Self::UnexpectedLegacyEntry(_) => "unexpected_legacy_entry",
+            Self::MalformedLegacyRecord(_) => "malformed_legacy_record",
+            Self::LegacyStorageKeyMismatch { .. } => "storage_key_mismatch",
+            Self::MissingLegacyDefinition => "missing_snapshot_payload",
+            Self::LegacyDefinitionDigestMismatch => "snapshot_digest_mismatch",
+            Self::Storage(error) => error.kind().code(),
+            Self::History(error) => error.code(),
+        }
+    }
 }
 
 impl fmt::Display for LoreErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::StoreNotInitialized => {
-                f.write_str("no definition-revision store has been initialized here")
+                f.write_str("no Ritual history store has been initialized here")
             }
-            Self::UnreadableStore(message) => write!(f, "could not read the store: {message}"),
-            Self::UnwritableStore(message) => write!(f, "could not write the store: {message}"),
-            Self::UnexpectedStoreEntry(name) => write!(
-                f,
-                "the store layout does not define an entry named '{name}'"
-            ),
-            Self::MalformedRecordBytes(reason) => {
-                write!(f, "the durable record is malformed: {reason}")
-            }
-            Self::DuplicateRecordMember(name) => {
-                write!(f, "the record declares the member '{name}' twice")
-            }
-            Self::UnknownRecordMember(name) => write!(
-                f,
-                "unknown record member '{name}'; the record surface is closed and does not ignore extras"
-            ),
-            Self::MissingRecordMember => f.write_str("required record member is missing"),
-            Self::MisplacedRecordMember(name) => write!(
-                f,
-                "record member '{name}' is not defined for this record's shape"
-            ),
-            Self::UnexpectedMemberShape { expected, found } => {
-                write!(f, "expected {expected}, found {found}")
-            }
-            Self::UnsupportedRecordSchema(schema) => write!(
-                f,
-                "record schema '{schema}' was written by a store format this build does not read"
-            ),
-            Self::UnknownVocabulary { value, expected } => {
-                write!(f, "unknown value '{value}'; expected {expected}")
-            }
-            Self::MalformedObservationIdentity(error) => write!(f, "{error}"),
-            Self::MalformedDigest(error) => write!(f, "{error}"),
-            Self::UnexpectedDigestDomain { expected, found } => write!(
-                f,
-                "expected a digest in the '{expected}' domain, found one in '{found}'"
-            ),
-            Self::MalformedRitualName(error) => write!(f, "{error}"),
-            Self::MalformedTrackedPath(error) => write!(f, "{error}"),
-            Self::MalformedProvenanceNote(error) => write!(f, "{error}"),
-            Self::StorageKeyMismatch { expected, found } => write!(
-                f,
-                "the record's embedded identity ({found}) does not match its storage key ({expected})"
-            ),
-            Self::SnapshotDigestMismatch => f.write_str(
-                "the preserved snapshot bytes are not the bytes their content digest names",
-            ),
-            Self::MissingSnapshotPayload => {
-                f.write_str("the revision's preserved definition text is missing from the store")
-            }
-            Self::ConflictingRevisionRecord => f.write_str(
-                "a different record is already stored under this revision identity; revisions are immutable",
-            ),
-            Self::RecordedIdentityMismatch(member) => write!(
-                f,
-                "the record's '{member}' is not what the definition it names computes to; a revision record's identities are derived, never taken on trust"
-            ),
-            Self::RitualAlreadyTracked(path) => {
-                write!(f, "a Ritual is already tracked at '{path}'")
-            }
-            Self::RitualNotTracked(path) => write!(f, "no Ritual is tracked at '{path}'"),
-            Self::ExpectedHeadMismatch { expected, found } => write!(
-                f,
-                "the tracked head is {found}, not the expected {expected}; re-read the head and create a sibling revision"
-            ),
-            Self::UnknownParentRevision(revision) => {
-                write!(f, "the store holds no revision {revision} to build on")
-            }
-            Self::MissingRevisionRecord(revision) => {
-                write!(f, "the store holds no record for revision {revision}")
-            }
-            Self::RevisionParentCycle(revision) => write!(
-                f,
-                "revision {revision} participates in a parent-reference cycle; history must be acyclic"
-            ),
-            Self::IdenticalContent => f.write_str(
-                "the working definition is byte-identical to the head revision; recording an authoring event for identical content must be explicit",
-            ),
             Self::UnidentifiableDocument(error) => {
                 write!(f, "the working definition has no identity to record: {error}")
             }
+            Self::RitualNotTracked(path) => write!(
+                f,
+                "no project binding tracks '{path}'; a Grimoire is consumed through a [ritual.<alias>] table in giwri.toml"
+            ),
+            Self::NoDefaultBloodline(alias) => write!(
+                f,
+                "the binding '{alias}' names no default_bloodline, and this operation maintains a continuation"
+            ),
+            Self::BloodlineUnselected => f.write_str(
+                "this Bloodline has recorded no selection, so it nominates no Scion to build on",
+            ),
+            Self::ExpectedScionMismatch { expected, found } => write!(
+                f,
+                "this Bloodline selects {}, not the expected {expected}; re-read the Scion and record against it",
+                render_list(found)
+            ),
+            Self::IdenticalContent => f.write_str(
+                "the working definition is byte-identical to the Scion; recording an authoring event for identical content must be explicit",
+            ),
+            Self::LegacyStoreAbsent => {
+                f.write_str("no retired M1 definition-revision layout is present here")
+            }
+            Self::UnreadableLegacyStore(message) => {
+                write!(f, "could not read the retired M1 layout: {message}")
+            }
+            Self::UnexpectedLegacyEntry(name) => write!(
+                f,
+                "the retired M1 layout does not define an entry named '{name}'"
+            ),
+            Self::MalformedLegacyRecord(reason) => {
+                write!(f, "the retired M1 record is malformed: {reason}")
+            }
+            Self::LegacyStorageKeyMismatch { expected, found } => write!(
+                f,
+                "the record's embedded identity ({found}) does not match its storage key ({expected})"
+            ),
+            Self::MissingLegacyDefinition => f.write_str(
+                "the revision's preserved definition text is missing from the retired M1 layout",
+            ),
+            Self::LegacyDefinitionDigestMismatch => f.write_str(
+                "the preserved definition bytes are not the bytes their content digest names",
+            ),
+            Self::Storage(error) => error.fmt(f),
+            Self::History(error) => error.fmt(f),
         }
     }
 }
 
-/// The outcome of any store operation.
-pub type LoreResult<T> = std::result::Result<T, LoreError>;
+/// Renders a claimant list so one rival and several read the same way.
+fn render_list(values: &[String]) -> String {
+    if values.is_empty() {
+        return "nothing".to_owned();
+    }
+    values.join(", ")
+}
 
-/// A rejection of a store operation, located at the store path — and where
-/// applicable the record member — that failed.
+/// A rejection, located at the thing that failed.
+///
+/// A wrapped [`StoreError`] or [`HistoryError`] already carries its own
+/// location; this one names the facade operation's subject — the tracked path,
+/// the binding alias, the engine-private root — so a caller can say which
+/// request it refused as well as why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoreError {
     location: String,
@@ -221,8 +183,6 @@ impl LoreError {
         }
     }
 
-    /// The store-relative path, and where applicable the record member, that
-    /// failed.
     #[must_use]
     pub fn location(&self) -> &str {
         &self.location
@@ -231,6 +191,12 @@ impl LoreError {
     #[must_use]
     pub const fn kind(&self) -> &LoreErrorKind {
         &self.kind
+    }
+
+    /// The stable machine name of the rejection.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
     }
 }
 
@@ -242,198 +208,48 @@ impl fmt::Display for LoreError {
 
 impl std::error::Error for LoreError {}
 
+impl From<StoreError> for LoreError {
+    fn from(error: StoreError) -> Self {
+        Self::new(error.location().to_owned(), LoreErrorKind::Storage(error))
+    }
+}
+
+impl From<HistoryError> for LoreError {
+    fn from(error: HistoryError) -> Self {
+        Self::new(error.location().to_owned(), LoreErrorKind::History(error))
+    }
+}
+
+impl From<giwri_history::HistoryOperationError> for LoreError {
+    fn from(error: giwri_history::HistoryOperationError) -> Self {
+        match error {
+            giwri_history::HistoryOperationError::Storage(error) => error.into(),
+            giwri_history::HistoryOperationError::History(error) => error.into(),
+        }
+    }
+}
+
+/// The result of any facade operation that can be refused.
+pub type LoreResult<T> = Result<T, LoreError>;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::revision_records::ProvenanceNote;
-    use giwri_core::{ContentDigest, LogicalPath};
-    use giwri_definition::{DocumentIdentity, Name};
-    use std::str::FromStr as _;
-
-    /// A stable pair of revision identities to render into messages.
-    fn revisions() -> (DefinitionRevisionId, DefinitionRevisionId) {
-        let expected = DefinitionRevisionId::generate();
-        let found = DefinitionRevisionId::generate();
-        assert_ne!(expected, found, "generated identities must be distinct");
-        (expected, found)
-    }
-
-    fn malformed_identity() -> ObservationIdError {
-        DefinitionRevisionId::from_str("not-a-uuid").expect_err("rejects a non-UUID")
-    }
-
-    fn malformed_digest() -> DigestError {
-        ContentDigest::from_str("not-a-digest").expect_err("rejects a non-digest")
-    }
-
-    fn malformed_name() -> NameError {
-        Name::new("").expect_err("rejects an empty name")
-    }
-
-    fn malformed_path() -> LogicalPathError {
-        LogicalPath::new("/absolute").expect_err("rejects an absolute path")
-    }
-
-    fn malformed_note() -> ProvenanceNoteError {
-        ProvenanceNote::new("").expect_err("rejects an empty note")
-    }
+    use giwri_definition::DocumentIdentity;
+    use giwri_history::{HistoryErrorKind, HistoryOperationError};
+    use giwri_store::StoreErrorKind;
 
     fn unidentifiable() -> IdentityError {
-        DocumentIdentity::compute("this is not a document").expect_err("rejects non-documents")
+        DocumentIdentity::compute("not a document").expect_err("that text has no identity")
     }
 
+    /// Every facade rejection this crate decides for itself renders exactly.
     #[test]
-    fn every_layout_and_record_kind_has_a_stable_message() {
+    fn every_facade_kind_has_a_stable_message() {
         let cases = [
             (
                 LoreErrorKind::StoreNotInitialized,
-                "no definition-revision store has been initialized here".to_owned(),
-            ),
-            (
-                LoreErrorKind::UnreadableStore("no such file".to_owned()),
-                "could not read the store: no such file".to_owned(),
-            ),
-            (
-                LoreErrorKind::UnwritableStore("read-only".to_owned()),
-                "could not write the store: read-only".to_owned(),
-            ),
-            (
-                LoreErrorKind::UnexpectedStoreEntry("notes.txt".to_owned()),
-                "the store layout does not define an entry named 'notes.txt'".to_owned(),
-            ),
-            (
-                LoreErrorKind::MalformedRecordBytes("expected '{'".to_owned()),
-                "the durable record is malformed: expected '{'".to_owned(),
-            ),
-            (
-                LoreErrorKind::DuplicateRecordMember("lineage".to_owned()),
-                "the record declares the member 'lineage' twice".to_owned(),
-            ),
-            (
-                LoreErrorKind::UnknownRecordMember("mood".to_owned()),
-                "unknown record member 'mood'; the record surface is closed and does not ignore extras".to_owned(),
-            ),
-            (
-                LoreErrorKind::MissingRecordMember,
-                "required record member is missing".to_owned(),
-            ),
-            (
-                LoreErrorKind::MisplacedRecordMember("stray_field".to_owned()),
-                "record member 'stray_field' is not defined for this record's shape".to_owned(),
-            ),
-            (
-                LoreErrorKind::UnexpectedMemberShape {
-                    expected: "a string",
-                    found: "an array",
-                },
-                "expected a string, found an array".to_owned(),
-            ),
-            (
-                LoreErrorKind::UnsupportedRecordSchema("lore/v9".to_owned()),
-                "record schema 'lore/v9' was written by a store format this build does not read"
-                    .to_owned(),
-            ),
-            (
-                LoreErrorKind::UnknownVocabulary {
-                    value: "loose".to_owned(),
-                    expected: "'bound' or 'unbound'",
-                },
-                "unknown value 'loose'; expected 'bound' or 'unbound'".to_owned(),
-            ),
-        ];
-
-        for (kind, message) in cases {
-            assert_eq!(kind.to_string(), message);
-        }
-    }
-
-    #[test]
-    fn every_content_and_operation_kind_has_a_stable_message() {
-        let (expected, found) = revisions();
-        let cases = [
-            (
-                LoreErrorKind::MalformedObservationIdentity(malformed_identity()),
-                malformed_identity().to_string(),
-            ),
-            (
-                LoreErrorKind::MalformedDigest(malformed_digest()),
-                malformed_digest().to_string(),
-            ),
-            (
-                LoreErrorKind::UnexpectedDigestDomain {
-                    expected: DigestDomain::DefinitionText,
-                    found: DigestDomain::NormalizedDefinition,
-                },
-                "expected a digest in the 'definition-text' domain, found one in 'normalized-definition'".to_owned(),
-            ),
-            (
-                LoreErrorKind::MalformedRitualName(malformed_name()),
-                malformed_name().to_string(),
-            ),
-            (
-                LoreErrorKind::MalformedTrackedPath(malformed_path()),
-                malformed_path().to_string(),
-            ),
-            (
-                LoreErrorKind::MalformedProvenanceNote(malformed_note()),
-                malformed_note().to_string(),
-            ),
-            (
-                LoreErrorKind::StorageKeyMismatch {
-                    expected: "abc".to_owned(),
-                    found: "xyz".to_owned(),
-                },
-                "the record's embedded identity (xyz) does not match its storage key (abc)"
-                    .to_owned(),
-            ),
-            (
-                LoreErrorKind::SnapshotDigestMismatch,
-                "the preserved snapshot bytes are not the bytes their content digest names"
-                    .to_owned(),
-            ),
-            (
-                LoreErrorKind::MissingSnapshotPayload,
-                "the revision's preserved definition text is missing from the store".to_owned(),
-            ),
-            (
-                LoreErrorKind::ConflictingRevisionRecord,
-                "a different record is already stored under this revision identity; revisions are immutable".to_owned(),
-            ),
-            (
-                LoreErrorKind::RecordedIdentityMismatch("normalized_definition".to_owned()),
-                "the record's 'normalized_definition' is not what the definition it names computes to; a revision record's identities are derived, never taken on trust".to_owned(),
-            ),
-            (
-                LoreErrorKind::RitualAlreadyTracked("ci.toml".to_owned()),
-                "a Ritual is already tracked at 'ci.toml'".to_owned(),
-            ),
-            (
-                LoreErrorKind::RitualNotTracked("ci.toml".to_owned()),
-                "no Ritual is tracked at 'ci.toml'".to_owned(),
-            ),
-            (
-                LoreErrorKind::ExpectedHeadMismatch { expected, found },
-                format!(
-                    "the tracked head is {found}, not the expected {expected}; re-read the head and create a sibling revision"
-                ),
-            ),
-            (
-                LoreErrorKind::UnknownParentRevision(expected),
-                format!("the store holds no revision {expected} to build on"),
-            ),
-            (
-                LoreErrorKind::MissingRevisionRecord(expected),
-                format!("the store holds no record for revision {expected}"),
-            ),
-            (
-                LoreErrorKind::RevisionParentCycle(expected),
-                format!(
-                    "revision {expected} participates in a parent-reference cycle; history must be acyclic"
-                ),
-            ),
-            (
-                LoreErrorKind::IdenticalContent,
-                "the working definition is byte-identical to the head revision; recording an authoring event for identical content must be explicit".to_owned(),
+                "no Ritual history store has been initialized here".to_owned(),
             ),
             (
                 LoreErrorKind::UnidentifiableDocument(unidentifiable()),
@@ -442,30 +258,151 @@ mod tests {
                     unidentifiable()
                 ),
             ),
+            (
+                LoreErrorKind::RitualNotTracked("ci.toml".to_owned()),
+                concat!(
+                    "no project binding tracks 'ci.toml'; a Grimoire is consumed through a ",
+                    "[ritual.<alias>] table in giwri.toml"
+                )
+                .to_owned(),
+            ),
+            (
+                LoreErrorKind::NoDefaultBloodline("ci".to_owned()),
+                concat!(
+                    "the binding 'ci' names no default_bloodline, and this operation maintains ",
+                    "a continuation"
+                )
+                .to_owned(),
+            ),
+            (
+                LoreErrorKind::BloodlineUnselected,
+                "this Bloodline has recorded no selection, so it nominates no Scion to build on"
+                    .to_owned(),
+            ),
+            (
+                LoreErrorKind::ExpectedScionMismatch {
+                    expected: "R1".to_owned(),
+                    found: vec!["R2".to_owned(), "R3".to_owned()],
+                },
+                concat!(
+                    "this Bloodline selects R2, R3, not the expected R1; re-read the Scion and ",
+                    "record against it"
+                )
+                .to_owned(),
+            ),
+            (
+                LoreErrorKind::IdenticalContent,
+                concat!(
+                    "the working definition is byte-identical to the Scion; recording an ",
+                    "authoring event for identical content must be explicit"
+                )
+                .to_owned(),
+            ),
         ];
-
         for (kind, message) in cases {
             assert_eq!(kind.to_string(), message);
         }
     }
 
+    /// A Bloodline that resolves to nothing still renders a sentence rather
+    /// than an empty gap where the claimants would be.
     #[test]
-    fn errors_render_their_location_beside_their_kind() {
-        let error = LoreError::new(
-            "lore/rituals/head",
-            LoreErrorKind::RitualNotTracked("ci.toml".to_owned()),
+    fn an_expectation_against_a_bloodline_that_selects_nothing_still_reads() {
+        assert_eq!(
+            LoreErrorKind::ExpectedScionMismatch {
+                expected: "R1".to_owned(),
+                found: Vec::new(),
+            }
+            .to_string(),
+            "this Bloodline selects nothing, not the expected R1; re-read the Scion and record against it"
+        );
+    }
+
+    /// The one-way importer's own rejections. They are separate from the
+    /// facade's because they describe a layout nothing writes any more.
+    #[test]
+    fn every_retired_layout_kind_has_a_stable_message() {
+        let cases = [
+            (
+                LoreErrorKind::LegacyStoreAbsent,
+                "no retired M1 definition-revision layout is present here",
+            ),
+            (
+                LoreErrorKind::UnreadableLegacyStore("no such file".to_owned()),
+                "could not read the retired M1 layout: no such file",
+            ),
+            (
+                LoreErrorKind::UnexpectedLegacyEntry("notes.txt".to_owned()),
+                "the retired M1 layout does not define an entry named 'notes.txt'",
+            ),
+            (
+                LoreErrorKind::MalformedLegacyRecord("expected '{'".to_owned()),
+                "the retired M1 record is malformed: expected '{'",
+            ),
+            (
+                LoreErrorKind::LegacyStorageKeyMismatch {
+                    expected: "A".to_owned(),
+                    found: "B".to_owned(),
+                },
+                "the record's embedded identity (B) does not match its storage key (A)",
+            ),
+            (
+                LoreErrorKind::MissingLegacyDefinition,
+                "the revision's preserved definition text is missing from the retired M1 layout",
+            ),
+            (
+                LoreErrorKind::LegacyDefinitionDigestMismatch,
+                "the preserved definition bytes are not the bytes their content digest names",
+            ),
+        ];
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// A wrapped rejection is carried whole: it keeps the other taxonomy's own
+    /// words and its own code, rather than being restated here.
+    #[test]
+    fn a_wrapped_rejection_keeps_the_taxonomy_that_owns_it() {
+        let storage = StoreError::new("store/objects/ab", StoreErrorKind::MissingContent);
+        let history = HistoryError::new("grimoire:x", HistoryErrorKind::CrossGrimoireParent);
+
+        let from_storage = LoreError::from(storage.clone());
+        assert_eq!(from_storage.location(), "store/objects/ab");
+        assert_eq!(from_storage.code(), "missing_content");
+        assert_eq!(
+            from_storage.to_string(),
+            format!("store/objects/ab: {storage}")
         );
 
-        assert_eq!(error.location(), "lore/rituals/head");
+        let from_history = LoreError::from(history.clone());
+        assert_eq!(from_history.location(), "grimoire:x");
+        assert_eq!(from_history.code(), "cross_grimoire_parent");
+        assert_eq!(from_history.to_string(), format!("grimoire:x: {history}"));
+
+        // A composed history operation carries both possibilities, and each
+        // reaches the taxonomy it belongs to unchanged.
         assert_eq!(
-            error.kind(),
-            &LoreErrorKind::RitualNotTracked("ci.toml".to_owned())
+            LoreError::from(HistoryOperationError::Storage(storage)).code(),
+            "missing_content"
         );
         assert_eq!(
-            error.to_string(),
-            "lore/rituals/head: no Ritual is tracked at 'ci.toml'"
+            LoreError::from(HistoryOperationError::History(history)).code(),
+            "cross_grimoire_parent"
         );
+    }
+
+    #[test]
+    fn errors_render_their_location_beside_their_kind() {
+        let error = LoreError::new("ci.toml", LoreErrorKind::IdenticalContent);
+        assert_eq!(error.location(), "ci.toml");
+        assert_eq!(error.kind(), &LoreErrorKind::IdenticalContent);
+        assert_eq!(error.code(), "identical_content");
+        assert!(error.to_string().starts_with("ci.toml: "));
         assert_eq!(error.clone(), error);
-        assert!(format!("{error:?}").contains("RitualNotTracked"));
+        assert!(format!("{error:?}").contains("IdenticalContent"));
+        // It is an ordinary error, so `?` and reporting machinery work on it.
+        let boxed: Box<dyn std::error::Error> = Box::new(error);
+        assert!(boxed.to_string().contains("byte-identical"));
     }
 }

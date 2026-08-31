@@ -8,6 +8,7 @@
 //! spawning a process.
 
 use crate::document_loading::FileArgs;
+use crate::why_execution_command::RecordedQuestion;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -32,13 +33,13 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// For `validate`/`inspect`/`why`: the tracked `giwri.toml` project
-    /// configuration file, parsed and validated when given (V1 static
-    /// analysis of a Ritual document does not otherwise depend on it). For
-    /// `ritual` subcommands: the project root directory the
-    /// definition-revision store is rooted under, defaulting to the current
-    /// directory — this flag names a different kind of thing for that
-    /// command group.
+    /// For `validate`/`inspect` and the static `why` questions: the tracked
+    /// `giwri.toml` project configuration file, parsed and validated when
+    /// given (V1 static analysis of a Ritual document does not otherwise
+    /// depend on it). For `ritual`, `awaken`, `capture`, `publish`, and the
+    /// recorded-history `why` questions: the project root directory the
+    /// engine substrate is rooted under, defaulting to the current directory
+    /// — this flag names a different kind of thing for those.
     #[arg(long, global = true)]
     pub project: Option<PathBuf>,
 
@@ -46,7 +47,7 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Debug, PartialEq, Subcommand)]
 pub enum Command {
     /// Parse and graph-validate a Ritual root document.
     Validate {
@@ -59,7 +60,16 @@ pub enum Command {
         #[command(flatten)]
         file: FileArgs,
     },
-    /// Explain why a static fact about a Ritual root document holds.
+    /// Explain why a fact holds: a static fact about a Ritual root document,
+    /// or a recorded execution fact of the project's durable history.
+    ///
+    /// `subcommand_precedence_over_arg` is what lets both halves share one
+    /// question family. The static questions name a Ritual document ahead of
+    /// the question; the execution questions name none at all, because they
+    /// read recorded history rather than a definition. Without it the
+    /// optional document positional would swallow `waking`/`activation`/
+    /// `input-conflict` as a filename.
+    #[command(subcommand_precedence_over_arg = true)]
     Why {
         #[command(flatten)]
         file: FileArgs,
@@ -73,6 +83,37 @@ pub enum Command {
         #[command(subcommand)]
         action: RitualCommand,
     },
+    /// Parse, validate, and execute a Ritual root document's declared
+    /// entries against the project's engine substrate.
+    Awaken {
+        /// The Ritual root document to execute.
+        path: PathBuf,
+        /// The declared entry to activate. Required when the Ritual declares
+        /// more than one; repeatable to select several.
+        #[arg(long = "entry")]
+        entry: Vec<String>,
+        /// Stream one `EventEnvelope` NDJSON line per authoritative
+        /// execution fact as it is recorded, ending with the same terminal
+        /// envelope `--json` alone would print.
+        #[arg(long)]
+        events: bool,
+        /// Run every Waking without kernel-enforced isolation. The default
+        /// is the real sandbox; this is an explicit, recorded fallback.
+        #[arg(long)]
+        unsandboxed: bool,
+    },
+    /// Preserve the mutable project root's current state as one immutable,
+    /// durably recorded observation.
+    Capture,
+    /// Apply an already-preserved immutable tree to an external mutable
+    /// filesystem in safe, create-only mode.
+    Publish {
+        /// The tree to publish.
+        tree_digest: String,
+        /// The external destination to publish to.
+        #[arg(long = "to")]
+        to: PathBuf,
+    },
 }
 
 /// One operation against the definition-revision store for a tracked Ritual.
@@ -83,39 +124,49 @@ pub enum Command {
 /// project* that document lives, and one plain positional path keeps that one
 /// unambiguous. [`Self::Verify`] names no document at all — it audits the
 /// whole store, which the `--project` root already identifies.
-#[derive(Debug, Subcommand)]
+#[derive(Debug, PartialEq, Subcommand)]
 pub enum RitualCommand {
-    /// Register a Ritual's current definition and start its lineage.
+    /// Establish a Ritual's history and a maintained continuation through it.
     Track {
         /// The Ritual root document to track.
         path: PathBuf,
-        /// The name to register the tracked Ritual under.
+        /// The label to establish the Ritual history under.
         #[arg(long)]
         name: String,
+        /// What is known about this operation.
+        #[arg(long)]
+        note: Option<String>,
     },
-    /// Show whether the working definition matches its last recorded
-    /// revision.
+    /// Show whether the working definition matches the revision its
+    /// continuation currently selects.
     Status {
         /// The Ritual root document to report on.
         path: PathBuf,
     },
-    /// Record a new definition revision and its relationship to its
-    /// parent(s).
+    /// Record a new revision and, separately, select it.
     Record {
         /// The Ritual root document to record.
         path: PathBuf,
-        /// The exact revision expected at the current head. Defaults to the
-        /// head read when this command starts; a stale value is refused
-        /// rather than silently overwritten.
+        /// The exact revision the author observed as selected. Defaults to
+        /// whatever is selected when this command starts. A stale value still
+        /// records the revision — the authoring observation is true either
+        /// way — and governs only the selection.
         #[arg(long = "expect-head", value_name = "REVISION_ID")]
         expect_head: Option<String>,
         /// Record an authoring event even when nothing about the definition
-        /// changed since the head revision.
+        /// changed since the selected revision.
         #[arg(long)]
         allow_identical: bool,
+        /// Proceed from a stale observed selection, knowingly leaving the
+        /// continuation with rival claimants to settle.
+        #[arg(long = "accept-rival")]
+        accept_rival: bool,
+        /// What is known about this operation.
+        #[arg(long)]
+        note: Option<String>,
     },
-    /// Preserve the exact working definition as an unbound revision:
-    /// raw-edited history kept, head unmoved.
+    /// Preserve the exact working definition as a revision whose placement in
+    /// history is unresolved: raw-edited history kept, nothing selected.
     Snapshot {
         /// The Ritual root document to preserve.
         path: PathBuf,
@@ -128,11 +179,11 @@ pub enum RitualCommand {
     Import {
         /// The definition to import.
         path: PathBuf,
-        /// Establish the definition as the root of a new local lineage
-        /// instead of preserving it apocryphal.
+        /// Establish the definition as the root of a new history with a
+        /// maintained continuation, instead of preserving it apocryphal.
         #[arg(long = "new-root", requires = "name")]
         new_root: bool,
-        /// The name to register the new lineage under. Required with
+        /// The label to establish the new history under. Required with
         /// `--new-root`.
         #[arg(long)]
         name: Option<String>,
@@ -140,12 +191,21 @@ pub enum RitualCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Audit the store: every revision decodable, every preserved definition
-    /// present and byte-true.
+    /// Read the retired pre-M2 layout once and record an equivalent history.
+    Migrate,
+    /// Verify everything the project holds: every admission's content present
+    /// and byte-true, every record decodable, every history invariant intact.
     Verify,
 }
 
-#[derive(Debug, Subcommand)]
+/// One question the `why` family answers.
+///
+/// The first three are settled by static analysis of one Ritual document, and
+/// name it. The last three are settled by the project's recorded execution
+/// history alone, and name no document: re-elaborating a definition to explain
+/// a fact that was already recorded would be answering from something other
+/// than what happened.
+#[derive(Debug, PartialEq, Subcommand)]
 pub enum WhyQuestion {
     /// Why a derived edge exists between two named producers.
     Edge { producer: String, consumer: String },
@@ -153,6 +213,58 @@ pub enum WhyQuestion {
     Summon { name: String },
     /// Which upstream dispositions would leave a Summon skipped.
     SkippedIf { name: String },
+    /// What the recorded facts of one physical attempt say.
+    Waking { id: String },
+    /// Where the recorded facts leave one Activation.
+    Activation { id: String },
+    /// The deterministic witness of one Activation's input contradiction.
+    InputConflict { id: String },
+}
+
+/// One question about a validated Ritual document, narrowed away from the
+/// recorded-history questions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticQuestion<'a> {
+    /// Why a derived edge exists between two named producers.
+    Edge {
+        producer: &'a str,
+        consumer: &'a str,
+    },
+    /// Why a Summon is placed in the plan.
+    Summon(&'a str),
+    /// Which upstream dispositions would leave a Summon skipped.
+    SkippedIf(&'a str),
+}
+
+/// Which half of the `why` family a parsed question belongs to.
+///
+/// The two halves read different things — one a Ritual document, the other the
+/// project's recorded history — and they read the same `--project` flag as
+/// different kinds of path. Splitting them once, here, is what keeps either
+/// half from carrying an arm for a question it cannot answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyTarget<'a> {
+    /// Answered from recorded execution facts, about the named identity.
+    Recorded(RecordedQuestion, &'a str),
+    /// Answered from one Ritual document's static analysis.
+    Static(StaticQuestion<'a>),
+}
+
+impl WhyQuestion {
+    /// Which half of the family this question belongs to, and what it names.
+    #[must_use]
+    pub fn target(&self) -> WhyTarget<'_> {
+        match self {
+            Self::Edge { producer, consumer } => {
+                WhyTarget::Static(StaticQuestion::Edge { producer, consumer })
+            }
+            Self::Summon { name } => WhyTarget::Static(StaticQuestion::Summon(name)),
+            Self::SkippedIf { name } => WhyTarget::Static(StaticQuestion::SkippedIf(name)),
+            Self::Waking { id } => WhyTarget::Recorded(RecordedQuestion::Waking, id),
+            Self::Activation { id } => WhyTarget::Recorded(RecordedQuestion::Activation, id),
+            Self::InputConflict { id } => WhyTarget::Recorded(RecordedQuestion::InputConflict, id),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +287,9 @@ mod tests {
                     WhyQuestion::Edge { .. } => "edge",
                     WhyQuestion::Summon { .. } => "summon",
                     WhyQuestion::SkippedIf { .. } => "skipped-if",
+                    WhyQuestion::Waking { .. } => "waking",
+                    WhyQuestion::Activation { .. } => "activation",
+                    WhyQuestion::InputConflict { .. } => "input-conflict",
                 }
             ),
             Command::Ritual { action } => format!(
@@ -185,10 +300,22 @@ mod tests {
                     RitualCommand::Record { .. } => "record",
                     RitualCommand::Snapshot { .. } => "snapshot",
                     RitualCommand::Import { .. } => "import",
+                    RitualCommand::Migrate => "migrate",
                     RitualCommand::Verify => "verify",
                 }
             ),
+            Command::Awaken { .. } => "awaken".to_owned(),
+            Command::Capture => "capture".to_owned(),
+            Command::Publish { .. } => "publish".to_owned(),
         }
+    }
+
+    /// The one-way migration names no document: it reads whatever retired
+    /// layout the project root already has.
+    #[test]
+    fn ritual_migrate_names_no_document() {
+        let cli = Cli::try_parse_from(["giwri", "ritual", "migrate"]).unwrap();
+        assert_eq!(shape(&cli.command), "ritual.migrate");
     }
 
     #[test]
@@ -214,6 +341,60 @@ mod tests {
         assert_eq!(shape(&cli.command), "inspect");
     }
 
+    /// Renders which half of the `why` family a question narrows to and what
+    /// it names, for a plain string comparison — the same reason [`shape`] is
+    /// a string rather than a matched pattern.
+    fn narrowed(question: &WhyQuestion) -> String {
+        match question.target() {
+            WhyTarget::Static(StaticQuestion::Edge { producer, consumer }) => {
+                format!("static edge {producer} {consumer}")
+            }
+            WhyTarget::Static(StaticQuestion::Summon(name)) => format!("static summon {name}"),
+            WhyTarget::Static(StaticQuestion::SkippedIf(name)) => {
+                format!("static skipped-if {name}")
+            }
+            WhyTarget::Recorded(recorded, id) => {
+                format!("recorded {} {id}", recorded.location())
+            }
+        }
+    }
+
+    /// Both halves of the family narrow to the half that can answer them, and
+    /// each carries exactly what it names.
+    #[test]
+    fn every_why_question_narrows_to_the_half_that_answers_it() {
+        let named = |value: &str| value.to_owned();
+        let cases: Vec<(WhyQuestion, &str)> = vec![
+            (
+                WhyQuestion::Edge {
+                    producer: named("a"),
+                    consumer: named("b"),
+                },
+                "static edge a b",
+            ),
+            (WhyQuestion::Summon { name: named("a") }, "static summon a"),
+            (
+                WhyQuestion::SkippedIf { name: named("a") },
+                "static skipped-if a",
+            ),
+            (
+                WhyQuestion::Waking { id: named("i") },
+                "recorded why.waking i",
+            ),
+            (
+                WhyQuestion::Activation { id: named("i") },
+                "recorded why.activation i",
+            ),
+            (
+                WhyQuestion::InputConflict { id: named("i") },
+                "recorded why.input-conflict i",
+            ),
+        ];
+        for (question, expected) in cases {
+            assert_eq!(narrowed(&question), expected);
+        }
+    }
+
     #[test]
     fn why_parses_every_question_shape() {
         let edge = Cli::try_parse_from(["giwri", "why", "r.toml", "edge", "a", "b"]).unwrap();
@@ -225,6 +406,29 @@ mod tests {
         let skipped_if =
             Cli::try_parse_from(["giwri", "why", "r.toml", "skipped-if", "a"]).unwrap();
         assert_eq!(shape(&skipped_if.command), "why.skipped-if");
+    }
+
+    /// The execution questions name no Ritual document, so the `why`
+    /// positional must not swallow the question keyword.
+    ///
+    /// That the document positional really is left unfilled is settled where
+    /// it matters — `execute` answers these questions without ever resolving
+    /// one — and this establishes the parse that makes it possible.
+    #[test]
+    fn why_parses_every_recorded_history_question_without_a_document() {
+        for (argument, shape_name) in [
+            ("waking", "why.waking"),
+            ("activation", "why.activation"),
+            ("input-conflict", "why.input-conflict"),
+        ] {
+            let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
+            assert_eq!(shape(&cli.command), shape_name);
+        }
+
+        // And the document positional still parses ahead of a static question.
+        let static_question =
+            Cli::try_parse_from(["giwri", "why", "r.toml", "summon", "build"]).unwrap();
+        assert_eq!(shape(&static_question.command), "why.summon");
     }
 
     #[test]
@@ -305,5 +509,70 @@ mod tests {
     #[test]
     fn ritual_track_requires_a_name() {
         assert!(Cli::try_parse_from(["giwri", "ritual", "track", "r.toml"]).is_err());
+    }
+
+    #[test]
+    fn awaken_parses_a_path_repeated_entries_and_the_unsandboxed_flag() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "awaken",
+            "r.toml",
+            "--entry",
+            "a",
+            "--entry",
+            "b",
+            "--unsandboxed",
+        ])
+        .unwrap();
+        assert_eq!(shape(&cli.command), "awaken");
+        assert_eq!(
+            cli.command,
+            Command::Awaken {
+                path: PathBuf::from("r.toml"),
+                entry: vec!["a".to_owned(), "b".to_owned()],
+                events: false,
+                unsandboxed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn awaken_json_and_events_both_parse_at_the_clap_level() {
+        // `--json` and `--events` sit at different parser levels (global vs.
+        // subcommand-local), so clap cannot express their conflict; `execute`
+        // enforces it instead, as a usage error, the same way `FileArgs`
+        // does for its own two-forms-at-once case.
+        let cli = Cli::try_parse_from(["giwri", "--json", "awaken", "r.toml", "--events"]).unwrap();
+        assert!(cli.json);
+        assert_eq!(
+            cli.command,
+            Command::Awaken {
+                path: PathBuf::from("r.toml"),
+                entry: Vec::new(),
+                events: true,
+                unsandboxed: false,
+            }
+        );
+    }
+
+    #[test]
+    fn capture_parses_with_no_further_arguments() {
+        let cli = Cli::try_parse_from(["giwri", "--project", "p", "capture"]).unwrap();
+        assert_eq!(shape(&cli.command), "capture");
+        assert_eq!(cli.command, Command::Capture);
+    }
+
+    #[test]
+    fn publish_parses_a_tree_digest_and_a_destination() {
+        let cli =
+            Cli::try_parse_from(["giwri", "publish", "tree:blake3:ab", "--to", "out"]).unwrap();
+        assert_eq!(shape(&cli.command), "publish");
+        assert_eq!(
+            cli.command,
+            Command::Publish {
+                tree_digest: "tree:blake3:ab".to_owned(),
+                to: PathBuf::from("out"),
+            }
+        );
     }
 }

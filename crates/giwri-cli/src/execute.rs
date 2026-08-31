@@ -29,7 +29,7 @@
 //! stays visible however the command it preceded turns out.
 
 use crate::capture_warning_report::{capture_warnings, warning_line};
-use crate::cli::{Cli, Command, WhyQuestion};
+use crate::cli::{Cli, Command, StaticQuestion, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
 use crate::error_code;
@@ -44,7 +44,7 @@ use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, Machin
 use serde::Serialize;
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const EXIT_SUCCESS: u8 = 0;
@@ -149,9 +149,58 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
             };
         }
+        Command::Awaken {
+            path,
+            entry,
+            events,
+            unsandboxed,
+        } => {
+            if cli.json && *events {
+                let _ = writeln!(err, "--json and --events cannot both be given");
+                return ExitCode::from(EXIT_USAGE);
+            }
+            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            return report_awaken(
+                cli.json,
+                &project_root,
+                path,
+                entry,
+                *events,
+                *unsandboxed,
+                out,
+                err,
+            );
+        }
+        Command::Capture => {
+            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            return report_capture(cli.json, &project_root, out, err);
+        }
+        Command::Publish { tree_digest, to } => {
+            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+            return match crate::publish_command::run(cli.json, &project_root, tree_digest, to) {
+                Ok((rendered, sound)) => {
+                    let _ = writeln!(out, "{rendered}");
+                    ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+                }
+                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+            };
+        }
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
-        Command::Why { file, question } => (file, DocumentCommand::Why(question)),
+        // The `why` family splits here rather than downstream. A
+        // recorded-history question names no Ritual document and reads
+        // `--project` as the project root the engine substrate lives beneath,
+        // exactly as `awaken`/`capture`/`publish` do; a static question names
+        // one document and reads `--project` as a `giwri.toml`. Those are two
+        // different flags wearing one spelling, so they are told apart before
+        // either is resolved.
+        Command::Why { file, question } => match question.target() {
+            WhyTarget::Recorded(recorded, id) => {
+                let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+                return report_recorded_why(cli.json, &project_root, recorded, id, out, err);
+            }
+            WhyTarget::Static(question) => (file, DocumentCommand::Why(question)),
+        },
     };
 
     // The one Ritual document path is resolved here, beside clap's own usage
@@ -195,7 +244,138 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
 enum DocumentCommand<'a> {
     Validate,
     Inspect,
-    Why(&'a WhyQuestion),
+    Why(StaticQuestion<'a>),
+}
+
+/// Executes a Ritual and reports it, streaming NDJSON events as each
+/// authoritative fact is recorded when `events` was given.
+///
+/// `--events` implies the machine-readable envelope for its final line, so
+/// one flag decides both the stream and the terminal rendering.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "this is the `awaken` invocation itself: the project root, the document, the \
+              selected entries, both output modes, and the two streams it writes to. \
+              Grouping them behind a struct would only give the same argument list \
+              another name."
+)]
+fn report_awaken(
+    json: bool,
+    project_root: &Path,
+    path: &Path,
+    entry: &[String],
+    events: bool,
+    unsandboxed: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let render_json = json || events;
+    let mut warnings = Vec::new();
+    // For the execution surface `--project` is the project root, not a
+    // configuration file, and the root's `giwri.toml` is optional here: an
+    // absent configuration means no Capture boundary and nothing to warn
+    // about, while one that is present but will not load fails the
+    // invocation exactly as `capture` refuses it — before any execution
+    // begins. When it does load, its useless Capture narrowings seed the
+    // warning channel [`crate::awaken_command::run`] appends to.
+    let config_path = project_root.join("giwri.toml");
+    if config_path.exists() {
+        match load_project(&config_path) {
+            Ok(config) => warnings = capture_warnings(&config),
+            Err(error) => return report_error(&error, render_json, warnings, out, err),
+        }
+    }
+    let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
+    let result = crate::awaken_command::run(
+        project_root,
+        path,
+        entry,
+        unsandboxed,
+        events_sink,
+        &mut warnings,
+    );
+    render_awaken_result(render_json, result, warnings, out, err)
+}
+
+/// [`report_awaken`]'s rendering half, taking the already-computed result and
+/// warnings rather than performing the run itself.
+///
+/// Split out so this half — the warning discipline this whole crate shares
+/// (stderr for humans, the `warnings` array either envelope for machines,
+/// unconditional on success or failure) — is directly testable against
+/// synthetic warnings, without a test needing a real shadowed sandbox helper
+/// installed on the machine running the suite to exercise it.
+fn render_awaken_result(
+    render_json: bool,
+    result: Result<(crate::awaken_command::AwakenPayload, bool), GiwriError>,
+    warnings: Vec<MachineWarning>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if !render_json {
+        for warning in &warnings {
+            let _ = writeln!(err, "{}", warning_line(warning));
+        }
+    }
+    match result {
+        Ok((payload, sound)) => {
+            let rendered = render_success(render_json, warnings, payload, |payload| {
+                crate::awaken_command::render_summary(payload)
+            });
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+        }
+        Err(error) => report_error(&error, render_json, warnings, out, err),
+    }
+}
+
+/// Runs `giwri capture` and reports it, surfacing the Capture-configuration
+/// warnings the command itself derives from the project root's `giwri.toml`
+/// through the warning discipline this whole crate shares: `warning:` lines
+/// on stderr in human mode, and the envelope's `warnings` array — the error
+/// envelope's as much as the success envelope's — under `--json`.
+fn report_capture(
+    json: bool,
+    project_root: &Path,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let mut warnings = Vec::new();
+    let result = crate::capture_command::run(json, project_root, &mut warnings);
+    if !json {
+        for warning in &warnings {
+            let _ = writeln!(err, "{}", warning_line(warning));
+        }
+    }
+    match result {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, json, warnings, out, err),
+    }
+}
+
+/// Answers one recorded-history `why` question and reports it.
+///
+/// It carries no warnings: those come from a `giwri.toml` Capture boundary,
+/// and this half of the family reads `--project` as the project root the
+/// engine substrate lives beneath rather than as that file.
+fn report_recorded_why(
+    json: bool,
+    project_root: &Path,
+    question: crate::why_execution_command::RecordedQuestion,
+    id: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match crate::why_execution_command::run(json, project_root, question, id) {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, json, Vec::new(), out, err),
+    }
 }
 
 fn report_parse_error(
@@ -280,19 +460,19 @@ fn run_command(
         DocumentCommand::Why(question) => {
             let loaded = load(path)?;
             match question {
-                WhyQuestion::Edge { producer, consumer } => {
+                StaticQuestion::Edge { producer, consumer } => {
                     let answer = explain_edge(&loaded.graph, producer, consumer)?;
                     Ok(render_success(json, warnings, answer, |answer| {
                         render_edge(answer)
                     }))
                 }
-                WhyQuestion::Summon { name } => {
+                StaticQuestion::Summon(name) => {
                     let answer = explain_summon(&loaded.graph, &loaded.plan, name)?;
                     Ok(render_success(json, warnings, answer, |answer| {
                         render_summon(answer)
                     }))
                 }
-                WhyQuestion::SkippedIf { name } => {
+                StaticQuestion::SkippedIf(name) => {
                     let answer = explain_skipped_if(&loaded.graph, name)?;
                     Ok(render_success(json, warnings, answer, |answer| {
                         render_skipped_if(answer)
@@ -430,7 +610,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.0.1\"\n");
+        let broken_project = fixture("giwri_schema = \"0.1.0\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -445,7 +625,7 @@ mod tests {
     #[test]
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let project = fixture("giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n");
+        let project = fixture("giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -460,7 +640,7 @@ mod tests {
     /// A `giwri.toml` whose `exclude` entry refines none of its `include`
     /// entries: valid path-scope algebra that narrows nothing.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+        "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n",
         "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
     );
 
@@ -555,7 +735,7 @@ mod tests {
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -566,7 +746,7 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -706,5 +886,601 @@ mod tests {
             assert_eq!(error.location(), "argv[1]");
             assert_eq!(error.kind(), &CliErrorKind::NonUtf8Argument);
         }
+    }
+
+    /// A project set up the way an author's would be: a `giwri.toml` and a
+    /// tiny two-Summon Ritual document, both used by `awaken`/`capture`.
+    fn awaken_project() -> (tempfile::TempDir, String) {
+        let directory = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            directory.path().join("giwri.toml"),
+            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        let ritual = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        );
+        let path = directory.path().join("r.toml");
+        std::fs::write(&path, ritual).unwrap();
+        (directory, path.to_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn awaken_reports_a_human_summary_and_exits_success() {
+        let (project, ritual) = awaken_project();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// The one warning `awaken` itself can raise: the packaged sandbox helper
+    /// shadowing a development build. It cannot be reached through a real
+    /// installed helper in this suite (that would need a package installed at
+    /// a fixed, non-user-writable system path), so this exercises the same
+    /// rendering seam `report_awaken` itself calls, with a synthetic warning
+    /// standing in for one `giwri-sandbox`'s resolution would have produced.
+    /// `awaken_command`'s own tests cover the resolution that produces it.
+    #[test]
+    fn a_shadowed_sandbox_helper_warns_on_stderr_and_rides_the_json_warnings_array() {
+        use crate::sandbox_warning_report::shadowed_helper_warning;
+        use giwri_sandbox::ShadowedHelper;
+
+        let shadow = ShadowedHelper::new(
+            "/usr/lib/giwri/giwri-sandbox-helper",
+            "/build/target/debug/giwri-sandbox-helper",
+        );
+        let warning = shadowed_helper_warning(&shadow);
+        let payload = crate::awaken_command::AwakenPayload {
+            entries: vec!["build".to_owned()],
+            sandbox: "linux-namespaces".to_owned(),
+            visits: Vec::new(),
+        };
+
+        let mut human_out = Vec::new();
+        let mut human_err = Vec::new();
+        let human_status = render_awaken_result(
+            false,
+            Ok((payload.clone(), true)),
+            vec![warning.clone()],
+            &mut human_out,
+            &mut human_err,
+        );
+        let human_stderr = String::from_utf8(human_err).unwrap();
+        assert_eq!(human_stderr, format!("{}\n", warning_line(&warning)));
+        assert!(human_stderr.contains("/usr/lib/giwri/giwri-sandbox-helper"));
+        assert!(human_stderr.contains("/build/target/debug/giwri-sandbox-helper"));
+        assert_eq!(
+            format!("{human_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let mut json_out = Vec::new();
+        let mut json_err = Vec::new();
+        let json_status = render_awaken_result(
+            true,
+            Ok((payload.clone(), true)),
+            vec![warning.clone()],
+            &mut json_out,
+            &mut json_err,
+        );
+        let json_stdout = String::from_utf8(json_out).unwrap();
+        assert!(
+            String::from_utf8(json_err).unwrap().is_empty(),
+            "--json reports on stdout only"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert_eq!(value["warnings"][0]["code"], "sandbox_helper_shadowed");
+        assert_eq!(
+            value["warnings"][0]["location"],
+            "/usr/lib/giwri/giwri-sandbox-helper"
+        );
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        // Absent entirely when nothing was shadowed, and stdout is then
+        // byte-identical to a run that never had a warning channel at all.
+        let mut bare_out = Vec::new();
+        let mut bare_err = Vec::new();
+        let bare_status = render_awaken_result(
+            true,
+            Ok((payload, true)),
+            Vec::new(),
+            &mut bare_out,
+            &mut bare_err,
+        );
+        let bare_stdout = String::from_utf8(bare_out).unwrap();
+        assert!(String::from_utf8(bare_err).unwrap().is_empty());
+        let bare_value: serde_json::Value = serde_json::from_str(&bare_stdout).unwrap();
+        assert!(
+            bare_value.get("warnings").is_none(),
+            "an empty warnings array is omitted"
+        );
+        assert_eq!(
+            format!("{bare_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+        assert_ne!(
+            json_stdout, bare_stdout,
+            "the warning does change stdout when present, only exit status is untouched"
+        );
+    }
+
+    #[test]
+    fn awaken_streams_ndjson_events_and_ends_with_the_terminal_envelope() {
+        let (project, ritual) = awaken_project();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+            "--events",
+        ]);
+        // Exactly one NDJSON event line, then the pretty-printed terminal
+        // envelope: `--events` uses the same `--json`-shaped envelope for
+        // its last line, and a pretty envelope spans several lines.
+        let (first_line, rest) = stdout.split_once('\n').expect("at least two lines");
+        let event: serde_json::Value = serde_json::from_str(first_line).unwrap();
+        assert_eq!(event["kind"], "waking_terminal");
+        let envelope: serde_json::Value = serde_json::from_str(rest).unwrap();
+        assert_eq!(envelope["protocol_version"], 1);
+        assert_eq!(envelope["payload"]["visits"][0]["disposition"], "resolved");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn awaken_refuses_json_and_events_together_as_a_usage_error() {
+        let (project, ritual) = awaken_project();
+        assert_usage_error(
+            &[
+                "giwri",
+                "--project",
+                project.path().to_str().unwrap(),
+                "--json",
+                "awaken",
+                &ritual,
+                "--events",
+            ],
+            "--json and --events",
+        );
+    }
+
+    #[test]
+    fn awaken_reports_a_machine_error_envelope_and_exits_failure_when_a_summon_does_not_resolve() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        let ritual = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"false\"]\n",
+        );
+        let path = project.path().join("r.toml");
+        std::fs::write(&path, ritual).unwrap();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            path.to_str().unwrap(),
+            "--unsandboxed",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            value["payload"]["visits"][0]["disposition"],
+            "execution_failed"
+        );
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn awaken_reports_a_located_error_for_an_unreadable_document() {
+        let (project, _) = awaken_project();
+        let missing = project.path().join("absent.toml");
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            missing.to_str().unwrap(),
+        ]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("could not read the file"));
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    /// The recorded-history half of the `why` family reads `--project` as the
+    /// project root and names no Ritual document, and its rejections are
+    /// reported exactly the way the static half's are.
+    #[test]
+    fn why_over_recorded_execution_facts_reports_through_the_ordinary_envelopes() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let (_, _, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        // The identity to ask about comes from the recorded history itself.
+        let (activations, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "activation",
+            "not-an-identity",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&activations).unwrap();
+        assert_eq!(value["error"]["code"], "malformed_observation_id");
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "why", "waking", "unreadable"]);
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("why.waking:"), "stderr was {stderr:?}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+
+        let (conflict, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "why",
+            "input-conflict",
+            "not-an-identity",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&conflict).unwrap();
+        assert_eq!(value["error"]["code"], "malformed_observation_id");
+    }
+
+    /// One recorded-history question answered successfully, all the way
+    /// through the argument parser and the ordinary success report.
+    ///
+    /// The identity it asks about comes from the streamed execution events, so
+    /// the test names nothing the run did not itself record.
+    #[test]
+    fn why_over_recorded_facts_answers_through_the_command_surface() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let (events, _, _) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+            "--events",
+        ]);
+        let first_line = events.split_once('\n').expect("at least one event").0;
+        let activation =
+            serde_json::from_str::<serde_json::Value>(first_line).unwrap()["detail"]["activation"]
+                .as_str()
+                .expect("the event names the Activation it reports")
+                .to_owned();
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "why", "activation", &activation]);
+        assert!(stderr.is_empty(), "stderr was {stderr:?}");
+        assert!(
+            stdout.starts_with(&format!("activation {activation}:")),
+            "{stdout}"
+        );
+        assert!(stdout.contains("frontier state 'resolved'"), "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn capture_reports_a_human_summary_and_exits_success() {
+        let (project, _) = awaken_project();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        assert!(stdout.starts_with("captured:"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn capture_reports_a_machine_error_envelope_when_the_project_configuration_is_unreadable() {
+        let project = tempfile::TempDir::new().unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        assert!(stderr.is_empty());
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "unreadable_file");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    /// `capture` parses the very `giwri.toml` that carries a useless
+    /// narrowing, so the warning it implies must surface exactly the way the
+    /// static commands surface it: a `warning:` stderr line in human mode,
+    /// and the envelope's `warnings` array under `--json` — with the exit
+    /// code untouched either way.
+    #[test]
+    fn capture_surfaces_a_useless_narrowing_in_both_modes() {
+        let (project, _) = awaken_project();
+        std::fs::write(project.path().join("giwri.toml"), USELESS_NARROWING).unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "capture"]);
+        assert!(
+            stderr.starts_with("warning: capture.exclude[0]:"),
+            "human mode prints the warning ahead of the report: {stderr:?}"
+        );
+        assert!(stdout.starts_with("captured:"), "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let (json_stdout, json_stderr, json_status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture"]);
+        assert!(json_stderr.is_empty(), "--json reports on stdout only");
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
+        assert!(
+            value["payload"]["tree"]
+                .as_str()
+                .unwrap()
+                .starts_with("tree:")
+        );
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// `awaken` reads `--project` as the project root, and that root's
+    /// `giwri.toml` is the same configuration `capture` narrows by — so a
+    /// useless narrowing it carries is seeded into `awaken`'s own warning
+    /// channel and rides its envelope.
+    #[test]
+    fn awaken_seeds_capture_warnings_from_the_project_root_configuration() {
+        let (project, ritual) = awaken_project();
+        std::fs::write(project.path().join("giwri.toml"), USELESS_NARROWING).unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert!(
+            stderr.starts_with("warning: capture.exclude[0]:"),
+            "human mode prints the warning ahead of the report: {stderr:?}"
+        );
+        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
+            "a warning never shifts the exit code"
+        );
+
+        let (json_stdout, json_stderr, json_status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        assert!(json_stderr.is_empty(), "--json reports on stdout only");
+        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
+        assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
+        assert_eq!(value["payload"]["visits"][0]["disposition"], "resolved");
+        assert_eq!(
+            format!("{json_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// The execution surface treats a project root's `giwri.toml` as
+    /// optional: an absent configuration means no Capture narrowing and no
+    /// warnings, never a refusal — `awaken` needs no configuration at all.
+    #[test]
+    fn awaken_without_a_project_configuration_runs_with_no_warnings() {
+        let project = tempfile::TempDir::new().unwrap();
+        let ritual = concat!(
+            "giwri_schema = \"0.1.0\"\n\n",
+            "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        );
+        let path = project.path().join("r.toml");
+        std::fs::write(&path, ritual).unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            path.to_str().unwrap(),
+            "--unsandboxed",
+        ]);
+        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stderr.is_empty(),
+            "an absent configuration warns of nothing"
+        );
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    /// A `giwri.toml` that is present but will not load fails the `awaken`
+    /// invocation the same way it fails `capture`: the existing load error
+    /// speaks, before any execution begins.
+    #[test]
+    fn awaken_refuses_a_project_configuration_that_will_not_load() {
+        let (project, ritual) = awaken_project();
+        std::fs::write(project.path().join("giwri.toml"), "giwri_schema = ").unwrap();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--unsandboxed",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "syntax");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn publish_reports_a_human_summary_and_exits_success_when_created() {
+        let (project, _) = awaken_project();
+        let (capture_stdout, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        let tree =
+            serde_json::from_str::<serde_json::Value>(&capture_stdout).unwrap()["payload"]["tree"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        let destination = tempfile::TempDir::new().unwrap();
+        let target = destination.path().join("out");
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "publish",
+            &tree,
+            "--to",
+            target.to_str().unwrap(),
+        ]);
+        assert!(stdout.starts_with("published: created"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn publish_exits_failure_when_the_destination_collides_without_erroring() {
+        let (project, _) = awaken_project();
+        let (capture_stdout, _, _) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+        ]);
+        let tree =
+            serde_json::from_str::<serde_json::Value>(&capture_stdout).unwrap()["payload"]["tree"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        let destination = tempfile::TempDir::new().unwrap();
+        std::fs::write(destination.path().join("giwri.toml"), "occupied").unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "publish",
+            &tree,
+            "--to",
+            destination.path().to_str().unwrap(),
+        ]);
+        assert!(stdout.starts_with("refused:"), "{stdout}");
+        assert!(stderr.is_empty());
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+    }
+
+    #[test]
+    fn publish_exits_failure_on_a_malformed_tree_digest() {
+        let (project, _) = awaken_project();
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "publish",
+            "not-a-digest",
+            "--to",
+            "out",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "malformed_tree_digest");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
     }
 }

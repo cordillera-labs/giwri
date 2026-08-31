@@ -1,0 +1,372 @@
+//! The replaceable boundary itself: what a sandbox is, what it yields, and
+//! what kind of thing produced it.
+//!
+//! [`SandboxKind`] is the load-bearing part of this module. Every Waking
+//! records the kind it ran under, because a sandboxed run and an unsandboxed
+//! one are different execution envelopes and comparing them without saying so
+//! quietly breaks the comparability contract. There is no variant meaning
+//! "sandboxed if the host allowed it": unavailability is refusal, never
+//! degradation, and the two implementations are separately constructed by a
+//! caller who has decided which one it wants.
+
+#[cfg(target_os = "linux")]
+use crate::failure::SandboxError;
+#[cfg(target_os = "linux")]
+use crate::spec::SandboxSpec;
+use std::fmt;
+use std::time::Duration;
+
+#[cfg(target_os = "linux")]
+use crate::failure::{Unavailability, UnavailableReason};
+#[cfg(target_os = "linux")]
+use crate::protocol::{decode_report, payload_started};
+#[cfg(target_os = "linux")]
+use crate::supervision::{RunOutcome, Supervised};
+
+/// What kind of isolation a Waking actually ran under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SandboxKind {
+    /// Linux user, mount, PID, IPC, UTS and optionally network namespaces, a
+    /// pivoted private root, and an enforced Landlock ruleset.
+    LinuxNamespaces,
+    /// No kernel-enforced isolation at all. A development convenience, never a
+    /// supported deployment mode.
+    Unsandboxed,
+}
+
+impl SandboxKind {
+    /// Both kinds, strongest first.
+    pub const ALL: [Self; 2] = [Self::LinuxNamespaces, Self::Unsandboxed];
+
+    /// The stable wire spelling of this kind, which is what a Waking records.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::LinuxNamespaces => "linux-namespaces",
+            Self::Unsandboxed => "unsandboxed",
+        }
+    }
+
+    /// The kind a wire spelling names, or `None` when it names none.
+    #[must_use]
+    pub fn from_keyword(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.keyword() == value)
+    }
+
+    /// Whether the operating system, rather than convention, enforced the
+    /// execution-view contract.
+    #[must_use]
+    pub const fn is_kernel_enforced(self) -> bool {
+        matches!(self, Self::LinuxNamespaces)
+    }
+}
+
+impl fmt::Display for SandboxKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
+/// How a Waking that existed came to an end.
+///
+/// Setup and spawn failures are deliberately absent: they are
+/// [`SandboxError`]s, because a Waking that never started is not a Waking that
+/// ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalOutcome {
+    /// The payload chose its own exit status.
+    Exited {
+        /// The status it chose.
+        code: i32,
+    },
+    /// The payload, or the sandbox around it, was terminated by a signal.
+    Signalled {
+        /// The signal number.
+        signal: i32,
+    },
+    /// The wall-clock ceiling was reached and everything in the sandbox was
+    /// killed.
+    TimedOut {
+        /// The ceiling that was reached.
+        limit: Duration,
+    },
+}
+
+impl fmt::Display for TerminalOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Exited { code } => write!(f, "exited {code}"),
+            Self::Signalled { signal } => write!(f, "signalled {signal}"),
+            Self::TimedOut { limit } => write!(f, "timed out after {}ms", limit.as_millis()),
+        }
+    }
+}
+
+/// A launched sandbox, waiting to report how it ended.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub struct SandboxHandle {
+    kind: SandboxKind,
+    limit: Duration,
+    supervised: Supervised,
+}
+
+#[cfg(target_os = "linux")]
+impl SandboxHandle {
+    /// The handle onto a supervised helper, whose report carries the terminal
+    /// fact.
+    pub(crate) const fn of_helper(supervised: Supervised, limit: Duration) -> Self {
+        Self {
+            kind: SandboxKind::LinuxNamespaces,
+            limit,
+            supervised,
+        }
+    }
+
+    /// The handle onto a payload supervised directly, with no isolation
+    /// between it and the engine.
+    pub(crate) const fn of_payload(supervised: Supervised, limit: Duration) -> Self {
+        Self {
+            kind: SandboxKind::Unsandboxed,
+            limit,
+            supervised,
+        }
+    }
+
+    /// What kind of isolation this Waking is running under.
+    #[must_use]
+    pub const fn kind(&self) -> SandboxKind {
+        self.kind
+    }
+
+    /// The engine-visible process identifier of the sandbox, which is the
+    /// stage-1 helper for a real sandbox and the payload itself otherwise.
+    #[must_use]
+    pub const fn pid(&self) -> u32 {
+        self.supervised.pid()
+    }
+
+    /// Waits for the sandbox to end, killing everything in it if the
+    /// wall-clock ceiling is reached first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the setup or spawn failure the sandbox reported, or an
+    /// [`SandboxError::Unavailable`] when a real sandbox ended without a
+    /// report this build can read — whether it announced a foreign protocol,
+    /// or died before its payload-started marker, which is setup's death and
+    /// never a Waking's terminal fact.
+    pub fn wait(self) -> Result<TerminalOutcome, SandboxError> {
+        let kind = self.kind;
+        let limit = self.limit;
+        let outcome = self.supervised.wait().map_err(unwaitable)?;
+
+        if kind == SandboxKind::Unsandboxed {
+            return Ok(direct_outcome(&outcome, limit));
+        }
+
+        // A report is believed whenever it can be read, whatever status the
+        // helper exited with: the helper's own status is an implementation
+        // detail of the composition, while the report is the recorded fact.
+        if let Ok(report) = decode_report(outcome.captured()) {
+            return report.into_outcome();
+        }
+        // No readable report. Whether the death was a Waking's or setup's is
+        // decided by the payload-started marker, which stage 2 writes the
+        // moment its payload exists: behind the marker a kill or the backstop
+        // ended a running payload, which the ambiguous terminal facts below
+        // exist to record, while before it nothing had started and a Waking
+        // that never started is not a Waking that ended.
+        match outcome {
+            RunOutcome::TimedOut { .. } | RunOutcome::Signalled { .. }
+                if payload_started(outcome.captured()) =>
+            {
+                Ok(direct_outcome(&outcome, limit))
+            }
+            RunOutcome::Signalled { signal, captured } => {
+                Err(SandboxError::Unavailable(Unavailability::new(
+                    UnavailableReason::HelperDiedInSetup,
+                    format!(
+                        "the sandbox helper was killed by signal {signal} during isolation \
+                         setup, before any payload started: {captured:?}"
+                    ),
+                )))
+            }
+            RunOutcome::TimedOut { captured } => {
+                Err(SandboxError::Unavailable(Unavailability::new(
+                    UnavailableReason::HelperDiedInSetup,
+                    format!(
+                        "the sandbox helper was ended by the engine's backstop during \
+                         isolation setup, before any payload started: {captured:?}"
+                    ),
+                )))
+            }
+            RunOutcome::Exited { code, captured } => {
+                Err(SandboxError::Unavailable(Unavailability::new(
+                    UnavailableReason::HelperProtocolMismatch,
+                    format!(
+                        "the sandbox helper exited {code} without a readable report: {captured:?}"
+                    ),
+                )))
+            }
+        }
+    }
+}
+
+/// A sandbox whose process cannot even be waited on has told the engine
+/// nothing, so there is no terminal fact to record and the host is what is in
+/// question.
+#[cfg(target_os = "linux")]
+// The signature is dictated by `Result::map_err`, which hands the error over by
+// value. Taking a reference instead would force a closure at the call site, and
+// a closure that only a failure can enter is a function no test can reach.
+#[allow(clippy::needless_pass_by_value)]
+fn unwaitable(error: std::io::Error) -> SandboxError {
+    SandboxError::Unavailable(Unavailability::new(
+        UnavailableReason::ProbeFailed,
+        format!("the sandbox process could not be waited on: {error}"),
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn direct_outcome(outcome: &RunOutcome, limit: Duration) -> TerminalOutcome {
+    match *outcome {
+        RunOutcome::Exited { code, .. } => TerminalOutcome::Exited { code },
+        RunOutcome::Signalled { signal, .. } => TerminalOutcome::Signalled { signal },
+        RunOutcome::TimedOut { .. } => TerminalOutcome::TimedOut { limit },
+    }
+}
+
+/// One way of running a Waking under a stated degree of isolation.
+///
+/// The trait exists so the mechanism can be replaced — a future VM-backed or
+/// remote implementation, or the development implementation that provides none
+/// — without the Waking lifecycle learning anything about namespaces. What the
+/// lifecycle does learn is [`Sandbox::kind`], which it records.
+#[cfg(target_os = "linux")]
+pub trait Sandbox {
+    /// What kind of isolation this implementation provides. Recorded on every
+    /// Waking it runs.
+    fn kind(&self) -> SandboxKind;
+
+    /// Starts `spec` and hands back a handle onto it.
+    ///
+    /// Isolation setup happens after this returns: the handle's
+    /// [`SandboxHandle::wait`] is where a setup failure surfaces, because the
+    /// stage that performs setup is the sandbox itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SandboxError::Refused`] when the specification cannot be
+    /// realized and [`SandboxError::Unavailable`] when the host cannot provide
+    /// this kind of isolation at all. Neither leaves a process running.
+    fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError>;
+
+    /// The installed image this implementation reaches the kernel through,
+    /// when it has one.
+    ///
+    /// [`crate::probe`] names it in every diagnosis it produces. That is not
+    /// decoration: `AppArmor` attaches profiles by executable path, so on the
+    /// host the S11 spike measured, whether a helper is confined at all is a
+    /// property of *which* binary ran. A `userns-denied` report that does not
+    /// say which one was probed cannot distinguish a missing profile from a
+    /// helper resolved out of a build directory no profile could name.
+    ///
+    /// The default is `None`, for an implementation that spawns the payload
+    /// itself and so has no separate image of its own to name.
+    fn image(&self) -> Option<&std::path::Path> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_round_trips_and_says_whether_the_kernel_enforced_it() {
+        for kind in SandboxKind::ALL {
+            assert_eq!(SandboxKind::from_keyword(kind.keyword()), Some(kind));
+            assert_eq!(kind.to_string(), kind.keyword());
+        }
+        assert_eq!(SandboxKind::from_keyword("hopeful"), None);
+        assert!(SandboxKind::LinuxNamespaces.is_kernel_enforced());
+        assert!(
+            !SandboxKind::Unsandboxed.is_kernel_enforced(),
+            "the development implementation must never claim kernel enforcement"
+        );
+        assert_ne!(SandboxKind::LinuxNamespaces, SandboxKind::Unsandboxed);
+        assert!(format!("{:?}", SandboxKind::Unsandboxed).contains("Unsandboxed"));
+    }
+
+    #[test]
+    fn each_terminal_outcome_renders_the_fact_it_carries() {
+        assert_eq!(TerminalOutcome::Exited { code: 3 }.to_string(), "exited 3");
+        assert_eq!(
+            TerminalOutcome::Signalled { signal: 9 }.to_string(),
+            "signalled 9"
+        );
+        assert_eq!(
+            TerminalOutcome::TimedOut {
+                limit: Duration::from_millis(800)
+            }
+            .to_string(),
+            "timed out after 800ms"
+        );
+        let outcome = TerminalOutcome::Exited { code: 0 };
+        assert_eq!(outcome, outcome);
+        assert_ne!(outcome, TerminalOutcome::Exited { code: 1 });
+        assert!(format!("{outcome:?}").contains("Exited"));
+    }
+
+    /// A sandbox that cannot be waited on has reported nothing, so what is in
+    /// question is the host rather than the Waking.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unwaitable_sandbox_is_unavailability_rather_than_a_terminal_fact() {
+        let error = unwaitable(std::io::Error::other("no child processes"));
+        let unavailability = error.unavailability().expect("the host is in question");
+        assert_eq!(unavailability.reason(), UnavailableReason::ProbeFailed);
+        assert!(
+            unavailability
+                .diagnosis()
+                .contains("could not be waited on: no child processes")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_direct_outcome_is_the_run_outcome_with_the_ceiling_restored() {
+        let limit = Duration::from_millis(400);
+        assert_eq!(
+            direct_outcome(
+                &RunOutcome::Exited {
+                    code: 7,
+                    captured: String::new()
+                },
+                limit
+            ),
+            TerminalOutcome::Exited { code: 7 }
+        );
+        assert_eq!(
+            direct_outcome(
+                &RunOutcome::Signalled {
+                    signal: 6,
+                    captured: String::new()
+                },
+                limit
+            ),
+            TerminalOutcome::Signalled { signal: 6 }
+        );
+        assert_eq!(
+            direct_outcome(
+                &RunOutcome::TimedOut {
+                    captured: String::new()
+                },
+                limit
+            ),
+            TerminalOutcome::TimedOut { limit },
+            "the ceiling reached is the ceiling the specification asked for"
+        );
+    }
+}

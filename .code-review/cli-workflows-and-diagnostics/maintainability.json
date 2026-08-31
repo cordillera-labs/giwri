@@ -1,0 +1,15 @@
+{
+  "subsystem": "CLI Workflows and Diagnostics",
+  "specialization": "Maintainability & Patterns",
+  "summary": "The CLI additions follow the existing typed-reporting style, but they promote tempfile into the production dependency graph to implement per-invocation cleanup.",
+  "findings": [
+    {
+      "claim_id": "CLI-M1",
+      "title": "[New Dependency] tempfile is promoted to a runtime dependency",
+      "severity": "Minor",
+      "location": "crates/giwri-cli/Cargo.toml:25",
+      "description": "tempfile was previously present only as a dev-dependency, but the change moves it into the normal dependency set so awaken can create a TempDir at runtime. This expands the shipped dependency and supply-chain surface for the CLI and affects packaging/build reproducibility. The use is understandable and directly tied to cleanup semantics, but it should be treated as an intentional production dependency rather than a test-only change.",
+      "suggestion": "Keep the dependency if TempDir is the required cleanup guarantee, but document and validate the production dependency in the workspace/package review. If the project already has an equivalent runtime temporary-workspace abstraction, reuse that instead of introducing a second one."
+    }
+  ]
+}

@@ -45,6 +45,9 @@ pub enum ValueSource {
 }
 
 impl ValueSource {
+    /// Both source classes, in the order the closed vocabulary states them.
+    pub const ALL: [Self; 2] = [Self::Resolution, Self::Evidence];
+
     /// The keyword this source class is recorded and reported as.
     #[must_use]
     pub const fn keyword(self) -> &'static str {
@@ -52,6 +55,18 @@ impl ValueSource {
             Self::Resolution => "resolution",
             Self::Evidence => "evidence",
         }
+    }
+
+    /// The source class a recorded keyword names, or `None` when it names
+    /// none.
+    ///
+    /// A recorded `ResolvedInputSet` states each input's source class, and
+    /// reading that record back needs the same table that wrote it.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|source| source.keyword() == value)
     }
 }
 
@@ -1016,7 +1031,7 @@ mod tests {
     }
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
-        let text = format!("giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\n{body}");
+        let text = format!("giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\n{body}");
         ValidatedRitual::validate(document(&text))
     }
 

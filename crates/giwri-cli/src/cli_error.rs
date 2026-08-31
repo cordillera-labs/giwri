@@ -6,9 +6,10 @@
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
-use giwri_core::{LogicalPathError, ObservationIdError};
+use crate::exec_error::ExecError;
+use giwri_core::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_definition::{DefinitionError, GraphError, IdentityError, NameError, NormalizationError};
-use giwri_lore::{LoreError, ProvenanceNoteError};
+use giwri_lore::LoreError;
 use std::fmt;
 
 /// What the CLI itself rejected: an argument shape it cannot resolve to one
@@ -46,14 +47,14 @@ pub enum CliErrorKind {
     /// portable tracked path.
     MalformedTrackedPath(LogicalPathError),
     /// `ritual record --expect-head`: the given value does not name a
-    /// revision.
-    MalformedRevisionId(ObservationIdError),
+    /// `RitualRevision`.
+    MalformedRevisionId(RecordIdError),
     /// `ritual track --name` / `ritual import --name`: the given value is not
     /// a valid authored name.
     InvalidRitualName(NameError),
-    /// `ritual snapshot --note` / `ritual import --note`: the given value
-    /// cannot be preserved as a provenance note.
-    InvalidProvenanceNote(ProvenanceNoteError),
+    /// `ritual --note`: the given value cannot be preserved as the
+    /// operation's explanatory message.
+    InvalidProvenanceNote(OperationMessageError),
 }
 
 impl fmt::Display for CliErrorKind {
@@ -92,7 +93,7 @@ impl fmt::Display for CliErrorKind {
                 )
             }
             Self::MalformedRevisionId(error) => {
-                write!(f, "'--expect-head' does not name a revision: {error}")
+                write!(f, "'--expect-head' does not name a RitualRevision: {error}")
             }
             Self::InvalidRitualName(error) => {
                 write!(f, "'--name' is not a valid Ritual name: {error}")
@@ -151,6 +152,7 @@ pub enum GiwriError {
     Normalization(NormalizationError),
     Cli(CliError),
     Lore(LoreError),
+    Exec(ExecError),
 }
 
 impl GiwriError {
@@ -164,6 +166,7 @@ impl GiwriError {
             Self::Normalization(error) => error.location(),
             Self::Cli(error) => error.location(),
             Self::Lore(error) => error.location(),
+            Self::Exec(error) => error.location(),
         }
     }
 }
@@ -176,6 +179,7 @@ impl fmt::Display for GiwriError {
             Self::Normalization(error) => write!(f, "{error}"),
             Self::Cli(error) => write!(f, "{error}"),
             Self::Lore(error) => write!(f, "{error}"),
+            Self::Exec(error) => write!(f, "{error}"),
         }
     }
 }
@@ -217,6 +221,12 @@ impl From<CliError> for GiwriError {
     }
 }
 
+impl From<ExecError> for GiwriError {
+    fn from(error: ExecError) -> Self {
+        Self::Exec(error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,16 +236,17 @@ mod tests {
         giwri_core::LogicalPath::new("/absolute").expect_err("rejects an absolute path")
     }
 
-    fn malformed_revision_id() -> ObservationIdError {
-        giwri_core::DefinitionRevisionId::from_str("not-a-uuid").expect_err("rejects a non-UUID")
+    fn malformed_revision_id() -> RecordIdError {
+        giwri_core::RecordId::from_str("not-an-identity")
+            .expect_err("rejects a value that is not a record identity")
     }
 
     fn malformed_name() -> NameError {
         NameError::Empty
     }
 
-    fn malformed_note() -> ProvenanceNoteError {
-        giwri_lore::ProvenanceNote::new("").expect_err("rejects an empty note")
+    fn malformed_note() -> OperationMessageError {
+        giwri_core::OperationMessage::new("").expect_err("rejects an empty message")
     }
 
     /// A `NormalizationError` has no public constructor, so tests reach one
@@ -243,7 +254,7 @@ mod tests {
     /// JSON form, rejected while its document's identity is computed.
     fn normalization_error() -> GiwriError {
         let text = concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -322,7 +333,7 @@ mod tests {
             (
                 CliErrorKind::MalformedRevisionId(malformed_revision_id()),
                 format!(
-                    "'--expect-head' does not name a revision: {}",
+                    "'--expect-head' does not name a RitualRevision: {}",
                     malformed_revision_id()
                 ),
             ),
@@ -381,11 +392,24 @@ mod tests {
         assert_eq!(lore.location(), "lore/rituals/head");
         assert_eq!(
             lore.to_string(),
-            "lore/rituals/head: no Ritual is tracked at 'ci.toml'"
+            concat!(
+                "lore/rituals/head: no project binding tracks 'ci.toml'; a Grimoire is ",
+                "consumed through a [ritual.<alias>] table in giwri.toml"
+            )
         );
 
         let cloned = cli.clone();
         assert_eq!(cloned, cli);
         assert!(format!("{cli:?}").contains("Cli"));
+
+        let exec = GiwriError::from(crate::exec_error::ExecError::new(
+            "--entry",
+            crate::exec_error::ExecErrorKind::UndeclaredEntry("build".to_owned()),
+        ));
+        assert_eq!(exec.location(), "--entry");
+        assert_eq!(
+            exec.to_string(),
+            "--entry: 'build' is not a declared entry of this Ritual"
+        );
     }
 }

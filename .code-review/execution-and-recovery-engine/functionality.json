@@ -1,0 +1,31 @@
+{
+  "subsystem": "Execution and Recovery Engine",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The execution record path has serious integrity gaps: a terminal group can publish a resolution whose values were not produced or preserved, and harvested symlinks are assigned the wrong content domain. The recorded execution envelope also omits material parts of the resolved view contract.",
+  "findings": [
+    {
+      "claim_id": "ERE-F1",
+      "title": "Terminal groups do not validate or preserve resolution references",
+      "severity": "Critical",
+      "location": "crates/giwri-exec/src/exec_records.rs",
+      "description": "record_terminal checks only result.referenced_values() before admitting the terminal group. When fate is ActivationFate::Resolved, it then preserves and admits fate.to_canonical_bytes() without checking the ActivationResolution's referenced slot digests or even requiring those digests to exist in the ContentStore. ActivationResolution::new is public and accepts arbitrary SlotCandidate values, while agree() validates only activation, disposition, and basis. Consequently a caller can submit a resolved WakingResult with an authorized basis and a resolution containing a different, missing, or otherwise unobserved value; the registry will make that resolution authoritative. This violates the module's stated preserve-before-record invariant and leaves downstream dataflow with a durable record naming content that the store cannot provide (and, even when the content exists, values that the attempt did not report).",
+      "suggestion": "Validate the complete terminal group before staging any body. For a resolved fate, iterate fate.resolution().referenced_values(), require every digest to be present (or carry Preserved proofs), and require the resolution's slots to be derived from or exactly agree with the satisfied candidates in the WakingResult. Then preserve the referenced values and bodies before admitting either record. Reject any resolution whose basis, slot set, or values do not match the terminal result."
+    },
+    {
+      "claim_id": "ERE-F2",
+      "title": "Harvested symlinks are preserved in the file-content domain",
+      "severity": "Major",
+      "location": "crates/giwri-exec/src/exec_records.rs",
+      "description": "preserve_leaf obtains the entry kind and bytes through leaf_content, but unconditionally stores the bytes with DigestDomain::FileContent. A symlink's bytes are its raw unresolved target and capture_walk preserves the same bytes using TreeEntryKind::Symlink.child_domain(), which is the symlink-target domain rather than the file-content domain. Therefore an Added or Modified symlink in harvested evidence records a digest in a different domain from the digest named by the corresponding tree entry. Consumers resolving the harvested value by the tree identity will not find the recorded value, and the evidence no longer identifies the immutable value using the same identity rule as Capture.",
+      "suggestion": "Select the digest domain from the observed TreeEntryKind, e.g. preserve with kind.child_domain() after leaf_content returns the kind. Add a harvest test that compares the recorded symlink value with the child digest of a canonical TreeEntryKind::Symlink entry and verifies that the file-content digest is not substituted."
+    },
+    {
+      "claim_id": "ERE-F3",
+      "title": "The recorded execution envelope drops resolved-view semantics",
+      "severity": "Major",
+      "location": "crates/giwri-exec/src/exec_records.rs",
+      "description": "The implementation claims the envelope describes the resolved view, including content identities, target paths, visibility, mutability, and fresh-versus-inherited origin, but EnvelopeScope stores only a ViewPath and BindingKind. EnvelopeSummary::of_view discards the content digest/source information carried by the ExecutionView scopes, and its canonical form consequently cannot distinguish two attempts with the same paths and binding kinds but different inherited inputs or materialized values. This makes the durable execution contract incomplete for recovery, inspection, and any future reuse decision that relies on the recorded envelope; the record cannot establish what value was actually visible at a scope or whether that value was inherited versus freshly created.",
+      "suggestion": "Extend EnvelopeScope with the semantic fields required by the view contract (at minimum the visible content identity where applicable, visibility/mutability, and fresh-versus-inherited origin), populate them from ExecutionView, and include them in canonical encoding/decoding. Keep host materialization paths out of the envelope, but do not discard semantic identities."
+    }
+  ]
+}

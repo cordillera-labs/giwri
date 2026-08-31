@@ -1,0 +1,45 @@
+{
+  "total_claims": 26,
+  "validated": 26,
+  "fallback_redispatched": 4,
+  "failed": 0,
+  "mode": "optimized",
+  "verification": {
+    "auditor_json_fixes": 21,
+    "deterministic_fixes": 0,
+    "recovery_fixes": 0,
+    "redispatched": 0,
+    "redispatch_failures": {
+      "redispatch_timeout": 0,
+      "redispatch_nonzero_exit": 0,
+      "redispatch_repeated_needs_investigation": 0,
+      "redispatch_missing_verdict": 0,
+      "redispatch_malformed_output": 0
+    },
+    "permanent_failures": [],
+    "non_conforming_artifacts": []
+  },
+  "routing": {
+    "routing_mode": "default-pre-read",
+    "selected_branches": {
+      "merged-pre-read": 6
+    },
+    "planner_attempts": 0,
+    "planner_failures": 0,
+    "planner_terminal_failures": 0
+  },
+  "merged_rod_confidence_counts": {
+    "high": 0,
+    "medium": 0,
+    "low": 0
+  },
+  "review_limitations": {
+    "count": 6,
+    "by_kind": {
+      "default-pre-read-truncated": 6
+    },
+    "recommendations": [
+      "Rerun with --cascade-routing for broader auditor context"
+    ]
+  }
+}

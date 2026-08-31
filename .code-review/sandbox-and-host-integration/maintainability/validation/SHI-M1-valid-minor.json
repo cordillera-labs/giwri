@@ -1,0 +1,7 @@
+{
+  "claim_id": "SHI-M1",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "[New Dependency] Adds landlock and nix to the Linux build",
+  "analysis": "The new crate adds the external landlock and nix crates as Linux-only dependencies and tempfile as a development dependency in crates/giwri-sandbox/Cargo.toml. These dependencies are directly used to implement the sandbox mechanisms, so their inclusion is justified, but it nonetheless expands the workspace's dependency supply-chain, licensing, and Linux/platform compatibility surface. The target-specific gating and portable-check/CI coverage reduce the risk for non-Linux builds but do not replace dependency/version and transitive-graph review. Recording the selected versions and supported Linux API ranges, reviewing the lockfile and licenses, and retaining the Linux and portable build checks are appropriate release-maintenance measures. Minor severity is appropriate because this is an operational and maintainability burden rather than a demonstrated functional defect."
+}

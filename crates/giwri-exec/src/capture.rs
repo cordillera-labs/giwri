@@ -1,0 +1,840 @@
+//! Capture: the ordinary ingress from a mutable project root into immutable
+//! GIWRI state.
+//!
+//! `docs/state-transition-and-dataflow-semantics.md` §1:
+//!
+//! > **Capture** observes a mutable filesystem state, canonicalizes it as
+//! > immutable logical content, preserves any novel content, and records a
+//! > durable Capture observation/reference.
+//! >
+//! > Capture therefore inherently composes preservation and recording.
+//! >
+//! > Capture does not require a Ritual, GraphInstance, Activation, or Waking. A
+//! > standalone user operation must be possible so manually edited files can
+//! > enter GIWRI history without running a workflow.
+//!
+//! [`capture`] is that operation and takes no execution identity at all. There
+//! is no `GraphInstance` parameter to leave `None` and no Activation to invent:
+//! `docs/persistence-schema-freeze-requirements.md` §11's "Standalone Capture
+//! must not require fake GraphInstance/Activation/Waking identities" is a
+//! property of this signature rather than a rule somebody has to keep.
+//!
+//! # Preserve, then Record, in that order and no other
+//!
+//! > **Preserve values before recording facts that name them.**
+//!
+//! The walk preserves every observed value bottom-up and hands back a
+//! [`giwri_store::Preserved`] proof for the root tree; only then is the record
+//! body preserved, and only then does the registry admit the observation.
+//! [`giwri_store::RecordTransaction::admit`] accepts nothing but that proof, so
+//! the order is the type system's rather than this module's good intentions.
+//! What an interruption leaves is therefore always readable: unreferenced
+//! content in the store proves nothing was recorded, while a recorded Capture
+//! always names a tree the store can produce.
+//!
+//! # An observation is not its content
+//!
+//! §11 again:
+//!
+//! > A capture observation should be distinct from content identity. Two
+//! > captures at different times may point to the same `TreeDigest` without
+//! > duplicating bytes or falsely becoming one historical observation.
+//!
+//! So [`CaptureRecord`] carries a fresh [`CaptureObservationId`] every time,
+//! while the tree it names converges by content. Capturing an unchanged project
+//! twice preserves no new bytes and creates two genuinely distinct historical
+//! facts — which is the whole point, because *when it was observed, by whom, and
+//! from where* is exactly what a tree digest cannot say.
+//!
+//! # What rides along, and what it may never do
+//!
+//! Git provenance is annotation on the observation. It explains where a Captured
+//! state came from; it never participates in what was Captured. A Capture with
+//! no Git anywhere is complete, and two roots at different revisions holding
+//! identical content still converge on one `TreeDigest`.
+//!
+//! # Deliberately not here
+//!
+//! No Publish, no project-state lineage, no Chronicle or Quill, and no
+//! incremental Capture. Recording a Capture never nominates it as anything: a
+//! Chronicle's Quill moves by an explicit selection that is a separate record
+//! family, and this one has no opinion about it.
+
+use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_root};
+use crate::git_provenance::{GitProvenance, observe_git};
+use crate::record_encoding::{body, member};
+use giwri_core::{
+    AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
+};
+use giwri_definition::{
+    AuthorityEnvelopeError, CanonicalJson, CaptureWarning, ProjectConfig, authority_envelope,
+};
+use giwri_store::{
+    ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
+};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// Where the Captured content was observed, and under which authored boundary.
+///
+/// This is the "portable external source/root/scope evidence"
+/// `docs/persistence-schema-freeze-requirements.md` §11 requires, and it is
+/// evidence rather than identity: a project moved to another machine has a
+/// different root and the same `TreeDigest`. The boundary travels with it in the
+/// spelling the author wrote, because a reader asking *why is this file not
+/// here* is asking about the authored entries rather than about a set this
+/// module derived from them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRootEvidence {
+    root: PathBuf,
+    include: Option<Vec<String>>,
+    exclude: Vec<String>,
+}
+
+impl SourceRootEvidence {
+    /// The evidence for observing `root` under `config`'s authored boundary.
+    #[must_use]
+    pub fn new(root: impl Into<PathBuf>, config: &ProjectConfig) -> Self {
+        Self {
+            root: root.into(),
+            include: config.capture.include.as_ref().map(|patterns| {
+                patterns
+                    .iter()
+                    .map(giwri_definition::CapturePattern::to_authored)
+                    .collect()
+            }),
+            exclude: config
+                .capture
+                .exclude
+                .iter()
+                .map(giwri_definition::CapturePattern::to_authored)
+                .collect(),
+        }
+    }
+
+    /// The external mutable root that was observed.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The authored `include` entries, absent when `[capture]` omitted them and
+    /// the whole-root default applied. Absence and an empty list are different
+    /// boundaries and stay different here.
+    #[must_use]
+    pub fn include(&self) -> Option<&[String]> {
+        self.include.as_deref()
+    }
+
+    /// The authored `exclude` entries.
+    #[must_use]
+    pub fn exclude(&self) -> &[String] {
+        &self.exclude
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        let mut members = vec![
+            (
+                "exclude".to_owned(),
+                CanonicalJson::array(self.exclude.iter().map(CanonicalJson::string)),
+            ),
+            (
+                "root".to_owned(),
+                CanonicalJson::string(self.root.to_string_lossy()),
+            ),
+        ];
+        if let Some(include) = &self.include {
+            members.push((
+                "include".to_owned(),
+                CanonicalJson::array(include.iter().map(CanonicalJson::string)),
+            ));
+        }
+        CanonicalJson::object_of_distinct_members(members)
+    }
+}
+
+/// One durable observation that a mutable project root became immutable GIWRI
+/// state.
+///
+/// Its identity is its own `UUIDv7`, minted per observation; the tree it names
+/// is content-derived and shared with every other Capture of that content. The
+/// two identity classes never substitute for one another, which is why this
+/// record can converge on a digest without converging on a fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureRecord {
+    observation: CaptureObservationId,
+    tree: ContentDigest,
+    source: SourceRootEvidence,
+    git: Option<GitProvenance>,
+    authority: AuthorityContext,
+}
+
+impl CaptureRecord {
+    /// The identity domain this family's canonical bodies are digested in.
+    pub const DOMAIN: DigestDomain = DigestDomain::Capture;
+
+    /// The record for one observation of `tree`.
+    #[must_use]
+    pub const fn new(
+        observation: CaptureObservationId,
+        tree: ContentDigest,
+        source: SourceRootEvidence,
+        git: Option<GitProvenance>,
+        authority: AuthorityContext,
+    ) -> Self {
+        Self {
+            observation,
+            tree,
+            source,
+            git,
+            authority,
+        }
+    }
+
+    /// This observation's own identity.
+    #[must_use]
+    pub const fn observation(&self) -> CaptureObservationId {
+        self.observation
+    }
+
+    /// The identity the registry admits this observation under.
+    ///
+    /// A Capture observation and its record identity are one `UUIDv7` seen from
+    /// two vocabularies rather than two identities to keep in agreement, so the
+    /// record identity is derived here instead of being carried beside the
+    /// observation identity.
+    ///
+    /// # Panics
+    ///
+    /// Cannot panic: a [`CaptureObservationId`] is a validated version 7 UUID,
+    /// which is exactly what [`RecordId::new`] requires.
+    #[must_use]
+    pub fn id(&self) -> RecordId {
+        RecordId::new(RecordKind::Capture, self.observation.as_uuid())
+            .expect("an observation identity is already a version 7 UUID")
+    }
+
+    /// The immutable project state this Capture preserved.
+    #[must_use]
+    pub const fn tree(&self) -> ContentDigest {
+        self.tree
+    }
+
+    /// Where the content was observed, and under which authored boundary.
+    #[must_use]
+    pub const fn source(&self) -> &SourceRootEvidence {
+        &self.source
+    }
+
+    /// What Git said, if anything did.
+    #[must_use]
+    pub const fn git(&self) -> Option<&GitProvenance> {
+        self.git.as_ref()
+    }
+
+    /// Whose authority was exercised, when, and why.
+    #[must_use]
+    pub const fn authority(&self) -> &AuthorityContext {
+        &self.authority
+    }
+
+    /// The canonical RFC 8785 bytes of this record body.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthorityEnvelopeError`] when the envelope's wall-clock reading
+    /// has no exact canonical JSON number. Nothing else here can fail.
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, AuthorityEnvelopeError> {
+        let mut members = vec![
+            member("authority", authority_envelope(&self.authority)?),
+            member("id", CanonicalJson::string(self.id().to_string())),
+            member("source", self.source.to_canonical_value()),
+            member("tree", CanonicalJson::string(self.tree.to_string())),
+        ];
+        if let Some(git) = &self.git {
+            members.push(member("git", git.to_canonical_value()));
+        }
+        Ok(body(members))
+    }
+}
+
+/// What one completed Capture produced.
+#[derive(Debug, Clone)]
+pub struct CaptureOutcome {
+    record: CaptureRecord,
+    warnings: Vec<CaptureWarning>,
+    finalized: Finalized,
+}
+
+impl CaptureOutcome {
+    /// The admitted observation.
+    #[must_use]
+    pub const fn record(&self) -> &CaptureRecord {
+        &self.record
+    }
+
+    /// The immutable project state, for a caller that wants only the identity.
+    #[must_use]
+    pub const fn tree(&self) -> ContentDigest {
+        self.record.tree
+    }
+
+    /// Every authored narrowing that is valid but narrows nothing.
+    ///
+    /// A useless narrowing is a loud warning and never a rejection, so these
+    /// accompany a Capture that succeeded rather than explaining one that did
+    /// not. They are the definition layer's own diagnosis, carried rather than
+    /// re-derived.
+    #[must_use]
+    pub fn warnings(&self) -> &[CaptureWarning] {
+        &self.warnings
+    }
+
+    /// The registry admissions this Capture finalized.
+    #[must_use]
+    pub const fn finalized(&self) -> &Finalized {
+        &self.finalized
+    }
+}
+
+/// Why a Capture did not complete.
+#[derive(Debug)]
+pub enum CaptureFailure {
+    /// The mutable root could not be observed truthfully.
+    Observation(CaptureError),
+    /// The observation could not be canonicalized.
+    Encoding(AuthorityEnvelopeError),
+    /// The observation could not become durable or authoritative.
+    Storage(StoreError),
+}
+
+impl fmt::Display for CaptureFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Observation(error) => error.fmt(f),
+            Self::Encoding(error) => error.fmt(f),
+            Self::Storage(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for CaptureFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Observation(error) => Some(error),
+            Self::Encoding(error) => Some(error),
+            Self::Storage(error) => Some(error),
+        }
+    }
+}
+
+impl From<CaptureError> for CaptureFailure {
+    fn from(error: CaptureError) -> Self {
+        Self::Observation(error)
+    }
+}
+
+impl From<AuthorityEnvelopeError> for CaptureFailure {
+    fn from(error: AuthorityEnvelopeError) -> Self {
+        Self::Encoding(error)
+    }
+}
+
+impl From<StoreError> for CaptureFailure {
+    fn from(error: StoreError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+/// Captures the mutable project state at `root` under `config`'s boundary,
+/// preserving every observed value and then recording one observation of it.
+///
+/// No execution identity is involved or accepted. This is the standalone
+/// operation a person invokes over a manually edited project, and the same
+/// operation graph-instance initialization will call to obtain its `R0`.
+///
+/// # Errors
+///
+/// Returns [`CaptureFailure::Observation`] when the root cannot be observed
+/// truthfully — an unreadable, unnameable, unlocatable, or unrepresentable
+/// entry is refused rather than silently omitted — [`CaptureFailure::Encoding`]
+/// when the authority envelope has no canonical spelling, and
+/// [`CaptureFailure::Storage`] when preservation or admission did not complete.
+/// A useless authored narrowing is never among them: it is a warning on a
+/// Capture that succeeded.
+pub fn capture<P, R>(
+    root: &Path,
+    config: &ProjectConfig,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<CaptureOutcome, CaptureFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    // Git is asked before the walk, so the provenance describes the state the
+    // walk is about to observe rather than one it has already finished reading.
+    // It never decides what participates: `giwri.toml` alone does that.
+    let git = observe_git(root);
+    let tree = preserve_root(content, root, CaptureBoundary::new(&config.capture))?;
+
+    let record = CaptureRecord::new(
+        CaptureObservationId::generate(),
+        tree.digest(),
+        SourceRootEvidence::new(root, config),
+        git,
+        authority,
+    );
+
+    // Preserve the body before the identity that names it can be admitted, and
+    // let the registry's own token discipline enforce that the tree it names is
+    // durable too.
+    let preserved_body = content.preserve(CaptureRecord::DOMAIN, &record.to_canonical_bytes()?)?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(record.id(), preserved_body)?;
+    let finalized = transaction.finalize()?;
+
+    Ok(CaptureOutcome {
+        record,
+        warnings: config.capture.useless_narrowing(),
+        finalized,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use giwri_core::{
+        ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
+    };
+    use giwri_store::AssumedDurable;
+    use giwri_store::{
+        DurabilityObservation, MemoryObjectStore, MemoryRecordRegistry, RecordingDurability,
+        RegistryFailPoint, verify,
+    };
+    use std::fs;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    type Store = ContentStore<AssumedDurable<MemoryObjectStore>>;
+
+    fn store() -> Store {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
+    }
+
+    fn authority() -> AuthorityContext {
+        AuthorityContext::new(
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Direct {
+                interface: Interface::Cli,
+            },
+        )
+    }
+
+    fn config(capture: &str) -> ProjectConfig {
+        ProjectConfig::parse(&format!(
+            "giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n{capture}"
+        ))
+        .expect("the fixture configuration parses")
+    }
+
+    /// A small project with no Git anywhere near it.
+    fn project() -> TempDir {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("README.md"), b"readme\n").expect("the fixture is written");
+        fs::create_dir(root.path().join("src")).expect("the fixture directory");
+        fs::write(root.path().join("src/lib.rs"), b"pub fn main() {}\n")
+            .expect("the fixture is written");
+        root
+    }
+
+    /// Invariants 4 and 5, and the standalone requirement: a Capture with no
+    /// execution identity anywhere preserves its content, records one
+    /// observation, and leaves a store that verifies.
+    #[test]
+    fn a_standalone_capture_preserves_its_content_and_records_one_observation() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let outcome = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the Capture completes");
+
+        // The tree is really there, and really is what was observed.
+        let tree = store.load_tree(&outcome.tree()).expect("the tree loads");
+        assert_eq!(
+            tree.entries()
+                .iter()
+                .map(|entry| entry.name().to_owned())
+                .collect::<Vec<_>>(),
+            vec!["README.md".to_owned(), "src".to_owned()]
+        );
+        assert_eq!(outcome.tree(), outcome.record().tree());
+        assert!(outcome.warnings().is_empty());
+        assert_eq!(outcome.finalized().len(), 1, "one observation, one record");
+
+        // The observation is authoritative, and its body is the one preserved.
+        let registered = registry
+            .lookup(outcome.record().id())
+            .expect("reads")
+            .expect("the observation is authoritative");
+        assert_eq!(
+            store.load(&registered.digest()).expect("the body loads"),
+            outcome
+                .record()
+                .to_canonical_bytes()
+                .expect("the body encodes")
+        );
+        assert!(verify(&store, &registry).is_clean());
+
+        // Standalone: no execution identity was created, because none exists to
+        // create. Every execution record family is empty.
+        for absent in [
+            RecordKind::GraphInstance,
+            RecordKind::Activation,
+            RecordKind::Waking,
+            RecordKind::WakingResult,
+        ] {
+            assert!(
+                registry.enumerate(Some(absent)).expect("reads").is_empty(),
+                "a standalone Capture records no {absent}"
+            );
+        }
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::Capture))
+                .expect("reads")
+                .len(),
+            1
+        );
+    }
+
+    /// Invariant 5: identical content converges, distinct observations do not.
+    #[test]
+    fn two_captures_of_one_content_share_a_tree_and_stay_distinct_observations() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let elsewhere = project();
+        let config = config("");
+
+        let first = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the first Capture completes");
+        let second = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the second Capture completes");
+        let other_root = capture(elsewhere.path(), &config, authority(), &store, &registry)
+            .expect("a Capture of the same content somewhere else");
+
+        assert_eq!(first.tree(), second.tree(), "identical content converges");
+        assert_eq!(
+            first.tree(),
+            other_root.tree(),
+            "and does so across different roots"
+        );
+
+        let observations = [&first, &second, &other_root]
+            .map(|outcome| outcome.record().observation().to_string())
+            .to_vec();
+        let mut distinct = observations.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(
+            distinct.len(),
+            3,
+            "each Capture is its own historical fact: {observations:?}"
+        );
+        assert_ne!(
+            first.record().to_canonical_bytes().expect("encodes"),
+            second.record().to_canonical_bytes().expect("encodes"),
+            "and each has its own body, so neither can be mistaken for the other"
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::Capture))
+                .expect("reads")
+                .len(),
+            3
+        );
+
+        // The two Captures of the same root differ only in identity, and the
+        // one from elsewhere additionally differs in where it was observed.
+        assert_eq!(first.record().source(), second.record().source());
+        assert_ne!(first.record().source(), other_root.record().source());
+        assert!(verify(&store, &registry).is_clean());
+    }
+
+    /// Invariant 4 under interruption: the observation is admitted only after
+    /// its content is durable, so an interrupted Capture leaves reclaimable
+    /// residue and never authority naming absent content.
+    #[test]
+    fn an_interrupted_capture_leaves_residue_rather_than_unsupported_authority() {
+        let store = store();
+        let root = project();
+        let config = config("");
+
+        let observer = Arc::new(RecordingDurability::aborting_at_registry(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+        ));
+        let interrupted =
+            MemoryRecordRegistry::observed_by(DurabilityObservation::by(observer.clone()));
+
+        let refused = capture(root.path(), &config, authority(), &store, &interrupted)
+            .expect_err("the observer stops the admission at its barrier");
+        assert_eq!(failure(&refused), "storage");
+        assert!(!refused.to_string().is_empty());
+        assert!(
+            observer
+                .registry_reached()
+                .contains(&RegistryFailPoint::BeforeFinalizationBarrier)
+        );
+
+        // Nothing was recorded, and what the store holds is valid reclaimable
+        // residue rather than damage: the content it preserved is exactly the
+        // content a completed Capture would have preserved.
+        assert!(
+            interrupted.is_empty(),
+            "no observation became authoritative"
+        );
+        assert!(verify(&store, &interrupted).is_clean());
+
+        let registry = MemoryRecordRegistry::new();
+        let retried = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the retry completes");
+        assert!(
+            store.contains(&retried.tree()).expect("reads"),
+            "the interrupted attempt's content was already there to be reused"
+        );
+        assert!(verify(&store, &registry).is_clean());
+    }
+
+    /// The body is pinned: an observation states its identity, the tree, where
+    /// it came from, and whose authority recorded it — and Git rides beside
+    /// them rather than among them.
+    #[test]
+    fn a_capture_body_is_pinned_to_exactly_these_bytes() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let refined = config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n");
+
+        let outcome = capture(root.path(), &refined, authority(), &store, &registry)
+            .expect("the Capture completes");
+        let record = outcome.record();
+        let encoded =
+            String::from_utf8(record.to_canonical_bytes().expect("encodes")).expect("UTF-8");
+
+        assert_eq!(
+            encoded,
+            format!(
+                concat!(
+                    r#"{{"authority":{{"invocation":{{"cause":"direct","interface":"cli"}},"#,
+                    r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
+                    r#""selection_source":"unknown"}},"#,
+                    r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}},"#,
+                    r#""id":"{id}","#,
+                    r#""schema":1,"#,
+                    r#""source":{{"exclude":["src/generated/"],"include":["src/"],"root":"{root}"}},"#,
+                    r#""tree":"{tree}"}}"#
+                ),
+                id = record.id(),
+                root = root.path().display(),
+                tree = record.tree(),
+            )
+        );
+        assert_eq!(record.id().kind(), RecordKind::Capture);
+        assert_eq!(record.id().as_uuid(), record.observation().as_uuid());
+        assert_eq!(CaptureRecord::DOMAIN, DigestDomain::Capture);
+        assert_eq!(record.authority(), &authority());
+        assert!(record.git().is_none(), "this fixture has no repository");
+        assert_eq!(record.source().root(), root.path());
+        assert_eq!(
+            record.source().include(),
+            Some(["src/".to_owned()].as_slice())
+        );
+        assert_eq!(record.source().exclude(), ["src/generated/".to_owned()]);
+        assert!(format!("{record:?}").contains("CaptureRecord"));
+        assert_eq!(record.clone(), record.to_owned());
+
+        // The whole-root default spells its absence as a missing member rather
+        // than as an empty list, so omission and `include = []` stay different
+        // facts in the bytes as well as in the model.
+        let whole_root = capture(root.path(), &config(""), authority(), &store, &registry)
+            .expect("the Capture completes");
+        let default_body =
+            String::from_utf8(whole_root.record().to_canonical_bytes().expect("encodes"))
+                .expect("UTF-8");
+        assert!(!default_body.contains("include"), "{default_body}");
+        assert!(whole_root.record().source().include().is_none());
+
+        let empty = capture(
+            root.path(),
+            &config("[capture]\ninclude = []\n"),
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+        assert!(
+            String::from_utf8(empty.record().to_canonical_bytes().expect("encodes"))
+                .expect("UTF-8")
+                .contains(r#""include":[]"#)
+        );
+        assert_eq!(empty.record().source().include(), Some([].as_slice()));
+    }
+
+    /// Invariant 7: a Git-backed root records provenance beside its content
+    /// identity, and the identity is unmoved by it.
+    #[test]
+    fn git_provenance_rides_beside_content_identity_without_becoming_it() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let config = config("[capture]\nexclude = [\"scratch/\"]\n");
+
+        let plain = project();
+        let without = capture(plain.path(), &config, authority(), &store, &registry)
+            .expect("a Capture with no Git at all completes");
+        assert!(without.record().git().is_none());
+
+        // The same content, in a repository. `.git` never participates, so the
+        // Captured identity is the identity the plain root produced.
+        let backed = project();
+        run_git(backed.path(), &["init", "--quiet", "--initial-branch=main"]);
+        let with = capture(backed.path(), &config, authority(), &store, &registry)
+            .expect("a Capture of a Git-backed root completes");
+        assert_eq!(
+            with.tree(),
+            without.tree(),
+            "provenance explains where content came from; it is not the content"
+        );
+
+        let provenance = with.record().git().expect("the repository answers");
+        assert_eq!(
+            provenance.head(),
+            &crate::HeadState::Ref("refs/heads/main".to_owned())
+        );
+        let encoded =
+            String::from_utf8(with.record().to_canonical_bytes().expect("encodes")).expect("UTF-8");
+        assert!(encoded.contains(r#""git":{"dirty":"#), "{encoded}");
+        assert!(encoded.contains(r#""ref":"refs/heads/main""#), "{encoded}");
+        assert!(verify(&store, &registry).is_clean());
+    }
+
+    fn run_git(root: &Path, arguments: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(arguments)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("the fixture needs a working git program");
+        assert!(status.success(), "git {arguments:?} failed in the fixture");
+    }
+
+    /// Invariant 3: a useless narrowing is carried as a warning on a Capture
+    /// that succeeded, never as a refusal.
+    #[test]
+    fn a_useless_narrowing_is_a_warning_on_a_capture_that_succeeded() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let outcome = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n"),
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("an inert exclude never fails a Capture");
+
+        assert_eq!(outcome.warnings().len(), 1);
+        assert_eq!(outcome.warnings()[0].location(), "capture.exclude[0]");
+        assert!(
+            outcome.warnings()[0]
+                .to_string()
+                .contains("narrows nothing")
+        );
+        assert!(
+            store.contains(&outcome.tree()).expect("reads"),
+            "and the Capture really happened"
+        );
+        assert!(format!("{outcome:?}").contains("CaptureOutcome"));
+    }
+
+    /// Invariant 6, at the Capture boundary: an entry that cannot be observed
+    /// truthfully stops the whole operation before anything is recorded.
+    #[test]
+    fn an_unobservable_entry_stops_the_capture_before_anything_is_recorded() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        fs::write(root.path().join("secret"), b"unreadable\n").expect("the fixture is written");
+        fs::set_permissions(
+            root.path().join("secret"),
+            fs::Permissions::from_mode(0o000),
+        )
+        .expect("the fixture is made unreadable");
+
+        let refused = capture(root.path(), &config(""), authority(), &store, &registry)
+            .expect_err("a truncated tree is never handed back");
+        assert_eq!(failure(&refused), "observation");
+        assert!(refused.to_string().contains("secret could not be read"));
+        assert!(std::error::Error::source(&refused).is_some());
+        assert!(registry.is_empty(), "nothing was recorded");
+    }
+
+    /// An observation whose clock reading has no canonical spelling is refused
+    /// before it can be recorded under a time it does not mean.
+    #[test]
+    fn an_unencodable_reading_is_refused_rather_than_recorded_as_something_else() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let impossible = AuthorityContext::new(
+            ObservationTimestamp::new(i64::MAX, ClockQuality::Unknown),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Direct {
+                interface: Interface::Cli,
+            },
+        );
+
+        let refused = capture(root.path(), &config(""), impossible, &store, &registry)
+            .expect_err("2^63-1 has no exact JCS number");
+        assert_eq!(failure(&refused), "encoding");
+        assert!(
+            refused
+                .to_string()
+                .contains(&format!("the reading {} has no exact", i64::MAX))
+        );
+        assert!(std::error::Error::source(&refused).is_some());
+        assert!(registry.is_empty(), "nothing was recorded");
+    }
+
+    /// Which of the three ways a Capture can fail this is, as one comparable
+    /// value so a mismatch says what actually happened.
+    fn failure(error: &CaptureFailure) -> &'static str {
+        match error {
+            CaptureFailure::Observation(_) => "observation",
+            CaptureFailure::Encoding(_) => "encoding",
+            CaptureFailure::Storage(_) => "storage",
+        }
+    }
+
+    #[test]
+    fn a_storage_failure_carries_the_stores_own_error() {
+        let error = StoreError::new("somewhere", giwri_store::StoreErrorKind::MissingContent);
+        let wrapped = CaptureFailure::from(error.clone());
+        assert_eq!(wrapped.to_string(), error.to_string());
+        assert!(std::error::Error::source(&wrapped).is_some());
+        assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+}

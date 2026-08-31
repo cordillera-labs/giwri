@@ -1,0 +1,7 @@
+{
+  "claim_id": "DSH-F1",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "establish_grimoire accepts a non-root or mismatched root",
+  "analysis": "`establish_grimoire` only clones the current history and calls `HistoryClosure::absorb` for the supplied Grimoire and revision before preserving and admitting both records. `HistoryClosure::absorb` explicitly accepts `Ancestry::Unresolved`, so an unresolved revision belonging to the new Grimoire can pass the proposed-closure validation and be finalized as the supposed initial revision. The function also does not compare the revision's `grimoire()` with the newly supplied Grimoire ID. A foreign root is rejected only when its Grimoire is absent from the existing closure; if that foreign Grimoire is already present, `absorb` accepts the root and the transaction admits the unrelated pair. Thus the documented atomic creation invariant is not enforced: creation can finalize a rootless Grimoire or pair a Grimoire with another Grimoire's root. The issue is major because it corrupts the foundational history association at creation time. The function should explicitly require `root.ancestry()` to be `Ancestry::Root`, require `root.grimoire() == grimoire.id()`, and reject conflicts before preservation and transaction creation, while retaining closure validation for the rest of the proposed history."
+}

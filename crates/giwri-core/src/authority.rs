@@ -38,10 +38,15 @@ pub enum AuthorityTarget {
 }
 
 impl AuthorityTarget {
+    /// The class the engine assigns this target.
+    ///
+    /// A project path is classified by [`EnginePrivateRoot::classifies`] —
+    /// the one classifier the reserved location has — so a path beneath the
+    /// engine-private root is engine-reserved here exactly as it is there.
     #[must_use]
-    pub const fn class(&self) -> AuthorityClass {
+    pub fn class(&self) -> AuthorityClass {
         match self {
-            Self::ProjectPath(_) => AuthorityClass::Delegable,
+            Self::ProjectPath(path) => EnginePrivateRoot::giwri_state().classifies(path),
             Self::Reserved(_) => AuthorityClass::EngineReserved,
         }
     }
@@ -59,10 +64,14 @@ impl WorkflowBinding {
     /// # Errors
     ///
     /// Returns [`BindingError::EngineReserved`] when `target` identifies an
-    /// engine-reserved authority namespace.
+    /// engine-reserved authority namespace, and
+    /// [`BindingError::EngineReservedPath`] when it names a path beneath the
+    /// engine-private root.
     pub fn new(target: AuthorityTarget) -> Result<Self, BindingError> {
+        let class = target.class();
         match target {
-            AuthorityTarget::ProjectPath(path) => Ok(Self { path }),
+            AuthorityTarget::ProjectPath(path) if class.is_delegable() => Ok(Self { path }),
+            AuthorityTarget::ProjectPath(path) => Err(BindingError::EngineReservedPath(path)),
             AuthorityTarget::Reserved(namespace) => Err(BindingError::EngineReserved(namespace)),
         }
     }
@@ -84,6 +93,16 @@ impl EnginePrivateRoot {
     #[must_use]
     pub fn giwri_state() -> Self {
         Self(LogicalPath::from_canonical_static(".giwri"))
+    }
+
+    /// The project-relative location this root occupies.
+    ///
+    /// Engine components that must place durable state beneath the root read it
+    /// from here rather than repeating the literal directory name, so the
+    /// reserved location has exactly one definition.
+    #[must_use]
+    pub fn location(&self) -> &LogicalPath {
+        &self.0
     }
 
     #[must_use]
@@ -170,6 +189,45 @@ mod tests {
     }
 
     #[test]
+    fn workflow_bindings_refuse_engine_reserved_paths() {
+        for reserved in [".giwri", ".giwri/store/blob"] {
+            let path = LogicalPath::new(reserved).unwrap();
+            let target = AuthorityTarget::ProjectPath(path.clone());
+            assert_eq!(target.class(), AuthorityClass::EngineReserved);
+            assert_eq!(
+                WorkflowBinding::new(target),
+                Err(BindingError::EngineReservedPath(path))
+            );
+        }
+
+        for delegable in [".giwri-old/store", "src/lib.rs"] {
+            let path = LogicalPath::new(delegable).unwrap();
+            let target = AuthorityTarget::ProjectPath(path.clone());
+            assert_eq!(target.class(), AuthorityClass::Delegable);
+            let binding = WorkflowBinding::new(target).unwrap();
+            assert_eq!(binding.path(), &path);
+        }
+    }
+
+    #[test]
+    fn authority_target_class_agrees_with_the_engine_private_root() {
+        let root = EnginePrivateRoot::giwri_state();
+        for candidate in [
+            ".giwri",
+            ".giwri/store/blob",
+            ".giwri-old/store",
+            "src/lib.rs",
+        ] {
+            let path = LogicalPath::new(candidate).unwrap();
+            assert_eq!(
+                AuthorityTarget::ProjectPath(path.clone()).class(),
+                root.classifies(&path),
+                "two classifiers over one path would be two authorities: {candidate}"
+            );
+        }
+    }
+
+    #[test]
     fn engine_private_paths_are_not_delegable() {
         let root = EnginePrivateRoot::giwri_state();
         let store = LogicalPath::new(".giwri/store/blob").unwrap();
@@ -177,6 +235,11 @@ mod tests {
         let lookalike = LogicalPath::new(".giwri-old/store").unwrap();
         let project = LogicalPath::new("src/lib.rs").unwrap();
 
+        assert_eq!(
+            root.location().as_str(),
+            ".giwri",
+            "durable engine state is placed beneath exactly one reserved location"
+        );
         assert_eq!(root.classifies(&store), AuthorityClass::EngineReserved);
         assert_eq!(
             root.classifies(&root_itself),

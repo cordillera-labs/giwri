@@ -1,0 +1,7 @@
+{
+  "claim_id": "SHI-S1",
+  "verdict": "valid",
+  "severity": "critical",
+  "title": "Untrusted helper paths can bypass the claimed isolation boundary",
+  "analysis": "LinuxNamespaceSandbox::at accepts an arbitrary PathBuf and launch passes it directly to Command::new. There is no requirement that the path correspond to a packaged HelperOrigin, no check of InstalledHelper::trust or parent-directory writability, and no stable identity check between any probe and execution. The engine therefore labels every such launch LinuxNamespaces and returns a handle through SandboxHandle::of_helper, regardless of whether the executable actually performs namespace, mount, or Landlock setup. The module's own tests demonstrate the impact: stand_in creates an ordinary user-controlled shell script, and a script can print an encoded HelperReport::Exited { code: 0 } and exit 42; the wait path accepts the report as the terminal outcome without validating the helper's exit status. Consequently, a replaceable or development/override helper can run the payload outside the intended kernel boundary while producing a plausible report. The severity is critical because this defeats the primary security contract. Production construction should enforce the package-managed helper origin and reject writable path components, with a deployment or identity mechanism that closes any probe-to-launch replacement window; development stand-ins should remain explicitly separate from the kernel-enforced mode."
+}

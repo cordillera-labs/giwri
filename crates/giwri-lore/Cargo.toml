@@ -1,6 +1,6 @@
 [package]
 name = "giwri-lore"
-description = "Deterministic lore selection boundary for GIWRI"
+description = "Ritual-history domain facade over the GIWRI history substrate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,9 +10,12 @@ repository.workspace = true
 [dependencies]
 giwri-core = { path = "../giwri-core" }
 giwri-definition = { path = "../giwri-definition" }
+giwri-history = { path = "../giwri-history" }
+giwri-store = { path = "../giwri-store" }
+uuid = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

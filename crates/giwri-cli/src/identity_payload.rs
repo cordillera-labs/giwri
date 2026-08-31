@@ -41,7 +41,7 @@ mod tests {
     use super::*;
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.1.0\"\n",
         "[ritual]\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",

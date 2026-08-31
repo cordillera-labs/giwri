@@ -8,6 +8,7 @@
 use crate::document::{SCHEMA_VERSION, SchemaVersionError};
 use crate::name::{Name, NameError, SlotRefError};
 use crate::scope::{CapturePatternError, ViewPathError};
+use giwri_core::{LogicalPathError, RecordIdError, RecordKind};
 use std::fmt;
 
 /// What was wrong at one authored location.
@@ -39,6 +40,8 @@ pub enum DefinitionErrorKind {
     MissingInputSource,
     MissingSlotPath,
     UnexpectedSlotPath,
+    /// `runtime.timeout` is not an authored duration.
+    InvalidTimeout(crate::authored_duration::AuthoredDurationError),
     /// A gather slot name other than the one V0.0.1 defines.
     UndefinedGatherSlot(Name),
     /// The `population` gather slot declares a kind other than `collection`.
@@ -50,6 +53,22 @@ pub enum DefinitionErrorKind {
     UndeclaredFaultTarget(Name),
     /// A second fault rule targets a Summon that already carries one.
     DuplicateFaultTarget(Name),
+    /// A project Ritual binding names a path that is not portable.
+    InvalidTrackedPath(LogicalPathError),
+    /// A project Ritual binding names something that is not a record identity.
+    MalformedRecordReference(RecordIdError),
+    /// A project Ritual binding names a record of the wrong family — a
+    /// Bloodline where the Grimoire belongs, say. The reference is durable
+    /// authority, so the family it names is checked rather than assumed.
+    UnexpectedRecordKind {
+        expected: RecordKind,
+        found: RecordKind,
+    },
+    /// Two project Ritual aliases claim the same tracked document.
+    DuplicateTrackedPath {
+        path: String,
+        claimed: String,
+    },
 }
 
 impl fmt::Display for DefinitionErrorKind {
@@ -95,6 +114,7 @@ impl fmt::Display for DefinitionErrorKind {
             Self::UnexpectedSlotPath => f.write_str(
                 "a gather slot is engine-produced and has no filesystem path adapter",
             ),
+            Self::InvalidTimeout(error) => write!(f, "{error}"),
             Self::UndefinedGatherSlot(name) => write!(
                 f,
                 "gather slot '{name}' is not defined; V0.0.1 defines only the 'population' Gather output, and richer projections require a future giwri_schema version"
@@ -116,6 +136,16 @@ impl fmt::Display for DefinitionErrorKind {
             Self::DuplicateFaultTarget(target) => write!(
                 f,
                 "Summon '{target}' already carries a fault rule, and it carries at most one: a precedence order between competing rules would be a rule GIWRI never states"
+            ),
+            Self::InvalidTrackedPath(error) => write!(f, "{error}"),
+            Self::MalformedRecordReference(error) => write!(f, "{error}"),
+            Self::UnexpectedRecordKind { expected, found } => write!(
+                f,
+                "this binding names a {expected} record and was given a {found} record"
+            ),
+            Self::DuplicateTrackedPath { path, claimed } => write!(
+                f,
+                "the alias '{claimed}' already tracks '{path}', and a document is bound at most once"
             ),
         }
     }
@@ -203,7 +233,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.0.1'",
+                "unsupported schema version '0.0.2'; this build accepts '0.1.0'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -249,6 +279,42 @@ mod tests {
         }
     }
 
+    /// The kinds that reject a project Ritual binding.
+    #[test]
+    fn every_project_binding_error_kind_has_a_stable_message() {
+        let malformed_reference = "not-an-identity"
+            .parse::<giwri_core::RecordId>()
+            .expect_err("that is not a record identity");
+        let cases = [
+            (
+                DefinitionErrorKind::InvalidTrackedPath(LogicalPathError::Absolute),
+                "logical path must be relative".to_owned(),
+            ),
+            (
+                DefinitionErrorKind::MalformedRecordReference(malformed_reference.clone()),
+                malformed_reference.to_string(),
+            ),
+            (
+                DefinitionErrorKind::UnexpectedRecordKind {
+                    expected: giwri_core::RecordKind::Grimoire,
+                    found: giwri_core::RecordKind::Bloodline,
+                },
+                "this binding names a grimoire record and was given a bloodline record".to_owned(),
+            ),
+            (
+                DefinitionErrorKind::DuplicateTrackedPath {
+                    path: "ci.toml".to_owned(),
+                    claimed: "review".to_owned(),
+                },
+                "the alias 'review' already tracks 'ci.toml', and a document is bound at most once"
+                    .to_owned(),
+            ),
+        ];
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
     /// The kinds that reject a locally well-formed construct on its own rules.
     #[test]
     fn every_construct_rule_error_kind_has_a_stable_message() {
@@ -268,6 +334,12 @@ mod tests {
             (
                 DefinitionErrorKind::UnexpectedSlotPath,
                 "a gather slot is engine-produced and has no filesystem path adapter",
+            ),
+            (
+                DefinitionErrorKind::InvalidTimeout(
+                    crate::authored_duration::AuthoredDurationError::ZeroCount,
+                ),
+                "duration must be positive; a ceiling of no time is not a ceiling",
             ),
             (
                 DefinitionErrorKind::UndefinedGatherSlot(Name::new("extra").unwrap()),

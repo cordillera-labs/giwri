@@ -65,7 +65,7 @@ pub fn load_project(path: &Path) -> Result<ProjectConfig, GiwriError> {
 
 /// The Ritual document path named either positionally or with `--file`,
 /// exactly one of the two.
-#[derive(Debug, Clone, clap::Args)]
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct FileArgs {
     /// The Ritual root document to read.
     path: Option<PathBuf>,
@@ -112,7 +112,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.1.0\"\n",
         "[ritual]\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",
@@ -141,6 +141,7 @@ mod tests {
             GiwriError::Normalization(_) => "normalization",
             GiwriError::Cli(_) => "cli",
             GiwriError::Lore(_) => "lore",
+            GiwriError::Exec(_) => "exec",
         }
     }
 
@@ -151,6 +152,15 @@ mod tests {
             giwri_lore::LoreErrorKind::StoreNotInitialized,
         ));
         assert_eq!(layer(&error), "lore");
+    }
+
+    #[test]
+    fn an_exec_rejection_is_its_own_layer() {
+        let error = GiwriError::Exec(crate::exec_error::ExecError::new(
+            "--entry",
+            crate::exec_error::ExecErrorKind::UndeclaredEntry("build".to_owned()),
+        ));
+        assert_eq!(layer(&error), "exec");
     }
 
     #[test]
@@ -170,7 +180,7 @@ mod tests {
     #[test]
     fn an_unrepresentable_domain_surfaces_as_a_normalization_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         ));
@@ -182,7 +192,7 @@ mod tests {
     #[test]
     fn a_graph_error_surfaces_as_a_graph_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -195,7 +205,7 @@ mod tests {
     #[test]
     fn an_unsatisfiable_routing_error_surfaces_through_the_cli_loader() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "policy.contract_failed = [\"b\"]\n",
@@ -211,7 +221,7 @@ mod tests {
     #[test]
     fn an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[fault_overlay]\n",
             "root_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
@@ -230,11 +240,11 @@ mod tests {
 
     #[test]
     fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
-        let file = write_fixture("giwri_schema = \"0.0.1\"\n[project]\nname = \"p\"\n");
+        let file = write_fixture("giwri_schema = \"0.1.0\"\n[project]\nname = \"p\"\n");
         let config = load_project(file.path()).unwrap();
         assert_eq!(config.project.name, "p");
 
-        let broken = write_fixture("giwri_schema = \"0.0.1\"\n");
+        let broken = write_fixture("giwri_schema = \"0.1.0\"\n");
         let error = load_project(broken.path()).unwrap_err();
         assert_eq!(layer(&error), "definition");
 

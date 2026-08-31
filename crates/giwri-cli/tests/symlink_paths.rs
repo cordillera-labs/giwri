@@ -11,7 +11,7 @@ mod unix {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n\n",
+        "giwri_schema = \"0.1.0\"\n\n",
         "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
@@ -52,8 +52,18 @@ mod unix {
             .unwrap();
         let value: serde_json::Value = serde_json::from_slice(&track.stdout).unwrap();
         assert_eq!(
-            value["payload"]["tracked_path"], "ci.toml",
-            "tracked path must be project-relative, not absolute or link-relative"
+            value["payload"]["binding"]["path"], "ci.toml",
+            "the reported binding path must be project-relative, not absolute or link-relative"
+        );
+
+        // A project consumes a Grimoire through ordinary configuration, so the
+        // reported stanza is what makes the document tracked. Declaring it here
+        // is the whole round trip: what `track` printed is what `status` reads.
+        let stanza = value["payload"]["binding"]["toml"].as_str().unwrap();
+        write_file(
+            real_project.path(),
+            "giwri.toml",
+            &format!("giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n\n{stanza}"),
         );
 
         // Status via the real (non-symlinked) path against the symlinked root.

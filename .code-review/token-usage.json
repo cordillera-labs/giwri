@@ -1,0 +1,41 @@
+{
+  "phases": {
+    "surveyor": {
+      "input_tokens": 20507,
+      "output_tokens": 5437,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "total_cost_usd": 0.0,
+      "agent_count": 1
+    },
+    "auditors": {
+      "input_tokens": 2390559,
+      "output_tokens": 62549,
+      "cache_read_input_tokens": 1611520,
+      "cache_creation_input_tokens": 0,
+      "total_cost_usd": 0.0,
+      "agent_count": 6
+    },
+    "validators": {
+      "input_tokens": 5086905,
+      "output_tokens": 47111,
+      "cache_read_input_tokens": 4155904,
+      "cache_creation_input_tokens": 0,
+      "total_cost_usd": 0.0,
+      "agent_count": 30
+    }
+  },
+  "total": {
+    "input_tokens": 7497971,
+    "output_tokens": 115097,
+    "cache_read_input_tokens": 5767424,
+    "cache_creation_input_tokens": 0,
+    "total_cost_usd": 0.0,
+    "agent_count": 37
+  },
+  "phase_timings": {
+    "surveyor": 104.3,
+    "auditors": 311.0,
+    "validators": 378.6
+  }
+}

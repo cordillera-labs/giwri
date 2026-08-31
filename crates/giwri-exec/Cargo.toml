@@ -7,5 +7,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+giwri-core = { path = "../giwri-core" }
+giwri-definition = { path = "../giwri-definition" }
+giwri-store = { path = "../giwri-store" }
+
+# The Waking lifecycle composes the sandbox rather than being composed by it:
+# it records the `SandboxKind` a Waking ran under and consumes `SandboxError`'s
+# deterministic classification. The sandbox therefore knows nothing about
+# Wakings, views, or records, which is what keeps the boundary replaceable.
+giwri-sandbox = { path = "../giwri-sandbox" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

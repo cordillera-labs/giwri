@@ -1,0 +1,706 @@
+//! The ten S11 pass criteria, measured against a real kernel.
+//!
+//! # These tests are host-aware, and that is not the same as optional
+//!
+//! Kernel behaviour cannot be asserted on a host that refuses to create the
+//! kernel objects. On an Ubuntu-family host with
+//! `kernel.apparmor_restrict_unprivileged_userns=1` — the distribution default
+//! — `unshare(CLONE_NEWUSER)` succeeds, `AppArmor` transitions the caller into a
+//! profile that denies every capability, and the identity-map write then fails
+//! with `EPERM`. Nothing downstream of that can be exercised.
+//!
+//! So the criteria that need a kernel ask [`probe`] first and skip with a
+//! printed reason when the host refuses. What keeps that from being a suite
+//! that passes by never running anything is
+//! [`criterion_2_availability_is_established_by_launching_a_real_sandbox`],
+//! which always runs, always asserts, and on a refusing host asserts the
+//! precise fail-closed classification and diagnosis. A host is therefore either
+//! proving the mechanism or proving the refusal; there is no third state in
+//! which this file is silent.
+//!
+//! Run with `--nocapture` to see which criteria skipped and why.
+
+#![cfg(target_os = "linux")]
+// This suite measures real kernel isolation and is meaningless off Linux, so
+// the whole binary is gated: a non-Linux `cargo check --all-targets` compiles
+// it to nothing rather than failing on the Linux-only sandbox API it uses.
+
+use giwri_definition::ViewPath;
+use giwri_sandbox::{
+    Availability, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, ResourceCeiling, Sandbox,
+    SandboxError, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant, SetupStage, SetupStep,
+    TerminalOutcome, UnavailableReason, Writability, probe,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// The helper this test binary was built alongside, which is the artifact under
+/// test.
+const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
+
+/// Host directories a payload needs in order to be a payload at all. A sandbox
+/// grants nothing by default, so an executable and its loader have to be
+/// declared like anything else.
+const SYSTEM_SCOPES: [&str; 5] = ["/usr", "/bin", "/sbin", "/lib", "/lib64"];
+
+fn sandbox() -> LinuxNamespaceSandbox {
+    LinuxNamespaceSandbox::unconfined_at(HELPER)
+}
+
+/// The one probe this test binary performs, on the real helper.
+fn availability() -> &'static Availability {
+    static PROBED: OnceLock<Availability> = OnceLock::new();
+    static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
+    PROBED.get_or_init(|| {
+        let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+        // The same shape the engine hands a probe: a leaf beneath a workspace
+        // that nothing has created yet.
+        probe(&sandbox(), root.path().join("sandbox-probe"))
+    })
+}
+
+/// The sandbox to measure a criterion against, or `None` with a printed reason
+/// when this host will not create one.
+fn kernel_sandbox(criterion: &str) -> Option<LinuxNamespaceSandbox> {
+    match availability() {
+        Availability::Available => Some(sandbox()),
+        Availability::Unavailable(unavailability) => {
+            println!(
+                "SKIPPED {criterion}: this host provides no sandbox to measure — {unavailability}"
+            );
+            None
+        }
+    }
+}
+
+/// One sandbox's engine-side world: where its root is mounted, what it may
+/// read, what it may write, and where its output lands.
+struct Fixture {
+    directory: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        // `root` is deliberately *not* created here. Production never creates
+        // it either — the engine names `<attempt>/sandbox` and the probe names
+        // `<workspace>/sandbox-probe`, both leaves that do not exist — and a
+        // fixture that pre-created it hid a mount over a missing mount point
+        // from every criterion below until the first native run found it.
+        std::fs::create_dir_all(directory.path().join("in")).unwrap();
+        std::fs::create_dir_all(directory.path().join("out")).unwrap();
+        std::fs::write(directory.path().join("in").join("input.txt"), b"declared\n").unwrap();
+        Self { directory }
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    /// A specification that runs `script` under `/bin/sh`, with the host's
+    /// system directories bound read-only, `/in` read-only, and `/out`
+    /// writable.
+    fn running(&self, script: &str) -> SandboxSpec {
+        let mut scopes = vec![
+            ScopeGrant::new(
+                ViewPath::new("/in").unwrap(),
+                self.at("in"),
+                Writability::ReadOnly,
+            ),
+            ScopeGrant::new(
+                ViewPath::new("/out").unwrap(),
+                self.at("out"),
+                Writability::Writable,
+            ),
+        ];
+        for system in SYSTEM_SCOPES {
+            if Path::new(system).exists() {
+                scopes.push(ScopeGrant::new(
+                    ViewPath::new(system).unwrap(),
+                    PathBuf::from(system),
+                    Writability::ReadOnly,
+                ));
+            }
+        }
+
+        SandboxSpec::new(
+            self.at("root"),
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+            Duration::from_secs(30),
+        )
+        .granting(scopes)
+        .routing(
+            OutputRouting::File(self.at("stdout")),
+            OutputRouting::File(self.at("stderr")),
+        )
+    }
+
+    fn said(&self) -> String {
+        std::fs::read_to_string(self.at("stdout")).unwrap_or_default()
+    }
+
+    fn complained(&self) -> String {
+        std::fs::read_to_string(self.at("stderr")).unwrap_or_default()
+    }
+}
+
+fn run(sandbox: &LinuxNamespaceSandbox, spec: &SandboxSpec) -> TerminalOutcome {
+    sandbox
+        .launch(spec)
+        .and_then(SandboxHandle::wait)
+        .unwrap_or_else(|error| panic!("the sandbox did not run: {error}"))
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 1 — no `unsafe` in GIWRI-authored code
+// ---------------------------------------------------------------------------
+
+/// A property of the source and the toolchain rather than of the host, so it is
+/// asserted everywhere. `unsafe_code = "forbid"` already makes a violation a
+/// compile error; this states the fact the spike's first criterion is about
+/// without relying on somebody reading the workspace manifest.
+#[test]
+fn criterion_1_the_composition_reaches_the_kernel_without_unsafe() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut occurrences = Vec::new();
+    let mut pending = vec![source.clone()];
+    let mut files = 0_usize;
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (number, line) in text.lines().enumerate() {
+                if ["unsafe {", "unsafe fn", "unsafe impl", "unsafe trait"]
+                    .iter()
+                    .any(|shape| line.contains(shape))
+                {
+                    occurrences.push(format!("{}:{}", path.display(), number + 1));
+                }
+            }
+        }
+    }
+    assert!(files >= 8, "the crate's sources were actually scanned");
+    assert!(
+        occurrences.is_empty(),
+        "the sandbox composition uses no unsafe: {occurrences:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 2 — unprivileged operation, and the classification when there is none
+// ---------------------------------------------------------------------------
+
+/// Always runs, and always asserts. This is what makes the skips above
+/// honest: on a capable host it establishes that the mechanism works
+/// unprivileged, and on a refusing host it establishes that the refusal is
+/// diagnosed as the exact host facility at fault, with the remedy attached.
+#[test]
+fn criterion_2_availability_is_established_by_launching_a_real_sandbox() {
+    match availability() {
+        Availability::Available => {
+            assert!(availability().is_available());
+            println!("criterion 2: this host provides unprivileged kernel-enforced isolation");
+        }
+        Availability::Unavailable(unavailability) => {
+            assert!(
+                matches!(
+                    unavailability.reason(),
+                    UnavailableReason::UsernsDenied
+                        | UnavailableReason::MountDenied
+                        | UnavailableReason::LandlockUnavailable
+                ),
+                "a refusing host must name the facility at fault, not merely fail: {unavailability}"
+            );
+            assert!(
+                !unavailability.diagnosis().is_empty(),
+                "the observed failure is retained beside its classification"
+            );
+            assert!(
+                !unavailability.guidance().is_empty(),
+                "a diagnosis without a remedy is an error message, not a diagnosis"
+            );
+            if unavailability.reason() == UnavailableReason::UsernsDenied {
+                assert!(
+                    unavailability
+                        .guidance()
+                        .contains("apparmor_restrict_unprivileged_userns"),
+                    "the userns remedy must name the mechanism, since the syscall itself \
+                     succeeds and only the identity-map write fails"
+                );
+            }
+            println!("criterion 2: fail-closed — {unavailability}");
+        }
+    }
+}
+
+/// The governing law, asserted rather than trusted: nothing in this crate turns
+/// an unavailable host into a running Waking. The unsandboxed implementation
+/// exists, but reaching it is a construction, and it says what it is.
+#[test]
+fn criterion_2_unavailability_is_refusal_rather_than_degradation() {
+    let fixture = Fixture::new();
+    let absent = LinuxNamespaceSandbox::unconfined_at(fixture.at("no-helper-installed"));
+    let error = absent
+        .launch(&fixture.running("true"))
+        .expect_err("there is no helper");
+    assert_eq!(
+        error
+            .unavailability()
+            .map(giwri_sandbox::Unavailability::reason),
+        Some(UnavailableReason::HelperMissing),
+        "an engine that cannot isolate learns that, and learns nothing that looks like a Waking"
+    );
+    assert_eq!(sandbox().kind(), SandboxKind::LinuxNamespaces);
+    assert!(sandbox().kind().is_kernel_enforced());
+    assert!(!SandboxKind::Unsandboxed.is_kernel_enforced());
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 3 — the payload sees only its execution view
+// ---------------------------------------------------------------------------
+
+#[test]
+fn criterion_3_the_payload_sees_only_its_execution_view() {
+    let Some(sandbox) = kernel_sandbox("criterion 3") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    assert!(
+        !fixture.at("root").exists(),
+        "the sandbox root is a leaf nothing has created, as in production"
+    );
+    let outcome = run(&sandbox, &fixture.running("ls -a / | tr '\\n' ' '"));
+    assert!(
+        fixture.at("root").is_dir(),
+        "and realizing the specification is what brought it into being"
+    );
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+
+    let listing = fixture.said();
+    let root: Vec<&str> = listing.split_whitespace().collect();
+    for granted in ["in", "out", "proc", "tmp", "dev", "usr"] {
+        assert!(root.contains(&granted), "{granted} was declared: {root:?}");
+    }
+    for ungranted in [
+        "etc", "home", "root", "var", "boot", "sys", "run", "oldroot",
+    ] {
+        assert!(
+            !root.contains(&ungranted),
+            "{ungranted} was never declared and must not exist: {root:?}"
+        );
+    }
+
+    // The engine-private directory this very test's fixture lives in is the
+    // case that matters most: the sandbox's own root is mounted from it, and
+    // the payload can reach neither it nor its siblings.
+    let engine_private = fixture.at("in").display().to_string();
+    let outcome = run(
+        &sandbox,
+        &fixture.running(&format!("ls {engine_private} 2>&1 || echo UNREACHABLE")),
+    );
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+    assert!(
+        fixture.said().contains("UNREACHABLE"),
+        "engine-private storage is absent from the payload's mount namespace: {}",
+        fixture.said()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 4 — scope enforcement, mount topology and Landlock together
+// ---------------------------------------------------------------------------
+
+/// The read-only rows here are the ones that would silently pass without the
+/// second `MS_REMOUNT | MS_RDONLY` pass, and the sandbox-root row is the one
+/// that would silently pass without Landlock. Both were measured failing in the
+/// spike, so both stay asserted.
+#[test]
+fn criterion_4_declared_scopes_are_the_only_writable_places() {
+    let Some(sandbox) = kernel_sandbox("criterion 4") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let script = "
+        for target in /out/result.txt /in/sneak.txt /escape.txt /usr/escape.txt /tmp/scratch.txt
+        do
+            if printf giwri > \"$target\" 2>/dev/null
+            then printf '%s=OK ' \"$target\"
+            else printf '%s=DENIED ' \"$target\"
+            fi
+        done
+        if printf x >> /in/input.txt 2>/dev/null
+        then printf 'append=OK '
+        else printf 'append=DENIED '
+        fi
+    ";
+    let outcome = run(&sandbox, &fixture.running(script));
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+
+    let observed = fixture.said();
+    for expected in [
+        "/out/result.txt=OK",
+        "/tmp/scratch.txt=OK",
+        "/in/sneak.txt=DENIED",
+        "/escape.txt=DENIED",
+        "/usr/escape.txt=DENIED",
+        "append=DENIED",
+    ] {
+        assert!(observed.contains(expected), "{expected} in: {observed}");
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("out").join("result.txt")).unwrap(),
+        "giwri",
+        "a writable scope really does land outside the sandbox"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("in").join("input.txt")).unwrap(),
+        "declared\n",
+        "a read-only input is unchanged on the engine side too"
+    );
+}
+
+/// A writable scope authorized inside a read-only one. The read-only pass
+/// must confine the parent's own mount and nothing nested inside it: a
+/// recursive remount marked the child's bind read-only too, and Landlock
+/// cannot make a read-only mount writable again, so an authorized nested
+/// write failed with EROFS.
+#[test]
+fn criterion_4_a_writable_scope_nested_in_a_read_only_one_stays_writable() {
+    let Some(sandbox) = kernel_sandbox("criterion 4 (nested writable scope)") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.at("app").join("out")).unwrap();
+    let script = "
+        if printf nested > /app/out/result.txt 2>/dev/null
+        then printf 'child=OK '
+        else printf 'child=DENIED '
+        fi
+        if printf sneak > /app/sneak.txt 2>/dev/null
+        then printf 'parent=OK '
+        else printf 'parent=DENIED '
+        fi
+    ";
+    let mut scopes = fixture.running("true").scopes().to_vec();
+    scopes.push(ScopeGrant::new(
+        ViewPath::new("/app").unwrap(),
+        fixture.at("app"),
+        Writability::ReadOnly,
+    ));
+    scopes.push(ScopeGrant::new(
+        ViewPath::new("/app/out").unwrap(),
+        fixture.at("app").join("out"),
+        Writability::Writable,
+    ));
+
+    let outcome = run(&sandbox, &fixture.running(script).granting(scopes));
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+
+    let observed = fixture.said();
+    assert!(
+        observed.contains("child=OK"),
+        "an authorized nested write must not be flattened read-only: {observed}"
+    );
+    assert!(
+        observed.contains("parent=DENIED"),
+        "the parent scope itself stays read-only: {observed}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("app").join("out").join("result.txt")).unwrap(),
+        "nested",
+        "the nested writable scope really does land outside the sandbox"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 5 — network denied by default, reachable when granted
+// ---------------------------------------------------------------------------
+
+#[test]
+fn criterion_5_network_is_denied_by_default_and_reachable_when_granted() {
+    let Some(sandbox) = kernel_sandbox("criterion 5") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let interfaces = "cut -d: -f1 /proc/net/dev | tail -n +3 | tr -d ' ' | tr '\\n' ' '";
+
+    let denied = fixture.running(interfaces);
+    assert_eq!(
+        denied.network(),
+        NetworkAuthority::Denied,
+        "denial is default"
+    );
+    assert_eq!(run(&sandbox, &denied), TerminalOutcome::Exited { code: 0 });
+    let observed: Vec<String> = fixture
+        .said()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        observed,
+        ["lo"],
+        "an empty network namespace has loopback and nothing else"
+    );
+
+    let granted = fixture
+        .running(interfaces)
+        .reaching(NetworkAuthority::Granted);
+    assert_eq!(run(&sandbox, &granted), TerminalOutcome::Exited { code: 0 });
+    assert!(
+        fixture.said().split_whitespace().count() > 1,
+        "a granted sandbox keeps the engine's own interfaces: {}",
+        fixture.said()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 6 — concurrent sandboxes are mutually invisible
+// ---------------------------------------------------------------------------
+
+/// The sweep is exhaustive rather than sampled, and it uses only shell
+/// builtins so that the payload forks nothing of its own. That matters: a
+/// process identifier is namespace-local, so "could it signal the engine's
+/// PID" is not even a well-posed question — that number names a different
+/// process inside. What is well-posed, and what is asserted, is that the
+/// complete set of processes either payload can address is its own namespace's
+/// init and itself.
+#[test]
+fn criterion_6_concurrent_sandboxes_cannot_see_or_signal_each_other() {
+    let Some(sandbox) = kernel_sandbox("criterion 6") else {
+        return;
+    };
+    let script = "
+        printf 'self=%s ' \"$$\"
+        printf 'reachable='
+        n=1
+        while [ \"$n\" -le 4096 ]
+        do
+            kill -0 \"$n\" 2>/dev/null && printf '%s,' \"$n\"
+            n=$((n+1))
+        done
+        printf ' '
+        sleep 0.4
+    ";
+
+    let first = Fixture::new();
+    let second = Fixture::new();
+    let one = sandbox.launch(&first.running(script)).unwrap();
+    let two = sandbox.launch(&second.running(script)).unwrap();
+    assert_ne!(one.pid(), two.pid(), "two distinct engine-side processes");
+    assert_eq!(one.wait().unwrap(), TerminalOutcome::Exited { code: 0 });
+    assert_eq!(two.wait().unwrap(), TerminalOutcome::Exited { code: 0 });
+
+    for (name, fixture) in [("first", &first), ("second", &second)] {
+        let observed = fixture.said();
+        assert!(
+            observed.contains("self=2"),
+            "{name} believes it is PID 2, which only distinct PID namespaces allow: {observed}"
+        );
+        assert!(
+            observed.contains("reachable=1,2, "),
+            "{name} can address exactly its own namespace's init and itself: {observed}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 7 — die-with-parent reaches the whole namespace
+// ---------------------------------------------------------------------------
+
+/// The grandchild is the point. A payload that double-forks would survive a
+/// kill aimed at its parent; it does not survive the PID namespace collapsing
+/// when its init dies.
+#[test]
+fn criterion_7_killing_the_engine_side_process_collapses_the_namespace() {
+    let Some(sandbox) = kernel_sandbox("criterion 7") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let handle = sandbox
+        .launch(
+            &fixture
+                .running("( while : ; do printf x >> /out/beats ; sleep 0.02 ; done ) & sleep 60"),
+        )
+        .unwrap();
+    let pid = handle.pid();
+
+    let beats = fixture.at("out").join("beats");
+    std::thread::sleep(Duration::from_millis(400));
+    let early = std::fs::read(&beats).map_or(0, |bytes| bytes.len());
+    assert!(
+        early > 0,
+        "the grandchild must be running, or this proves nothing"
+    );
+
+    assert!(
+        std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        handle.wait().unwrap(),
+        TerminalOutcome::Signalled { signal: 9 }
+    );
+
+    let at_kill = std::fs::read(&beats).unwrap().len();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        std::fs::read(&beats).unwrap().len(),
+        at_kill,
+        "heartbeats stop dead at the kill and never resume"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 8 — the wall-clock ceiling is its own terminal fact
+// ---------------------------------------------------------------------------
+
+#[test]
+fn criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal() {
+    let Some(sandbox) = kernel_sandbox("criterion 8") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let limit = Duration::from_millis(800);
+    let spec = SandboxSpec::new(
+        fixture.at("root"),
+        vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "( while : ; do printf x >> /out/beats ; sleep 0.02 ; done ) & sleep 3600".to_owned(),
+        ],
+        limit,
+    )
+    .granting(fixture.running("true").scopes().to_vec())
+    .routing(
+        OutputRouting::File(fixture.at("stdout")),
+        OutputRouting::File(fixture.at("stderr")),
+    );
+
+    let started = Instant::now();
+    let outcome = run(&sandbox, &spec);
+    let elapsed = started.elapsed();
+
+    assert_eq!(
+        outcome,
+        TerminalOutcome::TimedOut { limit },
+        "a ceiling is a distinct fact, not a signal an analyst has to interpret"
+    );
+    assert!(
+        elapsed < limit + Duration::from_millis(1500),
+        "the ceiling is enforced from inside the namespace, not merely by the engine: {elapsed:?}"
+    );
+
+    let beats = fixture.at("out").join("beats");
+    let at_kill = std::fs::read(&beats).unwrap().len();
+    assert!(at_kill > 0);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        std::fs::read(&beats).unwrap().len(),
+        at_kill,
+        "the kill inside the namespace reached what the payload forked away"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 9 — a staging failure is not a Waking that failed
+// ---------------------------------------------------------------------------
+
+#[test]
+fn criterion_9_setup_spawn_and_payload_failures_stay_distinct() {
+    let Some(sandbox) = kernel_sandbox("criterion 9") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let unmountable = fixture.running("true").granting(vec![ScopeGrant::new(
+        ViewPath::new("/absent").unwrap(),
+        fixture.at("never-materialized"),
+        Writability::ReadOnly,
+    )]);
+    let error = sandbox
+        .launch(&unmountable)
+        .and_then(SandboxHandle::wait)
+        .expect_err("a bind source that is not there is a staging failure");
+    assert_eq!(
+        error,
+        SandboxError::SetupFailed {
+            stage: SetupStage::RootConstruction,
+            step: SetupStep::BindSource,
+            detail: "No such file or directory (os error 2)".to_owned(),
+        },
+        "the failure locus is recorded, not inferred"
+    );
+
+    let absent_image = SandboxSpec::new(
+        fixture.at("root"),
+        vec!["/bin/there-is-no-such-program".to_owned()],
+        Duration::from_secs(30),
+    )
+    .granting(fixture.running("true").scopes().to_vec());
+    let error = sandbox
+        .launch(&absent_image)
+        .and_then(SandboxHandle::wait)
+        .expect_err("the payload image is absent");
+    assert!(
+        matches!(error, SandboxError::SpawnFailed { .. }),
+        "an absent payload image is not a setup failure: {error}"
+    );
+
+    assert_eq!(
+        run(&sandbox, &fixture.running("exit 3")),
+        TerminalOutcome::Exited { code: 3 },
+        "and a payload that chose to fail is neither of the above"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 10 — per-Waking overhead
+// ---------------------------------------------------------------------------
+
+/// Informational, as in the spike: the number is for budgeting rather than a
+/// threshold anyone should tune against. What is asserted is only that the
+/// overhead is bounded — a composition costing seconds per Waking would be a
+/// different design decision, not a slow one.
+#[test]
+fn criterion_10_a_sandboxed_launch_costs_a_bounded_amount_more_than_a_direct_one() {
+    let Some(sandbox) = kernel_sandbox("criterion 10") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running("exit 0")
+        .bounded_by(BTreeMap::from([(ResourceCeiling::OpenFiles, 256)]));
+
+    let mut samples = Vec::new();
+    for _ in 0..7 {
+        let started = Instant::now();
+        assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
+        samples.push(started.elapsed());
+    }
+    samples.sort_unstable();
+    let median = samples[samples.len() / 2];
+    println!("criterion 10: median sandboxed launch {median:?}");
+    assert!(
+        median < Duration::from_millis(500),
+        "a Waking's isolation should cost milliseconds, not seconds: {median:?}"
+    );
+}

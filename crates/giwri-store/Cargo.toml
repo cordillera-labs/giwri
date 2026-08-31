@@ -1,0 +1,27 @@
+[package]
+name = "giwri-store"
+description = "Logical content-addressed storage and physical object adapters for GIWRI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+giwri-core = { path = "../giwri-core" }
+# The durable RecordRegistry backend. Chosen against the adapter-capability
+# matrix in agent-plans/2026-08-27-m2-s4-registry-adapter-matrix.md: atomic
+# multi-record transactions and a durable finalization barrier as primitives,
+# pure Rust with no C toolchain, one portable file per project. It is reachable
+# only from crates/giwri-store/src/durable_registry.rs and appears in no public
+# signature of this crate.
+redb = { workspace = true }
+serde_json.workspace = true
+
+[dev-dependencies]
+# The process-death conformance test builds record identities directly.
+giwri-core = { path = "../giwri-core" }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

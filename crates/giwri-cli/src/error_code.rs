@@ -10,6 +10,7 @@
 //! their codes exactly the same way.
 
 use crate::cli_error::{CliErrorKind, GiwriError};
+use crate::exec_error::ExecErrorKind;
 use giwri_definition::{
     CanonicalJsonError, CaptureWarningKind, DefinitionErrorKind, GraphErrorKind,
     NormalizationErrorKind,
@@ -26,6 +27,7 @@ pub fn code(error: &GiwriError) -> &'static str {
         GiwriError::Normalization(error) => normalization_code(error.kind()),
         GiwriError::Cli(error) => cli_code(error.kind()),
         GiwriError::Lore(error) => lore_code(error.kind()),
+        GiwriError::Exec(error) => exec_code(error.kind()),
     }
 }
 
@@ -38,6 +40,16 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
         CaptureWarningKind::IncludeEntirelyExcluded { .. } => "include_entirely_excluded",
     }
 }
+
+/// The stable machine code for the warning raised when a chosen packaged
+/// sandbox helper shadows a development build that would otherwise have
+/// resolved.
+pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
+
+/// The stable machine code for the warning raised when the selected sandbox
+/// helper is one the host will not confine — an override or a development
+/// build — and is used anyway as the operator's explicit insecure choice.
+pub const SANDBOX_HELPER_UNCONFINED_CODE: &str = "sandbox_helper_unconfined";
 
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
@@ -59,12 +71,17 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
         DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
+        DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
         DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
         DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
         DefinitionErrorKind::ProbabilityOutOfRange(_) => "probability_out_of_range",
         DefinitionErrorKind::UndeclaredFaultTarget(_) => "undeclared_fault_target",
         DefinitionErrorKind::DuplicateFaultTarget(_) => "duplicate_fault_target",
+        DefinitionErrorKind::InvalidTrackedPath(_) => "invalid_tracked_path",
+        DefinitionErrorKind::MalformedRecordReference(_) => "malformed_record_reference",
+        DefinitionErrorKind::UnexpectedRecordKind { .. } => "unexpected_record_kind",
+        DefinitionErrorKind::DuplicateTrackedPath { .. } => "duplicate_tracked_path",
     }
 }
 
@@ -114,6 +131,7 @@ fn canonical_json_code(kind: &CanonicalJsonError) -> &'static str {
         CanonicalJsonError::NonFiniteNumber(_) => "non_finite_number",
         CanonicalJsonError::InexactInteger(_) => "inexact_integer",
         CanonicalJsonError::DuplicateMember(_) => "duplicate_member",
+        CanonicalJsonError::Malformed(_) => "malformed_json",
     }
 }
 
@@ -136,42 +154,52 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
     }
 }
 
-/// The stable machine code for one [`LoreErrorKind`], whichever store
-/// rejection produced it.
-fn lore_code(kind: &LoreErrorKind) -> &'static str {
+fn exec_code(kind: &ExecErrorKind) -> &'static str {
     match kind {
-        LoreErrorKind::StoreNotInitialized => "store_not_initialized",
-        LoreErrorKind::UnreadableStore(_) => "unreadable_store",
-        LoreErrorKind::UnwritableStore(_) => "unwritable_store",
-        LoreErrorKind::UnexpectedStoreEntry(_) => "unexpected_store_entry",
-        LoreErrorKind::MalformedRecordBytes(_) => "malformed_record_bytes",
-        LoreErrorKind::DuplicateRecordMember(_) => "duplicate_record_member",
-        LoreErrorKind::UnknownRecordMember(_) => "unknown_record_member",
-        LoreErrorKind::MissingRecordMember => "missing_record_member",
-        LoreErrorKind::MisplacedRecordMember(_) => "misplaced_record_member",
-        LoreErrorKind::UnexpectedMemberShape { .. } => "unexpected_member_shape",
-        LoreErrorKind::UnsupportedRecordSchema(_) => "unsupported_record_schema",
-        LoreErrorKind::UnknownVocabulary { .. } => "unknown_vocabulary",
-        LoreErrorKind::MalformedObservationIdentity(_) => "malformed_observation_identity",
-        LoreErrorKind::MalformedDigest(_) => "malformed_digest",
-        LoreErrorKind::UnexpectedDigestDomain { .. } => "unexpected_digest_domain",
-        LoreErrorKind::MalformedRitualName(_) => "malformed_ritual_name",
-        LoreErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path_record",
-        LoreErrorKind::MalformedProvenanceNote(_) => "malformed_provenance_note",
-        LoreErrorKind::StorageKeyMismatch { .. } => "storage_key_mismatch",
-        LoreErrorKind::SnapshotDigestMismatch => "snapshot_digest_mismatch",
-        LoreErrorKind::MissingSnapshotPayload => "missing_snapshot_payload",
-        LoreErrorKind::ConflictingRevisionRecord => "conflicting_revision_record",
-        LoreErrorKind::RecordedIdentityMismatch(_) => "recorded_identity_mismatch",
-        LoreErrorKind::RitualAlreadyTracked(_) => "ritual_already_tracked",
-        LoreErrorKind::RitualNotTracked(_) => "ritual_not_tracked",
-        LoreErrorKind::ExpectedHeadMismatch { .. } => "expected_head_mismatch",
-        LoreErrorKind::UnknownParentRevision(_) => "unknown_parent_revision",
-        LoreErrorKind::MissingRevisionRecord(_) => "missing_revision_record",
-        LoreErrorKind::RevisionParentCycle(_) => "revision_parent_cycle",
-        LoreErrorKind::IdenticalContent => "identical_content",
-        LoreErrorKind::UnidentifiableDocument(_) => "unidentifiable_document",
+        ExecErrorKind::UndeclaredEntry(_) => "undeclared_entry",
+        ExecErrorKind::NoEntrySelected(_) => "no_entry_selected",
+        ExecErrorKind::InvalidEntryName(_) => "invalid_entry_name",
+        ExecErrorKind::UndecidableProducer(_) => "undecidable_producer",
+        ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
+        ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
+        ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
+        ExecErrorKind::UnsupportedProjectCaptureInput { .. } => "unsupported_project_capture_input",
+        ExecErrorKind::InputResolution(_) => "input_resolution_failed",
+        ExecErrorKind::InputConflicted(_) => "input_conflicted",
+        ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
+        ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
+        ExecErrorKind::ExecutionUnobserved(_) => "execution_unobserved",
+        ExecErrorKind::EventStream(_) => "event_stream_failed",
+        ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
+        ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
+        ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
+        ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
+        ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
+        ExecErrorKind::PublishSource(_) => "publish_source_failed",
+        ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
+        ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
+        ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
+        ExecErrorKind::MalformedTreeDigest(_) => "malformed_tree_digest",
+        ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
+        ExecErrorKind::UnknownWaking(_) => "unknown_waking",
+        ExecErrorKind::UnknownActivation(_) => "unknown_activation",
+        ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
+        ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
+        ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
+        ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
     }
+}
+
+/// The stable machine code for one history-facade rejection.
+///
+/// This is a delegation rather than a table. A `LoreErrorKind` may carry a
+/// storage or history rejection whole, and those two taxonomies state their own
+/// codes beside their own variants — so a second table here would be a second
+/// opinion about what `cross_grimoire_parent` is called, and the two would drift
+/// the first time either enumeration grew. The exhaustive match that forces a
+/// new variant to be given a code still exists; it lives with the variant.
+fn lore_code(kind: &LoreErrorKind) -> &'static str {
+    kind.code()
 }
 
 #[cfg(test)]
@@ -260,6 +288,12 @@ mod tests {
                 "unexpected_slot_path",
             ),
             (
+                DefinitionErrorKind::InvalidTimeout(
+                    giwri_definition::AuthoredDurationError::MissingUnit,
+                ),
+                "invalid_timeout",
+            ),
+            (
                 DefinitionErrorKind::ProbabilityOutOfRange(1.5),
                 "probability_out_of_range",
             ),
@@ -270,6 +304,46 @@ mod tests {
             (
                 DefinitionErrorKind::DuplicateFaultTarget(name("a")),
                 "duplicate_fault_target",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The project-binding surface's own rejections: a `giwri.toml` alias
+    /// naming a document and the durable history identities it consumes.
+    #[test]
+    fn every_project_binding_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::InvalidTrackedPath(
+                    giwri_core::LogicalPath::new("/absolute").unwrap_err(),
+                ),
+                "invalid_tracked_path",
+            ),
+            (
+                DefinitionErrorKind::MalformedRecordReference(
+                    "not-an-identity"
+                        .parse::<giwri_core::RecordId>()
+                        .unwrap_err(),
+                ),
+                "malformed_record_reference",
+            ),
+            (
+                DefinitionErrorKind::UnexpectedRecordKind {
+                    expected: giwri_core::RecordKind::Grimoire,
+                    found: giwri_core::RecordKind::Bloodline,
+                },
+                "unexpected_record_kind",
+            ),
+            (
+                DefinitionErrorKind::DuplicateTrackedPath {
+                    path: String::new(),
+                    claimed: String::new(),
+                },
+                "duplicate_tracked_path",
             ),
         ];
         for (kind, expected) in cases {
@@ -482,9 +556,15 @@ mod tests {
                 )),
                 "duplicate_member",
             ),
+            (
+                NormalizationErrorKind::Unrepresentable(CanonicalJsonError::Malformed(
+                    String::new(),
+                )),
+                "malformed_json",
+            ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.0.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.1.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -535,8 +615,8 @@ mod tests {
             ),
             (
                 CliErrorKind::MalformedRevisionId(
-                    "not-a-uuid"
-                        .parse::<giwri_core::DefinitionRevisionId>()
+                    "not-an-identity"
+                        .parse::<giwri_core::RecordId>()
                         .unwrap_err(),
                 ),
                 "malformed_revision_id",
@@ -547,7 +627,7 @@ mod tests {
             ),
             (
                 CliErrorKind::InvalidProvenanceNote(
-                    giwri_lore::ProvenanceNote::new("").unwrap_err(),
+                    giwri_core::OperationMessage::new("").unwrap_err(),
                 ),
                 "invalid_provenance_note",
             ),
@@ -558,57 +638,86 @@ mod tests {
         }
     }
 
+    /// Every facade rejection has a stable code.
+    ///
+    /// A wrapped storage or history rejection delegates to the taxonomy that
+    /// owns it rather than acquiring a second name here, so one invariant keeps
+    /// one code whichever layer refused it.
     #[test]
-    fn every_layout_and_record_lore_kind_has_a_stable_code() {
+    fn every_history_facade_kind_has_a_stable_code() {
+        use giwri_definition::DocumentIdentity;
+
+        let unidentifiable = DocumentIdentity::compute("not a document").unwrap_err();
+        let storage = {
+            let directory = tempfile::TempDir::new().unwrap();
+            std::fs::write(
+                directory.path().join(giwri_lore::ENGINE_STATE_DIRECTORY),
+                b"x",
+            )
+            .unwrap();
+            giwri_lore::LoreStore::initialize(directory.path())
+                .expect_err("a file where the engine-private root belongs is a storage failure")
+                .kind()
+                .clone()
+        };
+        let history = LoreErrorKind::History(giwri_history::HistoryError::new(
+            "x",
+            giwri_history::HistoryErrorKind::CrossGrimoireParent,
+        ));
+
         let cases: &[(LoreErrorKind, &str)] = &[
             (LoreErrorKind::StoreNotInitialized, "store_not_initialized"),
             (
-                LoreErrorKind::UnreadableStore(String::new()),
-                "unreadable_store",
+                LoreErrorKind::UnidentifiableDocument(unidentifiable),
+                "unidentifiable_document",
             ),
             (
-                LoreErrorKind::UnwritableStore(String::new()),
-                "unwritable_store",
+                LoreErrorKind::RitualNotTracked(String::new()),
+                "ritual_not_tracked",
             ),
             (
-                LoreErrorKind::UnexpectedStoreEntry(String::new()),
-                "unexpected_store_entry",
+                LoreErrorKind::NoDefaultBloodline(String::new()),
+                "no_default_bloodline",
             ),
+            (LoreErrorKind::BloodlineUnselected, "bloodline_unselected"),
             (
-                LoreErrorKind::MalformedRecordBytes(String::new()),
-                "malformed_record_bytes",
-            ),
-            (
-                LoreErrorKind::DuplicateRecordMember(String::new()),
-                "duplicate_record_member",
-            ),
-            (
-                LoreErrorKind::UnknownRecordMember(String::new()),
-                "unknown_record_member",
-            ),
-            (LoreErrorKind::MissingRecordMember, "missing_record_member"),
-            (
-                LoreErrorKind::MisplacedRecordMember(String::new()),
-                "misplaced_record_member",
-            ),
-            (
-                LoreErrorKind::UnexpectedMemberShape {
-                    expected: "a string",
-                    found: "an array",
+                LoreErrorKind::ExpectedScionMismatch {
+                    expected: String::new(),
+                    found: Vec::new(),
                 },
-                "unexpected_member_shape",
+                "expected_head_mismatch",
+            ),
+            (LoreErrorKind::IdenticalContent, "identical_content"),
+            (LoreErrorKind::LegacyStoreAbsent, "legacy_store_absent"),
+            (
+                LoreErrorKind::UnreadableLegacyStore(String::new()),
+                "unreadable_legacy_store",
             ),
             (
-                LoreErrorKind::UnsupportedRecordSchema(String::new()),
-                "unsupported_record_schema",
+                LoreErrorKind::UnexpectedLegacyEntry(String::new()),
+                "unexpected_legacy_entry",
             ),
             (
-                LoreErrorKind::UnknownVocabulary {
-                    value: String::new(),
-                    expected: "'bound' or 'unbound'",
+                LoreErrorKind::MalformedLegacyRecord(String::new()),
+                "malformed_legacy_record",
+            ),
+            (
+                LoreErrorKind::LegacyStorageKeyMismatch {
+                    expected: String::new(),
+                    found: String::new(),
                 },
-                "unknown_vocabulary",
+                "storage_key_mismatch",
             ),
+            (
+                LoreErrorKind::MissingLegacyDefinition,
+                "missing_snapshot_payload",
+            ),
+            (
+                LoreErrorKind::LegacyDefinitionDigestMismatch,
+                "snapshot_digest_mismatch",
+            ),
+            (storage, "unwritable_object_store"),
+            (history, "cross_grimoire_parent"),
         ];
         for (kind, expected) in cases {
             assert_eq!((kind, lore_code(kind)), (kind, *expected));
@@ -622,105 +731,183 @@ mod tests {
     }
 
     #[test]
-    fn every_content_and_operation_lore_kind_has_a_stable_code() {
-        use giwri_core::{ContentDigest, DefinitionRevisionId, DigestDomain};
-        use giwri_definition::DocumentIdentity;
-        use std::str::FromStr as _;
+    fn every_entry_selection_and_dataflow_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
 
-        let revision = DefinitionRevisionId::generate();
-        let malformed_identity = DefinitionRevisionId::from_str("not-a-uuid").unwrap_err();
-        let malformed_digest = ContentDigest::from_str("not-a-digest").unwrap_err();
-        let malformed_name = giwri_definition::Name::new("").unwrap_err();
-        let malformed_path = giwri_core::LogicalPath::new("/absolute").unwrap_err();
-        let malformed_note = giwri_lore::ProvenanceNote::new("").unwrap_err();
-        let unidentifiable = DocumentIdentity::compute("not a document").unwrap_err();
-
-        let cases: &[(LoreErrorKind, &str)] = &[
+        let cases: &[(ExecErrorKind, &str)] = &[
             (
-                LoreErrorKind::MalformedObservationIdentity(malformed_identity),
-                "malformed_observation_identity",
+                ExecErrorKind::UndeclaredEntry(String::new()),
+                "undeclared_entry",
             ),
             (
-                LoreErrorKind::MalformedDigest(malformed_digest),
-                "malformed_digest",
+                ExecErrorKind::NoEntrySelected(Vec::new()),
+                "no_entry_selected",
             ),
             (
-                LoreErrorKind::UnexpectedDigestDomain {
-                    expected: DigestDomain::DefinitionText,
-                    found: DigestDomain::NormalizedDefinition,
+                ExecErrorKind::InvalidEntryName(String::new()),
+                "invalid_entry_name",
+            ),
+            (
+                ExecErrorKind::UndecidableProducer(String::new()),
+                "undecidable_producer",
+            ),
+            (
+                ExecErrorKind::GraphUnorderable(String::new()),
+                "graph_unorderable",
+            ),
+            (
+                ExecErrorKind::UnsupportedEvidenceInput {
+                    producer: String::new(),
+                    consumer: String::new(),
                 },
-                "unexpected_digest_domain",
+                "unsupported_evidence_input",
             ),
             (
-                LoreErrorKind::MalformedRitualName(malformed_name),
-                "malformed_ritual_name",
-            ),
-            (
-                LoreErrorKind::MalformedTrackedPath(malformed_path),
-                "malformed_tracked_path_record",
-            ),
-            (
-                LoreErrorKind::MalformedProvenanceNote(malformed_note),
-                "malformed_provenance_note",
-            ),
-            (
-                LoreErrorKind::StorageKeyMismatch {
-                    expected: String::new(),
-                    found: String::new(),
+                ExecErrorKind::UnsupportedCollectionInput {
+                    producer: String::new(),
+                    slot: String::new(),
                 },
-                "storage_key_mismatch",
+                "unsupported_collection_input",
             ),
             (
-                LoreErrorKind::SnapshotDigestMismatch,
-                "snapshot_digest_mismatch",
-            ),
-            (
-                LoreErrorKind::MissingSnapshotPayload,
-                "missing_snapshot_payload",
-            ),
-            (
-                LoreErrorKind::ConflictingRevisionRecord,
-                "conflicting_revision_record",
-            ),
-            (
-                LoreErrorKind::RecordedIdentityMismatch(String::new()),
-                "recorded_identity_mismatch",
-            ),
-            (
-                LoreErrorKind::RitualAlreadyTracked(String::new()),
-                "ritual_already_tracked",
-            ),
-            (
-                LoreErrorKind::RitualNotTracked(String::new()),
-                "ritual_not_tracked",
-            ),
-            (
-                LoreErrorKind::ExpectedHeadMismatch {
-                    expected: revision,
-                    found: revision,
+                ExecErrorKind::UnsupportedProjectCaptureInput {
+                    consumer: String::new(),
                 },
-                "expected_head_mismatch",
+                "unsupported_project_capture_input",
             ),
             (
-                LoreErrorKind::UnknownParentRevision(revision),
-                "unknown_parent_revision",
+                ExecErrorKind::InputResolution(String::new()),
+                "input_resolution_failed",
             ),
             (
-                LoreErrorKind::MissingRevisionRecord(revision),
-                "missing_revision_record",
-            ),
-            (
-                LoreErrorKind::RevisionParentCycle(revision),
-                "revision_parent_cycle",
-            ),
-            (LoreErrorKind::IdenticalContent, "identical_content"),
-            (
-                LoreErrorKind::UnidentifiableDocument(unidentifiable),
-                "unidentifiable_document",
+                ExecErrorKind::InputConflicted(String::new()),
+                "input_conflicted",
             ),
         ];
         for (kind, expected) in cases {
-            assert_eq!((kind, lore_code(kind)), (kind, *expected));
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_execution_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::ExecutionStaging(String::new()),
+                "execution_staging_failed",
+            ),
+            (
+                ExecErrorKind::ExecutionAuthorization(String::new()),
+                "execution_authorization_failed",
+            ),
+            (
+                ExecErrorKind::ExecutionUnobserved(String::new()),
+                "execution_unobserved",
+            ),
+            (
+                ExecErrorKind::EventStream(String::new()),
+                "event_stream_failed",
+            ),
+            (
+                ExecErrorKind::SandboxUnavailable(String::new()),
+                "sandbox_unavailable",
+            ),
+            (
+                ExecErrorKind::SandboxHelperUnauthenticated(String::new()),
+                "sandbox_helper_unauthenticated",
+            ),
+            (
+                ExecErrorKind::CaptureObservation(String::new()),
+                "capture_observation_failed",
+            ),
+            (
+                ExecErrorKind::CaptureEncoding(String::new()),
+                "capture_encoding_failed",
+            ),
+            (
+                ExecErrorKind::CaptureStorage(String::new()),
+                "capture_storage_failed",
+            ),
+            (
+                ExecErrorKind::PublishSource(String::new()),
+                "publish_source_failed",
+            ),
+            (
+                ExecErrorKind::PublishDestination(String::new()),
+                "publish_destination_failed",
+            ),
+            (
+                ExecErrorKind::PublishEncoding(String::new()),
+                "publish_encoding_failed",
+            ),
+            (
+                ExecErrorKind::PublishStorage(String::new()),
+                "publish_storage_failed",
+            ),
+            (
+                ExecErrorKind::MalformedTreeDigest(String::new()),
+                "malformed_tree_digest",
+            ),
+            (
+                ExecErrorKind::Storage(String::new()),
+                "unwritable_engine_substrate",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The `why` family's recorded-history rejections: an identity that names
+    /// nothing, names a fact of the wrong family, or names one whose history
+    /// cannot be read at all.
+    #[test]
+    fn every_recorded_history_question_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::MalformedObservationId {
+                    expected: "Waking",
+                    value: String::new(),
+                },
+                "malformed_observation_id",
+            ),
+            (
+                ExecErrorKind::UnknownWaking(String::new()),
+                "unknown_waking",
+            ),
+            (
+                ExecErrorKind::UnknownActivation(String::new()),
+                "unknown_activation",
+            ),
+            (
+                ExecErrorKind::RecordKindMismatch {
+                    value: String::new(),
+                    asked: "Activation",
+                    found: "Waking",
+                },
+                "record_kind_mismatch",
+            ),
+            (
+                ExecErrorKind::ActivationNotConflicted {
+                    activation: String::new(),
+                    state: "resolved",
+                },
+                "activation_not_conflicted",
+            ),
+            (
+                ExecErrorKind::UnreadableRecordedHistory(String::new()),
+                "unreadable_recorded_history",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
         }
     }
 

@@ -33,7 +33,8 @@
 //! authored-constant bump, by construction.
 //!
 //! Record keys mirror the authored key vocabulary (`ritual_schema`,
-//! `fault_overlay_schema`, `command`, `reuse`, `runtime`, `input`, `binding`,
+//! `fault_overlay_schema`, `command`, `reuse`, `ambiguous_retry`, `runtime`,
+//! `input`, `binding`,
 //! `slots`, `policy`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
 //! `derivation`, `rule`), so a record can be read against the surface it came
 //! from.
@@ -62,9 +63,13 @@
 //!
 //! ## Absence
 //!
-//! An omitted `reuse`, `runtime`, or `policy` is absent from the record, so an
-//! explicitly authored default and an omitted field have distinct normalized
-//! identities, exactly as the settled contract requires.
+//! An omitted `reuse`, `ambiguous_retry`, `runtime`, or `policy` is absent from
+//! the record, so an explicitly authored default and an omitted field have
+//! distinct normalized identities, exactly as the settled contract requires.
+//! For `ambiguous_retry` that distinction carries a further obligation: AR-03
+//! and AR-04 require provenance to record that an explicit declaration
+//! authorized or blocked replay, so a record that filled the derived default
+//! would erase the very fact recovery has to explain.
 //!
 //! Empty lists and empty keyed tables are also absent, because the typed model
 //! cannot distinguish `input = []` from an omitted `input`: both mean no
@@ -311,6 +316,12 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     if let Some(reuse) = summon.reuse {
         members.push(member("reuse", CanonicalJson::string(reuse.keyword())));
     }
+    if let Some(ambiguous_retry) = summon.ambiguous_retry {
+        members.push(member(
+            "ambiguous_retry",
+            CanonicalJson::string(ambiguous_retry.keyword()),
+        ));
+    }
     if let Some(runtime) = &summon.runtime {
         members.push(member("runtime", runtime_record(runtime)));
     }
@@ -348,11 +359,16 @@ pub(crate) fn runtime_record(runtime: &Runtime) -> CanonicalJson {
     let capabilities = runtime
         .capabilities
         .iter()
-        .map(CanonicalJson::string)
+        .map(|capability| CanonicalJson::string(capability.keyword()))
         .collect();
     push_unless_empty(&mut members, "capabilities", canonical_set(capabilities));
     if let Some(timeout) = &runtime.timeout {
-        members.push(member("timeout", CanonicalJson::string(timeout)));
+        // The rendering is byte-identical to the accepted authored text, so
+        // stating the parsed duration digests exactly what was written.
+        members.push(member(
+            "timeout",
+            CanonicalJson::string(timeout.to_string()),
+        ));
     }
     CanonicalJson::object_of_distinct_members(members)
 }
@@ -541,7 +557,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.0.1\"\n",
+                "giwri_schema = \"0.1.0\"\n",
                 "[ritual]\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -558,7 +574,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n",
+        "giwri_schema = \"0.1.0\"\n",
         "[ritual]\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -575,7 +591,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.0.1","schema":1,"#,
+                r#""ritual_schema":"0.1.0","schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             )
         );
@@ -585,13 +601,14 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.0.1\"\n",
+            "giwri_schema = \"0.1.0\"\n",
             "[ritual]\n",
             "name = \"r\"\n",
             "entries = [\"first\"]\n",
             "[ritual.summon.first]\n",
             "command = [\"make\", \"build\"]\n",
             "reuse = \"exact\"\n",
+            "ambiguous_retry = \"safe\"\n",
             "runtime = { capabilities = [\"network\"], timeout = \"5m\" }\n",
             "input = [\n",
             "  { from = \"project.capture\", target = \"/config/\", access = \"read\" },\n",
@@ -623,8 +640,9 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.0.1","schema":1,"#,
+                r#""name":"r","ritual_schema":"0.1.0","schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
+                r#""ambiguous_retry":"safe","#,
                 r#""binding":[{"kind":"create","path":"/dist/"}],"#,
                 r#""command":["make","build"],"#,
                 r#""input":[{"access":"read","evidence-from":"only.workspace","target":"/evidence/"},"#,
@@ -642,14 +660,14 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.0.1\"\n",
+            "giwri_schema = \"0.1.0\"\n",
             "[ritual]\n",
             "name = \"r\"\n",
             "entries = [\"zeta\", \"alpha\", \"zeta\"]\n",
             "[ritual.summon.zeta]\n",
             "command = [\"z\", \"a\", \"z\"]\n",
             "reuse = \"never\"\n",
-            "runtime = { capabilities = [\"network\", \"clock\", \"network\"] }\n",
+            "runtime = { capabilities = [\"network\", \"network\"] }\n",
             "after = [\"alpha\", \"beta\", \"alpha\"]\n",
             "policy.resolved = [\"zeta\", \"alpha\", \"zeta\"]\n",
             "binding = [\n",
@@ -673,8 +691,8 @@ mod tests {
             "records sort by their own canonical bytes: {record}"
         );
         assert!(
-            record.contains(r#""capabilities":["clock","network"]"#),
-            "{record}"
+            record.contains(r#""capabilities":["network"]"#),
+            "capabilities stay a canonical set once the vocabulary closes: {record}"
         );
         assert!(
             record.contains(r#""policy":{"resolved":["alpha","zeta"]}"#),
@@ -697,6 +715,19 @@ mod tests {
         ));
         assert!(explicit.contains(r#""reuse":"never""#));
         assert!(!ritual_record(MINIMAL).contains("reuse"));
+
+        // An `ambiguous_retry` equal to the value the same Summon would derive
+        // is still recorded, because AR-03/AR-04 provenance turns on whether
+        // the author declared it, not on what it resolves to.
+        let explicit_default = ritual_record(&MINIMAL.replace(
+            "command = [\"true\"]\n",
+            "command = [\"true\"]\nambiguous_retry = \"safe\"\n",
+        ));
+        assert!(explicit_default.contains(r#""ambiguous_retry":"safe""#));
+        assert!(
+            !ritual_record(MINIMAL).contains("ambiguous_retry"),
+            "an omitted policy is absent from the authored document's identity"
+        );
 
         let empty_runtime = ritual_record(&MINIMAL.replace(
             "command = [\"true\"]\n",
@@ -724,6 +755,49 @@ mod tests {
             empty_list,
             ritual_record(MINIMAL),
             "an empty collection and an omitted collection both mean none"
+        );
+    }
+
+    /// The bump's whole point, checked rather than asserted: the `giwri_schema`
+    /// the author writes moved to `0.1.0`, and the overlay domain — which that
+    /// row deliberately did not move — still records `0.0.1`, so every stored
+    /// `normalized-fault-overlay` digest survives the bump byte for byte. The
+    /// Ritual domain, which the row did move, records the new version and
+    /// therefore deliberately changes every normalized-Ritual identity.
+    #[test]
+    fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
+        use crate::document::SCHEMA_VERSION;
+
+        assert_eq!(SCHEMA_VERSION, "0.1.0");
+        let schemas = document(MINIMAL).schemas;
+        assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
+        assert_eq!(schemas.ritual.to_string(), "0.1.0");
+
+        let overlay = FaultOverlay {
+            root_seed: "b7f2".to_owned(),
+            derivation: "giwri-fault-prng-v1".to_owned(),
+            rules: vec![FaultRule {
+                target: Name::new("only").unwrap(),
+                family: "process-kill".to_owned(),
+                probability: 0.05,
+            }],
+        };
+        assert_eq!(
+            normalized_fault_overlay_record(&schemas, &overlay)
+                .unwrap()
+                .to_canonical_bytes(),
+            concat!(
+                r#"{"derivation":"giwri-fault-prng-v1","fault_overlay_schema":"0.0.1","#,
+                r#""root_seed":"b7f2","#,
+                r#""rule":[{"family":"process-kill","probability":0.05,"target":"only"}],"#,
+                r#""schema":1}"#
+            )
+            .as_bytes(),
+            "the overlay bytes are pinned across the authored-constant bump"
+        );
+        assert!(
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.1.0""#),
+            "while the moved domain carries the new surface version"
         );
     }
 

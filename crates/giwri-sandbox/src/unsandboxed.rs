@@ -1,0 +1,283 @@
+//! Running a payload with no isolation at all, on purpose and on the record.
+//!
+//! This exists so that a developer on a host without a usable sandbox can still
+//! run a Ritual, and for no other reason. It is never selected automatically:
+//! [`crate::probe`] returning unavailable is a refusal, and an engine that then
+//! ran the Waking anyway would have silently changed the execution envelope
+//! while continuing to record comparisons against sandboxed runs. Reaching this
+//! implementation therefore requires a caller to construct it by name.
+//!
+//! # What it does and does not enforce
+//!
+//! It enforces exactly two things, and it enforces them through the same
+//! [`crate::supervision`] primitive the real sandbox uses, so that the timeout
+//! and the process-group kill behave identically on both sides: the wall-clock
+//! ceiling, and the collapse of everything the payload started.
+//!
+//! It enforces nothing else. There is no private filesystem view, so the
+//! declared scopes are not bound and the payload sees the whole host
+//! filesystem; the resource ceilings are not applied, because `setrlimit`
+//! between fork and exec is the one thing this composition avoids; and network
+//! denial is not available without a network namespace. Every one of those is
+//! why [`crate::SandboxKind`] is recorded on the Waking rather than assumed.
+
+use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
+use crate::failure::SandboxError;
+use crate::spec::{OutputRouting, SandboxSpec};
+use crate::supervision::Supervised;
+use std::fs::File;
+use std::process::{Command, Stdio};
+
+/// No kernel-enforced isolation. A development convenience, never a supported
+/// deployment mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Unsandboxed;
+
+impl Unsandboxed {
+    /// The development implementation, constructed by name because choosing it
+    /// is a decision rather than a fallback.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+fn routed(routing: &OutputRouting) -> Result<Stdio, SandboxError> {
+    match routing {
+        OutputRouting::Discard => Ok(Stdio::null()),
+        OutputRouting::File(path) => File::create(path).map(Stdio::from).map_err(|error| {
+            SandboxError::Refused(format!("{} cannot be written: {error}", path.display()))
+        }),
+    }
+}
+
+impl Sandbox for Unsandboxed {
+    fn kind(&self) -> SandboxKind {
+        SandboxKind::Unsandboxed
+    }
+
+    fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
+        spec.validate()?;
+        let Some((program, arguments)) = spec.argv().split_first() else {
+            return Err(SandboxError::Refused(
+                "the development implementation has no payload to run: the no-payload form \
+                 exists to prove a real sandbox's setup steps, and there are none here"
+                    .to_owned(),
+            ));
+        };
+
+        let mut command = Command::new(program);
+        command
+            .args(arguments)
+            .current_dir(spec.sandbox_root())
+            .stdin(Stdio::null())
+            .stdout(routed(spec.stdout())?)
+            .stderr(routed(spec.stderr())?)
+            .env_clear()
+            .envs(spec.environment());
+
+        let supervised = Supervised::start(&mut command, spec.timeout())
+            .map_err(|error| SandboxError::unstartable(program, &error))?;
+        Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::TerminalOutcome;
+    use crate::spec::{NetworkAuthority, ScopeGrant, Writability};
+    use giwri_definition::ViewPath;
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    fn refusal(spec: &SandboxSpec) -> String {
+        Unsandboxed::new()
+            .launch(spec)
+            .expect_err("the specification cannot be carried out")
+            .refusal()
+            .expect("an unrealizable specification is refused, never approximated")
+            .to_owned()
+    }
+
+    fn spec(root: &Path, script: &str) -> SandboxSpec {
+        SandboxSpec::new(
+            root.to_path_buf(),
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+            Duration::from_secs(30),
+        )
+    }
+
+    #[test]
+    fn the_development_implementation_never_claims_kernel_enforcement() {
+        let sandbox = Unsandboxed::new();
+        assert_eq!(sandbox.kind(), SandboxKind::Unsandboxed);
+        assert!(!sandbox.kind().is_kernel_enforced());
+        assert_eq!(sandbox.kind().keyword(), "unsandboxed");
+        assert_eq!(sandbox, Unsandboxed);
+        assert!(format!("{sandbox:?}").contains("Unsandboxed"));
+    }
+
+    #[test]
+    fn a_payload_runs_with_exactly_the_environment_it_was_told() {
+        let scratch = tempfile::tempdir().unwrap();
+        let output = scratch.path().join("out");
+        // `CARGO_PKG_NAME` is set in this process by the test runner, so its
+        // absence in the payload is evidence that nothing ambient crossed
+        // rather than evidence that the variable was never set. `PATH` would
+        // not do: a shell synthesizes one when it is unset.
+        assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
+        let spec = spec(
+            scratch.path(),
+            "printf '%s|%s|%s' \"$GREETING\" \"$CARGO_PKG_NAME\" \"$(pwd)\"",
+        )
+        .told(BTreeMap::from([("GREETING".to_owned(), "hi".to_owned())]))
+        .routing(OutputRouting::File(output.clone()), OutputRouting::Discard);
+
+        let handle = Unsandboxed::new().launch(&spec).unwrap();
+        assert_eq!(handle.kind(), SandboxKind::Unsandboxed);
+        assert!(handle.pid() > 0);
+        assert_eq!(handle.wait().unwrap(), TerminalOutcome::Exited { code: 0 });
+
+        let written = std::fs::read_to_string(&output).unwrap();
+        let fields: Vec<&str> = written.split('|').collect();
+        assert_eq!(fields[0], "hi");
+        assert_eq!(fields[1], "", "nothing ambient is inherited");
+        assert_eq!(fields.len(), 3);
+        assert_eq!(
+            std::fs::canonicalize(fields[2]).unwrap(),
+            std::fs::canonicalize(scratch.path()).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_exit_status_and_a_signal_stay_distinct() {
+        let scratch = tempfile::tempdir().unwrap();
+        assert_eq!(
+            Unsandboxed::new()
+                .launch(&spec(scratch.path(), "exit 5"))
+                .unwrap()
+                .wait()
+                .unwrap(),
+            TerminalOutcome::Exited { code: 5 }
+        );
+        assert_eq!(
+            Unsandboxed::new()
+                .launch(&spec(scratch.path(), "kill -9 $$"))
+                .unwrap()
+                .wait()
+                .unwrap(),
+            TerminalOutcome::Signalled { signal: 9 }
+        );
+    }
+
+    /// The equivalence the brief requires: a ceiling here collapses everything
+    /// the payload started, exactly as the real sandbox's does, because both
+    /// go through the same supervisor.
+    #[test]
+    fn a_ceiling_collapses_everything_the_payload_started() {
+        let scratch = tempfile::tempdir().unwrap();
+        let beats = scratch.path().join("beats");
+        let script = format!(
+            "( while : ; do printf x >> {beats} ; sleep 0.02 ; done ) & sleep 30",
+            beats = beats.display()
+        );
+        let limit = Duration::from_millis(300);
+        let spec = SandboxSpec::new(
+            scratch.path().to_path_buf(),
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), script],
+            limit,
+        );
+
+        assert_eq!(
+            Unsandboxed::new().launch(&spec).unwrap().wait().unwrap(),
+            TerminalOutcome::TimedOut { limit }
+        );
+        let at_kill = std::fs::read(&beats).unwrap().len();
+        assert!(at_kill > 0, "the grandchild must have been running");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read(&beats).unwrap().len(), at_kill);
+    }
+
+    #[test]
+    fn a_specification_it_cannot_carry_out_is_refused_rather_than_approximated() {
+        let scratch = tempfile::tempdir().unwrap();
+
+        let no_payload = SandboxSpec::new(
+            scratch.path().to_path_buf(),
+            Vec::new(),
+            Duration::from_secs(1),
+        );
+        assert!(refusal(&no_payload).contains("no payload to run"));
+
+        let invalid = SandboxSpec::new(
+            PathBuf::from("relative"),
+            vec!["/bin/true".to_owned()],
+            Duration::from_secs(1),
+        );
+        assert!(matches!(
+            Unsandboxed::new().launch(&invalid),
+            Err(SandboxError::Refused(_))
+        ));
+
+        let unwritable = spec(scratch.path(), "true").routing(
+            OutputRouting::File(scratch.path().join("absent").join("out")),
+            OutputRouting::Discard,
+        );
+        assert!(refusal(&unwritable).contains("cannot be written"));
+        let unwritable_error = spec(scratch.path(), "true").routing(
+            OutputRouting::Discard,
+            OutputRouting::File(scratch.path().join("absent").join("err")),
+        );
+        assert!(matches!(
+            Unsandboxed::new().launch(&unwritable_error),
+            Err(SandboxError::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn a_payload_image_that_is_not_there_is_reported_as_such() {
+        let scratch = tempfile::tempdir().unwrap();
+        let spec = SandboxSpec::new(
+            scratch.path().to_path_buf(),
+            vec![scratch.path().join("no-such-program").display().to_string()],
+            Duration::from_secs(1),
+        );
+        let error = Unsandboxed::new()
+            .launch(&spec)
+            .expect_err("there is no such payload image");
+        let unavailability = error.unavailability().expect("the image is unreachable");
+        assert!(unavailability.diagnosis().contains("no-such-program"));
+    }
+
+    /// Declared scopes and network denial are accepted and then not enforced.
+    /// The test states that explicitly so the gap is a recorded property of the
+    /// development implementation rather than a surprise.
+    #[test]
+    fn declared_scopes_and_network_denial_are_accepted_but_not_enforced() {
+        let scratch = tempfile::tempdir().unwrap();
+        let outside = scratch.path().join("outside-every-scope");
+        std::fs::write(&outside, b"reachable").unwrap();
+        let output = scratch.path().join("out");
+
+        let spec = spec(scratch.path(), &format!("cat {}", outside.display()))
+            .granting(vec![ScopeGrant::new(
+                ViewPath::new("/app").unwrap(),
+                scratch.path().join("app"),
+                Writability::ReadOnly,
+            )])
+            .reaching(NetworkAuthority::Denied)
+            .routing(OutputRouting::File(output.clone()), OutputRouting::Discard);
+
+        assert_eq!(
+            Unsandboxed::new().launch(&spec).unwrap().wait().unwrap(),
+            TerminalOutcome::Exited { code: 0 }
+        );
+        assert_eq!(
+            std::fs::read_to_string(&output).unwrap(),
+            "reachable",
+            "with no mount namespace the payload reads a path no scope granted"
+        );
+    }
+}

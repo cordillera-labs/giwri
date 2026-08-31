@@ -17,6 +17,8 @@
 //! neither rejected nor silently kept: [`Capture::useless_narrowing`] reports it
 //! as a located [`CaptureWarning`] the caller surfaces without failing.
 
+mod authored_duration;
+mod authority_envelope;
 mod canonical_json;
 mod document;
 mod document_identity;
@@ -35,6 +37,11 @@ mod scope;
 mod static_plan;
 mod worked_example;
 
+pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
+pub use authority_envelope::{
+    ASSURANCES, AuthorityEnvelopeError, CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS,
+    SELECTION_SOURCES, authority_envelope, principal_ref_value,
+};
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
 pub use document::{
     DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
@@ -55,12 +62,14 @@ pub use graph_error::{GraphError, GraphErrorKind};
 pub use name::{
     Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
 };
-pub use path_overlap::{Containment, capture_containment, containment, refines};
-pub use project::{Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig};
+pub use path_overlap::{Containment, capture_containment, containment, equal_scope_join, refines};
+pub use project::{
+    Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
+};
 pub use ritual::{
-    AccessMode, Binding, BindingKind, Disposition, Expansion, Gather, GatherSlot, InputEntry,
-    InputSource, ItemBinding, OutputPolicy, ReusePolicy, Ritual, Runtime, SlotKind, Summon,
-    SummonSlot,
+    AccessMode, AmbiguousRetry, Binding, BindingKind, Capability, CapabilityClass, Disposition,
+    Expansion, Gather, GatherSlot, InputEntry, InputSource, ItemBinding, OutputPolicy, ReusePolicy,
+    Ritual, Runtime, SlotKind, Summon, SummonSlot,
 };
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,

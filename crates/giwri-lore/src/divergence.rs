@@ -1,25 +1,35 @@
-//! Two-level comparison of a working definition against the revision the
-//! store has registered for it.
+//! Two-level comparison of a working definition against the `RitualRevision` its
+//! Bloodline nominates.
 //!
 //! The document snapshot and the per-domain normalized identities are
 //! different identity roles, so divergence has two levels by construction and
 //! never one:
 //!
-//! - the working text digests to the head revision's snapshot: the file is
-//!   **clean**;
+//! - the working text digests to the Scion's snapshot: the file is **clean**;
 //! - the snapshot differs but every normalized domain identity matches: the
 //!   file is **textually diverged and semantically identical** — a comment, a
 //!   reflowed table, a reordered key. There is nothing to reconcile;
-//! - a normalized domain identity differs: the file carries **unregistered
+//! - a normalized domain identity differs: the file carries **unrecorded
 //!   workflow changes**, and the domains that changed are named.
 //!
 //! A domain that is absent has no identity, and absence is not an empty
 //! record: adding or removing a `[fault_overlay]` or `[metadata]` domain is a
 //! change of that domain's identity, not a change of nothing.
+//!
+//! # Why a Bloodline may have nothing to diverge from
+//!
+//! In the M1 store a tracked Ritual always had exactly one head, so status had
+//! exactly two answers. Selection is now derived from immutable
+//! `BloodlineAdvance` history, which resolves to *three* states, and two of them
+//! are valid preserved history rather than errors: a Bloodline that has recorded
+//! no selection yet, and one whose succession diverged into rival Scion
+//! claimants. Neither has one revision to compare a working file against, so
+//! neither is squeezed into a `Divergence` — [`RitualStatus`] reports them as
+//! what they are.
 
-use crate::revision_records::{DefinitionRevisionRecord, RegisteredRitual};
 use giwri_core::ContentDigest;
 use giwri_definition::DocumentIdentity;
+use giwri_history::{BloodlineId, GrimoireId, RitualRevision, RitualRevisionId};
 use std::fmt;
 
 /// One independently normalized semantic domain of a Ritual root document.
@@ -50,50 +60,51 @@ impl fmt::Display for DivergedDomain {
     }
 }
 
-/// How a working definition stands against its registered revision.
+/// How a working definition stands against the revision its Bloodline selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Divergence {
-    /// The working bytes are the registered bytes.
+    /// The working bytes are the selected bytes.
     Clean,
     /// The bytes changed; no domain's content identity did.
     TextuallyDiverged,
-    /// At least one domain's content identity changed: unregistered workflow
-    /// changes, never silently invented lineage. The list is non-empty.
+    /// At least one domain's content identity changed: unrecorded workflow
+    /// changes, never silently invented ancestry. The list is non-empty.
     SemanticallyDiverged(Vec<DivergedDomain>),
 }
 
 impl Divergence {
-    /// Compares a working document's identities against a registered revision.
+    /// Compares a working document's identities against one `RitualRevision`.
     #[must_use]
-    pub fn between(head: &DefinitionRevisionRecord, working: &DocumentIdentity) -> Self {
+    pub fn between(scion: &RitualRevision, working: &DocumentIdentity) -> Self {
+        let normalized = scion.normalized();
         let mut domains = Vec::new();
-        if head.normalized_definition != working.normalized_definition() {
+        if normalized.ritual() != working.normalized_definition() {
             domains.push(DivergedDomain::Ritual);
         }
-        if head.normalized_fault_overlay != working.normalized_fault_overlay() {
+        if normalized.fault_overlay() != working.normalized_fault_overlay() {
             domains.push(DivergedDomain::FaultOverlay);
         }
-        if head.normalized_run_metadata != working.normalized_run_metadata() {
+        if normalized.run_metadata() != working.normalized_run_metadata() {
             domains.push(DivergedDomain::RunMetadata);
         }
         if !domains.is_empty() {
             return Self::SemanticallyDiverged(domains);
         }
-        if head.definition_text == working.definition_text() {
+        if scion.document_snapshot() == working.definition_text() {
             Self::Clean
         } else {
             Self::TextuallyDiverged
         }
     }
 
-    /// Whether the working bytes are exactly the registered bytes.
+    /// Whether the working bytes are exactly the selected bytes.
     #[must_use]
     pub const fn is_clean(&self) -> bool {
         matches!(self, Self::Clean)
     }
 
     /// The domains whose content identity changed, empty unless the working
-    /// definition carries unregistered workflow changes.
+    /// definition carries unrecorded workflow changes.
     #[must_use]
     pub fn diverged_domains(&self) -> &[DivergedDomain] {
         match self {
@@ -103,170 +114,254 @@ impl Divergence {
     }
 }
 
-/// What the store knows about one working definition.
+/// The durable identities a project binding resolved to.
+///
+/// A project *consumes* a Grimoire rather than owning it, so this is what the
+/// configuration alias resolved to and never a record of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundRitual {
+    /// The `[ritual.<alias>]` table the binding came from.
+    pub alias: String,
+    /// The Grimoire this project consumes at this path.
+    pub grimoire: GrimoireId,
+    /// The maintained continuation ordinary operations select through.
+    pub bloodline: BloodlineId,
+}
+
+/// What the history knows about one working definition.
+///
+/// Each variant is a complete, valid state. In particular
+/// [`Self::Unselected`] and [`Self::RivalScions`] are preserved history rather
+/// than corruption: a Bloodline may validly exist before any selection, and
+/// concurrent advancement legitimately produces rival claimants that only an
+/// explicit reconciliation may settle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RitualStatus {
-    /// A Ritual is registered at this path.
-    Tracked {
-        /// The registration, including the head this divergence was taken
-        /// against.
-        ritual: RegisteredRitual,
-        /// The head revision record itself.
-        head: Box<DefinitionRevisionRecord>,
-        /// How the working definition stands against that head.
-        divergence: Divergence,
-    },
-    /// No Ritual is registered at this path.
+    /// No project binding tracks this path.
     Untracked {
         /// Every recorded revision whose exact authored bytes equal these
         /// bytes. These are content-correspondence candidates only: equality
-        /// proves neither historical origin nor lineage.
-        content_matches: Vec<DefinitionRevisionRecord>,
+        /// proves neither historical origin nor ancestry.
+        content_matches: Vec<RitualRevisionId>,
         /// The working definition's own snapshot identity, whether or not the
-        /// store holds any equal-content observations.
+        /// history holds any equal-content observations.
         definition_text: ContentDigest,
     },
+    /// A binding tracks this path and its Bloodline nominates one Scion.
+    Tracked {
+        bound: BoundRitual,
+        /// The Scion this divergence was taken against.
+        scion: Box<RitualRevision>,
+        divergence: Divergence,
+    },
+    /// A binding tracks this path and its Bloodline has recorded no selection.
+    Unselected {
+        bound: BoundRitual,
+        definition_text: ContentDigest,
+    },
+    /// A binding tracks this path and its Bloodline's succession diverged.
+    ///
+    /// > The bloodline has rival scions. Its succession must be settled before
+    /// > invocation.
+    RivalScions {
+        bound: BoundRitual,
+        /// The rival claimants, in canonical order.
+        claimants: Vec<RitualRevisionId>,
+    },
+}
+
+impl RitualStatus {
+    /// The binding this status resolved, absent when no binding tracks the path.
+    #[must_use]
+    pub const fn bound(&self) -> Option<&BoundRitual> {
+        match self {
+            Self::Tracked { bound, .. }
+            | Self::Unselected { bound, .. }
+            | Self::RivalScions { bound, .. } => Some(bound),
+            Self::Untracked { .. } => None,
+        }
+    }
+
+    /// The revision this status was taken against, absent unless the Bloodline
+    /// resolved to exactly one.
+    #[must_use]
+    pub const fn scion(&self) -> Option<&RitualRevision> {
+        match self {
+            Self::Tracked { scion, .. } => Some(scion),
+            Self::Untracked { .. } | Self::Unselected { .. } | Self::RivalScions { .. } => None,
+        }
+    }
+
+    /// How the working definition stands against the Scion, absent unless there
+    /// was one Scion to stand against.
+    #[must_use]
+    pub const fn divergence(&self) -> Option<&Divergence> {
+        match self {
+            Self::Tracked { divergence, .. } => Some(divergence),
+            Self::Untracked { .. } | Self::Unselected { .. } | Self::RivalScions { .. } => None,
+        }
+    }
+
+    /// The rival Scion claimants, empty unless the succession diverged.
+    #[must_use]
+    pub fn claimants(&self) -> &[RitualRevisionId] {
+        match self {
+            Self::RivalScions { claimants, .. } => claimants,
+            Self::Untracked { .. } | Self::Tracked { .. } | Self::Unselected { .. } => &[],
+        }
+    }
+
+    /// Revision observations carrying exactly these authored bytes, empty for a
+    /// bound path. Correspondence only: equality proves neither origin nor
+    /// ancestry.
+    #[must_use]
+    pub fn content_matches(&self) -> &[RitualRevisionId] {
+        match self {
+            Self::Untracked {
+                content_matches, ..
+            } => content_matches,
+            Self::Tracked { .. } | Self::Unselected { .. } | Self::RivalScions { .. } => &[],
+        }
+    }
+
+    /// The working definition's own snapshot identity, where this status
+    /// carries one. A resolved status carries the Scion's; a divergent one
+    /// carries none, because there is no single revision it stands against.
+    #[must_use]
+    pub fn definition_text(&self) -> Option<ContentDigest> {
+        match self {
+            Self::Tracked { scion, .. } => Some(scion.document_snapshot()),
+            Self::Untracked {
+                definition_text, ..
+            }
+            | Self::Unselected {
+                definition_text, ..
+            } => Some(*definition_text),
+            Self::RivalScions { .. } => None,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_core::{DefinitionRevisionId, DigestDomain, LogicalPath, WorkflowLineageId};
-    use giwri_definition::Name;
-
-    const BASE: &str = concat!(
-        "giwri_schema = \"0.0.1\"\n\n",
-        "[ritual]\nname = \"ci\"\nentries = [\"only\"]\n\n",
-        "[ritual.summon.only]\ncommand = [\"make\"]\n",
-    );
-
-    fn identity(text: &str) -> DocumentIdentity {
-        DocumentIdentity::compute(text)
-            .expect("the fixture is a document")
-            .0
-    }
-
-    fn record(text: &str) -> DefinitionRevisionRecord {
-        let identity = identity(text);
-        DefinitionRevisionRecord {
-            revision: DefinitionRevisionId::generate(),
-            lineage: WorkflowLineageId::generate(),
-            parents: Vec::new(),
-            binding: crate::revision_records::BindingStatus::Bound,
-            origin: crate::revision_records::RevisionOrigin::Registered,
-            definition_text: identity.definition_text(),
-            normalized_definition: identity.normalized_definition(),
-            normalized_fault_overlay: identity.normalized_fault_overlay(),
-            normalized_run_metadata: identity.normalized_run_metadata(),
-            definition_schema_version: giwri_definition::SCHEMA_VERSION.to_owned(),
-            provenance_note: None,
-        }
-    }
+    use crate::history_probe::{Probe, identity};
 
     #[test]
     fn identical_bytes_are_clean() {
-        let divergence = Divergence::between(&record(BASE), &identity(BASE));
-
+        let mut probe = Probe::new();
+        let scion = probe.revision(Probe::BASE);
+        let divergence = Divergence::between(&scion, &identity(Probe::BASE));
         assert_eq!(divergence, Divergence::Clean);
         assert!(divergence.is_clean());
-        assert_eq!(divergence.diverged_domains(), &[]);
+        assert!(divergence.diverged_domains().is_empty());
     }
 
     #[test]
     fn a_comment_only_edit_is_textual_divergence_alone() {
-        let commented = format!("# the pipeline that builds everything\n{BASE}");
-        let divergence = Divergence::between(&record(BASE), &identity(&commented));
-
+        let mut probe = Probe::new();
+        let scion = probe.revision(Probe::BASE);
+        let divergence = Divergence::between(&scion, &identity(&Probe::commented()));
         assert_eq!(divergence, Divergence::TextuallyDiverged);
         assert!(!divergence.is_clean());
-        assert_eq!(divergence.diverged_domains(), &[]);
+        assert!(
+            divergence.diverged_domains().is_empty(),
+            "a comment changes no domain's identity, so none is named"
+        );
     }
 
     #[test]
     fn a_changed_workflow_names_the_ritual_domain() {
-        let edited = BASE.replace("[\"make\"]", "[\"make\", \"release\"]");
-        let divergence = Divergence::between(&record(BASE), &identity(&edited));
-
+        let mut probe = Probe::new();
+        let scion = probe.revision(Probe::BASE);
+        let divergence = Divergence::between(&scion, &identity(&Probe::edited()));
         assert_eq!(
             divergence,
             Divergence::SemanticallyDiverged(vec![DivergedDomain::Ritual])
         );
-        assert_eq!(divergence.diverged_domains(), &[DivergedDomain::Ritual]);
+        assert_eq!(divergence.diverged_domains(), [DivergedDomain::Ritual]);
     }
 
+    /// Absence is an identity, not an empty record: adding or removing an
+    /// optional domain changes that domain's identity.
     #[test]
     fn appearing_and_disappearing_optional_domains_are_semantic_divergence() {
-        let faulted = format!(
-            "{BASE}\n[fault_overlay]\nroot_seed = \"b7f2a6e1c9d84f3aa210e5c7b8914d02\"\nderivation = \"giwri-fault-prng-v1\"\n\n[[fault_overlay.rule]]\ntarget = \"only\"\nfamily = \"process-kill\"\nprobability = 0.05\n"
-        );
-        let described = format!("{BASE}\n[metadata]\nowner = \"platform\"\n");
+        let mut probe = Probe::new();
+        let plain = probe.revision(Probe::BASE);
+        let overlaid = probe.revision(giwri_definition::WORKED_EXAMPLE);
 
         assert_eq!(
-            Divergence::between(&record(BASE), &identity(&faulted)),
-            Divergence::SemanticallyDiverged(vec![DivergedDomain::FaultOverlay])
-        );
-        assert_eq!(
-            Divergence::between(&record(&faulted), &identity(BASE)),
-            Divergence::SemanticallyDiverged(vec![DivergedDomain::FaultOverlay])
-        );
-        assert_eq!(
-            Divergence::between(&record(BASE), &identity(&described)),
-            Divergence::SemanticallyDiverged(vec![DivergedDomain::RunMetadata])
-        );
-    }
-
-    #[test]
-    fn every_diverged_domain_can_be_reported_at_once() {
-        let everything = format!(
-            "{}\n[fault_overlay]\nroot_seed = \"b7f2a6e1c9d84f3aa210e5c7b8914d02\"\nderivation = \"giwri-fault-prng-v1\"\n\n[[fault_overlay.rule]]\ntarget = \"only\"\nfamily = \"process-kill\"\nprobability = 0.05\n\n[metadata]\nowner = \"platform\"\n",
-            BASE.replace("[\"make\"]", "[\"make\", \"release\"]")
-        );
-        let divergence = Divergence::between(&record(BASE), &identity(&everything));
-
-        assert_eq!(
-            divergence,
+            Divergence::between(&plain, &identity(giwri_definition::WORKED_EXAMPLE)),
             Divergence::SemanticallyDiverged(vec![
                 DivergedDomain::Ritual,
                 DivergedDomain::FaultOverlay,
                 DivergedDomain::RunMetadata,
-            ])
+            ]),
+            "domains that appear are named in the fixed order"
+        );
+        assert_eq!(
+            Divergence::between(&overlaid, &identity(Probe::BASE)),
+            Divergence::SemanticallyDiverged(vec![
+                DivergedDomain::Ritual,
+                DivergedDomain::FaultOverlay,
+                DivergedDomain::RunMetadata,
+            ]),
+            "domains that disappear are named too"
         );
     }
 
     #[test]
     fn every_domain_renders_its_stable_word() {
-        let cases = [
+        for (domain, word) in [
             (DivergedDomain::Ritual, "ritual"),
             (DivergedDomain::FaultOverlay, "fault_overlay"),
             (DivergedDomain::RunMetadata, "run_metadata"),
-        ];
-        for (domain, word) in cases {
-            assert_eq!(domain.to_string(), word);
+        ] {
             assert_eq!(domain.as_str(), word);
+            assert_eq!(domain.to_string(), word);
         }
     }
 
     #[test]
-    fn a_status_carries_either_a_registration_or_content_correspondence() {
-        let head = record(BASE);
+    fn a_status_carries_a_binding_a_selection_state_or_content_correspondence() {
+        let mut probe = Probe::new();
+        let scion = probe.revision(Probe::BASE);
+        let bound = BoundRitual {
+            alias: "ci".to_owned(),
+            grimoire: probe.grimoire,
+            bloodline: probe.bloodline,
+        };
         let tracked = RitualStatus::Tracked {
-            ritual: RegisteredRitual {
-                lineage: head.lineage,
-                name: Name::new("ci").expect("valid name"),
-                tracked_path: LogicalPath::new("ci.toml").expect("valid path"),
-                head: head.revision,
-            },
-            head: Box::new(head.clone()),
+            bound: bound.clone(),
+            scion: Box::new(scion.clone()),
             divergence: Divergence::Clean,
         };
+        let unselected = RitualStatus::Unselected {
+            bound: bound.clone(),
+            definition_text: scion.document_snapshot(),
+        };
+        let rivals = RitualStatus::RivalScions {
+            bound,
+            claimants: vec![scion.id()],
+        };
         let untracked = RitualStatus::Untracked {
-            content_matches: vec![head.clone()],
-            definition_text: head.definition_text,
+            content_matches: vec![scion.id()],
+            definition_text: scion.document_snapshot(),
         };
 
-        assert_ne!(tracked, untracked);
-        assert_eq!(tracked.clone(), tracked);
+        for state in [&tracked, &unselected, &rivals, &untracked] {
+            assert_eq!(state.clone(), *state);
+        }
+        assert_ne!(tracked, unselected);
+        assert_ne!(unselected, rivals);
+        assert_ne!(rivals, untracked);
+        assert!(format!("{tracked:?}").contains("Tracked"));
+        assert!(format!("{unselected:?}").contains("Unselected"));
+        assert!(format!("{rivals:?}").contains("RivalScions"));
         assert!(format!("{untracked:?}").contains("Untracked"));
-        assert_eq!(head.definition_text.domain(), DigestDomain::DefinitionText);
+        assert_eq!(
+            scion.document_snapshot().domain(),
+            giwri_core::DigestDomain::DefinitionText
+        );
     }
 }

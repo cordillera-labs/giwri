@@ -12,6 +12,15 @@ blake3.workspace = true
 serde.workspace = true
 uuid.workspace = true
 
+# On Linux — the only platform GIWRI ships to — blake3 uses its SIMD/assembly
+# backend. On any other target the crate is compiled only to prove it *can* be
+# (see the non-Linux stub in giwri-sandbox-helper); there the pure-Rust backend
+# avoids needing a cross C toolchain to build blake3's C, so a foreign-target
+# `cargo check` runs on an ordinary Linux CI host. Both backends compute the
+# identical digest.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+blake3 = { workspace = true, features = ["pure"] }
+
 [dev-dependencies]
 serde_json.workspace = true
 

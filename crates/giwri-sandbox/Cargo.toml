@@ -1,0 +1,33 @@
+[package]
+name = "giwri-sandbox"
+description = "Kernel-enforced Waking isolation boundary for GIWRI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "giwri-sandbox-helper"
+path = "src/bin/giwri-sandbox-helper.rs"
+
+[dependencies]
+giwri-definition = { path = "../giwri-definition" }
+
+# Both crates are Linux-only, and so is every mechanism they provide. Gating
+# them by target keeps a non-Linux workspace build compiling the isolation
+# vocabulary — spec, protocol, stages, outcomes — without pretending the
+# mechanism exists there. The giwri-sandbox-helper binary honours the same
+# promise: its Linux-only body is `#[cfg(target_os = "linux")]` and a non-Linux
+# build gets a portable stub `main` that refuses at runtime. `scripts/portable-check.sh`
+# and a CI step enforce it with `cargo check --target aarch64-apple-darwin` (no
+# cross C toolchain: blake3 goes pure off Linux, see crates/giwri-core/Cargo.toml).
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { workspace = true }
+nix = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

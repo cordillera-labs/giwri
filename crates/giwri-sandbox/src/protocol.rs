@@ -1,0 +1,1063 @@
+//! The versioned text protocol the engine and the helper speak.
+//!
+//! Two directions, one encoding. The engine hands stage 1 a request as a
+//! single argument; stage 1 hands the identical request, restaged, to the
+//! stage-2 process it re-executes; stage 2 writes a payload-started marker the
+//! moment its payload exists, then one report back on its standard output.
+//! Nothing else crosses the boundary — no shared file, no environment channel,
+//! no ambient inheritance — which is what makes the whole authorization
+//! inspectable as text and testable without a kernel.
+//!
+//! The marker is a phase boundary rather than an outcome. A helper can die
+//! without reporting — killed, or ended by the engine's backstop — and the
+//! engine then has to decide whether what died was a running Waking or the
+//! setup that would have created one. The marker is the recorded fact that
+//! decides it: written and flushed immediately after a successful payload
+//! spawn, before supervision begins, so its absence means no payload ever
+//! started and no terminal fact may be fabricated for it.
+//!
+//! # Why the version line is defensive rather than decorative
+//!
+//! Stage 1 re-executes *the same binary path*, so a helper of a foreign build
+//! can only appear if that path was replaced between the engine's launch and
+//! the re-exec, or if an engine was pointed at a helper it does not ship with.
+//! Both are installation faults that would otherwise present as an inexplicable
+//! mount failure. A build fingerprint in the header turns them into
+//! [`crate::UnavailableReason::HelperProtocolMismatch`] at the first line read.
+//!
+//! # Escaping
+//!
+//! Fields are space-separated, so a space inside a field is escaped rather than
+//! quoted: `\\` for a backslash, `\s` for a space, and `\n`, `\r`, `\t` for the
+//! three whitespace characters that would otherwise break the line structure.
+//! Unescaping refuses anything else, which is what keeps a malformed request
+//! from being silently read as a differently-shaped valid one.
+
+use crate::boundary::TerminalOutcome;
+use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
+use crate::spec::{
+    NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant, Writability,
+};
+use giwri_definition::ViewPath;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// The protocol revision this build speaks.
+///
+/// Revision 2 added the payload-started marker between the request and the
+/// report.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The build both ends must agree on.
+pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
+
+const REQUEST_HEADER: &str = "GIWRI-SANDBOX-REQUEST";
+const REPORT_HEADER: &str = "GIWRI-SANDBOX-REPORT";
+const PAYLOAD_STARTED_HEADER: &str = "GIWRI-SANDBOX-PAYLOAD-STARTED";
+
+/// Why a message could not be read as the protocol this build speaks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtocolError {
+    /// The first line does not begin the expected message.
+    Header {
+        /// What the header line should have started with.
+        expected: &'static str,
+        /// What was found, truncated to the first line.
+        found: String,
+    },
+    /// The message announces a protocol revision this build does not speak.
+    Version {
+        /// The revision this build speaks.
+        expected: u32,
+        /// The revision announced.
+        found: String,
+    },
+    /// The message announces a build this one does not match.
+    Build {
+        /// The fingerprint this build carries.
+        expected: &'static str,
+        /// The fingerprint announced.
+        found: String,
+    },
+    /// A line could not be read.
+    Field {
+        /// The offending line.
+        line: String,
+        /// Why it could not be read.
+        detail: String,
+    },
+    /// A required field never appeared.
+    Missing {
+        /// The field that should have been there.
+        field: &'static str,
+    },
+}
+
+impl fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Header { expected, found } => {
+                write!(f, "expected a {expected} header, found {found:?}")
+            }
+            Self::Version { expected, found } => write!(
+                f,
+                "sandbox protocol {found:?} is not the {expected} this build speaks"
+            ),
+            Self::Build { expected, found } => write!(
+                f,
+                "sandbox helper build {found:?} is not the {expected} this build ships"
+            ),
+            Self::Field { line, detail } => write!(f, "{line:?} could not be read: {detail}"),
+            Self::Missing { field } => write!(f, "the {field} field is required"),
+        }
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
+impl ProtocolError {
+    /// The unavailability a report this build cannot read diagnoses.
+    ///
+    /// Every protocol refusal is an installation fault rather than a host
+    /// facility being absent, so all of them classify the same way, and the
+    /// diagnosis carries which refusal it actually was.
+    #[must_use]
+    pub fn as_unavailability(&self) -> Unavailability {
+        Unavailability::new(UnavailableReason::HelperProtocolMismatch, self.to_string())
+    }
+}
+
+fn field(line: &str, detail: impl Into<String>) -> ProtocolError {
+    ProtocolError::Field {
+        line: line.to_owned(),
+        detail: detail.into(),
+    }
+}
+
+/// Renders a field so the line structure survives any content.
+fn escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            ' ' => escaped.push_str("\\s"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// Reads a rendered field back, refusing any escape this protocol never emits.
+fn unescape(value: &str) -> Result<String, String> {
+    let mut plain = String::with_capacity(value.len());
+    let mut characters = value.chars();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            plain.push(character);
+            continue;
+        }
+        match characters.next() {
+            Some('\\') => plain.push('\\'),
+            Some('s') => plain.push(' '),
+            Some('n') => plain.push('\n'),
+            Some('r') => plain.push('\r'),
+            Some('t') => plain.push('\t'),
+            Some(other) => return Err(format!("\\{other} is not an escape this protocol emits")),
+            None => return Err("a field ends in a dangling backslash".to_owned()),
+        }
+    }
+    Ok(plain)
+}
+
+fn header_line(header: &'static str) -> String {
+    format!("{header} {PROTOCOL_VERSION} {BUILD_FINGERPRINT}")
+}
+
+fn read_header<'a>(
+    text: &'a str,
+    header: &'static str,
+) -> Result<std::str::Lines<'a>, ProtocolError> {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    let mut parts = first.split(' ');
+    if parts.next() != Some(header) {
+        return Err(ProtocolError::Header {
+            expected: header,
+            found: first.to_owned(),
+        });
+    }
+    let version = parts.next().unwrap_or_default();
+    if version.parse::<u32>() != Ok(PROTOCOL_VERSION) {
+        return Err(ProtocolError::Version {
+            expected: PROTOCOL_VERSION,
+            found: version.to_owned(),
+        });
+    }
+    let build = parts.next().unwrap_or_default();
+    if build != BUILD_FINGERPRINT {
+        return Err(ProtocolError::Build {
+            expected: BUILD_FINGERPRINT,
+            found: build.to_owned(),
+        });
+    }
+    Ok(lines)
+}
+
+fn absolute_path(line: &str, value: &str) -> Result<PathBuf, ProtocolError> {
+    let plain = unescape(value).map_err(|detail| field(line, detail))?;
+    let path = PathBuf::from(plain);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err(field(line, "the path is not absolute"))
+    }
+}
+
+fn view_path(line: &str, value: &str) -> Result<ViewPath, ProtocolError> {
+    let plain = unescape(value).map_err(|detail| field(line, detail))?;
+    ViewPath::new(plain).map_err(|error| field(line, error.to_string()))
+}
+
+fn number<T: std::str::FromStr>(
+    line: &str,
+    value: &str,
+    subject: &str,
+) -> Result<T, ProtocolError> {
+    value
+        .parse()
+        .map_err(|_| field(line, format!("{value:?} is not a {subject}")))
+}
+
+fn routing(line: &str, parts: &[&str]) -> Result<OutputRouting, ProtocolError> {
+    match parts {
+        ["discard"] => Ok(OutputRouting::Discard),
+        ["file", path] => Ok(OutputRouting::File(absolute_path(line, path)?)),
+        _ => Err(field(line, "the routing names no destination")),
+    }
+}
+
+fn encode_routing(keyword: &str, value: &OutputRouting) -> String {
+    match value {
+        OutputRouting::File(path) => {
+            format!("{keyword} file {}", escape(&path.to_string_lossy()))
+        }
+        OutputRouting::Discard => format!("{keyword} discard"),
+    }
+}
+
+/// Joins rendered lines into a message, with the terminating newline every
+/// line carries.
+fn message(lines: &[String]) -> String {
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text
+}
+
+/// Renders `spec` as the request `stage` should act on.
+///
+/// # Errors
+///
+/// Returns [`SandboxError::Refused`] when the specification cannot be realized;
+/// the encoding never invents an authorization the specification did not carry.
+pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, SandboxError> {
+    spec.validate()?;
+    let mut lines = vec![
+        header_line(REQUEST_HEADER),
+        format!("stage {}", stage.keyword()),
+        format!("root {}", escape(&spec.sandbox_root().to_string_lossy())),
+    ];
+    for scope in spec.scopes() {
+        lines.push(format!(
+            "scope {} {} {}",
+            scope.writability().keyword(),
+            escape(&scope.view_path().to_authored()),
+            escape(&scope.host_path().to_string_lossy()),
+        ));
+    }
+    lines.push(format!("network {}", spec.network().keyword()));
+    lines.push(format!(
+        "timeout-ms {}",
+        u64::try_from(spec.timeout().as_millis()).unwrap_or(u64::MAX)
+    ));
+    for (ceiling, value) in spec.ceilings() {
+        lines.push(format!("rlimit {} {value}", ceiling.keyword()));
+    }
+    for (name, value) in spec.environment() {
+        lines.push(format!("env {} {}", escape(name), escape(value)));
+    }
+    lines.push(format!(
+        "workdir {}",
+        escape(&spec.working_directory().to_authored())
+    ));
+    lines.push(encode_routing("stdout", spec.stdout()));
+    lines.push(encode_routing("stderr", spec.stderr()));
+    for argument in spec.argv() {
+        lines.push(format!("arg {}", escape(argument)));
+    }
+    Ok(message(&lines))
+}
+
+/// Reads a request back as the stage it addresses and the sandbox it describes.
+///
+/// # Errors
+///
+/// Returns [`ProtocolError`] when the text is not a request this build speaks,
+/// carries a field it cannot read, or omits a required one.
+#[allow(clippy::too_many_lines)]
+pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolError> {
+    let lines = read_header(text, REQUEST_HEADER)?;
+
+    let mut stage = None;
+    let mut root = None;
+    let mut scopes = Vec::new();
+    let mut network = None;
+    let mut timeout = None;
+    let mut ceilings = BTreeMap::new();
+    let mut environment = BTreeMap::new();
+    let mut working_directory = None;
+    let mut stdout = None;
+    let mut stderr = None;
+    let mut argv = Vec::new();
+
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(' ').collect();
+        match parts.as_slice() {
+            ["stage", value] => {
+                stage = Some(
+                    SetupStage::from_keyword(value)
+                        .ok_or_else(|| field(line, "no such isolation stage"))?,
+                );
+            }
+            ["root", value] => root = Some(absolute_path(line, value)?),
+            ["scope", authority, path, host] => {
+                let writability = Writability::from_keyword(authority)
+                    .ok_or_else(|| field(line, "no such scope authority"))?;
+                scopes.push(ScopeGrant::new(
+                    view_path(line, path)?,
+                    absolute_path(line, host)?,
+                    writability,
+                ));
+            }
+            ["network", value] => {
+                network = Some(
+                    NetworkAuthority::from_keyword(value)
+                        .ok_or_else(|| field(line, "no such network authority"))?,
+                );
+            }
+            ["timeout-ms", value] => {
+                timeout = Some(Duration::from_millis(number(
+                    line,
+                    value,
+                    "millisecond count",
+                )?));
+            }
+            ["rlimit", name, value] => {
+                let ceiling = ResourceCeiling::from_keyword(name)
+                    .ok_or_else(|| field(line, "no such resource ceiling"))?;
+                ceilings.insert(ceiling, number(line, value, "ceiling")?);
+            }
+            ["env", name, value] => {
+                environment.insert(
+                    unescape(name).map_err(|detail| field(line, detail))?,
+                    unescape(value).map_err(|detail| field(line, detail))?,
+                );
+            }
+            ["workdir", value] => working_directory = Some(view_path(line, value)?),
+            ["stdout", rest @ ..] => stdout = Some(routing(line, rest)?),
+            ["stderr", rest @ ..] => stderr = Some(routing(line, rest)?),
+            ["arg", value] => argv.push(unescape(value).map_err(|detail| field(line, detail))?),
+            _ => return Err(field(line, "no such request field")),
+        }
+    }
+
+    let spec = SandboxSpec::new(
+        root.ok_or(ProtocolError::Missing { field: "root" })?,
+        argv,
+        timeout.ok_or(ProtocolError::Missing {
+            field: "timeout-ms",
+        })?,
+    )
+    .granting(scopes)
+    .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
+    .bounded_by(ceilings)
+    .told(environment)
+    .starting_in(working_directory.ok_or(ProtocolError::Missing { field: "workdir" })?)
+    .routing(
+        stdout.ok_or(ProtocolError::Missing { field: "stdout" })?,
+        stderr.ok_or(ProtocolError::Missing { field: "stderr" })?,
+    );
+    Ok((
+        stage.ok_or(ProtocolError::Missing { field: "stage" })?,
+        spec,
+    ))
+}
+
+/// The one terminal fact a helper reports back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperReport {
+    /// Isolation setup failed before the payload was authorized to exist.
+    SetupFailed {
+        /// The stage that reported it.
+        stage: SetupStage,
+        /// The step that failed.
+        step: SetupStep,
+        /// What the operating system said.
+        detail: String,
+    },
+    /// Isolation held and the payload image could not be started.
+    SpawnFailed {
+        /// What the operating system said.
+        detail: String,
+    },
+    /// The payload chose its own exit status.
+    Exited {
+        /// The status it chose.
+        code: i32,
+    },
+    /// The payload was terminated by a signal.
+    Signalled {
+        /// The signal number.
+        signal: i32,
+    },
+    /// The wall-clock ceiling was reached and the namespace was collapsed.
+    TimedOut {
+        /// The ceiling that was reached.
+        limit_ms: u64,
+    },
+}
+
+impl HelperReport {
+    /// The engine-side terminal fact this report carries.
+    ///
+    /// The split is the one `docs/control-execution-semantics.md` already
+    /// draws: a setup failure is a pre-authorization staging failure and never
+    /// a half-created Waking, while an exit, a signal, and a timeout are all
+    /// outcomes of a Waking that existed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the setup or spawn failure the helper reported.
+    pub fn into_outcome(self) -> Result<TerminalOutcome, SandboxError> {
+        match self {
+            Self::SetupFailed {
+                stage,
+                step,
+                detail,
+            } => Err(SandboxError::SetupFailed {
+                stage,
+                step,
+                detail,
+            }),
+            Self::SpawnFailed { detail } => Err(SandboxError::SpawnFailed { detail }),
+            Self::Exited { code } => Ok(TerminalOutcome::Exited { code }),
+            Self::Signalled { signal } => Ok(TerminalOutcome::Signalled { signal }),
+            Self::TimedOut { limit_ms } => Ok(TerminalOutcome::TimedOut {
+                limit: Duration::from_millis(limit_ms),
+            }),
+        }
+    }
+}
+
+/// Renders the marker stage 2 writes the moment its payload exists.
+///
+/// It carries the same version and build fingerprint every other message
+/// does, for the same defensive reason: a foreign helper's marker must not be
+/// believed as evidence that this build's payload started.
+#[must_use]
+pub fn encode_payload_started() -> String {
+    message(&[header_line(PAYLOAD_STARTED_HEADER)])
+}
+
+/// Whether the captured stream says a payload started.
+///
+/// This is what separates a sandbox that died mid-Waking, whose end is a
+/// terminal fact however ambiguous, from one that died during setup, which is
+/// no Waking at all. Only this build's own marker counts.
+#[must_use]
+pub fn payload_started(captured: &str) -> bool {
+    captured.lines().next() == Some(&header_line(PAYLOAD_STARTED_HEADER))
+}
+
+/// Renders a helper's terminal report.
+#[must_use]
+pub fn encode_report(report: &HelperReport) -> String {
+    let outcome = match report {
+        HelperReport::SetupFailed {
+            stage,
+            step,
+            detail,
+        } => format!(
+            "outcome setup-failed {} {} {}",
+            stage.keyword(),
+            step.keyword(),
+            escape(detail)
+        ),
+        HelperReport::SpawnFailed { detail } => {
+            format!("outcome spawn-failed {}", escape(detail))
+        }
+        HelperReport::Exited { code } => format!("outcome exited {code}"),
+        HelperReport::Signalled { signal } => format!("outcome signalled {signal}"),
+        HelperReport::TimedOut { limit_ms } => format!("outcome timeout {limit_ms}"),
+    };
+    message(&[header_line(REPORT_HEADER), outcome])
+}
+
+/// Reads a helper's terminal report back.
+///
+/// # Errors
+///
+/// Returns [`ProtocolError`] when the text is not a report this build speaks or
+/// carries no readable outcome.
+pub fn decode_report(text: &str) -> Result<HelperReport, ProtocolError> {
+    // A report ordinarily arrives behind the payload-started marker on the
+    // same captured stream; the marker is a phase fact, not part of the
+    // report, so it is stepped over here.
+    let text = if payload_started(text) {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        text
+    };
+    let lines = read_header(text, REPORT_HEADER)?;
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(' ').collect();
+        return match parts.as_slice() {
+            ["outcome", "setup-failed", stage, step, detail] => Ok(HelperReport::SetupFailed {
+                stage: SetupStage::from_keyword(stage)
+                    .ok_or_else(|| field(line, "no such isolation stage"))?,
+                step: SetupStep::from_keyword(step)
+                    .ok_or_else(|| field(line, "no such setup step"))?,
+                detail: unescape(detail).map_err(|detail| field(line, detail))?,
+            }),
+            ["outcome", "spawn-failed", detail] => Ok(HelperReport::SpawnFailed {
+                detail: unescape(detail).map_err(|detail| field(line, detail))?,
+            }),
+            ["outcome", "exited", code] => Ok(HelperReport::Exited {
+                code: number(line, code, "exit status")?,
+            }),
+            ["outcome", "signalled", signal] => Ok(HelperReport::Signalled {
+                signal: number(line, signal, "signal number")?,
+            }),
+            ["outcome", "timeout", limit] => Ok(HelperReport::TimedOut {
+                limit_ms: number(line, limit, "millisecond count")?,
+            }),
+            _ => Err(field(line, "no such report field")),
+        };
+    }
+    Err(ProtocolError::Missing { field: "outcome" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn path(value: &str) -> ViewPath {
+        ViewPath::new(value).unwrap()
+    }
+
+    fn full_spec() -> SandboxSpec {
+        SandboxSpec::new(
+            PathBuf::from("/engine/sandbox root"),
+            vec!["/bin/sh".to_owned(), "-c".to_owned(), "echo a b".to_owned()],
+            Duration::from_millis(1500),
+        )
+        .granting(vec![
+            ScopeGrant::new(
+                path("/app/"),
+                PathBuf::from("/views/w0/app"),
+                Writability::ReadOnly,
+            ),
+            ScopeGrant::new(
+                path("/app/out"),
+                PathBuf::from("/views/w0/app/out dir"),
+                Writability::Writable,
+            ),
+        ])
+        .reaching(NetworkAuthority::Granted)
+        .bounded_by(BTreeMap::from([
+            (ResourceCeiling::CpuSeconds, 30),
+            (ResourceCeiling::AddressSpaceBytes, 1 << 30),
+        ]))
+        .told(BTreeMap::from([
+            ("PATH".to_owned(), "/bin:/usr/bin".to_owned()),
+            ("GREETING".to_owned(), "hello\tworld\nagain".to_owned()),
+        ]))
+        .starting_in(path("/app/out"))
+        .routing(
+            OutputRouting::File(PathBuf::from("/engine/out log")),
+            OutputRouting::Discard,
+        )
+    }
+
+    #[test]
+    fn every_request_field_survives_the_round_trip_exactly() {
+        let spec = full_spec();
+        let text = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        let (stage, decoded) = decode_request(&text).unwrap();
+        assert_eq!(stage, SetupStage::RootConstruction);
+        assert_eq!(decoded, spec, "encoded: {text}");
+        assert_eq!(
+            decoded.working_directory().to_authored(),
+            "/app/out",
+            "an authored spelling is preserved, not merely its node"
+        );
+        assert_eq!(
+            decoded.scopes()[0].view_path().to_authored(),
+            "/app/",
+            "the inert trailing slash survives too"
+        );
+        assert_eq!(
+            decoded.scopes()[1].host_path(),
+            Path::new("/views/w0/app/out dir"),
+            "a space inside a path is escaped rather than splitting the field"
+        );
+    }
+
+    /// The probe form: every setup step, no payload, nothing granted.
+    #[test]
+    fn the_no_payload_form_round_trips() {
+        let spec = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            Vec::new(),
+            Duration::from_millis(250),
+        );
+        let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
+        let (stage, decoded) = decode_request(&text).unwrap();
+        assert_eq!(stage, SetupStage::NamespaceCreation);
+        assert_eq!(decoded, spec);
+        assert!(decoded.argv().is_empty());
+        assert_eq!(decoded.network(), NetworkAuthority::Denied);
+    }
+
+    #[test]
+    fn an_argument_may_be_empty_and_still_round_trip() {
+        let spec = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            vec!["/bin/sh".to_owned(), String::new()],
+            Duration::from_millis(10),
+        );
+        let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
+        assert_eq!(decode_request(&text).unwrap().1.argv(), ["/bin/sh", ""]);
+    }
+
+    #[test]
+    fn every_output_routing_round_trips() {
+        for (out, err) in [
+            (OutputRouting::Discard, OutputRouting::Discard),
+            (
+                OutputRouting::File(PathBuf::from("/shared log")),
+                OutputRouting::Discard,
+            ),
+            (
+                OutputRouting::File(PathBuf::from("/o")),
+                OutputRouting::File(PathBuf::from("/e")),
+            ),
+        ] {
+            let spec = SandboxSpec::new(
+                PathBuf::from("/engine/sandbox"),
+                Vec::new(),
+                Duration::from_millis(10),
+            )
+            .routing(out.clone(), err.clone());
+            let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
+            let decoded = decode_request(&text).unwrap().1;
+            assert_eq!(decoded.stdout(), &out);
+            assert_eq!(decoded.stderr(), &err);
+        }
+    }
+
+    #[test]
+    fn a_specification_that_cannot_be_realized_is_never_encoded() {
+        let spec = SandboxSpec::new(
+            PathBuf::from("relative"),
+            Vec::new(),
+            Duration::from_secs(1),
+        );
+        assert!(matches!(
+            encode_request(&spec, SetupStage::NamespaceCreation),
+            Err(SandboxError::Refused(_))
+        ));
+    }
+
+    fn decode_failure(text: &str) -> ProtocolError {
+        decode_request(text).expect_err("the request is malformed")
+    }
+
+    fn valid_request() -> String {
+        encode_request(&full_spec(), SetupStage::NamespaceCreation).unwrap()
+    }
+
+    #[test]
+    fn a_message_that_is_not_this_protocol_is_refused_at_the_header() {
+        assert_eq!(
+            decode_failure(""),
+            ProtocolError::Header {
+                expected: REQUEST_HEADER,
+                found: String::new()
+            }
+        );
+        let error = decode_failure("hello there\nstage namespace-creation\n");
+        assert_eq!(
+            error.to_string(),
+            format!("expected a {REQUEST_HEADER} header, found \"hello there\"")
+        );
+        assert_eq!(
+            error.as_unavailability().reason(),
+            UnavailableReason::HelperProtocolMismatch
+        );
+    }
+
+    #[test]
+    fn a_foreign_revision_or_build_is_refused_before_any_field_is_read() {
+        let version = decode_failure(&format!("{REQUEST_HEADER} 99 {BUILD_FINGERPRINT}\n"));
+        assert_eq!(
+            version,
+            ProtocolError::Version {
+                expected: PROTOCOL_VERSION,
+                found: "99".to_owned()
+            }
+        );
+        assert!(
+            version
+                .to_string()
+                .contains(&format!("is not the {PROTOCOL_VERSION} this build speaks"))
+        );
+
+        let missing_version = decode_failure(REQUEST_HEADER);
+        assert!(matches!(missing_version, ProtocolError::Version { .. }));
+
+        let build = decode_failure(&format!(
+            "{REQUEST_HEADER} {PROTOCOL_VERSION} giwri-sandbox/0.0.0-other\n"
+        ));
+        assert_eq!(
+            build,
+            ProtocolError::Build {
+                expected: BUILD_FINGERPRINT,
+                found: "giwri-sandbox/0.0.0-other".to_owned()
+            }
+        );
+        assert!(build.to_string().contains("this build ships"));
+
+        let no_build = decode_failure(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION}\n"));
+        assert!(matches!(no_build, ProtocolError::Build { .. }));
+    }
+
+    #[test]
+    fn an_unreadable_field_names_the_line_that_could_not_be_read() {
+        let mut text = valid_request();
+        text.push_str("teleport yes\n");
+        assert_eq!(
+            decode_failure(&text),
+            field("teleport yes", "no such request field")
+        );
+
+        let cases = [
+            ("stage stage-3", "no such isolation stage"),
+            ("scope maybe /app /views/app", "no such scope authority"),
+            ("network partial", "no such network authority"),
+            ("rlimit goodwill 4", "no such resource ceiling"),
+            ("stdout somewhere", "the routing names no destination"),
+            ("stderr file", "the routing names no destination"),
+            ("root relative/path", "the path is not absolute"),
+            ("scope ro /app relative", "the path is not absolute"),
+        ];
+        for (line, detail) in cases {
+            let mut text = valid_request();
+            text.push_str(line);
+            text.push('\n');
+            assert_eq!(decode_failure(&text), field(line, detail));
+        }
+
+        let mut text = valid_request();
+        text.push_str("timeout-ms soon\n");
+        assert_eq!(
+            decode_failure(&text),
+            field("timeout-ms soon", "\"soon\" is not a millisecond count")
+        );
+
+        let mut text = valid_request();
+        text.push_str("rlimit cpu-seconds lots\n");
+        assert_eq!(
+            decode_failure(&text),
+            field("rlimit cpu-seconds lots", "\"lots\" is not a ceiling")
+        );
+
+        let mut text = valid_request();
+        text.push_str("workdir app\n");
+        assert!(matches!(decode_failure(&text), ProtocolError::Field { .. }));
+    }
+
+    /// An escape the protocol never emits must not be read as anything: a
+    /// decoder that quietly dropped the backslash would accept two distinct
+    /// requests as one.
+    #[test]
+    fn only_the_escapes_this_protocol_emits_are_accepted() {
+        assert_eq!(escape("a b\\c\nd\re\tf"), "a\\sb\\\\c\\nd\\re\\tf");
+        assert_eq!(
+            unescape("a\\sb\\\\c\\nd\\re\\tf").unwrap(),
+            "a b\\c\nd\re\tf"
+        );
+        assert_eq!(
+            unescape("a\\qb").unwrap_err(),
+            "\\q is not an escape this protocol emits"
+        );
+        assert_eq!(
+            unescape("trailing\\").unwrap_err(),
+            "a field ends in a dangling backslash"
+        );
+
+        for line in [
+            "arg bad\\q",
+            "env NAME bad\\q",
+            "env BAD\\q value",
+            "root /bad\\q",
+            "workdir /bad\\q",
+            "stdout file /bad\\q",
+        ] {
+            let mut text = valid_request();
+            text.push_str(line);
+            text.push('\n');
+            assert!(
+                matches!(decode_failure(&text), ProtocolError::Field { .. }),
+                "{line} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn every_required_field_is_required() {
+        let text = valid_request();
+        for (dropped, expected) in [
+            ("stage ", "stage"),
+            ("root ", "root"),
+            ("network ", "network"),
+            ("timeout-ms ", "timeout-ms"),
+            ("workdir ", "workdir"),
+            ("stdout ", "stdout"),
+            ("stderr ", "stderr"),
+        ] {
+            let kept: Vec<String> = text
+                .lines()
+                .filter(|line| !line.starts_with(dropped))
+                .map(str::to_owned)
+                .collect();
+            let pruned = message(&kept);
+            assert_eq!(
+                decode_request(&pruned).expect_err("a required field is missing"),
+                ProtocolError::Missing { field: expected }
+            );
+        }
+        assert_eq!(
+            ProtocolError::Missing { field: "root" }.to_string(),
+            "the root field is required"
+        );
+    }
+
+    #[test]
+    fn blank_lines_are_ignored_in_both_directions() {
+        let text = valid_request().replace("\nnetwork", "\n\nnetwork");
+        assert_eq!(decode_request(&text).unwrap().1, full_spec());
+
+        let report =
+            encode_report(&HelperReport::Exited { code: 0 }).replace("\noutcome", "\n\noutcome");
+        assert_eq!(
+            decode_report(&report).unwrap(),
+            HelperReport::Exited { code: 0 }
+        );
+    }
+
+    #[test]
+    fn every_report_variant_round_trips_and_carries_its_terminal_fact() {
+        let reports = [
+            HelperReport::SetupFailed {
+                stage: SetupStage::RootConstruction,
+                step: SetupStep::MountProc,
+                detail: "Operation not permitted (os error 1)".to_owned(),
+            },
+            HelperReport::SpawnFailed {
+                detail: "No such file or directory (os error 2)".to_owned(),
+            },
+            HelperReport::Exited { code: 3 },
+            HelperReport::Signalled { signal: 9 },
+            HelperReport::TimedOut { limit_ms: 800 },
+        ];
+        for report in reports {
+            let text = encode_report(&report);
+            assert_eq!(decode_report(&text).unwrap(), report, "encoded: {text}");
+        }
+
+        assert_eq!(
+            HelperReport::Exited { code: 3 }.into_outcome().unwrap(),
+            TerminalOutcome::Exited { code: 3 }
+        );
+        assert_eq!(
+            HelperReport::Signalled { signal: 9 }
+                .into_outcome()
+                .unwrap(),
+            TerminalOutcome::Signalled { signal: 9 }
+        );
+        assert_eq!(
+            HelperReport::TimedOut { limit_ms: 800 }
+                .into_outcome()
+                .unwrap(),
+            TerminalOutcome::TimedOut {
+                limit: Duration::from_millis(800)
+            }
+        );
+        assert_eq!(
+            HelperReport::SetupFailed {
+                stage: SetupStage::NamespaceCreation,
+                step: SetupStep::UidMap,
+                detail: "EPERM".to_owned()
+            }
+            .into_outcome()
+            .unwrap_err(),
+            SandboxError::SetupFailed {
+                stage: SetupStage::NamespaceCreation,
+                step: SetupStep::UidMap,
+                detail: "EPERM".to_owned()
+            }
+        );
+        assert_eq!(
+            HelperReport::SpawnFailed {
+                detail: "ENOENT".to_owned()
+            }
+            .into_outcome()
+            .unwrap_err(),
+            SandboxError::SpawnFailed {
+                detail: "ENOENT".to_owned()
+            }
+        );
+
+        let sample = HelperReport::Exited { code: 0 };
+        assert_eq!(sample.clone(), sample);
+        assert_ne!(sample, HelperReport::Exited { code: 1 });
+        assert!(format!("{sample:?}").contains("Exited"));
+    }
+
+    /// The marker is the phase boundary the setup-death invariant needs:
+    /// whatever ends the helper after this line was written ended a running
+    /// payload, and whatever ends it before ended setup, never a Waking.
+    #[test]
+    fn a_payload_started_marker_round_trips_and_a_report_may_follow_it() {
+        let marker = encode_payload_started();
+        assert!(payload_started(&marker));
+        assert!(
+            payload_started(marker.trim_end_matches('\n')),
+            "the trailing newline belongs to the stream, not to the marker"
+        );
+        assert!(!payload_started(""));
+        assert!(!payload_started("not a marker\n"));
+        assert!(
+            !payload_started(&encode_report(&HelperReport::Exited { code: 0 })),
+            "a report is not a marker"
+        );
+        assert!(
+            !payload_started("GIWRI-SANDBOX-PAYLOAD-STARTED 99 giwri-sandbox/0.0.0-other\n"),
+            "a foreign build's marker is not believed, exactly as its report would not be"
+        );
+
+        let mut text = marker;
+        text.push_str(&encode_report(&HelperReport::Signalled { signal: 9 }));
+        assert_eq!(
+            decode_report(&text).unwrap(),
+            HelperReport::Signalled { signal: 9 },
+            "a report is read straight past the marker that preceded it"
+        );
+    }
+
+    /// The marker says a payload started; it never says how anything ended.
+    #[test]
+    fn a_marker_with_no_report_after_it_is_still_not_a_report() {
+        let marker = encode_payload_started();
+        assert!(matches!(
+            decode_report(&marker),
+            Err(ProtocolError::Header { .. })
+        ));
+        assert!(matches!(
+            decode_report(marker.trim_end_matches('\n')),
+            Err(ProtocolError::Header { .. })
+        ));
+        let mut text = marker;
+        text.push_str("static on the line\n");
+        assert!(matches!(
+            decode_report(&text),
+            Err(ProtocolError::Header { .. })
+        ));
+    }
+
+    /// A setup failure whose detail contains spaces and newlines must come
+    /// back byte-identical; it is the evidence an operator diagnoses from.
+    #[test]
+    fn a_report_detail_survives_whitespace_intact() {
+        let report = HelperReport::SetupFailed {
+            stage: SetupStage::NamespaceCreation,
+            step: SetupStep::UidMap,
+            detail: "write /proc/self/uid_map:\n  Operation not permitted".to_owned(),
+        };
+        assert_eq!(decode_report(&encode_report(&report)).unwrap(), report);
+    }
+
+    #[test]
+    fn a_report_this_build_cannot_read_is_refused_rather_than_guessed_at() {
+        assert!(matches!(
+            decode_report("nonsense\n"),
+            Err(ProtocolError::Header { .. })
+        ));
+        assert_eq!(
+            decode_report(&header_line(REPORT_HEADER)),
+            Err(ProtocolError::Missing { field: "outcome" })
+        );
+
+        let header = header_line(REPORT_HEADER);
+        let cases = [
+            ("outcome ascended", "no such report field"),
+            (
+                "outcome setup-failed nowhere uid-map x",
+                "no such isolation stage",
+            ),
+            (
+                "outcome setup-failed namespace-creation nowhere x",
+                "no such setup step",
+            ),
+            ("outcome exited soon", "\"soon\" is not a exit status"),
+            ("outcome signalled soon", "\"soon\" is not a signal number"),
+            (
+                "outcome timeout soon",
+                "\"soon\" is not a millisecond count",
+            ),
+            (
+                "outcome setup-failed namespace-creation uid-map bad\\q",
+                "\\q is not an escape this protocol emits",
+            ),
+            (
+                "outcome spawn-failed bad\\q",
+                "\\q is not an escape this protocol emits",
+            ),
+        ];
+        for (line, detail) in cases {
+            assert_eq!(
+                decode_report(&format!("{header}\n{line}\n")),
+                Err(field(line, detail)),
+            );
+        }
+
+        let error = field("x", "y");
+        assert_eq!(error.to_string(), "\"x\" could not be read: y");
+        assert_eq!(error.clone(), error);
+        assert!(format!("{error:?}").contains("Field"));
+        let as_error: &dyn std::error::Error = &error;
+        assert!(as_error.source().is_none());
+    }
+}

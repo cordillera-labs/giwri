@@ -147,20 +147,20 @@ The same principle applies to document normalization and identity construction: 
 
 When the same primitive invariant fails, ordinary use and `verify` should report the same typed error kind and location semantics.
 
-`verify` may wrap or collect those errors into an audit report, but it should not invent a parallel vocabulary such as "audit digest mismatch" for the same failure an ordinary read calls `snapshot_digest_mismatch`.
+`verify` may wrap or collect those errors into an audit report, but it should not invent a parallel vocabulary such as "audit digest mismatch" for the same failure an ordinary read calls `content_digest_mismatch`.
 
 This lets machine consumers rely on one stable integrity taxonomy regardless of whether a fault was discovered during normal operation, replication ingestion, or exhaustive verification.
 
-## Design consequence for the M1 definition store
+## Design consequence for the definition-revision store
 
-The M1 `giwri-lore` implementation now meets this target:
+The `giwri-lore` store, since its migration onto the CAS + RecordRegistry substrate, meets this target as follows. (An earlier revision of this section described the retired M1 file-based layout — `verify_recorded_identity`, `revision_if_present`, `registration_of_entry`, `LoreStore::audit`, and its snapshot-namespace walk; those primitives are gone, and their invariants live in the mechanisms below.)
 
-1. One shared `verify_recorded_identity` function validates all derivable `DefinitionRevision` content/identity claims; both `absorb_revision` and exhaustive verification call it directly.
-2. Keyed-record identity agreement is part of the ordinary keyed reader: `revision_if_present` proves `record.revision == expected`, and `registration_of_entry` proves `record.lineage == expected`, before returning the record as trusted.
-3. Content digest verification is part of the ordinary `snapshot` reader; every caller — ordinary use, semantic validation, and exhaustive verification — obtains stored definition bytes through that single path.
-4. Directory enumeration propagates entry-level iterator failures as typed `UnreadableStore` errors rather than discarding them.
-5. `LoreStore::audit` is an exhaustive orchestrator: it enumerates each namespace, calls the ordinary keyed readers, resolves parents through the same trusted revision reader, validates derivable identities through the shared semantic validator, detects revision-parent cycles, and independently walks the snapshot namespace for orphan integrity.
-6. Typed failures are shared: ordinary commands and `verify` surface the same `LoreErrorKind` variants and stable machine codes.
+1. One validator, whichever door: everything that establishes whether a history record may be believed goes through `HistoryClosure::absorb` — ordinary reads via `load_history`, authoring and legacy import via `record_observation`, exhaustive verification via `verify_history`. There is no second decoder and no second identity rule, so a forged record fails closed identically however it arrives.
+2. Record-identity agreement is the registry's convergence law: one durable record identity resolves to one canonical body digest, and re-admitting an identity against a different body is an integrity failure, never a re-pointing.
+3. Content digest verification is part of the ordinary CAS read: every caller — ordinary use, semantic validation, and exhaustive verification — obtains preserved bytes through the one verified `ContentStore::load` path.
+4. Enumeration completeness is the substrate walk's own invariant: `giwri_store::verify` propagates enumeration failures rather than discarding them, and `verify_history` composes that walk unchanged instead of re-implementing it.
+5. `LoreStore::verify` is an exhaustive orchestrator over shared primitives: the substrate walk proves every admission's body is present and verifies, the one history decoder and `HistoryClosure::assemble` prove the records form a sound history — same-Grimoire ancestry, root singularity, acyclicity (`AncestryCycle`, with unresolvable mutual parentage failing closed) — and `check_derived_identity` recomputes each revision's derivable claims (normalized definition, fault overlay, run metadata, and normalization schema) from the preserved definition bytes, the same check callers apply to an individual revision.
+6. Typed failures are shared: ordinary commands and `verify` surface the same `LoreErrorKind`/`HistoryError` variants and stable machine codes.
 
 The broader storage law is:
 

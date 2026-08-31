@@ -1,0 +1,7 @@
+{
+  "claim_id": "CDD-M1",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "[New Dependency] Runtime serde_json dependency added to the definition crate",
+  "analysis": "The concern is valid: crates/giwri-definition/Cargo.toml adds serde and serde_json under [dependencies], so these are runtime dependencies of the definition library rather than test-only dependencies. The surrounding comment explicitly confirms that serde_json is used to scan ordinary external JSON before the crate's handwritten canonical encoder processes it. This expands the crate's dependency graph and makes parser-version changes part of the canonicalization layer's compatibility surface, including potentially accepted inputs and errors, even though the encoder itself remains local. The dependency is justified by the stated parsing role, so the appropriate severity is minor. The project should document this boundary and its upgrade/conformance policy, and keep canonicalization tests covering supported serde_json versions or otherwise isolate the scanner behind a clearly governed adapter."
+}

@@ -28,6 +28,8 @@
 //! Lone surrogates, which RFC 8785 §3.2.2.2 also requires an implementation to
 //! reject, cannot occur: Rust's `String` is well-formed UTF-8 by construction.
 
+use serde::Deserialize as _;
+use serde::de::{Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Write as _;
@@ -36,6 +38,10 @@ use std::fmt::Write as _;
 /// ambiguity: 2^53 − 1, the ECMAScript safe-integer bound RFC 8785
 /// Appendix B note (1) recommends staying within.
 const SAFE_INTEGER_MAGNITUDE: i64 = 9_007_199_254_740_991;
+
+/// The same bound as an exactly representable `f64`, for range-checking a
+/// parsed number before it is read as an integer.
+const SAFE_INTEGER_MAGNITUDE_F64: f64 = 9_007_199_254_740_991.0;
 
 /// The first integer double precision no longer represents exactly: 2^53, one
 /// above [`SAFE_INTEGER_MAGNITUDE`].
@@ -57,6 +63,8 @@ pub enum CanonicalJsonError {
     InexactInteger(i64),
     /// I-JSON forbids duplicate object member names (RFC 8785 §3.1).
     DuplicateMember(String),
+    /// The bytes offered are not one RFC 8259 JSON document.
+    Malformed(String),
 }
 
 impl fmt::Display for CanonicalJsonError {
@@ -72,11 +80,99 @@ impl fmt::Display for CanonicalJsonError {
             Self::DuplicateMember(name) => {
                 write!(f, "object declares the member name '{name}' twice")
             }
+            Self::Malformed(detail) => write!(f, "not one JSON document: {detail}"),
         }
     }
 }
 
 impl std::error::Error for CanonicalJsonError {}
+
+/// A parse rejection, carrying what the scanner said rather than a category.
+fn malformed(error: &serde_json::Error) -> CanonicalJsonError {
+    CanonicalJsonError::Malformed(error.to_string())
+}
+
+/// One JSON document read into its canonical form.
+///
+/// The wrapper exists so the value model can be deserialized *without* going
+/// through `serde_json::Value`, whose map silently resolves a duplicate member
+/// name last-wins. I-JSON forbids that document, and a value GIWRI is about to
+/// give an identity to must be refused rather than quietly reinterpreted.
+struct Parsed(CanonicalJson);
+
+impl<'de> serde::Deserialize<'de> for Parsed {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(CanonicalVisitor).map(Self)
+    }
+}
+
+struct CanonicalVisitor;
+
+impl<'de> Visitor<'de> for CanonicalVisitor {
+    type Value = CanonicalJson;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value with a canonical form")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        Ok(CanonicalJson::null())
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(CanonicalJson::boolean(value))
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+        CanonicalJson::exact_integer(value).map_err(E::custom)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+        let narrowed = i64::try_from(value).map_err(|_| {
+            E::custom(CanonicalJsonError::Malformed(format!(
+                "integer {value} is outside ±{SAFE_INTEGER_MAGNITUDE} and has no exact IEEE-754 \
+                 double representation"
+            )))
+        })?;
+        self.visit_i64(narrowed)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Self::Value, E> {
+        CanonicalJson::number(value).map_err(E::custom)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(CanonicalJson::string(value))
+    }
+
+    fn visit_seq<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut items = Vec::new();
+        while let Some(Parsed(item)) = access.next_element()? {
+            items.push(item);
+        }
+        Ok(CanonicalJson::array(items))
+    }
+
+    fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        // Members are collected as a list precisely so a repeated name survives
+        // to be refused, rather than being resolved by whichever entry a map
+        // inserted last.
+        let mut members = Vec::new();
+        while let Some((name, Parsed(value))) = access.next_entry::<String, Parsed>()? {
+            members.push((name, value));
+        }
+        CanonicalJson::object(members).map_err(A::Error::custom)
+    }
+}
 
 /// The canonical JSON value model: everything RFC 8785 can encode, and
 /// nothing it cannot.
@@ -135,6 +231,35 @@ impl CanonicalJson {
         Ok(Self(Value::Number(exact)))
     }
 
+    /// An integer clamped into the range JCS represents exactly.
+    ///
+    /// Total where [`Self::exact_integer`] is fallible, and offered for the one
+    /// shape where refusing would be worse than approximating: a measured
+    /// quantity — an elapsed interval, a wall-clock reading, an ordinal — that a
+    /// record has to state *something* about. The bound is ±(2^53 − 1), a
+    /// little under three hundred thousand years in milliseconds, so a clamp is
+    /// reached only by a value that was already not a measurement.
+    ///
+    /// A caller stating a value it must not approximate uses
+    /// [`Self::exact_integer`] and handles the refusal.
+    #[must_use]
+    pub const fn saturating_integer(value: i128) -> Self {
+        let bound = SAFE_INTEGER_MAGNITUDE as i128;
+        let clamped = if value > bound {
+            bound
+        } else if value < -bound {
+            -bound
+        } else {
+            value
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the clamp above admits only exactly representable integers"
+        )]
+        let exact = clamped as f64;
+        Self(Value::Number(exact))
+    }
+
     /// # Errors
     ///
     /// Returns [`CanonicalJsonError::NonFiniteNumber`] for NaN and infinities,
@@ -172,8 +297,118 @@ impl CanonicalJson {
 
     /// An object built from members whose names are already known distinct —
     /// literal record keys, or the keys of a map that cannot hold duplicates.
-    pub(crate) fn object_of_distinct_members(members: Vec<(String, Self)>) -> Self {
-        Self(Value::Object(sort_members(members)))
+    ///
+    /// # Panics
+    ///
+    /// Panics when two members share a name. The name states the caller's
+    /// precondition; a duplicate here is a construction bug, not authored
+    /// input (which reaches [`Self::object`], the fallible door). A silent
+    /// accept would let a canonical body carry a repeated key that
+    /// [`Self::parse`] would reject.
+    #[must_use]
+    pub fn object_of_distinct_members(members: Vec<(String, Self)>) -> Self {
+        let sorted = sort_members(members);
+        for pair in sorted.windows(2) {
+            assert!(
+                pair[0].0 != pair[1].0,
+                "object_of_distinct_members was given a duplicate member name '{}'",
+                pair[0].0
+            );
+        }
+        Self(Value::Object(sorted))
+    }
+
+    /// The canonical form of the one RFC 8259 JSON document `bytes` holds.
+    ///
+    /// This is the read direction of the same encoder, and it exists because a
+    /// producer outside GIWRI — a Summon writing a `collection` slot — offers
+    /// ordinary JSON that has to become a canonical value before it can carry
+    /// an identity. It is deliberately the *only* such path: a second JSON
+    /// scanner elsewhere in the workspace could disagree with this one about
+    /// what a document means, and the disagreement would be an identity
+    /// disagreement.
+    ///
+    /// The constraints construction already enforces are enforced here too, on
+    /// somebody else's bytes rather than on a caller's values: a duplicate
+    /// member name is refused rather than resolved last-wins, and an integer
+    /// too large for an IEEE-754 double is refused rather than rounded. Trailing
+    /// content after the document is refused, so a concatenation of values —
+    /// JSONL among them — is never mistaken for one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CanonicalJsonError::Malformed`] when the bytes are not one JSON
+    /// document *or* are JSON with no canonical form. The two collapse into one
+    /// variant deliberately: the scanner is what discovers both, its error
+    /// channel carries a message rather than a type, and inventing a
+    /// reconstruction of the type from that message would be a second
+    /// classifier that could disagree with the first. The refusing rule's own
+    /// wording is carried in the detail, so nothing diagnostic is lost.
+    pub fn parse(bytes: &[u8]) -> Result<Self, CanonicalJsonError> {
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        let parsed = Parsed::deserialize(&mut deserializer).map_err(|error| malformed(&error))?;
+        deserializer.end().map_err(|error| malformed(&error))?;
+        Ok(parsed.0)
+    }
+
+    /// The members of this value when it is an object, in canonical order.
+    #[must_use]
+    pub fn members(&self) -> Option<&[(String, Self)]> {
+        match &self.0 {
+            Value::Object(members) => Some(members),
+            _ => None,
+        }
+    }
+
+    /// The string this value is, absent when it is any other kind.
+    ///
+    /// This and [`Self::integral`] are the read direction of the same encoder,
+    /// for the same reason [`Self::parse`] is: a record body read back from
+    /// storage is scanned once, here, rather than by a second reader elsewhere
+    /// that could disagree about what a member says.
+    #[must_use]
+    pub fn text(&self) -> Option<&str> {
+        match &self.0 {
+            Value::String(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The whole number this value is, absent when it is not a number or the
+    /// number it is has a fractional part.
+    #[must_use]
+    pub fn integral(&self) -> Option<i64> {
+        match &self.0 {
+            Value::Number(value)
+                if value.fract() == 0.0
+                    && *value >= -SAFE_INTEGER_MAGNITUDE_F64
+                    && *value <= SAFE_INTEGER_MAGNITUDE_F64 =>
+            {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "the guard above admits only magnitudes the encoder represents \
+                              exactly, so this cast is lossless rather than saturating"
+                )]
+                Some(*value as i64)
+            }
+            // A parsed exponent-form number such as 1e20 is a finite f64 with
+            // no fractional part but is not an integer this codec represents:
+            // answering it would silently substitute a saturated value, so it
+            // is reported as not-an-integral instead.
+            _ => None,
+        }
+    }
+
+    /// The items of this value when it is an array.
+    ///
+    /// The `collection` slot adapter asks exactly this: RFC 8259 admits six
+    /// kinds of document and the slot contract admits one.
+    #[must_use]
+    pub fn items(&self) -> Option<&[Self]> {
+        match &self.0 {
+            Value::Array(items) => Some(items),
+            _ => None,
+        }
     }
 
     /// The canonical RFC 8785 byte encoding: UTF-8, no whitespace, members in
@@ -392,6 +627,232 @@ fn with_decimal_point(digits: &str) -> String {
 }
 
 #[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    fn canonical(text: &str) -> String {
+        String::from_utf8(
+            CanonicalJson::parse(text.as_bytes())
+                .expect("the document has a canonical form")
+                .to_canonical_bytes(),
+        )
+        .expect("canonical bytes are UTF-8")
+    }
+
+    fn rejection(text: &str) -> CanonicalJsonError {
+        CanonicalJson::parse(text.as_bytes()).expect_err("the document has no canonical form")
+    }
+
+    /// Reading and writing are the same encoder, so a parsed document
+    /// re-encodes to canonical bytes and re-parsing those is a fixed point.
+    #[test]
+    fn every_json_value_kind_reads_into_its_canonical_form() {
+        let cases = [
+            ("null", "null"),
+            ("true", "true"),
+            ("false", "false"),
+            ("  1 ", "1"),
+            ("-0.5", "-0.5"),
+            ("1.0", "1"),
+            ("\"text\"", "\"text\""),
+            ("[]", "[]"),
+            ("{}", "{}"),
+            ("[1, [2, {\"a\":3}]]", "[1,[2,{\"a\":3}]]"),
+            (
+                "{\"\\u00e9\":1,\"a\":null,\"B\":[true]}",
+                "{\"B\":[true],\"a\":null,\"é\":1}",
+            ),
+        ];
+
+        for (authored, expected) in cases {
+            assert_eq!(canonical(authored), expected, "for {authored}");
+            assert_eq!(canonical(expected), expected, "re-reading is a fixed point");
+        }
+    }
+
+    /// The whole reason this parser exists rather than a stock one: I-JSON
+    /// forbids the document, so it is refused rather than resolved last-wins.
+    /// The detail of a refusal. Every rejection this parser produces is a
+    /// `Malformed`, so the prefix is what proves the variant without an arm
+    /// that could never be taken.
+    fn refusal(text: &str) -> String {
+        rejection(text)
+            .to_string()
+            .strip_prefix("not one JSON document: ")
+            .expect("every parse rejection reports the document as the problem")
+            .to_owned()
+    }
+
+    /// The bound is the encoder's, so the clamp is too: a caller that must
+    /// state a measured quantity approximates here rather than keeping its own
+    /// copy of ±(2^53 − 1).
+    #[test]
+    fn a_saturating_integer_clamps_into_the_range_jcs_represents_exactly() {
+        let bound = i128::from(SAFE_INTEGER_MAGNITUDE);
+        let cases = [
+            (0_i128, "0"),
+            (7, "7"),
+            (-7, "-7"),
+            (bound, "9007199254740991"),
+            (-bound, "-9007199254740991"),
+            (bound + 1, "9007199254740991"),
+            (-bound - 1, "-9007199254740991"),
+            (i128::MAX, "9007199254740991"),
+            (i128::MIN, "-9007199254740991"),
+        ];
+
+        for (value, expected) in cases {
+            assert_eq!(
+                String::from_utf8(CanonicalJson::saturating_integer(value).to_canonical_bytes())
+                    .unwrap(),
+                expected,
+                "for {value}"
+            );
+        }
+
+        // Inside the range it agrees exactly with the fallible constructor,
+        // which is what makes the clamp an edge case rather than a second
+        // number model.
+        assert_eq!(
+            CanonicalJson::saturating_integer(bound),
+            CanonicalJson::exact_integer(SAFE_INTEGER_MAGNITUDE).unwrap()
+        );
+        assert!(CanonicalJson::exact_integer(SAFE_INTEGER_MAGNITUDE + 1).is_err());
+    }
+
+    /// A visitor that accepts every JSON value still has to say what it
+    /// expects, because serde reaches for that wording whenever it builds a
+    /// message about what it was given instead.
+    #[test]
+    fn the_visitor_states_what_it_accepts() {
+        struct Expectation;
+
+        impl fmt::Display for Expectation {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                Visitor::expecting(&CanonicalVisitor, f)
+            }
+        }
+
+        assert_eq!(
+            Expectation.to_string(),
+            "a JSON value with a canonical form"
+        );
+    }
+
+    #[test]
+    fn a_repeated_member_name_is_refused_rather_than_resolved() {
+        assert!(
+            refusal(r#"{"slot":1,"slot":2}"#)
+                .contains("object declares the member name 'slot' twice"),
+            "the refusing rule's own wording survives the scanner's error channel"
+        );
+        assert!(
+            refusal(r#"[{"a":1},{"b":2,"b":3}]"#)
+                .contains("object declares the member name 'b' twice"),
+            "a repeat nested inside an array is still the document's problem"
+        );
+        assert_eq!(
+            canonical(r#"[{"a":1},{"a":2}]"#),
+            r#"[{"a":1},{"a":2}]"#,
+            "two objects each declaring 'a' once are not a repeat"
+        );
+    }
+
+    #[test]
+    fn an_integer_too_large_for_a_double_is_refused_rather_than_rounded() {
+        assert_eq!(canonical("9007199254740991"), "9007199254740991");
+        assert_eq!(canonical("-9007199254740991"), "-9007199254740991");
+
+        for beyond in [
+            "9007199254740992",
+            "-9007199254740992",
+            "18446744073709551615",
+        ] {
+            assert!(
+                refusal(beyond).contains("no exact IEEE-754 double representation"),
+                "for {beyond}"
+            );
+        }
+    }
+
+    /// Trailing content is what separates one document from a concatenation of
+    /// them, which is exactly how JSONL is refused.
+    #[test]
+    fn only_one_document_is_read_and_trailing_content_is_refused() {
+        for concatenated in ["[1]\n[2]\n", "{} {}", "1 2", "[1][2]"] {
+            assert!(
+                matches!(rejection(concatenated), CanonicalJsonError::Malformed(_)),
+                "for {concatenated:?}"
+            );
+        }
+        assert_eq!(
+            canonical("[1]\n"),
+            "[1]",
+            "trailing whitespace is not content"
+        );
+    }
+
+    #[test]
+    fn bytes_that_are_not_json_at_all_are_refused_with_what_the_scanner_said() {
+        for text in [
+            "",
+            "  ",
+            "{",
+            "[1,]",
+            "'single'",
+            "NaN",
+            "undefined",
+            "\u{feff}[]",
+        ] {
+            assert!(
+                !refusal(text).is_empty(),
+                "the scanner's own diagnosis is kept for {text:?}"
+            );
+        }
+
+        // Invalid UTF-8 is not a JSON document either, and is reported rather
+        // than lossily converted.
+        assert!(
+            CanonicalJson::parse(&[b'"', 0xff, b'"'])
+                .expect_err("not UTF-8")
+                .to_string()
+                .starts_with("not one JSON document: ")
+        );
+    }
+
+    #[test]
+    fn a_parsed_value_answers_whether_it_is_an_array_or_an_object() {
+        let array = CanonicalJson::parse(b"[1,2]").unwrap();
+        assert_eq!(array.items().expect("an array").len(), 2);
+        assert_eq!(array.members(), None);
+
+        let object = CanonicalJson::parse(br#"{"b":2,"a":1}"#).unwrap();
+        let members = object.members().expect("an object");
+        assert_eq!(
+            members
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"],
+            "members are in canonical order from the moment they are read"
+        );
+        assert_eq!(object.items(), None);
+
+        let scalar = CanonicalJson::parse(b"7").unwrap();
+        assert_eq!(scalar.items(), None);
+        assert_eq!(scalar.members(), None);
+    }
+
+    #[test]
+    fn a_malformed_document_renders_what_was_wrong() {
+        assert_eq!(
+            CanonicalJsonError::Malformed("expected value".to_owned()).to_string(),
+            "not one JSON document: expected value"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -401,6 +862,58 @@ mod tests {
 
     fn encoded(value: &CanonicalJson) -> String {
         String::from_utf8(value.to_canonical_bytes()).unwrap()
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate member name 'a'")]
+    fn object_of_distinct_members_refuses_a_duplicate_name() {
+        // The infallible constructor states distinctness as its precondition;
+        // violating it is a construction bug, not a value to encode. Without
+        // this the body would carry a repeated key that `parse` rejects.
+        let _ = CanonicalJson::object_of_distinct_members(vec![
+            member("a", CanonicalJson::integer(1)),
+            member("a", CanonicalJson::integer(2)),
+        ]);
+    }
+
+    #[test]
+    fn integral_answers_only_within_the_exact_integer_range() {
+        assert_eq!(CanonicalJson::integer(7).integral(), Some(7));
+        assert_eq!(CanonicalJson::integer(0).integral(), Some(0));
+        assert_eq!(CanonicalJson::integer(-7).integral(), Some(-7));
+        assert_eq!(
+            CanonicalJson::exact_integer(SAFE_INTEGER_MAGNITUDE)
+                .unwrap()
+                .integral(),
+            Some(SAFE_INTEGER_MAGNITUDE)
+        );
+        assert_eq!(
+            CanonicalJson::exact_integer(-SAFE_INTEGER_MAGNITUDE)
+                .unwrap()
+                .integral(),
+            Some(-SAFE_INTEGER_MAGNITUDE)
+        );
+
+        // A parsed exponent-form number sits above the exact-integer range:
+        // it is a whole f64, but not an integral this codec represents, so it
+        // must not be cast into a saturated i64.
+        let huge = CanonicalJson::parse(b"1e20").unwrap();
+        assert_eq!(
+            huge.integral(),
+            None,
+            "1e20 must not silently become i64::MAX"
+        );
+        let tiny = CanonicalJson::parse(b"-1e20").unwrap();
+        assert_eq!(
+            tiny.integral(),
+            None,
+            "-1e20 must not silently become i64::MIN"
+        );
+
+        // A number with a fractional part is not integral, as before.
+        assert_eq!(CanonicalJson::number(1.5).unwrap().integral(), None);
+        // A non-number is not integral.
+        assert_eq!(CanonicalJson::string("7").integral(), None);
     }
 
     /// RFC 8785 §3.2.2/§3.2.3/§3.2.4: the specification's own worked example,

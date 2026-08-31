@@ -1,0 +1,1905 @@
+//! `giwri why waking|activation|input-conflict`: causal explanation over
+//! recorded execution facts, and nothing else.
+//!
+//! The static half of the `why` family ([`crate::why_command`]) explains a
+//! validated graph. This half explains what actually happened, and the
+//! difference is the whole point: every claim rendered here traces to a
+//! decoded record body, or to the frontier classification
+//! [`giwri_exec::reconstruct`] derives from those same bodies. Nothing here
+//! re-executes anything, inspects a filesystem, or re-elaborates a definition
+//! — an explanation that consulted the current Ritual document could describe
+//! an attempt under a policy it never ran beneath.
+//!
+//! # Reading is the ordinary read
+//!
+//! The bodies are read through [`giwri_exec::recorded_family`], which is the
+//! same enumerate-and-decode restart itself is built out of, and each family
+//! is turned back into a value by the decoder that sits beside its own
+//! encoder. The frontier row an Activation sits on is
+//! [`giwri_exec::FrontierState`], reconstructed rather than re-derived here:
+//! there is exactly one implementation of the inferred-state table, and this
+//! is a caller of it.
+//!
+//! # What this must never say
+//!
+//! Two truths are easy to blur and are kept apart deliberately.
+//!
+//! *Record is not Publish.* `docs/state-transition-and-dataflow-semantics.md`
+//! §1 separates establishing an authoritative historical fact from applying
+//! immutable state to an external mutable filesystem, and §16 makes each
+//! Publish a separate effect observation with its own identity. So a Waking's
+//! explanation describes what was preserved and recorded, never what was
+//! published — whether or not the same values were later published is a
+//! question about `PublishAttempt` records, which this command does not read.
+//!
+//! *Unknown is not failed.* A Waking with no `WakingResult` is potentially
+//! executed. It is rendered as exactly that, with the effective
+//! `ambiguous_retry` policy the Waking itself recorded, and never as a
+//! failure, a timeout, or an attempt that did not run.
+
+use crate::cli_error::GiwriError;
+use crate::exec_error::{ExecError, ExecErrorKind};
+use giwri_core::{ActivationId, RecordKind, WakingId};
+use giwri_exec::{
+    ActivationResolutionFacts, ExecutionFrontier, InputConflictFact, RecordedSlot, ResolvedInput,
+    ResolvedInputSet, Waking, WakingResultEvidence, reconstruct, recorded_family, relation_keyword,
+};
+use giwri_store::{
+    ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
+    RecordRegistry,
+};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Arc;
+
+/// One question about recorded execution history, narrowed away from the
+/// static `why` questions the moment the argument parser has told them apart.
+///
+/// Separating them here is what keeps this module free of any arm for a
+/// question it cannot answer: a static question names a Ritual document and
+/// reads no record at all, so it never reaches this surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedQuestion {
+    /// What the recorded facts of one physical attempt say.
+    Waking,
+    /// Where the recorded facts leave one Activation.
+    Activation,
+    /// The deterministic witness of one Activation's input contradiction.
+    InputConflict,
+}
+
+impl RecordedQuestion {
+    /// Where a rejection of this question is located, in the same
+    /// `why.<question>` style the static half already uses.
+    #[must_use]
+    pub const fn location(self) -> &'static str {
+        match self {
+            Self::Waking => "why.waking",
+            Self::Activation => "why.activation",
+            Self::InputConflict => "why.input-conflict",
+        }
+    }
+}
+
+/// One immutable value as a recorded fact states it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyValue {
+    pub kind: String,
+    pub content: String,
+}
+
+/// One input of a recorded resolved input set: which source class supplied it,
+/// which recorded fact made it authoritative, and exactly what it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyInput {
+    pub source: String,
+    pub provenance: String,
+    pub slot: String,
+    pub target: String,
+    pub access: String,
+    pub value: WhyValue,
+    /// The recorded rendering of this input, as the record's own vocabulary
+    /// states it.
+    pub statement: String,
+}
+
+/// One scope of the effective envelope a Waking ran under.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyScope {
+    pub kind: String,
+    pub path: String,
+}
+
+/// The effective execution envelope one Waking recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyEnvelope {
+    pub scopes: Vec<WhyScope>,
+    pub network: String,
+    pub ceiling_ms: u64,
+    pub ambiguous_retry: String,
+    pub sandbox: String,
+}
+
+/// One declared slot as the recorded `WakingResult` states it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhySlot {
+    pub slot: String,
+    /// The value and kind observed, absent when the slot was not satisfied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<WhyValue>,
+    /// The recorded failure keyword, absent when the slot was satisfied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsatisfied: Option<String>,
+    /// This slot's recorded outcome as one line.
+    pub statement: String,
+}
+
+/// What became of the private execution state after the attempt ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyCleanup {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The engine's own account of what became of the private state.
+    pub statement: String,
+}
+
+/// The recorded terminal facts of one attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyResult {
+    pub record: String,
+    pub disposition: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_code: Option<String>,
+    pub elapsed_ms: u64,
+    pub candidates: Vec<WhySlot>,
+    pub cleanup: WhyCleanup,
+}
+
+/// The state of an attempt that never reported.
+///
+/// `statement` is the engine's own operator-facing account of the decision, so
+/// this surface never paraphrases ambiguity into something more decisive than
+/// what was recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyAmbiguity {
+    pub ambiguous_retry: String,
+    pub replays: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor_ordinal: Option<u32>,
+    pub statement: String,
+}
+
+/// The answer to `why waking <waking-id>`.
+///
+/// Exactly one of `result` and `ambiguity` is present: an attempt has reported
+/// or it has not, and there is no third recorded state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyWaking {
+    pub waking: String,
+    pub record: String,
+    pub activation: String,
+    pub summon: String,
+    pub continuation: String,
+    pub executor: String,
+    pub attempt_ordinal: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_waking: Option<String>,
+    pub resolved_input_set: String,
+    /// The inputs that set states, absent when no admitted record names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Vec<WhyInput>>,
+    pub envelope: WhyEnvelope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<WhyResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambiguity: Option<WhyAmbiguity>,
+}
+
+/// One recorded attempt at an Activation, in attempt-ordinal order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyAttempt {
+    pub ordinal: u32,
+    pub waking: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_waking: Option<String>,
+    /// The disposition its `WakingResult` recorded, absent when it recorded
+    /// none — which is potential execution, never failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<String>,
+}
+
+/// How the Activation was settled, when its recorded facts settled it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyResolution {
+    pub record: String,
+    pub basis: String,
+}
+
+/// The answer to `why activation <activation-id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyActivation {
+    pub activation: String,
+    /// The frontier row's stable keyword, as [`FrontierState::keyword`]
+    /// states it.
+    pub state: String,
+    /// The engine's own account of that row.
+    pub statement: String,
+    pub terminal: bool,
+    pub authorizes_attempt: bool,
+    pub attempts: Vec<WhyAttempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<WhyResolution>,
+    /// The contradiction that terminalized it, present only for an
+    /// `input_conflicted` Activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<WhyConflictSummary>,
+}
+
+/// The short form of a contradiction: which record witnesses it, and which
+/// nodes disagree. The whole witness is `why input-conflict`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyConflictSummary {
+    pub record: String,
+    pub nodes: Vec<String>,
+}
+
+/// One contradicting pair of the deterministic overlap witness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyOverlap {
+    pub first: WhyInput,
+    pub second: WhyInput,
+    pub relation: String,
+    pub node: String,
+    pub disagreement: String,
+    /// What the containing projection holds at the node, absent when it holds
+    /// nothing there at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<WhyValue>,
+    pub asserted: WhyValue,
+    /// The engine's own account of the disagreement.
+    pub statement: String,
+}
+
+/// The answer to `why input-conflict <activation-id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyInputConflict {
+    pub activation: String,
+    pub record: String,
+    pub overlaps: Vec<WhyOverlap>,
+}
+
+/// Every recorded family this surface reads, decoded once, plus the frontier
+/// those same facts place each Activation on.
+///
+/// Read once per invocation and then only asked questions: nothing here
+/// consults the store again while an answer is being composed, so one answer
+/// describes one durable state rather than several.
+#[derive(Debug)]
+pub struct Recorded {
+    wakings: Vec<Waking>,
+    evidence: Vec<WakingResultEvidence>,
+    resolutions: Vec<ActivationResolutionFacts>,
+    conflicts: Vec<InputConflictFact>,
+    input_sets: Vec<ResolvedInputSet>,
+    frontier: ExecutionFrontier,
+}
+
+/// One project's opened substrate, and the question located against it.
+///
+/// It exists so each family below is one short, ordinary read rather than a
+/// five-argument call: the store, the registry, and where a rejection is
+/// located are the same three things for every one of them.
+struct Reads<'engine, P: PhysicalObjectStore, R: RecordRegistry> {
+    content: &'engine ContentStore<P>,
+    registry: &'engine R,
+    location: &'engine str,
+}
+
+impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
+    /// One recorded family, through the ordinary trusted read.
+    ///
+    /// The rejection is mapped in a `match` rather than through a closure
+    /// because this is generic: one closure per instantiated family would be
+    /// several distinct functions where only the first read a broken store
+    /// ever reaches, and one shared rule stated once is what is wanted here
+    /// either way.
+    fn family<T>(
+        &self,
+        kind: RecordKind,
+        decode: fn(&[u8]) -> Result<T, giwri_exec::RecordDecodeError>,
+    ) -> Result<Vec<T>, GiwriError> {
+        match recorded_family(self.content, self.registry, kind, decode) {
+            Ok(records) => Ok(records),
+            Err(error) => Err(unreadable(self.location, &error)),
+        }
+    }
+}
+
+fn unreadable(location: &str, error: &giwri_exec::RecoveryFailure) -> GiwriError {
+    GiwriError::from(ExecError::new(
+        location.to_owned(),
+        ExecErrorKind::UnreadableRecordedHistory(error.to_string()),
+    ))
+}
+
+impl Recorded {
+    /// Reads every family this surface can answer from, through the ordinary
+    /// trusted reads, and classifies the frontier through the one
+    /// implementation of the inferred-state table.
+    fn read(location: &str, project_root: &Path) -> Result<Self, GiwriError> {
+        let objects = LocalObjectStore::create(project_root).map_err(|error| {
+            GiwriError::from(ExecError::new(
+                project_root.display().to_string(),
+                ExecErrorKind::Storage(error.to_string()),
+            ))
+        })?;
+        let content = Arc::new(ContentStore::new(objects));
+        let registry =
+            DurableRecordRegistry::create(project_root, content.clone()).map_err(|error| {
+                GiwriError::from(ExecError::new(
+                    project_root.display().to_string(),
+                    ExecErrorKind::Storage(error.to_string()),
+                ))
+            })?;
+
+        let reads = Reads {
+            content: content.as_ref(),
+            registry: &registry,
+            location,
+        };
+        let wakings = reads.family(RecordKind::Waking, Waking::decode)?;
+        let evidence = reads.family(RecordKind::WakingResult, WakingResultEvidence::decode)?;
+        let facts = ActivationResolutionFacts::decode;
+        let resolutions = reads.family(RecordKind::ActivationResolution, facts)?;
+        let conflicts = reads.family(RecordKind::InputConflict, InputConflictFact::decode)?;
+        let input_sets = reads.family(RecordKind::ResolvedInputSet, ResolvedInputSet::decode)?;
+        let frontier = match reconstruct(reads.content, &registry, &Promised::nothing()) {
+            Ok(frontier) => frontier,
+            Err(error) => return Err(unreadable(location, &error)),
+        };
+        Ok(Self {
+            wakings,
+            evidence,
+            resolutions,
+            conflicts,
+            input_sets,
+            frontier,
+        })
+    }
+
+    /// Whether any recorded fact names this attempt.
+    fn names_waking(&self, waking: WakingId) -> bool {
+        self.wakings.iter().any(|record| record.waking() == waking)
+    }
+
+    /// Whether any recorded fact mentions this Activation.
+    fn names_activation(&self, activation: ActivationId) -> bool {
+        self.frontier
+            .activations()
+            .iter()
+            .any(|frontier| frontier.activation() == activation)
+    }
+
+    /// Every attempt at one Activation, in recorded attempt-ordinal order.
+    fn attempts_at(&self, activation: ActivationId) -> Vec<&Waking> {
+        let mut attempts: Vec<&Waking> = self
+            .wakings
+            .iter()
+            .filter(|waking| waking.activation() == activation)
+            .collect();
+        attempts.sort_by_key(|waking| waking.coordinates().ordinal());
+        attempts
+    }
+
+    /// The terminal evidence of one attempt, when it reported.
+    fn evidence_of(&self, waking: WakingId) -> Option<&WakingResultEvidence> {
+        self.evidence
+            .iter()
+            .find(|evidence| evidence.waking() == waking)
+    }
+}
+
+/// One durable observation identity, read as both of the families a `why`
+/// question can be asked about.
+///
+/// A durable observation is a `UUIDv7` and nothing else — the identity does
+/// not say which family admitted it — so text naming one names a candidate of
+/// every family, and only the recorded facts can say which family it actually
+/// belongs to. That is what makes a family mismatch answerable at all rather
+/// than indistinguishable from an unrecorded identity.
+fn observation(value: &str) -> Option<(WakingId, ActivationId)> {
+    let waking: WakingId = value.parse().ok()?;
+    let activation = ActivationId::from_uuid(waking.as_uuid()).ok()?;
+    Some((waking, activation))
+}
+
+/// The attempt `value` names, or a located rejection saying whether it is
+/// unreadable, unrecorded, or a fact of the family the question is not about.
+fn resolve_waking(recorded: &Recorded, value: &str) -> Result<WakingId, GiwriError> {
+    let location = RecordedQuestion::Waking.location();
+    let Some((waking, activation)) = observation(value) else {
+        return Err(malformed(location, "Waking", value));
+    };
+    if recorded.names_waking(waking) {
+        return Ok(waking);
+    }
+    if recorded.names_activation(activation) {
+        return Err(mismatched(location, value, "Waking", "Activation"));
+    }
+    Err(GiwriError::from(ExecError::new(
+        location,
+        ExecErrorKind::UnknownWaking(value.to_owned()),
+    )))
+}
+
+/// As [`resolve_waking`], for the two questions asked about an Activation.
+fn resolve_activation(
+    recorded: &Recorded,
+    location: &'static str,
+    value: &str,
+) -> Result<ActivationId, GiwriError> {
+    let Some((waking, activation)) = observation(value) else {
+        return Err(malformed(location, "Activation", value));
+    };
+    if recorded.names_activation(activation) {
+        return Ok(activation);
+    }
+    if recorded.names_waking(waking) {
+        return Err(mismatched(location, value, "Activation", "Waking"));
+    }
+    Err(GiwriError::from(ExecError::new(
+        location,
+        ExecErrorKind::UnknownActivation(value.to_owned()),
+    )))
+}
+
+fn malformed(location: &str, expected: &'static str, value: &str) -> GiwriError {
+    GiwriError::from(ExecError::new(
+        location.to_owned(),
+        ExecErrorKind::MalformedObservationId {
+            expected,
+            value: value.to_owned(),
+        },
+    ))
+}
+
+fn mismatched(location: &str, value: &str, asked: &'static str, found: &'static str) -> GiwriError {
+    GiwriError::from(ExecError::new(
+        location.to_owned(),
+        ExecErrorKind::RecordKindMismatch {
+            value: value.to_owned(),
+            asked,
+            found,
+        },
+    ))
+}
+
+fn value_of(value: giwri_exec::ImmutableValue) -> WhyValue {
+    WhyValue {
+        kind: value.kind().as_str().to_owned(),
+        content: value.content().to_string(),
+    }
+}
+
+fn input_of(input: &ResolvedInput) -> WhyInput {
+    WhyInput {
+        source: input.source().keyword().to_owned(),
+        provenance: input.provenance().to_string(),
+        slot: input.slot().as_str().to_owned(),
+        target: input.target().as_node().to_owned(),
+        access: input.access().keyword().to_owned(),
+        value: value_of(input.value()),
+        statement: input.to_string(),
+    }
+}
+
+fn slot_of(slot: &RecordedSlot) -> WhySlot {
+    match slot {
+        RecordedSlot::Satisfied { slot, kind, value } => WhySlot {
+            slot: slot.as_str().to_owned(),
+            value: Some(WhyValue {
+                kind: kind.keyword().to_owned(),
+                content: value.to_string(),
+            }),
+            unsatisfied: None,
+            statement: format!("slot '{slot}' = {} {value}", kind.keyword()),
+        },
+        RecordedSlot::Unsatisfied { slot, failure } => WhySlot {
+            slot: slot.as_str().to_owned(),
+            value: None,
+            unsatisfied: Some((*failure).to_owned()),
+            statement: format!("slot '{slot}' was not satisfied: {failure}"),
+        },
+    }
+}
+
+fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
+    WhyResult {
+        record: evidence.id().to_string(),
+        disposition: evidence.disposition().key().to_owned(),
+        detail_code: evidence.detail().map(|code| code.keyword().to_owned()),
+        elapsed_ms: evidence.elapsed_ms(),
+        candidates: evidence.candidates().iter().map(slot_of).collect(),
+        cleanup: WhyCleanup {
+            outcome: evidence.cleanup().keyword().to_owned(),
+            detail: evidence.cleanup().failure().map(str::to_owned),
+            statement: evidence.cleanup().to_string(),
+        },
+    }
+}
+
+/// The ambiguity of an attempt that never reported, decided by the effective
+/// policy the Waking itself recorded rather than by any current declaration.
+fn ambiguity_of(waking: &Waking) -> WhyAmbiguity {
+    let decision = giwri_exec::ReplayDecision::of(giwri_exec::AmbiguousWaking::of_record(waking));
+    WhyAmbiguity {
+        ambiguous_retry: decision.policy().keyword().to_owned(),
+        replays: decision.replays(),
+        successor_ordinal: decision
+            .fencing()
+            .map(giwri_exec::AttemptCoordinates::ordinal),
+        statement: decision.to_string(),
+    }
+}
+
+fn envelope_of(waking: &Waking) -> WhyEnvelope {
+    let envelope = waking.envelope();
+    WhyEnvelope {
+        scopes: envelope
+            .scopes()
+            .iter()
+            .map(|scope| WhyScope {
+                kind: scope.kind().keyword().to_owned(),
+                path: scope.path().as_node().to_owned(),
+            })
+            .collect(),
+        network: envelope.network().keyword().to_owned(),
+        ceiling_ms: u64::try_from(envelope.ceiling().as_millis()).unwrap_or(u64::MAX),
+        ambiguous_retry: waking.ambiguous_retry().keyword().to_owned(),
+        sandbox: waking.sandbox().keyword().to_owned(),
+    }
+}
+
+/// Answers `why waking <waking-id>` from the recorded facts of that attempt.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the identity is unreadable, names no recorded
+/// Waking, or names a recorded fact of another family.
+pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, GiwriError> {
+    let id = resolve_waking(recorded, value)?;
+    let waking = recorded
+        .wakings
+        .iter()
+        .find(|record| record.waking() == id)
+        .expect("resolve_waking answered only for an attempt a recorded Waking names");
+    let evidence = recorded.evidence_of(id);
+    let resolved = waking.resolved_input_set();
+    Ok(WhyWaking {
+        waking: id.to_string(),
+        record: waking.id().to_string(),
+        activation: waking.activation().to_string(),
+        summon: waking.summon().as_str().to_owned(),
+        continuation: waking.continuation().to_string(),
+        executor: waking.executor().to_string(),
+        attempt_ordinal: waking.coordinates().ordinal(),
+        previous_waking: waking
+            .coordinates()
+            .previous()
+            .map(|previous| previous.to_string()),
+        resolved_input_set: resolved.to_string(),
+        inputs: recorded
+            .input_sets
+            .iter()
+            .find(|set| set.id() == resolved)
+            .map(|set| set.inputs().iter().map(input_of).collect()),
+        envelope: envelope_of(waking),
+        result: evidence.map(result_of),
+        // Absence of a result is the one thing nothing may be inferred from,
+        // so it becomes the recorded ambiguity rather than a missing field.
+        ambiguity: match evidence {
+            Some(_) => None,
+            None => Some(ambiguity_of(waking)),
+        },
+    })
+}
+
+fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<WhyConflictSummary> {
+    recorded
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.activation() == activation)
+        .map(|conflict| WhyConflictSummary {
+            record: conflict.id().to_string(),
+            nodes: conflict
+                .witness()
+                .overlaps()
+                .iter()
+                .map(|overlap| overlap.overlap().node().as_node().to_owned())
+                .collect(),
+        })
+}
+
+/// Answers `why activation <activation-id>`: the frontier row its recorded
+/// facts place it on, and every attempt beneath it.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the identity is unreadable, names no recorded
+/// Activation, or names a recorded fact of another family.
+pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivation, GiwriError> {
+    let id = resolve_activation(recorded, RecordedQuestion::Activation.location(), value)?;
+    let state = recorded.frontier.of(id);
+    Ok(WhyActivation {
+        activation: id.to_string(),
+        state: state.keyword().to_owned(),
+        statement: state.to_string(),
+        terminal: state.is_terminal(),
+        authorizes_attempt: state.authorizes_attempt(),
+        attempts: recorded
+            .attempts_at(id)
+            .into_iter()
+            .map(|waking| WhyAttempt {
+                ordinal: waking.coordinates().ordinal(),
+                waking: waking.waking().to_string(),
+                previous_waking: waking
+                    .coordinates()
+                    .previous()
+                    .map(|previous| previous.to_string()),
+                disposition: recorded
+                    .evidence_of(waking.waking())
+                    .map(|evidence| evidence.disposition().key().to_owned()),
+            })
+            .collect(),
+        resolution: recorded
+            .resolutions
+            .iter()
+            .find(|resolution| resolution.activation() == id)
+            .map(|resolution| WhyResolution {
+                record: resolution.id().to_string(),
+                basis: resolution.basis().to_string(),
+            }),
+        conflict: conflict_summary(recorded, id),
+    })
+}
+
+/// Answers `why input-conflict <activation-id>`: the whole deterministic
+/// witness §4.2 preserves for exactly this question.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the identity is unreadable, names no recorded
+/// Activation, names a recorded fact of another family, or names an
+/// Activation no contradiction terminalized.
+pub fn explain_input_conflict(
+    recorded: &Recorded,
+    value: &str,
+) -> Result<WhyInputConflict, GiwriError> {
+    let id = resolve_activation(recorded, RecordedQuestion::InputConflict.location(), value)?;
+    let conflict = recorded
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.activation() == id)
+        .ok_or_else(|| {
+            GiwriError::from(ExecError::new(
+                RecordedQuestion::InputConflict.location(),
+                ExecErrorKind::ActivationNotConflicted {
+                    activation: id.to_string(),
+                    state: recorded.frontier.of(id).keyword(),
+                },
+            ))
+        })?;
+    Ok(WhyInputConflict {
+        activation: id.to_string(),
+        record: conflict.id().to_string(),
+        overlaps: conflict
+            .witness()
+            .overlaps()
+            .iter()
+            .map(|witnessed| {
+                let overlap = witnessed.overlap();
+                WhyOverlap {
+                    first: input_of(witnessed.first()),
+                    second: input_of(witnessed.second()),
+                    relation: relation_keyword(overlap.relation()).to_owned(),
+                    node: overlap.node().as_node().to_owned(),
+                    disagreement: overlap.disagreement().keyword().to_owned(),
+                    held: overlap.held().map(value_of),
+                    asserted: value_of(overlap.asserted()),
+                    statement: overlap.to_string(),
+                }
+            })
+            .collect(),
+    })
+}
+
+/// Renders the human-readable answer to `why waking`.
+#[must_use]
+pub fn render_waking(answer: &WhyWaking) -> String {
+    let mut lines = vec![format!(
+        "waking {} attempted activation {} for summon '{}'",
+        answer.waking, answer.activation, answer.summon
+    )];
+    lines.push(match &answer.previous_waking {
+        Some(previous) => format!(
+            "  attempt {}, following waking {previous}",
+            answer.attempt_ordinal
+        ),
+        None => format!(
+            "  attempt {}, the first attempt at this Activation",
+            answer.attempt_ordinal
+        ),
+    });
+    lines.push(format!(
+        "  authorized as {} by executor {} in continuation {}",
+        answer.record, answer.executor, answer.continuation
+    ));
+    match &answer.inputs {
+        Some(inputs) if inputs.is_empty() => lines.push(format!(
+            "  inputs: resolved input set {} routes no value",
+            answer.resolved_input_set
+        )),
+        Some(inputs) => {
+            lines.push(format!(
+                "  inputs: resolved input set {}",
+                answer.resolved_input_set
+            ));
+            for input in inputs {
+                lines.push(format!("    {}", input.statement));
+            }
+        }
+        None => lines.push(format!(
+            "  inputs: resolved input set {} names no admitted record",
+            answer.resolved_input_set
+        )),
+    }
+    lines.push(format!(
+        "  envelope: sandbox {}, network {}, ceiling {}ms, ambiguous_retry {}",
+        answer.envelope.sandbox,
+        answer.envelope.network,
+        answer.envelope.ceiling_ms,
+        answer.envelope.ambiguous_retry
+    ));
+    for scope in &answer.envelope.scopes {
+        lines.push(format!("    scope {} {}", scope.kind, scope.path));
+    }
+    if let Some(result) = &answer.result {
+        lines.push(match &result.detail_code {
+            Some(code) => format!(
+                "  result {}: {} ({code}) after {}ms",
+                result.record, result.disposition, result.elapsed_ms
+            ),
+            None => format!(
+                "  result {}: {} after {}ms",
+                result.record, result.disposition, result.elapsed_ms
+            ),
+        });
+        for candidate in &result.candidates {
+            lines.push(format!("    {}", candidate.statement));
+        }
+        lines.push(format!("    cleanup: {}", result.cleanup.statement));
+    }
+    if let Some(ambiguity) = &answer.ambiguity {
+        lines.push(
+            "  no WakingResult is recorded: this attempt is potentially executed, and nothing \
+             here may decide otherwise"
+                .to_owned(),
+        );
+        lines.push(format!("    {}", ambiguity.statement));
+    }
+    lines.join("\n")
+}
+
+/// Renders the human-readable answer to `why activation`.
+#[must_use]
+pub fn render_activation(answer: &WhyActivation) -> String {
+    let mut lines = vec![format!(
+        "activation {}: {}",
+        answer.activation, answer.statement
+    )];
+    lines.push(format!(
+        "  frontier state '{}': {}, and {}",
+        answer.state,
+        if answer.terminal {
+            "terminal"
+        } else {
+            "not terminal"
+        },
+        if answer.authorizes_attempt {
+            "another attempt is authorized"
+        } else {
+            "no further attempt is authorized"
+        }
+    ));
+    if answer.attempts.is_empty() {
+        lines.push("  no Waking was ever authorized for it".to_owned());
+    } else {
+        lines.push("  attempts:".to_owned());
+        for attempt in &answer.attempts {
+            lines.push(match &attempt.disposition {
+                Some(disposition) => format!(
+                    "    {}: waking {} ended '{disposition}'",
+                    attempt.ordinal, attempt.waking
+                ),
+                None => format!(
+                    "    {}: waking {} recorded no result and may have executed",
+                    attempt.ordinal, attempt.waking
+                ),
+            });
+        }
+    }
+    if let Some(resolution) = &answer.resolution {
+        lines.push(format!(
+            "  resolved by waking {}, recorded as {}",
+            resolution.basis, resolution.record
+        ));
+    }
+    if let Some(conflict) = &answer.conflict {
+        lines.push(format!(
+            "  input conflict {} witnesses {} contradicting pair(s) at: {}",
+            conflict.record,
+            conflict.nodes.len(),
+            conflict.nodes.join(", ")
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Renders the human-readable answer to `why input-conflict`.
+#[must_use]
+pub fn render_input_conflict(answer: &WhyInputConflict) -> String {
+    let mut lines = vec![format!(
+        "activation {} was terminalized 'input_conflicted' by {}",
+        answer.activation, answer.record
+    )];
+    lines.push(format!(
+        "  {} contradicting pair(s):",
+        answer.overlaps.len()
+    ));
+    for overlap in &answer.overlaps {
+        lines.push(format!("    {}", overlap.first.statement));
+        lines.push(format!("    {}", overlap.second.statement));
+        lines.push(format!(
+            "      {} [{}]",
+            overlap.statement, overlap.relation
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Runs one recorded-history `why` question against the project beneath
+/// `project_root` and returns the rendered report.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the engine substrate cannot be opened, the
+/// recorded history cannot be read back, or the identity the question names
+/// is unreadable, unrecorded, or a fact of another family.
+pub fn run(
+    json: bool,
+    project_root: &Path,
+    question: RecordedQuestion,
+    id: &str,
+) -> Result<String, GiwriError> {
+    let recorded = Recorded::read(question.location(), project_root)?;
+    match question {
+        RecordedQuestion::Waking => {
+            let answer = explain_waking(&recorded, id)?;
+            Ok(crate::execute::render_success(
+                json,
+                Vec::new(),
+                answer,
+                render_waking,
+            ))
+        }
+        RecordedQuestion::Activation => {
+            let answer = explain_activation(&recorded, id)?;
+            Ok(crate::execute::render_success(
+                json,
+                Vec::new(),
+                answer,
+                render_activation,
+            ))
+        }
+        RecordedQuestion::InputConflict => {
+            let answer = explain_input_conflict(&recorded, id)?;
+            Ok(crate::execute::render_success(
+                json,
+                Vec::new(),
+                answer,
+                render_input_conflict,
+            ))
+        }
+    }
+}
+
+/// Every fixture below is built by running the real executor over a real
+/// project and then reopening what it left on disk, so the facts these
+/// questions are answered from are the facts an ordinary invocation records —
+/// never a body a test wrote.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use giwri_core::{
+        ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp, RecordId,
+    };
+    use giwri_exec::{
+        ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, EnvelopeSummary, ReuseOutcome,
+        ViewSpec, record_waking,
+    };
+    use giwri_sandbox::{NetworkAuthority, SandboxKind};
+    use std::fs;
+    use tempfile::TempDir;
+
+    const LINEAR: &str = concat!(
+        "giwri_schema = \"0.1.0\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
+        "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+        "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
+        "policy.resolved = [\"report\"]\n\n",
+        "[ritual.summon.report]\n",
+        "command = [\"sh\", \"-c\", \"cat in/out.txt > out/report.txt\"]\n",
+        "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.report = { path = \"/out/report.txt\", kind = \"file\" }\n",
+    );
+
+    /// One Summon whose declared contract is only half satisfied: the attempt
+    /// writes one declared slot and not the other.
+    const PARTIAL_CONTRACT: &str = concat!(
+        "giwri_schema = \"0.1.0\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"partial\"]\n\n",
+        "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.present = { path = \"/out/present.txt\", kind = \"file\" }\n",
+        "slots.absent = { path = \"/out/absent.txt\", kind = \"file\" }\n",
+    );
+
+    /// A payload that outlives its authored ceiling.
+    const TIMES_OUT: &str = concat!(
+        "giwri_schema = \"0.1.0\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"slow\"]\n\n",
+        "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
+        "runtime = { timeout = \"1s\" }\n",
+    );
+
+    /// Two independent contradictions at once: two file values asserted at one
+    /// node, and a file asserted inside a tree that holds nothing there.
+    const CONTRADICTS: &str = concat!(
+        "giwri_schema = \"0.1.0\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
+        "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
+        "policy.resolved = [\"consume\"]\n\n",
+        "[ritual.summon.b]\ncommand = [\"sh\", \"-c\", \"echo b > out/out.txt\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
+        "policy.resolved = [\"consume\"]\n\n",
+        "[ritual.summon.c]\n",
+        "command = [\"sh\", \"-c\", \"mkdir -p tree/held && echo x > tree/held/f.txt\"]\n",
+        "binding = [{ kind = \"create\", path = \"/tree/\" }]\n",
+        "slots.forest = { path = \"/tree/\", kind = \"tree\" }\n",
+        "policy.resolved = [\"consume\"]\n\n",
+        "[ritual.summon.d]\ncommand = [\"sh\", \"-c\", \"echo d > out/out.txt\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
+        "policy.resolved = [\"consume\"]\n\n",
+        "[ritual.summon.consume]\ncommand = [\"true\"]\n",
+        "input = [\n",
+        "  { from = \"a.result\", target = \"/shared.txt\", access = \"read\" },\n",
+        "  { from = \"b.result\", target = \"/shared.txt\", access = \"read\" },\n",
+        "  { from = \"c.forest\", target = \"/t/\", access = \"read\" },\n",
+        "  { from = \"d.result\", target = \"/t/missing.txt\", access = \"read\" },\n",
+        "]\n",
+    );
+
+    /// One Summon whose author refuses automatic replay of an unknown outcome.
+    const UNSAFE_REPLAY: &str = concat!(
+        "giwri_schema = \"0.1.0\"\n\n",
+        "[ritual]\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
+        "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
+        "ambiguous_retry = \"unsafe\"\n",
+    );
+
+    /// A project root with a `giwri.toml` and one Ritual document, set up the
+    /// way an author's would be.
+    fn project(text: &str) -> (TempDir, std::path::PathBuf) {
+        let directory = TempDir::new().unwrap();
+        fs::write(
+            directory.path().join("giwri.toml"),
+            "giwri_schema = \"0.1.0\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        let path = directory.path().join("r.toml");
+        fs::write(&path, text).unwrap();
+        (directory, path)
+    }
+
+    /// Runs the real executor, unsandboxed and headless, over `entries`, and
+    /// reports whether every attempted Activation resolved.
+    fn awaken(root: &Path, ritual: &Path, entries: &[&str]) -> bool {
+        let selected: Vec<String> = entries.iter().map(|entry| (*entry).to_owned()).collect();
+        let (payload, sound) =
+            crate::awaken_command::run(root, ritual, &selected, true, None, &mut Vec::new())
+                .expect("the executor composes over a valid document");
+        assert!(!payload.visits.is_empty(), "the run visited something");
+        sound
+    }
+
+    /// Reopens the project and reads back everything it recorded.
+    fn reopen(root: &Path) -> Recorded {
+        Recorded::read("test", root).expect("a project this test itself wrote is readable")
+    }
+
+    /// The Activation the reconstructed frontier puts on the row `keyword`
+    /// names.
+    fn activation_on(recorded: &Recorded, keyword: &str) -> ActivationId {
+        let wanted = format!("a recorded Activation on the '{keyword}' row");
+        recorded
+            .frontier
+            .activations()
+            .iter()
+            .find(|frontier| frontier.state().keyword() == keyword)
+            .expect(&wanted)
+            .activation()
+    }
+
+    /// The attempt at the Activation of `summon`.
+    fn waking_of(recorded: &Recorded, summon: &str) -> WakingId {
+        let wanted = format!("a recorded Waking of '{summon}'");
+        recorded
+            .wakings
+            .iter()
+            .find(|waking| waking.summon().as_str() == summon)
+            .expect(&wanted)
+            .waking()
+    }
+
+    /// Records one further Waking of `activation` and nothing else — no
+    /// result, no fate — through the ordinary [`record_waking`] boundary over
+    /// the project's own store.
+    ///
+    /// That is exactly the one recorded state `ambiguous_retry` governs, and
+    /// the only way to reach it is to leave the terminal group unwritten,
+    /// which is what an interruption does.
+    fn record_further_waking(
+        root: &Path,
+        ritual: &Path,
+        summon: &str,
+        activation: ActivationId,
+        coordinates: AttemptCoordinates,
+    ) -> WakingId {
+        let loaded = crate::document_loading::load(ritual).unwrap();
+        let name = giwri_definition::Name::new(summon).unwrap();
+        let declared = loaded.graph.ritual().summons.get(&name).unwrap();
+        let plan = ActivationPlan::of_summon(
+            activation,
+            ExecutionContinuationId::generate(),
+            name,
+            declared,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new(Vec::new()),
+        )
+        .at(coordinates);
+
+        let objects = LocalObjectStore::create(root).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root, content.clone()).unwrap();
+        let attempt = WakingId::generate();
+        let waking = Waking::new(
+            RecordId::generate(RecordKind::Waking),
+            attempt,
+            &plan,
+            ReuseOutcome::Miss,
+            EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, DEFAULT_CEILING),
+            SandboxKind::Unsandboxed,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(0, ClockQuality::Unknown),
+        );
+        record_waking(content.as_ref(), &registry, &waking).expect("the Waking becomes durable");
+        attempt
+    }
+
+    #[test]
+    fn a_resolved_waking_renders_its_summon_envelope_inputs_and_terminal_facts() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+
+        let answer =
+            explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
+        assert_eq!(answer.summon, "report");
+        assert_eq!(answer.attempt_ordinal, 0);
+        assert_eq!(answer.previous_waking, None);
+        assert_eq!(answer.envelope.sandbox, "unsandboxed");
+        assert_eq!(answer.envelope.network, "denied");
+        assert_eq!(answer.envelope.ambiguous_retry, "safe");
+        assert!(
+            answer
+                .envelope
+                .scopes
+                .iter()
+                .any(|scope| scope.kind == "read" && scope.path == "/in"),
+            "the inherited input scope is in the recorded envelope: {:?}",
+            answer.envelope.scopes
+        );
+
+        let inputs = answer.inputs.as_ref().expect("an admitted resolved set");
+        assert_eq!(inputs.len(), 1);
+        let input = &inputs[0];
+        assert_eq!(input.source, "resolution");
+        assert_eq!(input.slot, "artifacts");
+        assert_eq!(input.target, "/in");
+        assert_eq!(input.access, "read");
+        assert_eq!(input.value.kind, "directory");
+        let provenance = &input.provenance;
+        assert!(
+            provenance.starts_with("activation_resolution:"),
+            "a 'resolution' input is authoritative through an ActivationResolution: {provenance}"
+        );
+
+        let result = answer.result.as_ref().expect("a reported attempt");
+        assert_eq!(result.disposition, "resolved");
+        assert_eq!(result.detail_code, None);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].slot, "report");
+        assert_eq!(
+            result.candidates[0].value.as_ref().map(|value| &value.kind),
+            Some(&"file".to_owned())
+        );
+        assert_eq!(result.cleanup.outcome, "removed");
+        assert_eq!(result.cleanup.detail, None);
+        assert!(answer.ambiguity.is_none());
+
+        let rendered = render_waking(&answer);
+        assert!(rendered.starts_with("waking "), "{rendered}");
+        assert!(rendered.contains("for summon 'report'"), "{rendered}");
+        assert!(rendered.contains("the first attempt"), "{rendered}");
+        assert!(
+            rendered.contains("  inputs: resolved input set "),
+            "{rendered}"
+        );
+        assert!(rendered.contains("    scope read /in"), "{rendered}");
+        assert!(rendered.contains("resolved after "), "{rendered}");
+        assert!(rendered.contains("cleanup: removed"), "{rendered}");
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
+    }
+
+    /// An entry Summon routes nothing, and its recorded set says exactly that
+    /// rather than being absent.
+    #[test]
+    fn an_entry_waking_renders_a_recorded_set_that_routes_no_value() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+
+        let answer = explain_waking(&recorded, &waking_of(&recorded, "build").to_string()).unwrap();
+        assert_eq!(answer.inputs, Some(Vec::new()));
+        let rendered = render_waking(&answer);
+        assert!(rendered.contains("routes no value"), "{rendered}");
+    }
+
+    #[test]
+    fn a_contract_failure_renders_every_declared_slot_satisfied_or_not() {
+        let (root, ritual) = project(PARTIAL_CONTRACT);
+        assert!(
+            !awaken(root.path(), &ritual, &["partial"]),
+            "a half-satisfied contract does not resolve"
+        );
+        let recorded = reopen(root.path());
+
+        let answer =
+            explain_waking(&recorded, &waking_of(&recorded, "partial").to_string()).unwrap();
+        let result = answer.result.as_ref().expect("a reported attempt");
+        assert_eq!(result.disposition, "contract_failed");
+        assert_eq!(result.detail_code, Some("slot_missing".to_owned()));
+
+        let absent = result
+            .candidates
+            .iter()
+            .find(|candidate| candidate.slot == "absent")
+            .expect("the unsatisfied slot is still reported");
+        assert_eq!(absent.unsatisfied, Some("missing".to_owned()));
+        assert!(absent.value.is_none());
+
+        let present = result
+            .candidates
+            .iter()
+            .find(|candidate| candidate.slot == "present")
+            .expect("the satisfied slot is reported beside it");
+        assert!(present.value.is_some());
+        assert!(present.unsatisfied.is_none());
+
+        let rendered = render_waking(&answer);
+        assert!(
+            rendered.contains("contract_failed (slot_missing)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("slot 'absent' was not satisfied: missing"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("slot 'present' = file "), "{rendered}");
+    }
+
+    #[test]
+    fn a_timeout_renders_its_registered_detail_code() {
+        let (root, ritual) = project(TIMES_OUT);
+        assert!(
+            !awaken(root.path(), &ritual, &["slow"]),
+            "an attempt that outlives its ceiling does not resolve"
+        );
+        let recorded = reopen(root.path());
+
+        let answer = explain_waking(&recorded, &waking_of(&recorded, "slow").to_string()).unwrap();
+        let result = answer.result.as_ref().expect("a reported attempt");
+        assert_eq!(result.disposition, "execution_failed");
+        assert_eq!(result.detail_code, Some("timeout".to_owned()));
+        assert_eq!(answer.envelope.ceiling_ms, 1_000);
+        let rendered = render_waking(&answer);
+        assert!(rendered.contains("ceiling 1000ms"), "{rendered}");
+    }
+
+    /// An attempt that recorded no result is potentially executed, and is
+    /// rendered as exactly that under the policy it itself recorded.
+    #[test]
+    fn an_attempt_that_never_reported_is_rendered_as_potentially_executed() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let activation = ActivationId::generate();
+        let ambiguous = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            activation,
+            AttemptCoordinates::first(),
+        );
+        let recorded = reopen(root.path());
+
+        // `safe` leaves the Activation unresolved and still attemptable, which
+        // is the one row that authorizes another attempt without settling
+        // anything.
+        let row = explain_activation(&recorded, &activation.to_string()).unwrap();
+        assert!(!row.terminal);
+        assert!(row.authorizes_attempt);
+        let rendered_row = render_activation(&row);
+        assert!(
+            rendered_row.contains("another attempt is authorized"),
+            "{rendered_row}"
+        );
+
+        let answer = explain_waking(&recorded, &ambiguous.to_string()).unwrap();
+        assert!(answer.result.is_none());
+        let ambiguity = answer.ambiguity.as_ref().expect("an unreported attempt");
+        assert_eq!(ambiguity.ambiguous_retry, "safe");
+        assert!(ambiguity.replays);
+        assert_eq!(ambiguity.successor_ordinal, Some(1));
+        assert!(
+            answer.inputs.is_none(),
+            "this attempt's resolved set was never admitted, and absence is not invented"
+        );
+
+        let rendered = render_waking(&answer);
+        assert!(rendered.contains("potentially executed"), "{rendered}");
+        assert!(
+            !rendered.contains("failed") && !rendered.contains("did not run"),
+            "an unknown outcome is never rendered as a failure: {rendered}"
+        );
+        assert!(rendered.contains("names no admitted record"), "{rendered}");
+        assert!(rendered.contains("may have executed"), "{rendered}");
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
+        let row_json = serde_json::to_string(&row).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WhyActivation>(&row_json).unwrap(),
+            row
+        );
+    }
+
+    /// `unsafe` blocks automatic replay and leaves the Activation unresolved
+    /// and unattemptable, which the frontier row states and this reports.
+    #[test]
+    fn an_unsafe_ambiguous_attempt_reports_a_blocked_replay() {
+        let (root, ritual) = project(UNSAFE_REPLAY);
+        let activation = ActivationId::generate();
+        let blocked = record_further_waking(
+            root.path(),
+            &ritual,
+            "effectful",
+            activation,
+            AttemptCoordinates::first(),
+        );
+        let recorded = reopen(root.path());
+
+        let answer = explain_waking(&recorded, &blocked.to_string()).unwrap();
+        let ambiguity = answer.ambiguity.as_ref().expect("an unreported attempt");
+        assert_eq!(ambiguity.ambiguous_retry, "unsafe");
+        assert!(!ambiguity.replays);
+        assert_eq!(ambiguity.successor_ordinal, None);
+
+        let row = explain_activation(&recorded, &activation.to_string()).unwrap();
+        assert_eq!(row.state, "ambiguous");
+        assert!(!row.terminal);
+        assert!(!row.authorizes_attempt);
+        let rendered = render_activation(&row);
+        assert!(rendered.contains("not terminal"), "{rendered}");
+        assert!(
+            rendered.contains("no further attempt is authorized"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("recorded no result"), "{rendered}");
+    }
+
+    #[test]
+    fn a_resolved_activation_reports_its_row_its_attempts_and_its_resolution() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let activation = activation_on(&recorded, "resolved");
+
+        let answer = explain_activation(&recorded, &activation.to_string()).unwrap();
+        assert_eq!(answer.state, "resolved");
+        assert!(answer.terminal);
+        assert!(!answer.authorizes_attempt);
+        assert_eq!(answer.attempts.len(), 1);
+        assert_eq!(answer.attempts[0].ordinal, 0);
+        assert_eq!(answer.attempts[0].disposition, Some("resolved".to_owned()));
+        let resolution = answer.resolution.as_ref().expect("a settled Activation");
+        assert_eq!(resolution.basis, answer.attempts[0].waking);
+        assert!(answer.conflict.is_none());
+
+        let rendered = render_activation(&answer);
+        assert!(
+            rendered.contains("frontier state 'resolved': terminal"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("  attempts:"), "{rendered}");
+        assert!(rendered.contains("ended 'resolved'"), "{rendered}");
+        assert!(rendered.contains("resolved by waking "), "{rendered}");
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WhyActivation>(&json).unwrap(),
+            answer
+        );
+    }
+
+    /// Several attempts at one Activation are reported in recorded ordinal
+    /// order, each naming the attempt it follows.
+    #[test]
+    fn a_multi_attempt_activation_reports_every_attempt_with_its_ordinal() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let first = reopen(root.path());
+        let activation = first
+            .wakings
+            .iter()
+            .find(|waking| waking.summon().as_str() == "build")
+            .unwrap()
+            .activation();
+        let previous = waking_of(&first, "build");
+        let second = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            activation,
+            AttemptCoordinates::after(1, previous),
+        );
+
+        let recorded = reopen(root.path());
+        let answer = explain_activation(&recorded, &activation.to_string()).unwrap();
+        assert_eq!(
+            answer
+                .attempts
+                .iter()
+                .map(|attempt| attempt.ordinal)
+                .collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert_eq!(answer.attempts[0].previous_waking, None);
+        assert_eq!(
+            answer.attempts[1].previous_waking,
+            Some(previous.to_string())
+        );
+        assert_eq!(answer.attempts[1].disposition, None);
+
+        let later = explain_waking(&recorded, &second.to_string()).unwrap();
+        assert_eq!(later.attempt_ordinal, 1);
+        assert_eq!(later.previous_waking, Some(previous.to_string()));
+        let rendered = render_waking(&later);
+        assert!(
+            rendered.contains("attempt 1, following waking "),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn an_input_conflicted_activation_renders_its_whole_deterministic_witness() {
+        let (root, ritual) = project(CONTRADICTS);
+        assert!(
+            !awaken(root.path(), &ritual, &["a", "b", "c", "d"]),
+            "an Activation whose inputs contradict does not resolve"
+        );
+        let recorded = reopen(root.path());
+        let activation = activation_on(&recorded, "input_conflicted");
+
+        let row = explain_activation(&recorded, &activation.to_string()).unwrap();
+        assert_eq!(row.state, "input_conflicted");
+        assert!(row.terminal);
+        assert!(!row.authorizes_attempt);
+        assert!(
+            row.attempts.is_empty(),
+            "an input conflict is decided before any Waking exists"
+        );
+        assert!(row.resolution.is_none());
+        let summary = row.conflict.as_ref().expect("a witnessed contradiction");
+        assert_eq!(summary.nodes, vec!["/shared.txt", "/t/missing.txt"]);
+        let rendered_row = render_activation(&row);
+        assert!(
+            rendered_row.contains("no Waking was ever authorized for it"),
+            "{rendered_row}"
+        );
+        assert!(
+            rendered_row
+                .contains("witnesses 2 contradicting pair(s) at: /shared.txt, /t/missing.txt"),
+            "{rendered_row}"
+        );
+
+        let row_json = serde_json::to_string(&row).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WhyActivation>(&row_json).unwrap(),
+            row
+        );
+
+        let answer = explain_input_conflict(&recorded, &activation.to_string()).unwrap();
+        assert_eq!(answer.record, summary.record);
+        assert_eq!(answer.overlaps.len(), 2);
+
+        let same_node = &answer.overlaps[0];
+        assert_eq!(same_node.relation, "equal");
+        assert_eq!(same_node.node, "/shared.txt");
+        assert_eq!(same_node.disagreement, "content");
+        assert_eq!(same_node.first.target, "/shared.txt");
+        assert_eq!(same_node.second.target, "/shared.txt");
+        assert_eq!(same_node.first.access, "read");
+        assert_eq!(same_node.first.source, "resolution");
+        let held = same_node.held.as_ref().expect("the node holds a value");
+        assert_eq!(held.kind, "file");
+        assert_ne!(held.content, same_node.asserted.content);
+
+        let inside_tree = &answer.overlaps[1];
+        assert_eq!(inside_tree.relation, "contains");
+        assert_eq!(inside_tree.node, "/t/missing.txt");
+        assert_eq!(inside_tree.disagreement, "absent");
+        assert!(
+            inside_tree.held.is_none(),
+            "a witness must not spell absence as a value"
+        );
+        assert_eq!(inside_tree.first.value.kind, "directory");
+
+        let rendered = render_input_conflict(&answer);
+        assert!(
+            rendered.starts_with(&format!("activation {activation} was terminalized")),
+            "{rendered}"
+        );
+        assert!(rendered.contains("2 contradicting pair(s):"), "{rendered}");
+        assert!(rendered.contains("[equal]"), "{rendered}");
+        assert!(rendered.contains("[contains]"), "{rendered}");
+        assert!(rendered.contains("holds nothing but"), "{rendered}");
+
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WhyInputConflict>(&json).unwrap(),
+            answer
+        );
+
+        let surface = run(
+            true,
+            root.path(),
+            RecordedQuestion::InputConflict,
+            &activation.to_string(),
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&surface).unwrap();
+        assert_eq!(value["payload"]["overlaps"][1]["disagreement"], "absent");
+    }
+
+    /// Recording a value and publishing it are separate facts with separate
+    /// identities, and a Waking's explanation is only ever about the first.
+    #[test]
+    fn a_waking_explanation_never_describes_a_later_publication() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let captured = crate::capture_command::run(true, root.path(), &mut Vec::new()).unwrap();
+        let tree = serde_json::from_str::<serde_json::Value>(&captured).unwrap()["payload"]["tree"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let destination = TempDir::new().unwrap();
+        let (published, sound) =
+            crate::publish_command::run(true, root.path(), &tree, &destination.path().join("out"))
+                .unwrap();
+        assert!(sound, "{published}");
+
+        let recorded = reopen(root.path());
+        let answer =
+            explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
+        let rendered = render_waking(&answer);
+        assert!(
+            !rendered.to_lowercase().contains("publish"),
+            "recording is not publication: {rendered}"
+        );
+        let json = serde_json::to_string(&answer).unwrap();
+        assert!(!json.to_lowercase().contains("publish"), "{json}");
+
+        // And the publication that did happen is a separate record with its
+        // own identity, which no Waking or terminal fact names.
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content).unwrap();
+        let attempts = registry
+            .enumerate(Some(RecordKind::PublishAttempt))
+            .unwrap();
+        assert_eq!(attempts.len(), 1);
+        let attempt = attempts[0].id().to_string();
+        assert_ne!(attempt, answer.record);
+        assert_ne!(
+            attempt,
+            answer.result.as_ref().expect("a reported attempt").record
+        );
+    }
+
+    #[test]
+    fn an_unreadable_identity_is_a_located_error_for_every_question() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+
+        let waking = explain_waking(&recorded, "not-an-identity").unwrap_err();
+        assert_eq!(waking.location(), "why.waking");
+        assert_eq!(crate::error_code::code(&waking), "malformed_observation_id");
+        assert!(
+            waking
+                .to_string()
+                .contains("Waking identities are version 7"),
+            "{waking}"
+        );
+
+        let activation = explain_activation(&recorded, "not-an-identity").unwrap_err();
+        assert_eq!(activation.location(), "why.activation");
+        assert_eq!(
+            crate::error_code::code(&activation),
+            "malformed_observation_id"
+        );
+
+        let conflict = explain_input_conflict(&recorded, "not-an-identity").unwrap_err();
+        assert_eq!(conflict.location(), "why.input-conflict");
+    }
+
+    #[test]
+    fn an_unrecorded_identity_is_a_located_error_naming_the_family_asked_about() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let absent = WakingId::generate().to_string();
+
+        let waking = explain_waking(&recorded, &absent).unwrap_err();
+        assert_eq!(crate::error_code::code(&waking), "unknown_waking");
+        assert!(
+            waking.to_string().contains("no recorded Waking"),
+            "{waking}"
+        );
+
+        let activation = explain_activation(&recorded, &absent).unwrap_err();
+        assert_eq!(crate::error_code::code(&activation), "unknown_activation");
+    }
+
+    /// A durable observation identity says nothing about which family admitted
+    /// it, so only the recorded facts can tell a caller they asked the wrong
+    /// question — and the answer names both families.
+    #[test]
+    fn an_identity_of_the_other_family_is_a_distinct_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let waking = waking_of(&recorded, "build").to_string();
+        let activation = activation_on(&recorded, "resolved").to_string();
+
+        let asked_activation = explain_activation(&recorded, &waking).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&asked_activation),
+            "record_kind_mismatch"
+        );
+        assert!(
+            asked_activation.to_string().contains("Waking family")
+                && asked_activation.to_string().contains("Activation family"),
+            "{asked_activation}"
+        );
+
+        let asked_conflict = explain_input_conflict(&recorded, &waking).unwrap_err();
+        assert_eq!(asked_conflict.location(), "why.input-conflict");
+        assert_eq!(
+            crate::error_code::code(&asked_conflict),
+            "record_kind_mismatch"
+        );
+
+        let asked_waking = explain_waking(&recorded, &activation).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&asked_waking),
+            "record_kind_mismatch"
+        );
+        assert!(
+            asked_waking.to_string().contains("Activation family"),
+            "{asked_waking}"
+        );
+    }
+
+    #[test]
+    fn asking_for_a_conflict_an_activation_never_had_names_the_row_it_is_on() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let activation = activation_on(&recorded, "resolved");
+
+        let error = explain_input_conflict(&recorded, &activation.to_string()).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "activation_not_conflicted");
+        assert!(error.to_string().contains("leave it 'resolved'"), "{error}");
+    }
+
+    /// Both halves of the substrate are opened before any question is asked,
+    /// and either one refusing is the same located rejection.
+    #[test]
+    fn an_engine_substrate_that_cannot_be_opened_is_a_located_error() {
+        let directory = TempDir::new().unwrap();
+        let occupied = directory.path().join("not-a-directory");
+        fs::write(&occupied, "a file where a project root was named").unwrap();
+
+        let objects = Recorded::read("why.waking", &occupied).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&objects),
+            "unwritable_engine_substrate"
+        );
+
+        // The object layout opens; the registry's own file is occupied by a
+        // directory of the same name.
+        let blocked = TempDir::new().unwrap();
+        fs::create_dir_all(
+            blocked
+                .path()
+                .join(
+                    giwri_core::EnginePrivateRoot::giwri_state()
+                        .location()
+                        .as_str(),
+                )
+                .join("store")
+                .join("registry.giwri"),
+        )
+        .unwrap();
+        let registry = Recorded::read("why.waking", blocked.path()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&registry),
+            "unwritable_engine_substrate"
+        );
+    }
+
+    /// Every preserved object file beneath `objects`, in walk order.
+    fn object_files(objects: &Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(objects).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(object_files(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    /// Where the project's preserved objects live.
+    fn objects_root(root: &Path) -> std::path::PathBuf {
+        root.join(
+            giwri_core::EnginePrivateRoot::giwri_state()
+                .location()
+                .as_str(),
+        )
+        .join("store")
+        .join("objects")
+    }
+
+    /// Sets every preserved object file beneath `objects` to `mode`, leaving
+    /// the directory structure walkable.
+    ///
+    /// Sealing the directory itself would stop the substrate from being opened
+    /// at all, which is a different failure; sealing the bodies leaves an
+    /// openable store that cannot answer, which is the one this exercises.
+    fn seal_objects(objects: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        for entry in fs::read_dir(objects).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                seal_objects(&path, mode);
+            } else {
+                let mut permissions = fs::metadata(&path).unwrap().permissions();
+                permissions.set_mode(mode);
+                fs::set_permissions(&path, permissions).unwrap();
+            }
+        }
+    }
+
+    /// A store that cannot answer leaves recovered history unknown rather than
+    /// empty, and an unknown history answers no question at all.
+    #[test]
+    fn recorded_history_that_cannot_be_read_is_a_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let objects = objects_root(root.path());
+
+        seal_objects(&objects, 0o000);
+        let error = Recorded::read("why.waking", root.path()).unwrap_err();
+        seal_objects(&objects, 0o644);
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert_eq!(error.location(), "why.waking");
+    }
+
+    /// The frontier is reconstructed by the ordinary verifier, which walks
+    /// *every* admission — including families this surface never decodes. A
+    /// project whose execution records all read back is still a project no
+    /// question can be answered about when the rest of its history does not
+    /// verify, and it fails closed rather than answering from the half that
+    /// happened to be readable.
+    #[test]
+    fn history_that_verifies_no_longer_answers_no_question_at_all() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let objects = objects_root(root.path());
+        let execution_bodies = object_files(&objects);
+
+        crate::capture_command::run(true, root.path(), &mut Vec::new())
+            .expect("the project root is observable");
+        let sealed: Vec<std::path::PathBuf> = object_files(&objects)
+            .into_iter()
+            .filter(|path| !execution_bodies.contains(path))
+            .collect();
+        assert!(
+            !sealed.is_empty(),
+            "a Capture preserves content the execution records did not"
+        );
+        for path in &sealed {
+            let mut permissions = fs::metadata(path).unwrap().permissions();
+            permissions.set_mode(0o000);
+            fs::set_permissions(path, permissions).unwrap();
+        }
+
+        let error = Recorded::read("why.activation", root.path()).unwrap_err();
+
+        for path in &sealed {
+            let mut permissions = fs::metadata(path).unwrap().permissions();
+            permissions.set_mode(0o644);
+            fs::set_permissions(path, permissions).unwrap();
+        }
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert_eq!(error.location(), "why.activation");
+    }
+
+    /// The whole surface end to end, in both output modes.
+    #[test]
+    fn every_question_answers_through_the_command_surface_in_both_modes() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let waking = waking_of(&recorded, "report").to_string();
+        let activation = activation_on(&recorded, "resolved").to_string();
+
+        let human = run(false, root.path(), RecordedQuestion::Waking, &waking).unwrap();
+        assert!(human.starts_with("waking "), "{human}");
+
+        let machine = run(true, root.path(), RecordedQuestion::Waking, &waking).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&machine).unwrap();
+        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["payload"]["summon"], "report");
+
+        let row = run(
+            false,
+            root.path(),
+            RecordedQuestion::Activation,
+            &activation,
+        )
+        .unwrap();
+        assert!(row.contains("frontier state 'resolved'"), "{row}");
+
+        let row_json = run(true, root.path(), RecordedQuestion::Activation, &activation).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&row_json).unwrap();
+        assert_eq!(value["payload"]["state"], "resolved");
+
+        let refused = run(
+            true,
+            root.path(),
+            RecordedQuestion::InputConflict,
+            &activation,
+        )
+        .unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&refused),
+            "activation_not_conflicted"
+        );
+    }
+
+    #[test]
+    fn every_recorded_question_locates_its_own_rejections() {
+        for (question, location) in [
+            (RecordedQuestion::Waking, "why.waking"),
+            (RecordedQuestion::Activation, "why.activation"),
+            (RecordedQuestion::InputConflict, "why.input-conflict"),
+        ] {
+            assert_eq!(question.location(), location);
+            assert!(!format!("{question:?}").is_empty());
+        }
+
+        // Three questions, three locations: a rejection never reports the
+        // wrong one.
+        let locations = [
+            RecordedQuestion::Waking.location(),
+            RecordedQuestion::Activation.location(),
+            RecordedQuestion::InputConflict.location(),
+        ];
+        let distinct: std::collections::BTreeSet<&str> = locations.into_iter().collect();
+        assert_eq!(distinct.len(), locations.len());
+    }
+}

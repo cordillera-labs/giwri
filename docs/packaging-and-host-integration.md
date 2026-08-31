@@ -1,0 +1,277 @@
+# Packaging and host integration
+
+GIWRI's sandbox is the mechanism by which its execution-view, effect-authority,
+and storage-integrity contracts become operating-system truth rather than
+documentation. On an Ubuntu-family host that mechanism does not work by default,
+and the reason it does not is a policy decision about one executable path. That
+makes packaging a correctness concern for this project rather than a convenience:
+**where the helper is installed determines whether it can be confined at all.**
+
+This document states the install layout, why the AppArmor profile is shaped the
+way it is, how the engine finds the helper, and exactly what an operator runs.
+
+## The install layout
+
+| Path | What it is |
+| --- | --- |
+| `/usr/bin/giwri` | The command. |
+| `/usr/lib/giwri/giwri-sandbox-helper` | The stage-1 sandbox helper the engine spawns. Not on `PATH`: it is spawned by the engine, never by a person. |
+| `/etc/apparmor.d/giwri-sandbox-helper` | The AppArmor profile, attached to the helper's path above. A dpkg conffile. |
+| `/usr/share/doc/giwri/` | This document and the generated copyright. |
+
+Three files name that helper path, and all three must agree: the profile's
+attachment line, `PACKAGED_HELPER_PATH` in
+`crates/giwri-sandbox/src/installation.rs`, and the `assets` entry in
+`crates/giwri-cli/Cargo.toml`.
+
+The path is fixed and non-user-writable because **AppArmor attaches profiles by
+executable path**. A helper reached out of a build directory, a `~/.cargo/bin`
+installation, or anywhere else a user can write is a helper no profile can
+confine — and, worse, a writable path under a capability-granting profile would
+be a privilege-escalation primitive rather than a sandbox.
+
+## Why the profile exists
+
+The S11 spike measured the failure precisely
+(`agent-plans/2026-08-27-m2-sandbox-spike-report.md` §3). On Ubuntu 24.04 and
+later, with `kernel.apparmor_restrict_unprivileged_userns=1`:
+
+1. `unshare(CLONE_NEWUSER)` **succeeds**. The syscall does not fail.
+2. AppArmor transitions the calling process into the stock `unprivileged_userns`
+   profile, whose first rule is `audit deny capability`.
+3. The process holds no capabilities in the namespace it just created, so
+   writing `/proc/self/uid_map` fails with `EPERM` — and `mount` and
+   `pivot_root` would fail the same way.
+
+`bwrap` works on such a host only because Ubuntu ships
+`/etc/apparmor.d/bwrap-userns-restrict`, a profile attached to `/usr/bin/bwrap`.
+It is not a kernel difference. It is a policy exemption granted to one binary by
+path, and it is deliberately **non-transitive**: bwrap's own children are stacked
+into a capability-stripped subprofile so that bwrap cannot be used to bypass the
+restriction generally.
+
+`packaging/apparmor/giwri-sandbox-helper` is the same idea, attached to GIWRI's
+helper.
+
+### The `ix`-on-self subtlety
+
+This is the one thing in the profile that is easy to get wrong and produces a
+completely misleading failure when it is.
+
+GIWRI's helper runs in two stages, because `unshare(CLONE_NEWPID)` affects the
+caller's *subsequent children* rather than the caller. Stage 1 creates the
+namespaces and then **re-executes the same binary** as stage 2, which is PID 1 of
+the new PID namespace and is the process that mounts, pivots, and acts as the
+init whose death collapses the namespace.
+
+That re-exec must **inherit** the profile:
+
+```text
+allow ix /usr/lib/giwri/giwri-sandbox-helper,
+```
+
+A bwrap-style `allow pix /** -> &stripped` applied to the helper's own path would
+stack stage 2 into the capability-stripped subprofile, and stage 2 would then
+lose `CAP_SYS_ADMIN` in the very user namespace stage 1 had just created. Every
+mount would fail, and the report would say `mount-denied` at the first mount of
+the root tmpfs — a truthful errno with an entirely misleading cause.
+
+The difference from bwrap is structural, not stylistic: **bwrap executes a
+different program; GIWRI executes itself.** An exact path rule dominates the
+`/**` rule, so this works by match specificity rather than by ordering in the
+file.
+
+### What the payload gets
+
+The payload is stacked into the `giwri_payload` profile, which denies
+`capability` and `change_profile` and is otherwise permissive — matching the
+stock `unprivileged_userns` profile.
+
+The transition names that profile in full:
+
+```text
+allow px /** -> giwri-sandbox-helper//&giwri_payload,
+```
+
+`giwri_payload` is a peer profile in the same file rather than a child of the
+helper's, so the unqualified `&giwri_payload` this rule first carried resolved
+against an empty set of children. The kernel then refused the payload's `exec`
+with `EACCES` and `info="profile transition not found"`, and the engine reported
+an image that could not be started — truthful, and with no hint that policy was
+the cause. Ubuntu's own bwrap profile spells the same transition
+`bwrap//&unpriv_bwrap`.
+
+An installation whose `/etc/apparmor.d/giwri-sandbox-helper` predates this
+correction isolates correctly and starts no payload. Refresh and reload it:
+
+```sh
+sudo install -m 644 packaging/apparmor/giwri-sandbox-helper \
+    /etc/apparmor.d/giwri-sandbox-helper
+sudo apparmor_parser -r /etc/apparmor.d/giwri-sandbox-helper
+```
+
+That permissiveness is deliberate. AppArmor is not the payload's confinement
+mechanism. What actually constrains a Waking is per-Waking and derived from its
+declared specification: the mount topology it sees (a pivoted private root over a
+tmpfs with only its declared scopes bound in), the enforced Landlock ruleset, and
+the empty network namespace when network authority was not granted. An AppArmor
+profile is per-path and identical for every Waking, so it cannot express a
+Waking's execution view and should not pretend to. Its one job is to strip the
+capability grant, so that the helper cannot become a general
+user-namespace-restriction bypass.
+
+The result is the honest statement of what installing this package changes: a
+payload ends up with exactly the authority the host already extends to any
+unconfined process, and the helper — and only the helper — gains the ability to
+hold capabilities inside a namespace it created.
+
+The stacking form (`&`) is required rather than preferred. By the time the
+payload is spawned, stage 2 has applied its Landlock ruleset, and Landlock's
+`restrict_self` requires `PR_SET_NO_NEW_PRIVS`. Under no-new-privs the kernel
+will not perform a domain transition that could gain privilege; stacking only
+removes privilege and is therefore permitted.
+
+## How the engine finds the helper
+
+`crates/giwri-sandbox/src/installation.rs` resolves the helper in three layers,
+in order:
+
+1. **`GIWRI_SANDBOX_HELPER`**, an absolute path. An operator who sets this has
+   said where the helper is.
+2. **`/usr/lib/giwri/giwri-sandbox-helper`**, the packaged path — the only layer
+   an AppArmor profile can attach to.
+3. **The build layout**: the helper beside the running binary, and — because
+   Cargo puts test and example binaries one level deeper — beside its parent
+   directory too. This is what makes `cargo run` work without an installation.
+
+Only layers 2 and 3 fall through, and only on absence. A `GIWRI_SANDBOX_HELPER`
+that is relative, or absolute but naming no file, is a typed configuration error
+and **never** a fall-through to a later layer. Silently sandboxing Wakings with a
+different binary than the operator named would make the sandbox's provenance a
+guess, and provenance is the thing GIWRI records.
+
+Every availability refusal names the helper that was probed. That is what makes
+the diagnosis actionable: `userns-denied` against
+`/usr/lib/giwri/giwri-sandbox-helper` means the profile is missing or not
+loaded, while the same classification against a path in a build tree means no
+profile could ever have attached.
+
+### The packaged helper can shadow a fresher build
+
+Layer 2 is checked before layer 3 unconditionally, which is a trap for a
+contributor with both a package installed and a freshly rebuilt helper in
+their build tree: `awaken` runs the packaged binary, not the one they just
+built, and says nothing by default. When resolution chooses the packaged
+helper while a build-layout helper also exists, `awaken` reports a
+`sandbox_helper_shadowed` warning naming both paths — a `warning:` line on
+stderr in human mode, and a `MachineWarning` in the `--json`/`--events`
+envelope's `warnings` array otherwise. It changes nothing about which helper
+runs or how the command exits; it only says so. The warning never fires for
+an override (`GIWRI_SANDBOX_HELPER` is an explicit choice) or for a
+development-layout resolution (nothing was shadowed to reach it). The two
+escapes it names are the same two options above: set `GIWRI_SANDBOX_HELPER` to
+run the development build instead, or reinstall the package to refresh the
+one that actually runs.
+
+## Operator commands
+
+### Install
+
+```sh
+sudo apt install ./giwri_0.1.0-1_amd64.deb
+```
+
+The package's `postinst` loads the profile on configure, when AppArmor is
+present and enabled:
+
+```sh
+apparmor_parser -r -T -W /etc/apparmor.d/giwri-sandbox-helper
+```
+
+Every external tool is guarded, so a host with no AppArmor installs quietly and
+does nothing — which is correct, because such a host generally needs no profile.
+A profile that cannot be loaded never fails the installation: `giwri` still
+installs, and its probe refuses to run Wakings with a diagnosis naming the helper
+it probed, which is a better report than a package that would not install.
+
+Verify:
+
+```sh
+sudo aa-status | grep giwri
+giwri awaken <ritual>          # a refusal here names the helper it probed
+```
+
+### Uninstall
+
+```sh
+sudo apt remove giwri     # prerm unloads the profile; the conffile is kept
+sudo apt purge giwri      # also removes the conffile and the parser cache entry
+```
+
+The profile is unloaded in `prerm` rather than `postrm` because
+`apparmor_parser -R` needs the profile file it is removing, and by `postrm` time
+the conffile may already be gone. On an *upgrade* the profile is deliberately
+left loaded and the incoming `postinst` replaces it, so confinement is never
+dropped in the window between two versions.
+
+### Remedy A — the sysctl, for development machines only
+
+Where installing a package is the wrong shape — a contributor's checkout, a
+throwaway container — the restriction can be lifted instead:
+
+```sh
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0     # not persistent
+echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-giwri-userns.conf
+```
+
+This is a **host-wide** security relaxation affecting every process on the
+machine in order to benefit one binary. It is reasonable for an ephemeral CI
+runner image and wrong for a workstation or a shared build host. The profile
+exists so that this is not the only option.
+
+Hosts outside the Ubuntu family — Fedora, Arch, Debian without the Ubuntu patch —
+generally permit unprivileged user namespaces and need neither remedy; check
+`/proc/sys/user/max_user_namespaces > 0`.
+
+## Building the package
+
+```sh
+cargo build --release --workspace
+cargo deb -p giwri-cli --no-build
+```
+
+`--no-build` is used because the workspace build above produces both binaries,
+and cargo-deb's own build step would only produce the one belonging to the crate
+it is packaging.
+
+### The packaging workflow must not run on the self-hosted runner
+
+This repository's CI currently runs on `[self-hosted, linux]`. **The packaging
+workflow must run on GitHub-hosted ephemeral runners instead, never on the
+self-hosted runner.** Packaging work installs system packages, loads kernel
+policy, and — for the validation this document says is still outstanding —
+deliberately changes a host-wide security sysctl. None of that is acceptable on a
+persistent machine shared across jobs: an ephemeral runner is destroyed after the
+job, and a self-hosted one carries every side effect forward into whatever runs
+next.
+
+## What is still unvalidated
+
+The profile has been statically validated as far as unprivileged tooling allows.
+`apparmor_parser` parses it, compiles it, and emits **zero** diagnostics under
+`--warn=all` — including `rule-not-enforced`, `rule-downgraded`, `override`,
+`dangerous`, and `deprecated` — and the parse tree confirms the two exec rules
+survive as distinct entries, with `ix` on the exact helper path and the stacked
+`px` on `/**`. The parser does not require the attachment path to exist, so this
+was validated against the real path rather than an adjusted copy.
+
+None of that is evidence about the kernel. Static validation proves the policy is
+well-formed and says what it was meant to say; it cannot prove that a confined
+stage 1 can actually write `uid_map`, that stage 2 actually inherits the profile
+across the re-exec, that its mounts actually succeed, or that the payload is
+actually stacked into the stripped subprofile. Those are kernel behaviours and
+require loading the profile as root on a clean host.
+
+That validation remains the outstanding half of the `DEFERRED.md` entry
+"GIWRI AppArmor profile for Ubuntu-family hosts", and belongs to the fresh-VM
+workflow.

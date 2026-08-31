@@ -9,6 +9,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::{Name, SlotRef};
 use crate::scope::{CapturePattern, ViewPath};
+use giwri_core::{LogicalPath, RecordId, RecordKind};
 
 pub(crate) type Result<T> = std::result::Result<T, DefinitionError>;
 
@@ -100,13 +101,6 @@ impl<'a> ValueReader<'a> {
         Ok(entries)
     }
 
-    pub(crate) fn strings(&self) -> Result<Vec<String>> {
-        self.array()?
-            .iter()
-            .map(|entry| entry.string().map(str::to_owned))
-            .collect()
-    }
-
     pub(crate) fn name(&self) -> Result<Name> {
         Name::new(self.string()?)
             .map_err(|error| self.error(DefinitionErrorKind::InvalidName(error)))
@@ -120,6 +114,29 @@ impl<'a> ValueReader<'a> {
     pub(crate) fn view_path(&self) -> Result<ViewPath> {
         ViewPath::new(self.string()?)
             .map_err(|error| self.error(DefinitionErrorKind::InvalidViewPath(error)))
+    }
+
+    pub(crate) fn logical_path(&self) -> Result<LogicalPath> {
+        LogicalPath::new(self.string()?)
+            .map_err(|error| self.error(DefinitionErrorKind::InvalidTrackedPath(error)))
+    }
+
+    /// One durable record reference, checked against the family the authored
+    /// key names. A binding carries authority, so the family is verified here
+    /// rather than trusted downstream.
+    pub(crate) fn record_reference(&self, expected: RecordKind) -> Result<RecordId> {
+        let id: RecordId = self
+            .string()?
+            .parse()
+            .map_err(|error| self.error(DefinitionErrorKind::MalformedRecordReference(error)))?;
+        if id.kind() == expected {
+            Ok(id)
+        } else {
+            Err(self.error(DefinitionErrorKind::UnexpectedRecordKind {
+                expected,
+                found: id.kind(),
+            }))
+        }
     }
 
     pub(crate) fn capture_pattern(&self) -> Result<CapturePattern> {
@@ -344,10 +361,6 @@ mod tests {
         assert!(reader.required("nested").unwrap().table().is_ok());
         assert!((reader.required("fraction").unwrap().float().unwrap() - 0.5).abs() < f64::EPSILON);
         assert_eq!(
-            reader.required("list").unwrap().strings().unwrap(),
-            vec!["a".to_owned(), "b".to_owned()]
-        );
-        assert_eq!(
             reader
                 .required("list")
                 .unwrap()
@@ -473,7 +486,7 @@ mod tests {
             reader
                 .required("number")
                 .unwrap()
-                .strings()
+                .array()
                 .err()
                 .unwrap()
                 .kind(),

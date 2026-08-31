@@ -1,0 +1,187 @@
+# AppArmor policy for the GIWRI Waking sandbox helper.
+#
+# WHY THIS FILE EXISTS
+#
+# Ubuntu 24.04 and later ship kernel.apparmor_restrict_unprivileged_userns=1.
+# Under it, unshare(CLONE_NEWUSER) *succeeds*, AppArmor transitions the caller
+# into the stock `unprivileged_userns` profile whose first rule is
+# `audit deny capability`, and the subsequent write to /proc/self/uid_map fails
+# with EPERM. The syscall does not fail; the capability check three steps later
+# does. GIWRI's sandbox therefore cannot be established on such a host unless
+# some policy grants this one binary the capabilities it needs *inside the user
+# namespace it creates*.
+#
+# This profile is that grant. It is modelled on Ubuntu's own
+# /etc/apparmor.d/bwrap-userns-restrict, which solves the identical problem for
+# bwrap, and it is deliberately attached to the packaged path — AppArmor
+# attaches profiles by executable path, so a helper resolved out of a build
+# directory or ~/.cargo/bin cannot be confined by it. See
+# docs/packaging-and-host-integration.md.
+#
+# Relaxing the sysctl instead is a host-wide security relaxation affecting every
+# process on the machine to benefit one binary. That is acceptable on an
+# ephemeral CI runner and wrong on a workstation.
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile giwri-sandbox-helper /usr/lib/giwri/giwri-sandbox-helper
+        flags=(attach_disconnected) {
+
+  # The grant itself. `capability` here means capabilities held inside the user
+  # namespace the helper creates, which is what the identity-map write,
+  # mount(2), umount2(2) and pivot_root(2) each require.
+  allow capability,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+
+  # `m` is required throughout for the same reason bwrap's profile requires it:
+  # mapping executable pages must remain permitted for children to work under
+  # stacking. `/{**,}` rather than `/**` so the root directory itself matches,
+  # which matters once pivot_root has replaced it.
+  allow file rwlkm /{**,},
+
+  # The helper does not itself use the network; the payload may, and the network
+  # namespace — empty unless the Waking was granted network authority — is what
+  # actually decides that. This rule must not be mistaken for the authority
+  # grant: it only keeps AppArmor from being a second, coarser gate in front of
+  # the namespace that is the real one.
+  allow network,
+  allow unix,
+
+  # PR_SET_PDEATHSIG in both stages, and the process-group kill that enforces
+  # the wall-clock ceiling.
+  allow signal,
+
+  # ---------------------------------------------------------------------------
+  # The load-bearing rule.
+  # ---------------------------------------------------------------------------
+  # Stage 1 unshares the namespaces and then re-executes THIS SAME BINARY as
+  # stage 2, because unshare(CLONE_NEWPID) affects the caller's subsequent
+  # children rather than the caller: stage 2 is PID 1 of the new PID namespace
+  # and is the process that must mount, pivot, and act as the init whose death
+  # collapses the namespace.
+  #
+  # That re-exec must INHERIT this profile. `ix` is what says so.
+  #
+  # A bwrap-style
+  #
+  #     allow pix /** -> &giwri_payload,
+  #
+  # applied to the helper's own path would stack stage 2 into the
+  # capability-stripped subprofile below, and stage 2 would then lose
+  # CAP_SYS_ADMIN in the very user namespace stage 1 had just created. Every
+  # mount would fail — reported as mount-denied, at the first mount of the root
+  # tmpfs, with a completely truthful errno and a completely misleading cause.
+  # This is the single easiest thing to get wrong in this file, and it is the
+  # reason GIWRI's policy is not simply a copy of bwrap's: bwrap execs a
+  # *different* program, GIWRI execs itself.
+  #
+  # An exact path rule dominates the `/**` rule below, so ordering in the file
+  # is not what makes this work; the specificity of the match is.
+  allow ix /usr/lib/giwri/giwri-sandbox-helper,
+
+  # Everything else the helper executes is the Waking payload — untrusted code.
+  # Stack it into the stripped subprofile so that this profile cannot become a
+  # general user-namespace-restriction bypass: a caller who could get arbitrary
+  # code executed by the helper would otherwise inherit the capability grant
+  # above, which is exactly the escape Ubuntu's non-transitive bwrap exemption
+  # is designed to prevent.
+  #
+  # `px` rather than `pix`: the target profile is defined in this same file, so
+  # there is no case where it is absent and an inherit fallback would be needed.
+  # Falling back to inherit here would silently hand the payload the capability
+  # grant, which is the one outcome this rule exists to prevent, so the failure
+  # mode of `px` — refuse the exec — is the correct one.
+  #
+  # The stacking form (`&`) is not stylistic. By the time the payload is
+  # spawned, stage 2 has applied its Landlock ruleset, and Landlock's
+  # restrict_self requires PR_SET_NO_NEW_PRIVS. Under no-new-privs the kernel
+  # will not perform a domain transition that could gain privilege, so a
+  # non-stacking transition would not take effect; stacking only ever removes
+  # privilege and is therefore permitted. Ubuntu's profile carries the same note
+  # about bwrap for the same reason.
+  #
+  # The target is named `giwri-sandbox-helper//&giwri_payload` — this profile's
+  # own name, then the stacking separator, then the peer — and not the bare
+  # `&giwri_payload` this rule first said. `giwri_payload` is a *top-level*
+  # profile in this file rather than a child of this one, so an unqualified
+  # `&giwri_payload` resolves against this profile's (empty) set of children,
+  # finds nothing, and the kernel refuses the exec with EACCES and
+  # `info="profile transition not found"`. The payload never starts, and the
+  # engine reports an image that could not be started — truthfully, and with no
+  # hint that policy was the cause. Ubuntu's own bwrap profile spells the same
+  # transition `bwrap//&unpriv_bwrap` for exactly this reason.
+  #
+  # Lower-case `px`, not `Px`: the upper-case form makes AppArmor scrub the
+  # environment across the exec the way a setuid transition does. Stage 2 builds
+  # the payload's environment explicitly from the declared specification and
+  # passes nothing else, so there is nothing hostile there to scrub — but a
+  # Waking that legitimately declares an LD_* variable would have it silently
+  # removed, turning a declared input into a discarded one. The environment is
+  # GIWRI's to control here, and it already does.
+  allow px /** -> giwri-sandbox-helper//&giwri_payload,
+
+  # Site-specific additions and overrides. Understand the user-namespace
+  # restriction above before using this.
+  include if exists <local/giwri-sandbox-helper>
+}
+
+# The payload's domain: everything the host already grants an ordinary
+# unconfined process that creates a user namespace, and nothing more.
+#
+# AppArmor is deliberately not the payload's confinement mechanism. What
+# actually constrains a Waking is the mount topology it sees — a pivoted private
+# root over a tmpfs, with only its declared scopes bound in — plus the enforced
+# Landlock ruleset, plus the empty network namespace when network authority was
+# not granted. Those are per-Waking and derived from the declared specification;
+# an AppArmor profile is per-path and identical for every Waking, so it cannot
+# express a Waking's execution view and should not pretend to. Its one job here
+# is to strip the capability grant.
+#
+# The permissions below are therefore matched to Ubuntu's stock
+# `unprivileged_userns` profile rather than invented: the payload ends up with
+# exactly the authority the host already extends to any unconfined process on
+# the machine, which is the honest statement of what this package changes and
+# what it does not.
+profile giwri_payload flags=(attach_disconnected) {
+
+  # The two rules that make this a subprofile rather than a copy of the parent.
+  # Without the first, the helper is a userns-restriction bypass. Without the
+  # second, the payload could ask to be moved into a profile that is not this
+  # one, which would make the first rule advice rather than policy.
+  audit deny capability,
+  audit deny change_profile,
+
+  # File access within the payload's view is governed by mount topology and
+  # Landlock, both of which are per-Waking and enforced by the kernel before the
+  # payload's first instruction. A restrictive path list here would duplicate
+  # that decision in a place that cannot see the Waking's declared scopes, and
+  # would be wrong for every Waking whose scopes differ from the guess.
+  allow file rwlkm /{**,},
+
+  allow network,
+  allow unix,
+  allow signal,
+  allow mqueue,
+  allow ptrace,
+
+  # Permitted so the payload is not *more* restricted than an ordinary process,
+  # which would make sandboxed and unsandboxed runs incomparable for reasons
+  # unrelated to the execution view. It grants little: with `audit deny
+  # capability` above, a namespace the payload creates carries no capabilities,
+  # so it cannot mount anything in it either.
+  allow userns,
+
+  # Anything the payload itself executes stays in this same stripped domain,
+  # recursively. `pix` rather than `px` here because the payload is arbitrary
+  # code and an exec that AppArmor refuses outright would be a confusing
+  # failure; inheriting the already-stripped domain is both safe and the
+  # behaviour the stock profiles use.
+  allow pix /** -> &giwri_payload,
+
+  include if exists <local/giwri_payload>
+}

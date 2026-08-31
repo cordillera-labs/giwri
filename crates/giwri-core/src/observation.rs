@@ -31,7 +31,8 @@ impl fmt::Display for ObservationIdError {
 
 impl std::error::Error for ObservationIdError {}
 
-fn validate_observation_uuid(value: Uuid) -> Result<Uuid, ObservationIdError> {
+/// Canonical `UUIDv7` check shared by every durable identity in the crate.
+pub(crate) fn validate_observation_uuid(value: Uuid) -> Result<Uuid, ObservationIdError> {
     if value.get_version_num() == 7 {
         Ok(value)
     } else {
@@ -39,7 +40,8 @@ fn validate_observation_uuid(value: Uuid) -> Result<Uuid, ObservationIdError> {
     }
 }
 
-fn parse_observation_uuid(value: &str) -> Result<Uuid, ObservationIdError> {
+/// Canonical textual `UUIDv7` parse shared by every durable identity.
+pub(crate) fn parse_observation_uuid(value: &str) -> Result<Uuid, ObservationIdError> {
     let parsed = Uuid::parse_str(value).map_err(|_| ObservationIdError::MalformedUuid)?;
     validate_observation_uuid(parsed)
 }
@@ -120,8 +122,10 @@ define_observation_id!(MappedOccurrenceId);
 define_observation_id!(GateId);
 define_observation_id!(AttentionId);
 define_observation_id!(ExecutorInstanceId);
-define_observation_id!(WorkflowLineageId);
-define_observation_id!(DefinitionRevisionId);
+// The transitional `WorkflowLineageId` and `DefinitionRevisionId` are gone.
+// Workflow-definition history is now named by `GrimoireId` and
+// `RitualRevisionId` over `RecordId`, whose identity is a record family plus a
+// UUIDv7 — see `docs/history-identity-vocabulary.md`.
 define_observation_id!(CaptureObservationId);
 define_observation_id!(PromotionEventId);
 define_observation_id!(IntermentEventId);
@@ -241,11 +245,6 @@ mod tests {
         assert_eq!(AttentionId::generate().as_uuid().get_version_num(), 7);
         assert_eq!(
             ExecutorInstanceId::generate().as_uuid().get_version_num(),
-            7
-        );
-        assert_eq!(WorkflowLineageId::generate().as_uuid().get_version_num(), 7);
-        assert_eq!(
-            DefinitionRevisionId::generate().as_uuid().get_version_num(),
             7
         );
         assert_eq!(

@@ -1,0 +1,23 @@
+{
+  "subsystem": "Sandbox and Host Integration",
+  "specialization": "Functionality & Efficiency",
+  "summary": "The sandbox composition is thoughtfully structured, but nested mount authorization and reportless helper termination have correctness gaps.",
+  "findings": [
+    {
+      "claim_id": "SHI-F1",
+      "title": "Recursive read-only remount disables writable nested scopes",
+      "severity": "Major",
+      "location": "crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs",
+      "description": "The second scope pass remounts every read-only scope with MS_BIND | MS_REC | MS_REMOUNT | MS_RDONLY. A recursive remount applies the read-only mount flag to mounts below the target as well. Therefore a valid nested authorization such as the test specification's read-only /app containing writable /app/out is first bound correctly, but remounting /app recursively also makes the child mount read-only. Because the code never remounts writable scopes back to read-write, the payload receives EROFS for an explicitly granted writable child.",
+      "suggestion": "Use a non-recursive bind remount for the individual read-only mount, or explicitly remount only the intended mount while preserving writable descendants. Add a kernel integration test for parent-read-only/child-writable and parent-writable/child-read-only combinations."
+    },
+    {
+      "claim_id": "SHI-F2",
+      "title": "A reportless helper termination is recorded as a payload outcome",
+      "severity": "Major",
+      "location": "crates/giwri-sandbox/src/boundary.rs",
+      "description": "For a Linux namespace sandbox, decode_report is attempted first, but a helper that terminates by signal or reaches the engine backstop without producing a report is converted into TerminalOutcome::Signalled or TerminalOutcome::TimedOut. Those events can occur while stage 1 is creating namespaces or while stage 2 is constructing the root, before any payload was authorized or started. The API documentation says setup failures are not terminal outcomes, so this can create a false Waking record and hide an infrastructure failure.",
+      "suggestion": "Treat a real helper termination without a valid HelperReport as an infrastructure/unavailability or setup failure. If payload-start state must be preserved, carry an explicit helper phase marker or report it; do not infer a payload terminal fact solely from the stage-1 process status."
+    }
+  ]
+}

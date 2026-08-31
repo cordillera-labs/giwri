@@ -81,12 +81,34 @@ This prevents a static-only persistence model from hardening into the implementa
 
 ### Milestone 2: V1 transactional shell execution and private state
 
+**Sequencing correction (2026-08-27).** The original split between Milestones 2 and 3 was impossible as written. M2 required immutable source trees, a private execution view, and a transactional authoritative result record, and every one of those needs the content-addressed substrate — the logical CAS, Merkle-style trees, and a durable authority store — that M3 was to provide. Storage therefore moved down into M2, where the things built on it already were. M3 keeps the work that genuinely sits *above* a working substrate: reuse, provenance analytics, telemetry, and reclamation.
+
+The following moved into M2 from M3 and are **implemented on this branch**:
+
+- local CAS and Merkle-style directory/state trees, with logical content identity independent of whole-file/chunk physical representation and of physical location;
+- the first `PhysicalObjectStore` adapter behind an explicit machine-checkable capability declaration, alongside an in-memory adapter proving the contract is backend-neutral;
+- the backend-neutral `RecordRegistry` and its first portable/local adapter, providing transactional admission from stable record identity to canonical record-body digest;
+- Preserve-before-Record durability ordering and registry transaction conformance, made structural rather than conventional: admission consumes a token no caller can construct without a completed durable preserve. Device-level power-loss validation of the write barrier itself remains open in `DEFERRED.md`;
+- migration of the definition-history store onto that substrate, retiring the transitional M1 file layout to a one-way importer;
+- standalone Capture of mutable project state as preserved immutable trees;
+- safe, create-only Publish as the preservation-first egress boundary.
+
+The rest of the original M2 list is **implemented in code** on this branch, including the Waking lifecycle, sandboxed execution, immutable Activation dataflow, recovery, and the `awaken` / `capture` / `publish` / `why` command surface. See `docs/storage-and-execution-view-semantics.md` §16 for the per-step implementation claim.
+
+Implemented code is not the same as a validated guarantee, and three M2/V1 commitments are landed in code but not yet established, each tracked as an open item rather than presented as complete:
+
+- **Resource and concurrency ceilings.** The sandbox carries a real `setrlimit` seam, but the executor supplies no ceilings, so only the wall-clock timeout is currently enforced. The basic resource/concurrency ceilings V1 requires are not yet wired.
+- **Native unprivileged sandbox operation.** Kernel isolation is validated in a privileged container; on a stock Ubuntu host `apparmor_restrict_unprivileged_userns` denies the user-namespace creation the composition rests on, and the shipped-AppArmor-profile remedy remains an unvalidated design hypothesis (`docs/packaging-and-host-integration.md`, PR #24).
+- **Device-level durability.** The Preserve-before-Record barrier is structural, but device-level power-loss validation of the write barrier itself remains open.
+
+These gaps are recorded in `DEFERRED.md`; treat M2 as implemented-and-unit-covered rather than fully validated until they are closed or explicitly removed from scope.
+
 - Freeze/import source state as immutable trees rather than mutating the live checkout by default.
 - Implement the first execution-view backend and `read` / `edit` / `create` / `scratch` / `effect` bindings.
 - Ensure sibling edits from one parent use isolated descendants.
 - Implement generic shell actions with `reuse=never` safe default.
 - Implement Waking authorization, scratch cleanup, transactional result record, and interruption recovery using the minimal presence/absence lifecycle: Waking existence authorizes launch, `WakingResult` records terminal attempt facts, and semantic Activation terminality remains separate.
-- Implement `ambiguous_retry = safe | unsafe` for the Waking-without-`WakingResult` recovery case: default `safe` with no external-effect authority and `unsafe` when any external-effect authority is declared, with explicit workflow override. Known Waking outcomes remain governed by ordinary retry policy.
+- Implement `ambiguous_retry = safe | unsafe` for the Waking-without-`WakingResult` recovery case: default `safe` with no external-effect authority and `unsafe` when any external-effect authority is declared, with explicit workflow override. Known Waking outcomes remain governed by ordinary retry policy. The authored override is a `giwri_schema` change and arrived with the bump to `0.1.0`, and it forced the runtime capability vocabulary closed at exactly `{ network }`: the derived default is read off how declared capabilities are *classified*, and an open string list cannot be classified without guessing what the process would do.
 - Record typed attempt lifecycle timestamps, execution/contract outcomes, requested resource/runtime context, and retry/control relationships at authoritative record boundaries without requiring a fine-grained transition log.
 - Preserve UUIDv7 graph-instance/continuation/Activation/Waking observation identities suitable for later idempotent state merge.
 - Keep secret values and indiscriminate host/process-environment dumps out of retained provenance by default.
@@ -95,8 +117,10 @@ This prevents a static-only persistence model from hardening into the implementa
 
 ### Milestone 3: V1 content-addressed reuse, provenance, and basic reclamation
 
-- Add local CAS and Merkle-style directory/state trees.
-- Keep logical content identity independent of whole-file/chunk physical representation and physical location.
+The storage substrate this milestone was to introduce moved into Milestone 2, because M2 could not be built without it. What remains here is the work that sits above a working substrate rather than beside it: reuse, richer provenance, telemetry, reclamation, and cross-replica convergence.
+
+- ~~Add local CAS and Merkle-style directory/state trees.~~ **Done in Milestone 2.**
+- ~~Keep logical content identity independent of whole-file/chunk physical representation and physical location.~~ **Done in Milestone 2.**
 - Implement exact reuse for controlled contracts and recorded task records.
 - Add deterministic event log and typed provenance with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis.
 - Keep derived analytics out of authoritative execution state; later readers should be able to rebuild them from retained observations.
@@ -107,6 +131,7 @@ This prevents a static-only persistence model from hardening into the implementa
 - Ensure local reclamation logic is separate from Interment history and cannot erase authoritative historical identity.
 - Ensure `stash` inspection cannot mutate historical retention.
 - Add differential clean/incremental and reclamation-root safety fixtures.
+- Add merge and force Publish, and the built-in Publish node. M2 landed only the safe/create-only mode, which is the one that displaces nothing; both remaining modes overwrite destination state and therefore inherit the preservation-first obligation that the displaced state be recoverable through recorded immutable content before it is displaced.
 
 ### Milestone 4: V1 declared mapped expansion and gather
 

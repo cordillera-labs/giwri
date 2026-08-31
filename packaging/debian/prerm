@@ -1,0 +1,35 @@
+#!/bin/sh
+# Unload the GIWRI sandbox helper's AppArmor profile before the files go away.
+#
+# This runs in `prerm` rather than `postrm` deliberately: apparmor_parser -R
+# needs the profile file it is removing, and by postrm time the conffile may
+# already have been deleted. On an upgrade the profile is left loaded and the
+# new package's postinst replaces it, so confinement is never dropped in the
+# window between two versions.
+set -e
+
+PROFILE=/etc/apparmor.d/giwri-sandbox-helper
+
+unload_profile() {
+    [ -f "${PROFILE}" ] || return 0
+    command -v apparmor_parser >/dev/null 2>&1 || return 0
+    [ -d /sys/kernel/security/apparmor ] || return 0
+
+    apparmor_parser -R "${PROFILE}" >/dev/null 2>&1 || true
+    return 0
+}
+
+case "$1" in
+    remove | deconfigure)
+        unload_profile
+        ;;
+    upgrade | failed-upgrade)
+        # Leave the profile loaded; the incoming postinst replaces it.
+        ;;
+    *)
+        echo "prerm called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

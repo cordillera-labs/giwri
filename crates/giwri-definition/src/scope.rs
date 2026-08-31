@@ -103,6 +103,18 @@ impl ViewPath {
         Self::validated(value.as_ref())
     }
 
+    /// The execution view's own root, which every other path descends from.
+    ///
+    /// The root has no authored trailing-slash spelling to preserve: its node
+    /// already is its separator.
+    #[must_use]
+    pub fn root() -> Self {
+        Self {
+            node: "/".to_owned(),
+            slashed: false,
+        }
+    }
+
     fn validated(value: &str) -> Result<Self, ViewPathError> {
         if value.is_empty() {
             return Err(ViewPathError::Empty);
@@ -121,10 +133,7 @@ impl ViewPath {
             return Err(ViewPathError::ControlCharacter);
         }
         if rest.is_empty() {
-            return Ok(Self {
-                node: "/".to_owned(),
-                slashed: false,
-            });
+            return Ok(Self::root());
         }
 
         let mut segments = Vec::new();
@@ -260,6 +269,15 @@ impl fmt::Display for CapturePattern {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The named root and the parsed one are the same value, so a caller that
+    /// needs the root never has to reach for a fallible parse to get it.
+    #[test]
+    fn the_named_root_is_the_parsed_root() {
+        assert_eq!(ViewPath::root(), ViewPath::new("/").unwrap());
+        assert_eq!(ViewPath::root().as_node(), "/");
+        assert_eq!(ViewPath::root().to_authored(), "/");
+    }
 
     /// The trailing slash is preserved for the authoring layer and dropped
     /// for the semantic one; it never selects between two kinds of scope.

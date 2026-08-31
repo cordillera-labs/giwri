@@ -1,0 +1,642 @@
+//! The one logical universe of immutable content.
+//!
+//! Files, trees, normalized definitions, retained evidence, population values,
+//! and the canonical bodies of authority-bearing records are all the same kind
+//! of thing here: bytes named by a [`ContentDigest`], preserved once, verified
+//! on the way out. Nothing above this layer knows where they physically went.
+//!
+//! Two operations carry the weight:
+//!
+//! - **Preserve** returns only after the backend's durability barrier has
+//!   completed, so a returned [`Preserved`] means the value survives process
+//!   crash, operating-system crash, reset, and power loss for as long as the
+//!   storage stack honours the primitives the adapter relies on.
+//! - **Load** verifies the bytes against the identity that named them before
+//!   returning them. A mismatch is an integrity failure and is reported as one;
+//!   the store never substitutes different bytes under a digest and never
+//!   quietly repairs one.
+//!
+//! [`Preserved`] is the reason those two operations are enough. It is an
+//! unforgeable token: nothing outside this module can build one, and the only
+//! way to obtain one is a Preserve that completed durably. When the record
+//! registry arrives it will accept `Preserved` — not a bare digest — for every
+//! newly referenced value, which turns *Preserve before Record* from a rule
+//! somebody has to remember into a rule the compiler enforces.
+//!
+//! Physical naming lives here too, in [`physical_identity`], because the
+//! mapping from logical identity to physical identity belongs to the layer that
+//! owns logical identity. Adapters receive an opaque identity and are free to
+//! store it however they like; what they must never do is let their storage
+//! arrangement become part of what a `ContentDigest` means.
+
+use crate::durability::{DurabilityObservation, FailPoint};
+use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
+use crate::record_registry::PreservedContent;
+use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
+use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
+
+/// Lowercase hexadecimal, written by hand so that deriving a physical name is
+/// an infallible operation with no formatting machinery behind it.
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// The physical identity under which a logical value is stored.
+///
+/// The name is the digest's domain, then the first byte of the digest, then the
+/// rest: three segments that a filesystem adapter can turn into a shallow tree
+/// and that an adapter with no notion of directories can use whole. The split
+/// is a physical-naming convenience and carries no semantics. Nothing derives
+/// meaning from it, nothing parses it back, and changing it would change where
+/// objects live without changing what any `ContentDigest` identifies.
+///
+/// # Panics
+///
+/// Cannot panic in practice: a rendered digest is a non-empty run of lowercase
+/// hexadecimal, slashes, and the domain's own stable name, so it always
+/// satisfies identifier canonicality. The assertion is kept rather than
+/// silently coerced because a violation would mean a core identity type had
+/// changed underneath the storage layer.
+#[must_use]
+pub fn physical_identity(digest: &ContentDigest) -> StorageObjectId {
+    let mut rendered = String::with_capacity(digest.domain().as_str().len() + 66);
+    rendered.push_str(digest.domain().as_str());
+    rendered.push('/');
+    for (index, byte) in digest.bytes().iter().enumerate() {
+        rendered.push(HEX[usize::from(byte >> 4)] as char);
+        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
+        if index == 0 {
+            rendered.push('/');
+        }
+    }
+    StorageObjectId::new(rendered).expect("a rendered content digest is a canonical identifier")
+}
+
+/// Proof that Preserve completed durably for one content identity.
+///
+/// A value of this type can only come from a successful
+/// [`ContentStore::preserve`]. It is not constructible anywhere else, including
+/// elsewhere in this crate, so a caller cannot assemble one from a digest it
+/// merely happens to know. Nor can a store mint one over an adapter that does
+/// not claim [`ObjectStoreProperty::DurableAfterAck`]: Preserve refuses first,
+/// so the proof is only ever produced behind a durability barrier the adapter
+/// has promised to cross.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Preserved(ContentDigest);
+
+impl Preserved {
+    /// The content identity whose durable preservation this proves.
+    #[must_use]
+    pub const fn digest(&self) -> ContentDigest {
+        self.0
+    }
+
+    /// A token for a value whose Preserve never happened.
+    ///
+    /// This exists so that the registry's defensive existence check can be
+    /// tested at all. The structural guarantee makes the state it produces
+    /// unreachable through the public API, and a defence that cannot be reached
+    /// cannot be shown to work; forging the token from inside the crate is the
+    /// only way to put a durable adapter in front of a body that is not there.
+    /// It is compiled out of every shipped build.
+    #[cfg(test)]
+    pub(crate) const fn forged_for(digest: ContentDigest) -> Self {
+        Self(digest)
+    }
+}
+
+/// Refuses, before any byte is written, a Preserve of `digest` through an
+/// adapter whose `capabilities` do not claim
+/// [`ObjectStoreProperty::DurableAfterAck`].
+///
+/// # Errors
+///
+/// Returns [`StoreErrorKind::DurabilityNotClaimed`] located at `digest`.
+fn require_durability_claim(
+    capabilities: ObjectStoreCapabilities,
+    digest: &ContentDigest,
+) -> StoreResult<()> {
+    if capabilities.claims(ObjectStoreProperty::DurableAfterAck) {
+        Ok(())
+    } else {
+        Err(StoreError::new(
+            digest.to_string(),
+            StoreErrorKind::DurabilityNotClaimed,
+        ))
+    }
+}
+
+/// The logical content-addressed store, over one physical adapter.
+#[derive(Debug)]
+pub struct ContentStore<P: PhysicalObjectStore> {
+    objects: P,
+    observation: DurabilityObservation,
+}
+
+impl<P: PhysicalObjectStore> ContentStore<P> {
+    /// A content store over `objects` that nobody is watching.
+    #[must_use]
+    pub fn new(objects: P) -> Self {
+        Self::observed_by(objects, DurabilityObservation::unobserved())
+    }
+
+    /// A content store over `objects` whose acknowledgement boundary
+    /// `observation` watches.
+    ///
+    /// Passing the same observation to the physical adapter makes one recorder
+    /// see the whole insertion, from the first physical byte to the moment the
+    /// caller is told it is durable.
+    #[must_use]
+    pub fn observed_by(objects: P, observation: DurabilityObservation) -> Self {
+        Self {
+            objects,
+            observation,
+        }
+    }
+
+    /// The physical adapter underneath.
+    ///
+    /// This is the unverified seam: bytes obtained through it have not been
+    /// checked against any content identity. Ordinary engine semantics use
+    /// [`Self::load`], which does. Administrative maintenance, forensics, and
+    /// tests that need to arrange physical damage use this.
+    #[must_use]
+    pub const fn physical_objects(&self) -> &P {
+        &self.objects
+    }
+
+    /// Preserves `bytes` as a canonical value of `domain`, returning only once
+    /// the value is durable.
+    ///
+    /// Preserving the same value twice converges: the second call returns the
+    /// same identity without disturbing the stored object.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreErrorKind::DurabilityNotClaimed`], before any byte is
+    /// written, when the physical adapter does not claim
+    /// [`ObjectStoreProperty::DurableAfterAck`]: an adapter that cannot
+    /// promise the bytes survive a crash cannot complete a Preserve, whatever
+    /// its write returned. Otherwise returns whatever storage failure prevented
+    /// the value from becoming durable, or
+    /// [`StoreErrorKind::DurabilityInterrupted`] when an observer stopped the
+    /// insertion at a named boundary.
+    pub fn preserve(&self, domain: DigestDomain, bytes: &[u8]) -> StoreResult<Preserved> {
+        let digest = ContentDigest::compute(domain, bytes);
+        require_durability_claim(self.objects.capabilities(), &digest)?;
+        self.objects
+            .put_if_absent(&physical_identity(&digest), bytes)?;
+        self.observation
+            .pass(FailPoint::BeforeAcknowledgement, &digest.to_string())?;
+        Ok(Preserved(digest))
+    }
+
+    /// The value `digest` names, verified against `digest` before it is
+    /// returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreErrorKind::MissingContent`] when nothing is preserved
+    /// under this identity, [`StoreErrorKind::ContentDigestMismatch`] when the
+    /// stored bytes are not the bytes it names, or the underlying storage
+    /// failure when the adapter could not answer.
+    pub fn load(&self, digest: &ContentDigest) -> StoreResult<Vec<u8>> {
+        match self.objects.get(&physical_identity(digest))? {
+            None => Err(StoreError::new(
+                digest.to_string(),
+                StoreErrorKind::MissingContent,
+            )),
+            Some(bytes) if digest.verifies(&bytes) => Ok(bytes),
+            Some(_) => Err(StoreError::new(
+                digest.to_string(),
+                StoreErrorKind::ContentDigestMismatch,
+            )),
+        }
+    }
+
+    /// Whether anything is stored under `digest`.
+    ///
+    /// Presence is not preservation and not authority. This answers that some
+    /// bytes exist under the identity; it does not promise they are durable,
+    /// does not verify them, and never establishes that anything historical
+    /// was recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying storage failure when the adapter cannot answer.
+    pub fn contains(&self, digest: &ContentDigest) -> StoreResult<bool> {
+        self.objects.contains(&physical_identity(digest))
+    }
+}
+
+impl<P: PhysicalObjectStore + Send + Sync> PreservedContent for ContentStore<P> {
+    fn preserve_body(&self, domain: DigestDomain, bytes: &[u8]) -> StoreResult<Preserved> {
+        self.preserve(domain, bytes)
+    }
+
+    fn holds_body(&self, digest: &ContentDigest) -> StoreResult<bool> {
+        self.contains(digest)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assumed_durable::AssumedDurable;
+    use crate::durability::RecordingDurability;
+    use crate::local_objects::LocalObjectStore;
+    use crate::memory_objects::MemoryObjectStore;
+    use crate::object_store::{
+        ObjectStat, ObjectStoreCapabilities, PhysicalObjectStore, PutOutcome,
+    };
+    use crate::store_error::assert_kind;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    /// The fast semantic fixture: memory, with durability *assumed* so that
+    /// Preserve can be exercised at all. Nothing here is evidence about crash
+    /// survival; the tests over `observed_local` are.
+    fn memory() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
+        ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
+    }
+
+    /// The seam the durability contract becomes load-bearing at: an adapter
+    /// that does not claim `DurableAfterAck` cannot complete a Preserve, so
+    /// no `Preserved` — and therefore no registry admission — can ever rest
+    /// on `MemoryObjectStore` as it honestly defines itself.
+    #[test]
+    fn an_adapter_that_does_not_claim_durability_cannot_mint_a_preserved_proof() {
+        let store = ContentStore::new(MemoryObjectStore::new());
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"never durable");
+
+        let refused = store
+            .preserve(DigestDomain::FileContent, b"never durable")
+            .expect_err("a non-durable adapter cannot complete a Preserve");
+        assert_eq!(refused.kind(), &StoreErrorKind::DurabilityNotClaimed);
+        assert_eq!(refused.location(), digest.to_string());
+        assert!(
+            !store.contains(&digest).expect("answers"),
+            "the refusal happens before any byte is written"
+        );
+        assert!(
+            store.physical_objects().is_empty(),
+            "nothing reached the adapter"
+        );
+
+        let through_the_trait: &dyn PreservedContent = &store;
+        assert_eq!(
+            through_the_trait
+                .preserve_body(DigestDomain::FileContent, b"never durable")
+                .expect_err("the registry-facing view refuses identically")
+                .kind(),
+            &StoreErrorKind::DurabilityNotClaimed
+        );
+        assert!(
+            !through_the_trait.holds_body(&digest).expect("answers"),
+            "and holds nothing, because nothing was ever written"
+        );
+        assert_eq!(
+            store
+                .load(&digest)
+                .expect_err("reading what was refused is an ordinary miss")
+                .kind(),
+            &StoreErrorKind::MissingContent
+        );
+    }
+
+    /// A content store on disk, beside the observer watching it.
+    fn observed_local(
+        root: &TempDir,
+        observer: &Arc<RecordingDurability>,
+    ) -> ContentStore<LocalObjectStore> {
+        let observation = DurabilityObservation::by(observer.clone());
+        let objects = LocalObjectStore::observed_by(root.path(), observation.clone())
+            .expect("creates the object layout");
+        ContentStore::observed_by(objects, observation)
+    }
+
+    #[test]
+    fn a_value_preserved_in_any_domain_loads_back_exactly() {
+        let store = memory();
+
+        for domain in DigestDomain::ALL {
+            let bytes = format!("a value of the {domain} domain").into_bytes();
+            let preserved = store.preserve(domain, &bytes).expect("preserves");
+
+            assert_eq!(preserved.digest().domain(), domain);
+            assert_eq!(store.load(&preserved.digest()).expect("loads"), bytes);
+            assert!(store.contains(&preserved.digest()).expect("answers"));
+        }
+
+        assert_eq!(
+            store.physical_objects().len(),
+            DigestDomain::ALL.len(),
+            "each domain's value is a distinct physical object"
+        );
+    }
+
+    #[test]
+    fn preserving_the_same_value_twice_converges_on_one_identity() {
+        let store = memory();
+
+        let first = store
+            .preserve(DigestDomain::FileContent, b"the bones remember")
+            .expect("preserves");
+        let second = store
+            .preserve(DigestDomain::FileContent, b"the bones remember")
+            .expect("converges");
+
+        assert_eq!(first, second);
+        assert_eq!(first.digest(), second.digest());
+        assert_eq!(store.physical_objects().len(), 1);
+        assert!(format!("{first:?}").contains("Preserved"));
+    }
+
+    #[test]
+    fn equal_bytes_in_different_domains_never_share_a_physical_object() {
+        let store = memory();
+
+        let file = store
+            .preserve(DigestDomain::FileContent, b"identical bytes")
+            .expect("preserves");
+        let tree = store
+            .preserve(DigestDomain::Tree, b"identical bytes")
+            .expect("preserves");
+
+        assert_ne!(file.digest(), tree.digest());
+        assert_ne!(
+            physical_identity(&file.digest()),
+            physical_identity(&tree.digest())
+        );
+        assert_eq!(store.physical_objects().len(), 2);
+        assert!(
+            !store
+                .contains(&ContentDigest::compute(
+                    DigestDomain::CollectionValue,
+                    b"identical bytes"
+                ))
+                .expect("answers"),
+            "a digest of a domain nothing was preserved in names nothing"
+        );
+    }
+
+    #[test]
+    fn an_identity_nothing_was_preserved_under_is_missing_content() {
+        let store = memory();
+        let never = ContentDigest::compute(DigestDomain::Tree, b"never preserved");
+
+        assert!(!store.contains(&never).expect("answers"));
+        let missing = store.load(&never).expect_err("nothing is stored here");
+        assert_eq!(missing.location(), never.to_string());
+        assert_eq!(missing.kind(), &StoreErrorKind::MissingContent);
+    }
+
+    #[test]
+    fn bytes_that_do_not_verify_are_an_integrity_failure_not_a_substitution() {
+        let store = memory();
+        let claimed = ContentDigest::compute(DigestDomain::FileContent, b"the honest value");
+        store
+            .physical_objects()
+            .put_if_absent(&physical_identity(&claimed), b"a different value")
+            .expect("plants damaged bytes at the honest identity");
+
+        assert!(
+            store.contains(&claimed).expect("answers"),
+            "presence must be established, or absence would explain the failure"
+        );
+        let corrupted = store
+            .load(&claimed)
+            .expect_err("bytes are verified before they are returned");
+        assert_eq!(corrupted.location(), claimed.to_string());
+        assert_eq!(corrupted.kind(), &StoreErrorKind::ContentDigestMismatch);
+    }
+
+    #[test]
+    fn physical_names_are_a_shallow_tree_that_carries_no_meaning() {
+        let digest = ContentDigest::compute(DigestDomain::NormalizedDefinition, b"a definition");
+        let rendered = physical_identity(&digest);
+        let segments: Vec<&str> = rendered.as_str().split('/').collect();
+
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0], "normalized-definition");
+        assert_eq!(segments[1].len(), 2);
+        assert_eq!(segments[2].len(), 62);
+        let hex: String = segments[1..].concat();
+        assert!(hex.chars().all(|character| character.is_ascii_hexdigit()));
+        assert!(hex.chars().all(|character| !character.is_ascii_uppercase()));
+        assert!(
+            digest.to_string().ends_with(&hex),
+            "the name renders the same digest bytes the identity does"
+        );
+    }
+
+    #[test]
+    fn one_preserve_crosses_every_durability_boundary_in_order() {
+        let root = TempDir::new().expect("a temporary directory");
+        let observer = Arc::new(RecordingDurability::watching());
+        let store = observed_local(&root, &observer);
+
+        let preserved = store
+            .preserve(DigestDomain::FileContent, b"durable bytes")
+            .expect("preserves");
+
+        assert_eq!(
+            observer.reached(),
+            FailPoint::ALL.to_vec(),
+            "the insertion must cross every named boundary, in the contract's order"
+        );
+        assert_eq!(
+            store.load(&preserved.digest()).expect("loads"),
+            b"durable bytes"
+        );
+    }
+
+    #[test]
+    fn a_converging_preserve_acknowledges_only_after_the_barrier() {
+        let root = TempDir::new().expect("a temporary directory");
+        let observer = Arc::new(RecordingDurability::watching());
+        let store = observed_local(&root, &observer);
+        store
+            .preserve(DigestDomain::FileContent, b"durable bytes")
+            .expect("preserves");
+
+        let converged = store
+            .preserve(DigestDomain::FileContent, b"durable bytes")
+            .expect("converges");
+
+        assert_eq!(
+            observer.reached().split_off(FailPoint::ALL.len()),
+            vec![
+                FailPoint::BeforePhysicalWrite,
+                FailPoint::MidPhysicalWrite,
+                FailPoint::BeforeLogicalInstall,
+                FailPoint::BeforeDurabilityBarrier,
+                FailPoint::AfterDurabilityBarrier,
+                FailPoint::BeforeAcknowledgement,
+            ],
+            "a Preserve that converges is still durable before it acknowledges"
+        );
+        assert_eq!(
+            store.load(&converged.digest()).expect("loads"),
+            b"durable bytes"
+        );
+    }
+
+    #[test]
+    fn an_interruption_at_any_boundary_leaves_a_state_that_is_never_half_an_object() {
+        for point in FailPoint::ALL {
+            let root = TempDir::new().expect("a temporary directory");
+            let observer = Arc::new(RecordingDurability::aborting_at(point));
+            let digest = {
+                let store = observed_local(&root, &observer);
+                let interrupted = store
+                    .preserve(DigestDomain::FileContent, b"interrupted bytes")
+                    .expect_err("the observer stops the insertion");
+                assert_eq!(
+                    interrupted.kind(),
+                    &StoreErrorKind::DurabilityInterrupted(point),
+                    "the interruption must name the boundary it happened at"
+                );
+                assert_eq!(
+                    observer.reached().last(),
+                    Some(&point),
+                    "nothing may happen after the boundary that stopped the insertion"
+                );
+                ContentDigest::compute(DigestDomain::FileContent, b"interrupted bytes")
+            };
+
+            // Whatever survived, a store opened fresh over the same directory
+            // must classify it as one of exactly two valid recovered states.
+            let recovered = ContentStore::new(
+                LocalObjectStore::create(root.path()).expect("reopens the object layout"),
+            );
+            let installed = point >= FailPoint::AfterLogicalInstall;
+            assert_eq!(
+                recovered.contains(&digest).expect("answers"),
+                installed,
+                "an insertion stopped {point} leaves the value {installed} present"
+            );
+            if installed {
+                assert_eq!(
+                    recovered
+                        .load(&digest)
+                        .expect("the recovered value verifies"),
+                    b"interrupted bytes",
+                    "a value that survived must verify; a half-object is never valid"
+                );
+            } else {
+                assert_eq!(
+                    recovered
+                        .load(&digest)
+                        .expect_err("nothing is stored")
+                        .kind(),
+                    &StoreErrorKind::MissingContent,
+                    "an absent value is absent, not corrupt"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_interruption_after_the_barrier_leaves_a_value_that_was_already_durable() {
+        let root = TempDir::new().expect("a temporary directory");
+        let observer = Arc::new(RecordingDurability::aborting_at(
+            FailPoint::BeforeAcknowledgement,
+        ));
+        let store = observed_local(&root, &observer);
+
+        let interrupted = store
+            .preserve(DigestDomain::Tree, b"acknowledged to nobody")
+            .expect_err("the caller is never told");
+        assert_eq!(
+            interrupted.kind(),
+            &StoreErrorKind::DurabilityInterrupted(FailPoint::BeforeAcknowledgement)
+        );
+
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"acknowledged to nobody");
+        let recovered =
+            ContentStore::new(LocalObjectStore::create(root.path()).expect("reopens the layout"));
+        assert_eq!(
+            recovered.load(&digest).expect("the value is durable"),
+            b"acknowledged to nobody",
+            "no acknowledgement is not evidence that the operation did not complete"
+        );
+    }
+
+    #[test]
+    fn a_storage_failure_beneath_the_content_store_reaches_the_caller() {
+        /// An adapter that refuses everything, so the content store's own
+        /// propagation is exercised rather than inferred.
+        struct RefusingObjectStore;
+
+        impl PhysicalObjectStore for RefusingObjectStore {
+            fn put_if_absent(
+                &self,
+                id: &StorageObjectId,
+                _bytes: &[u8],
+            ) -> StoreResult<PutOutcome> {
+                Err(StoreError::new(
+                    id.as_str(),
+                    StoreErrorKind::UnwritableObjectStore("refused".to_owned()),
+                ))
+            }
+
+            fn get(&self, id: &StorageObjectId) -> StoreResult<Option<Vec<u8>>> {
+                Err(StoreError::new(
+                    id.as_str(),
+                    StoreErrorKind::UnreadableObjectStore("refused".to_owned()),
+                ))
+            }
+
+            fn contains(&self, id: &StorageObjectId) -> StoreResult<bool> {
+                Err(StoreError::new(
+                    id.as_str(),
+                    StoreErrorKind::UnreadableObjectStore("refused".to_owned()),
+                ))
+            }
+
+            fn stat(&self, _id: &StorageObjectId) -> StoreResult<Option<ObjectStat>> {
+                Ok(None)
+            }
+
+            fn remove(&self, _id: &StorageObjectId) -> StoreResult<bool> {
+                Ok(false)
+            }
+
+            fn capabilities(&self) -> ObjectStoreCapabilities {
+                // It claims durability so the refusal reached is the write's
+                // own rather than the missing-claim refusal ahead of it.
+                ObjectStoreCapabilities::claiming(&[ObjectStoreProperty::DurableAfterAck])
+            }
+        }
+
+        let store = ContentStore::new(RefusingObjectStore);
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"unreachable");
+
+        assert_kind(
+            &store
+                .preserve(DigestDomain::FileContent, b"unreachable")
+                .expect_err("the refusal propagates"),
+            &StoreErrorKind::UnwritableObjectStore(String::new()),
+        );
+        assert_kind(
+            &store.load(&digest).expect_err("the refusal propagates"),
+            &StoreErrorKind::UnreadableObjectStore(String::new()),
+        );
+        assert_kind(
+            &store.contains(&digest).expect_err("the refusal propagates"),
+            &StoreErrorKind::UnreadableObjectStore(String::new()),
+        );
+        assert_eq!(
+            RefusingObjectStore.capabilities(),
+            ObjectStoreCapabilities::claiming(&[ObjectStoreProperty::DurableAfterAck]),
+            "an adapter that refuses everything promises only what lets the refusal be reached"
+        );
+        assert_eq!(
+            RefusingObjectStore.stat(&physical_identity(&digest)),
+            Ok(None)
+        );
+        assert_eq!(
+            RefusingObjectStore.remove(&physical_identity(&digest)),
+            Ok(false)
+        );
+    }
+}

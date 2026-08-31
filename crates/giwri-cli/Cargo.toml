@@ -15,14 +15,90 @@ path = "src/main.rs"
 clap = { workspace = true }
 giwri-core = { path = "../giwri-core" }
 giwri-definition = { path = "../giwri-definition" }
+giwri-exec = { path = "../giwri-exec" }
+giwri-history = { path = "../giwri-history" }
 giwri-lore = { path = "../giwri-lore" }
 giwri-protocol = { path = "../giwri-protocol" }
+giwri-sandbox = { path = "../giwri-sandbox" }
+giwri-store = { path = "../giwri-store" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Not merely a test convenience: every `awaken` invocation stages its private
+# execution workspace in a directory whose removal has to survive every early
+# return, and `TempDir` is that drop guard.
+tempfile = { workspace = true }
 
 [dev-dependencies]
 assert_cmd = { workspace = true }
-tempfile = "3"
 
 [lints]
 workspace = true
+
+# The Debian package is built from this crate because this crate produces the
+# command, but what it installs is the whole host-facing surface: the `giwri`
+# binary, the sandbox helper the engine spawns, and the AppArmor profile that
+# lets that helper create a user namespace on an Ubuntu-family host. See
+# `docs/packaging-and-host-integration.md`.
+[package.metadata.deb]
+name = "giwri"
+# The package's one-line summary is this crate's own `description` field;
+# cargo-deb has no override for it, only for the extended description below.
+maintainer = "Cordillera Labs <giwri@cordillera-labs.com>"
+copyright = "2026, Cordillera Labs"
+license-file = ["../../LICENSE", "0"]
+section = "devel"
+priority = "optional"
+extended-description = """
+GIWRI runs authored workflow graphs as recorded, reproducible history. Every
+Waking executes inside kernel-enforced isolation — user, mount, PID, IPC and UTS
+namespaces, a pivoted private root, and an enforced Landlock ruleset — and a
+host that cannot establish that isolation is refused rather than silently
+degraded to running the work unconfined.
+
+This package installs the `giwri` command, the stage-1 sandbox helper it spawns,
+and an AppArmor profile attached to the helper's installed path. The profile is
+what makes the sandbox work on Ubuntu 24.04 and later, where
+kernel.apparmor_restrict_unprivileged_userns=1 otherwise strips every capability
+from a newly created user namespace."""
+
+# The helper is spawned by the engine, not by a user, so it belongs in
+# /usr/lib rather than on PATH — and its path is fixed and non-user-writable
+# because AppArmor attaches profiles by executable path. Changing it here means
+# changing the attachment path in the profile and PACKAGED_HELPER_PATH in
+# crates/giwri-sandbox/src/installation.rs; all three name the same location.
+assets = [
+    [
+        "target/release/giwri",
+        "usr/bin/",
+        "755",
+    ],
+    [
+        "target/release/giwri-sandbox-helper",
+        "usr/lib/giwri/",
+        "755",
+    ],
+    [
+        "../../packaging/apparmor/giwri-sandbox-helper",
+        "etc/apparmor.d/giwri-sandbox-helper",
+        "644",
+    ],
+    [
+        "../../docs/packaging-and-host-integration.md",
+        "usr/share/doc/giwri/",
+        "644",
+    ],
+]
+
+# An operator who edits the profile — the `local/` include exists precisely so
+# they can — must not have that edit silently reverted by an upgrade.
+conf-files = ["/etc/apparmor.d/giwri-sandbox-helper"]
+
+maintainer-scripts = "../../packaging/debian"
+
+# `$auto` is the honest answer rather than a shortcut: cargo-deb derives it from
+# what the built binaries actually link against, which for these is libc and
+# nothing else. Declaring apparmor as a dependency would be dishonest in the
+# other direction — GIWRI runs on hosts that have no AppArmor at all, where the
+# sandbox needs no profile, and the maintainer scripts no-op there.
+depends = "$auto"
+recommends = "apparmor"

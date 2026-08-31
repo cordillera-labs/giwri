@@ -1,0 +1,7 @@
+{
+  "claim_id": "DSH-S2",
+  "verdict": "valid",
+  "severity": "minor",
+  "title": "Unvalidated Bloodline lookup input can forge log lines",
+  "analysis": "`bloodline_by_name` accepts an arbitrary `&str` and, when no match exists (or when multiple matches exist), copies that input into both the `HistoryError` location via `format!(\"{grimoire}:{name}\")` and the `UnknownBloodlineName`/`AmbiguousBloodlineName` error kind. There is no `HistoryName` construction or control-character validation on this lookup path. Consequently, a missing or ambiguous name containing a newline, tab, or other log-control character is retained in the error data and can be emitted raw by callers that display or log the error, allowing log-line injection or malformed structured output. The concern is therefore real at `crates/giwri-history/src/history_query.rs` in `bloodline_by_name`; severity Minor is appropriate because exploitation requires an attacker-controlled lookup string and a caller that logs the resulting error. Validate the lookup with the same `HistoryName` rules before constructing the error, or escape/control-encode untrusted text in error locations and displays, with tests covering newline and tab input."
+}

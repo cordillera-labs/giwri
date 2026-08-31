@@ -1,0 +1,23 @@
+{
+  "subsystem": "Durable Storage and History",
+  "specialization": "Security",
+  "summary": "The write path uses the family-specific digest domain, but the read and verification path does not bind a registry admission's digest domain to the admitted history record family. Error construction also embeds an unvalidated lookup string in locations and messages, creating a log-forging risk for callers that log these errors.",
+  "findings": [
+    {
+      "claim_id": "DSH-S1",
+      "title": "Registry admissions are not checked against the record digest domain",
+      "severity": "Major",
+      "location": "crates/giwri-history/src/history_validation.rs",
+      "description": "Each history family declares a distinct `DigestDomain`, and `preserve_record` uses `record.digest_domain()`, but `read_records` loads the digest from the registry and passes only its bytes to `HistoryRecord::decode`. Neither that function nor `load_history` checks that the admission digest's domain matches the decoded record family's domain. A malformed or hostile registry entry can therefore map a Grimoire `RecordId` to a digest computed over the valid Grimoire body in another domain (for example `Tree`). The content store can verify that digest under the wrong domain, and semantic decoding/absorption sees only valid bytes, so both ordinary loading and `verify_history` can accept the cross-domain admission. This bypasses the domain-separation guarantee that prevents one body from being reused as a record in the wrong identity family.",
+      "suggestion": "Bind the admission to the expected domain before accepting it. After decoding, require `admission.digest().domain() == record.digest_domain()` and return a located integrity error on mismatch; ideally perform the same check in the verification walk so the report cannot be clean. Add a conformance case that admits a correctly encoded history body under a different digest domain and requires both load and verification to fail."
+    },
+    {
+      "claim_id": "DSH-S2",
+      "title": "Unvalidated Bloodline lookup input can forge log lines",
+      "severity": "Minor",
+      "location": "crates/giwri-history/src/history_query.rs",
+      "description": "`bloodline_by_name` accepts an arbitrary `&str` and interpolates it directly into both the error location (`format!(\"{grimoire}:{name}\")`) and `UnknownBloodlineName(name.to_owned())`. Unlike persisted `HistoryName` values, the lookup argument is not rejected for control characters. If a caller logs the returned `HistoryError`\u2014a normal way to surface lookup failures\u2014a name containing a newline or other log control sequence can inject forged log entries or corrupt structured-line output. The same untrusted text is rendered by `HistoryErrorKind`'s `Display` implementation.",
+      "suggestion": "Validate lookup names with `HistoryName::new` before constructing an error, or escape/control-encode untrusted text in `HistoryError` locations and displays. Add a test using a newline and tab in a missing-name lookup and assert that the rendered error contains no raw control characters."
+    }
+  ]
+}
