@@ -17,6 +17,7 @@
 //! sandbox this is a second line behind the PID namespace collapsing; for the
 //! development implementation it is the only line there is.
 
+use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::io::{self, Read as _, Write as _};
@@ -129,10 +130,14 @@ impl Supervised {
     /// Starts `command` as [`Self::start`] does, first writing `input` to its
     /// standard input and closing it.
     ///
-    /// The write happens before the wait rather than during it, which is safe
-    /// for exactly one reason: the helper reads its whole request as its first
-    /// act, so the pipe cannot fill while nothing is draining it. Anything
-    /// larger or later would need a reader thread, and nothing here is either.
+    /// The write happens before the wait rather than during it, and it runs
+    /// under the same wall-clock ceiling the wait would have imposed. A helper
+    /// ordinarily reads its whole request as its first act, so the write
+    /// completes on its first attempt and the ceiling never enters into it; a
+    /// helper that starts and then never drains would otherwise fill the pipe
+    /// buffer and hold this thread forever, with no deadline, no kill, and no
+    /// reap. That is the one supervision promise this module makes, so the
+    /// transmission keeps it too.
     pub(crate) fn start_telling(
         command: &mut Command,
         limit: Duration,
@@ -141,26 +146,59 @@ impl Supervised {
         // A group of its own, so the timeout kill can address the payload's
         // descendants without ever being able to address the engine's.
         command.process_group(0);
-        let mut child = spawn_past_transient_busy(command)?;
+        let child = spawn_past_transient_busy(command)?;
+        let pid = child.id();
+        // Constructed before the request is written rather than after, so the
+        // transmission can reach the same process-group kill the wait does.
+        let mut supervised = Self { child, pid, limit };
         if let Some(input) = input {
             // Taken rather than borrowed, so the descriptor is dropped — and
             // the helper's read reaches end of file — the moment it is written.
-            let mut pipe = child
-                .stdin
-                .take()
-                .ok_or_else(|| io::Error::other("the child was given no standard input to read"))?;
+            let mut pipe =
+                supervised.child.stdin.take().ok_or_else(|| {
+                    io::Error::other("the child was given no standard input to read")
+                })?;
+            supervised.tell(&mut pipe, input.as_bytes())?;
+        }
+        Ok(supervised)
+    }
+
+    /// Writes `input` to `pipe` under the child's own ceiling.
+    ///
+    /// The descriptor is made non-blocking so no single write can outlast the
+    /// deadline, and the wait between attempts is the same poll this module
+    /// waits on a child with. Reaching the ceiling ends the process group and
+    /// reaps the direct child through the one kill idiom [`Self::wait`] uses,
+    /// so a helper that never read its request leaves nothing behind.
+    fn tell(&mut self, pipe: &mut std::process::ChildStdin, input: &[u8]) -> io::Result<()> {
+        fcntl(&*pipe, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
+        let deadline = Instant::now() + self.limit;
+        let mut written = 0;
+        while written < input.len() {
+            if Instant::now() >= deadline {
+                self.terminate_group();
+                self.child.wait()?;
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the child never read its request within its ceiling",
+                ));
+            }
+            let settled = pipe.write(&input[written..]);
+            if matches!(&settled, Err(error) if error.kind() == io::ErrorKind::WouldBlock) {
+                std::thread::sleep(POLL_INTERVAL);
+                continue;
+            }
             // A child that ended before reading its request is not a failure to
             // start it: it is a child that will report — or fail to report — for
             // its own reasons, and diagnosing that as an unstartable helper
             // would name the wrong fault. A truncated request is read as a
             // protocol refusal at the far end, which is the truthful diagnosis.
-            match pipe.write_all(input.as_bytes()) {
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
-                settled => settled?,
+            match settled {
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                settled => written += settled?,
             }
         }
-        let pid = child.id();
-        Ok(Self { child, pid, limit })
+        Ok(())
     }
 
     /// The child's process identifier, which is also its process group.
@@ -436,6 +474,52 @@ mod tests {
         let error = Supervised::start_telling(&mut command, Duration::from_millis(200), Some("x"))
             .expect_err("there is nothing to write to");
         assert!(error.to_string().contains("no standard input"));
+    }
+
+    /// A helper that starts and then never drains its standard input must not
+    /// hold the engine thread forever once the pipe buffer fills. The write is
+    /// bounded by the same ceiling the run is, and reaching it ends the whole
+    /// process group exactly as the wait's backstop would.
+    #[test]
+    fn a_child_that_starts_but_never_reads_is_bounded_by_its_ceiling() {
+        let scratch = tempfile::tempdir().unwrap();
+        let beats = scratch.path().join("beats");
+        let script = format!(
+            "( while : ; do printf x >> {beats} ; sleep 0.02 ; done ) & sleep 30",
+            beats = beats.display()
+        );
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(&script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Larger than any pipe buffer, so the write cannot complete without a
+        // reader and the ceiling is what decides.
+        let request = "x".repeat(1 << 20);
+
+        let started = Instant::now();
+        let error =
+            Supervised::start_telling(&mut command, Duration::from_millis(300), Some(&request))
+                .expect_err("a child that never reads its request cannot be waited on forever");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the write returned only because the ceiling bounded it"
+        );
+
+        let at_kill = std::fs::read(&beats).unwrap().len();
+        assert!(
+            at_kill > 0,
+            "the group must have been running, or this proves nothing"
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            std::fs::read(&beats).unwrap().len(),
+            at_kill,
+            "the ceiling ends the whole process group, not merely the write"
+        );
     }
 
     /// A child that ends before reading is not an unstartable child. The write

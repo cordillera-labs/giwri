@@ -482,6 +482,22 @@ of the secret delivery, and is recorded on the Waking body as engine-supplied
 provenance. That is the point of the split: a path is not a credential, so it may
 be explained and retained, while the content it names exists only in the file.
 
+**The naming is not injective, so the authored surface makes it safe.** A secret
+reference is an authored name, which admits far more than a portable variable name
+does; the canonicalization above is therefore lossy, and `model-prod` and
+`model_prod` are two references naming one `GIWRI_SECRET_FILE_MODEL_PROD`. Two
+file-delivered requirements would then land two credentials' paths on one variable
+— which path arrived depending on order, and either payload able to read the other
+credential's file. GIWRI does not arbitrate that at delivery; it refuses it at
+authoring. A Runtime's file-delivered companion variables must be distinct from
+each other, from the Runtime's authored `env` keys, and from the variables its
+env-delivered secrets name; a collision is a located validation error at the
+Runtime's `secrets`, reported as the same duplicate-destination rejection that
+refuses two deliveries sharing a variable or a file name.
+
+> **One destination carries at most one secret — including the destinations GIWRI
+> itself names.**
+
 **Accepted weakness.** If the engine is `SIGKILL`ed between delivery and cleanup, the unsandboxed bootstrap can leave the file on the host filesystem. This is documented as an accepted weakness of an already-weak realization rather than repaired: the bootstrap realization makes no least-authority claim in the first place (§6), and a process running unsandboxed on that host can reach equivalent host credentials regardless. The sandboxed realization has no equivalent residue, because the tmpfs dies with the namespace. Least-authority guarantees therefore continue to require a sandboxed Runtime realization.
 
 A secret requirement is **not** an immutable workflow value. It cannot be routed downstream through ordinary slot/dataflow references merely because a Waking received it.

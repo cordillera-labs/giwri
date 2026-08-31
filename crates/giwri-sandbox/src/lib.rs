@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! engine
-//!   |  Command::spawn, one text request as argv[1]
+//!   |  Command::spawn, one text request piped to standard input
 //!   v
 //! stage 1  (giwri-sandbox-helper)
 //!   |    PR_SET_PDEATHSIG(SIGKILL)        -> dies with the engine
@@ -31,6 +31,11 @@
 //!   v
 //! payload
 //! ```
+//!
+//! [`protocol`] is the transport authority for the request itself — the wire
+//! encoding, its protocol-revision negotiation, and why the request travels
+//! on the standard-input pipe rather than `argv` — so it is not duplicated
+//! here.
 //!
 //! Three things about that shape are not arbitrary, and each was paid for in
 //! the S11 spike:

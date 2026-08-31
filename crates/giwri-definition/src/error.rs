@@ -61,6 +61,14 @@ pub enum DefinitionErrorKind {
     DuplicateSecretReference(Name),
     /// Two of one Runtime's secret requirements deliver to the same variable
     /// or the same file, so which secret lands there would depend on order.
+    ///
+    /// The destinations GIWRI itself names are destinations under this same
+    /// rule: a file-delivered secret also claims the companion path variable
+    /// [`crate::secret_path_variable`] derives from its reference, and that
+    /// derivation is not injective. So this also refuses two file deliveries
+    /// whose references canonicalize alike, and a companion variable already
+    /// claimed by an authored `env` key or by an env-delivered secret. The
+    /// target named is then the variable the payload would have received.
     DuplicateSecretDeliveryTarget(String),
     /// A gather slot name other than the one V0.0.1 defines.
     UndefinedGatherSlot(Name),

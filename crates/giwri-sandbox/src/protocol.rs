@@ -35,7 +35,9 @@
 //! `secret-env` and `secret-file` carry values, and nothing else in this module
 //! does. Their decode arms therefore never echo the offending line into a
 //! [`ProtocolError`]: an error message is exactly the kind of place a
-//! credential ends up in a log.
+//! credential ends up in a log. That holds for a line of the wrong shape as
+//! much as for a field of the wrong content, so a secret-bearing keyword is
+//! recognized before the general dispatch that would have quoted it.
 //!
 //! # Why the version line is defensive rather than decorative
 //!
@@ -242,16 +244,21 @@ fn absolute_path(line: &str, value: &str) -> Result<PathBuf, ProtocolError> {
     }
 }
 
-/// Reads one field of a secret-bearing line, refusing without quoting it.
+/// Refuses a secret-bearing `shape` without reproducing any of it.
 ///
 /// Every other decode arm reports the whole offending line, which is the most
 /// useful diagnosis there is. Here it would be the most dangerous one, so the
-/// refusal names the field's shape and nothing of its content.
+/// refusal names what was being read and nothing of its content.
+fn redacted(shape: &'static str, detail: impl Into<String>) -> ProtocolError {
+    ProtocolError::Field {
+        line: format!("<a secret-bearing {shape}, not quoted>"),
+        detail: detail.into(),
+    }
+}
+
+/// Reads one field of a secret-bearing line, refusing without quoting it.
 fn secret_field(value: &str) -> Result<String, ProtocolError> {
-    unescape(value).map_err(|detail| ProtocolError::Field {
-        line: "<a secret-bearing field, not quoted>".to_owned(),
-        detail,
-    })
+    unescape(value).map_err(|detail| redacted("field", detail))
 }
 
 /// The delivery the decoded secret fields describe.
@@ -456,6 +463,14 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     secret_field(name)?,
                     DeliveredSecret::new(secret_field(value)?),
                 );
+            }
+            // A secret-bearing line of any other shape must never reach the
+            // catch-all below, which reports the line it could not read: a
+            // wrong arity is exactly as capable of carrying a credential as a
+            // wrong escape is, and an error message is where a credential ends
+            // up in a log.
+            ["secret-file" | "secret-env", ..] => {
+                return Err(redacted("line", "a secret takes a name and a value"));
             }
             ["workdir", value] => working_directory = Some(view_path(line, value)?),
             ["stdout", rest @ ..] => stdout = Some(routing(line, rest)?),
@@ -774,6 +789,44 @@ mod tests {
             .expect_err("the same refusal reaches the file adapter")
             .to_string();
         assert!(!rendered.contains("gh"), "{rendered}");
+    }
+
+    /// A secret-bearing line of the wrong shape is refused for its shape, and —
+    /// for exactly the reason a malformed escape is — without quoting it. The
+    /// arity is what the general dispatch would otherwise have handled, and its
+    /// refusal names the whole line.
+    #[test]
+    fn a_secret_line_of_the_wrong_arity_is_refused_without_quoting_it() {
+        for line in [
+            "secret-env",
+            "secret-env API_KEY",
+            "secret-env API_KEY sk\\slive extra",
+            "secret-file",
+            "secret-file github-token",
+            "secret-file github-token ghp\\stoken extra",
+        ] {
+            let mut text = valid_request();
+            text.push_str(line);
+            text.push('\n');
+            let error = decode_failure(&text);
+            let rendered = error.to_string();
+            let diagnosis = error.as_unavailability().diagnosis().to_owned();
+            for exposed in ["API_KEY", "sk", "github-token", "ghp", "extra"] {
+                assert!(
+                    !rendered.contains(exposed),
+                    "{line} leaked {exposed} into {rendered}"
+                );
+                assert!(
+                    !diagnosis.contains(exposed),
+                    "{line} leaked {exposed} into {diagnosis}"
+                );
+            }
+            assert!(rendered.contains("not quoted"), "{rendered}");
+            assert_eq!(
+                error.as_unavailability().reason(),
+                UnavailableReason::HelperProtocolMismatch
+            );
+        }
     }
 
     /// A file delivered with no facility is carried rather than dropped, so the

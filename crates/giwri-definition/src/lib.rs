@@ -79,7 +79,7 @@ pub use scope::{
 };
 pub use secret_requirement::{
     EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
-    SecretFileNameError, SecretRequirement,
+    SecretFileNameError, SecretRequirement, secret_path_variable,
 };
 pub use static_plan::StaticPlan;
 pub use worked_example::WORKED_EXAMPLE;
