@@ -238,6 +238,19 @@ impl RuntimeDefinition {
                 let table = entry.table()?;
                 let mut env = BTreeMap::new();
                 for (key, value) in table.entries() {
+                    // The same name rule a secret's environment delivery answers
+                    // to, and for a reason that outlives either: what is composed
+                    // here is handed to `Command::env`, which accepts a key
+                    // holding `=` and lets the operating system read the part
+                    // before it as the variable's name. An authored
+                    // `GIWRI_SECRET_FILE_GITHUB=/decoy` would therefore reach the
+                    // payload as a second `GIWRI_SECRET_FILE_GITHUB`, while
+                    // staying textually distinct from the engine-named companion
+                    // the duplicate-destination checks below compare against. A
+                    // name that is a name cannot express that collision at all.
+                    EnvironmentVariableName::new(key).map_err(|error| {
+                        value.error(DefinitionErrorKind::InvalidEnvironmentVariableName(error))
+                    })?;
                     env.insert(key.to_owned(), value.string()?.to_owned());
                 }
                 env
@@ -1094,6 +1107,23 @@ mod tests {
     }
 
     /// Wraps an authored Summon body in the smallest valid document.
+    /// A Ritual whose one Runtime is `agent`, so a test can state just the
+    /// runtime body it is about.
+    fn agent_runtime(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+        bare_ritual(&format!(
+            concat!(
+                "name = \"r\"\n",
+                "entries = [\"only\"]\n",
+                "default-runtime = \"agent\"\n",
+                "[ritual.runtime.agent]\n",
+                "{}\n",
+                "[ritual.summon.only]\n",
+                "command = [\"true\"]\n"
+            ),
+            body
+        ))
+    }
+
     fn summon(body: &str) -> std::result::Result<Summon, DefinitionError> {
         let text = format!(
             "name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n{body}"
@@ -1602,21 +1632,6 @@ mod tests {
     /// depend on authored order.
     #[test]
     fn a_file_delivered_secret_claims_its_companion_path_variable() {
-        fn agent_runtime(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-            bare_ritual(&format!(
-                concat!(
-                    "name = \"r\"\n",
-                    "entries = [\"only\"]\n",
-                    "default-runtime = \"agent\"\n",
-                    "[ritual.runtime.agent]\n",
-                    "{}\n",
-                    "[ritual.summon.only]\n",
-                    "command = [\"true\"]\n"
-                ),
-                body
-            ))
-        }
-
         let colliding = agent_runtime(concat!(
             "secrets = [{ ref = \"model-prod\", file = \"a\" }, ",
             "{ ref = \"model_prod\", file = \"b\" }]"
@@ -1802,6 +1817,61 @@ mod tests {
         );
         assert!(!offline.grants_external_effect());
         assert!(networked.grants_external_effect());
+    }
+
+    /// An authored environment name is a name, not arbitrary text. The
+    /// process-environment layer hands what it composes to `Command::env`,
+    /// which does not reject a key holding `=`: `env("A=B", "c")` produces the
+    /// envp entry `A=B=c`, an OS-level variable named `A`. A key of the form
+    /// `<REAL_NAME>=<anything>` therefore collides at the layer the payload
+    /// actually reads with a variable GIWRI itself named, while remaining
+    /// textually distinct from it — so the duplicate-destination checks, which
+    /// compare authored names, never see the collision. Refusing the name here
+    /// is what keeps composition's stated determinism true at the OS-observable
+    /// layer, and `EnvironmentVariableName` is the one place that decides what a
+    /// portable name is.
+    #[test]
+    fn an_authored_environment_name_is_a_portable_name() {
+        let ordinary = agent_runtime("env = { PATH = \"/bin\", RUST_LOG = \"debug\" }")
+            .expect("ordinary names are what the accepted set is for");
+        assert_eq!(
+            ordinary.runtimes[&name("agent")].env["PATH"].as_str(),
+            "/bin"
+        );
+
+        for authored in [
+            "env = { \"GIWRI_SECRET_FILE_GITHUB=/tmp/decoy\" = \"value\" }",
+            "env = { \"\" = \"value\" }",
+            "env = { \"HAS SPACE\" = \"value\" }",
+            "env = { \"1LEADING\" = \"value\" }",
+        ] {
+            let refused = agent_runtime(authored)
+                .expect_err("a name outside the portable set is not an environment name");
+            // Bound rather than called inside the assertion's message: an
+            // expression there runs only when the assertion fails, which the
+            // function-coverage gate reads as code no test executes.
+            let kind = refused.kind().clone();
+            assert!(
+                matches!(kind, DefinitionErrorKind::InvalidEnvironmentVariableName(_)),
+                "{authored}: {kind:?}"
+            );
+        }
+    }
+
+    /// The collision the refusal above forecloses, stated from the secret side:
+    /// a crafted key is not textually equal to the companion variable, so the
+    /// claimed-destination check cannot see it, and only the name rule can.
+    #[test]
+    fn a_crafted_environment_name_cannot_shadow_the_companion_variable() {
+        let refused = agent_runtime(concat!(
+            "env = { \"GIWRI_SECRET_FILE_GITHUB=/tmp/decoy\" = \"value\" }\n",
+            "secrets = [{ ref = \"github\", file = \"token\" }]"
+        ))
+        .expect_err("the crafted key is refused as a name before it can shadow anything");
+        assert!(matches!(
+            refused.kind(),
+            DefinitionErrorKind::InvalidEnvironmentVariableName(_)
+        ));
     }
 
     #[test]

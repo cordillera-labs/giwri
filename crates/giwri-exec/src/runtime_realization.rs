@@ -68,7 +68,7 @@ use giwri_definition::{CanonicalJson, EffectiveRuntime, Name};
 use giwri_store::Finalized;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The longest a provider-stated string may be.
 ///
@@ -326,10 +326,23 @@ pub struct UserspaceProjection {
 
 impl UserspaceProjection {
     /// The projection of the executor-local `source` at `target` inside the
-    /// realized process, or `None` when `target` is not an absolute path.
+    /// realized process, or `None` when `target` does not name a place inside
+    /// it.
+    ///
+    /// Naming a place inside the realized process is absoluteness *and* the
+    /// absence of traversal: the sandbox helper reproduces a projection by
+    /// joining the target onto the private root with its leading separator
+    /// trimmed, and `join` walks a `..` component like any other, so a target
+    /// carrying one would land outside the root the join exists to confine it
+    /// to. A provider states where userspace appears; it does not get to state
+    /// a path that leaves the process it appears in.
     #[must_use]
     pub fn new(source: PathBuf, target: PathBuf) -> Option<Self> {
-        target.is_absolute().then_some(Self { source, target })
+        let inside = target.is_absolute()
+            && target
+                .components()
+                .all(|component| matches!(component, Component::RootDir | Component::Normal(_)));
+        inside.then_some(Self { source, target })
     }
 
     /// Where this executor currently holds the content.
@@ -807,6 +820,24 @@ mod tests {
         assert!(
             UserspaceProjection::new(PathBuf::from("/a"), PathBuf::from("relative")).is_none(),
             "a projection targets a path inside the realized process, not a fragment"
+        );
+        // Absolute is not the whole of it. The helper reproduces a projection by
+        // joining the target onto the sandbox root with its leading separator
+        // trimmed, so a `..` component would walk back out of the root the join
+        // was supposed to confine it to. A target that names a place inside the
+        // realized process cannot carry one.
+        // A `.` is not in the list because it cannot escape: `Path::components`
+        // normalizes it away inside an absolute path, so the join the helper
+        // performs never sees one. `..` is the component that walks.
+        for escaping in ["/../etc", "/usr/../../etc", "/a/b/.."] {
+            assert!(
+                UserspaceProjection::new(PathBuf::from("/a"), PathBuf::from(escaping)).is_none(),
+                "{escaping} does not name a place inside the realized process"
+            );
+        }
+        assert!(
+            UserspaceProjection::new(PathBuf::from("/a"), PathBuf::from("/usr/bin")).is_some(),
+            "an ordinary absolute target is what the rule admits"
         );
         assert!(format!("{:?}", whole.userspace()[0]).contains("UserspaceProjection"));
         assert_eq!(whole.environment()[0].value(), &stated("/usr/bin:/bin"));

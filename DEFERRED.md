@@ -212,3 +212,11 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **What:** `bind_scope` resolves a scope source with `fs::metadata` (following symlinks) and later passes the original path to `mount`; between the inspection, target creation, and the mount an attacker who can alter the source path or its symlink components could redirect the bind to an object other than the one inspected and authorized.
 - **Why deferred:** the sound fix is stable-descriptor resolution — `open`/`openat`-style handles and a descriptor-based bind (`open_tree`/`move_mount` where available) — which is a helper redesign rather than a drive-by, and the racing writer must already hold write access to the scope source on the host. It deserves its own slice with a race-focused test.
 - **Prerequisite:** a decision on the minimum kernel/`nix` surface for descriptor-based mounts, and a symlink policy (canonicalize-and-revalidate vs refuse) stated in `docs/execution-sandbox-isolation.md`.
+
+## Zeroizing the resolved secret value (2026-08-31)
+- **Deferred from:** PR #45 review finding SEC-S1; `crates/giwri-exec/src/secret_resolution.rs` `SecretValue`.
+- **What:** `SecretValue` holds its plaintext in an ordinary `String` with a derived `Clone` and no zeroization on drop, so the credential's heap buffer survives being moved or dropped and can outlive the delivery in freed pages, a core dump, or swap.
+- **Why deferred:** the fix is a dependency decision, not a code change — a zeroizing container (`zeroize`, or a wrapper of our own) has to be admitted through the workspace's supply-chain policy and `cargo-deny` allow-list, and doing it properly means an explicit non-`Clone` type whose every copy is visible at the call site rather than derived.
+- **Bounded today:** nothing durable or rendered carries the value or a stable digest of it — `Debug` is redacted, there is no `Display`, serialization, or digest, and `no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it` asserts that as bytes. The residual exposure is the ordinary Rust-`String` one, not a leak through GIWRI's own surfaces.
+- **Prerequisite:** a supply-chain decision on the zeroizing dependency, recorded the way the other workspace dependencies are.
+- **Status:** Pending
