@@ -46,3 +46,9 @@ coverage.json
 
 # Engine substrate an example run roots under its own directory
 examples/*/.giwri/
+
+# The third-party license attribution bundle is generated from the dependency
+# graph by scripts/attributions.sh (cargo-about) and regenerated fresh in the
+# packaging CI job before the .deb is built. It is not committed; run the script
+# before `cargo deb` locally.
+/THIRD-PARTY-LICENSES.txt

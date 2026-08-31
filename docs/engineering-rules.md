@@ -66,6 +66,16 @@ or changed dependency that trips any of these is a deliberate decision — widen
 the allow-list, or record an exception — not a silent inclusion. This mechanizes
 the PR #40 dependency-surface review findings (the `[New Dependency]` notes).
 
+The permissive licenses those dependencies carry impose one obligation:
+attribution. `scripts/attributions.sh` (cargo-about, config in
+`packaging/about/`) generates `THIRD-PARTY-LICENSES.txt` — every shipped crate
+and its license text — from the same accepted-license set as `deny.toml`. The
+packaging CI job regenerates it fresh and the `.deb` installs it under
+`usr/share/doc/giwri/`, so a distributed build carries its attributions. The
+accepted-license set in `packaging/about/about.toml` is kept in lockstep with
+`deny.toml`'s `allow` (plus the `OR`-alternatives cargo-about needs to resolve
+dual-licensed crates).
+
 ## The banned VCS persistence verb has one narrow exemption
 
 `scripts/architecture-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.

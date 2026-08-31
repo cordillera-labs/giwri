@@ -85,6 +85,11 @@ jobs:
           rustup target add "$GIWRI_TARGET" --toolchain stable
       - name: Install cargo-deb
         run: command -v cargo-deb >/dev/null 2>&1 || cargo +stable install cargo-deb --locked
+      - name: Install cargo-about
+        # Pinned: cargo-about 0.9.x installs no binary under default features.
+        run: command -v cargo-about >/dev/null 2>&1 || cargo +stable install cargo-about --version "=0.6.6" --locked
+      - name: Third-party license attributions
+        run: bash ./scripts/attributions.sh
       - name: Build for the supported GNU target
         run: cargo +stable build --release --workspace --target "$GIWRI_TARGET"
       - name: Package
