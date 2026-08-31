@@ -23,7 +23,14 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 # Modified + classic cyclomatic from the in-repo tool (always available).
-cargo build --release --manifest-path tools/complexity/Cargo.toml >/dev/null 2>&1
+# Quiet while it succeeds, and never quiet when it does not: a discarded build
+# failure would leave this reporting on a stale binary, or on none, with the
+# reason it could not be rebuilt thrown away.
+if ! build_output="$(cargo build --release --manifest-path tools/complexity/Cargo.toml 2>&1)"; then
+  echo "complexity: the report tool could not be built:" >&2
+  echo "$build_output" >&2
+  exit 1
+fi
 # The tool exits non-zero when it could not measure something (an unreadable or
 # unparsable file, an unwalkable directory, a lost write) — its records are then
 # an incomplete picture of the workspace. This report stays report-only and

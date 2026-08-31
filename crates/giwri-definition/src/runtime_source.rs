@@ -49,6 +49,14 @@ pub enum OciReferenceError {
     /// A tag holds a character outside the accepted set, or does not start
     /// with an ASCII letter, digit, or `_`.
     InvalidTagCharacter,
+    /// A tag is longer than the distribution specification's 128 characters,
+    /// or a repository component longer than its 255.
+    ///
+    /// Length is part of what a registry accepts, so a reference over it is
+    /// one no registry will resolve. Refusing it here means an author learns
+    /// that from the definition, located at the authored line, rather than
+    /// from a pull that fails when a Waking is already under way.
+    OverlongComponent,
     /// The `@` that introduced a digest was followed by nothing this module
     /// recognizes as `sha256:` followed by 64 lowercase hex digits.
     MalformedDigest,
@@ -67,6 +75,9 @@ impl fmt::Display for OciReferenceError {
             Self::EmptyTag => f.write_str("an OCI reference's ':' introduces a tag, which must not be empty"),
             Self::InvalidTagCharacter => f.write_str(
                 "an OCI reference's tag must start with an ASCII letter, digit, or '_', and use only ASCII letters, digits, '.', '_', '-'",
+            ),
+            Self::OverlongComponent => f.write_str(
+                "an OCI reference's tag must be at most 128 characters and each repository component at most 255",
             ),
             Self::MalformedDigest => f.write_str(
                 "an OCI reference's '@' must introduce a digest of the form 'sha256:' followed by 64 lowercase hex digits",
@@ -110,6 +121,9 @@ impl OciTag {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
         {
             return Err(OciReferenceError::InvalidTagCharacter);
+        }
+        if text.len() > MAXIMUM_TAG {
+            return Err(OciReferenceError::OverlongComponent);
         }
         Ok(Self(text.to_owned()))
     }
@@ -281,6 +295,15 @@ impl fmt::Display for OciReference {
     }
 }
 
+/// The distribution specification's tag length, which is what a registry will
+/// accept.
+const MAXIMUM_TAG: usize = 128;
+
+/// The same specification's path-component length. A reference over either
+/// bound is one no registry resolves, so it is not a reference GIWRI can pin a
+/// Runtime to.
+const MAXIMUM_REPOSITORY_COMPONENT: usize = 255;
+
 fn validate_repository(repository: &str) -> Result<(), OciReferenceError> {
     if repository.is_empty() {
         return Err(OciReferenceError::EmptyRepositoryComponent);
@@ -295,6 +318,9 @@ fn validate_repository(repository: &str) -> Result<(), OciReferenceError> {
                 || matches!(byte, b'.' | b'_' | b'-' | b':')
         }) {
             return Err(OciReferenceError::InvalidRepositoryCharacter);
+        }
+        if component.len() > MAXIMUM_REPOSITORY_COMPONENT {
+            return Err(OciReferenceError::OverlongComponent);
         }
     }
     Ok(())
@@ -470,11 +496,36 @@ mod tests {
             OciReferenceError::InvalidRepositoryCharacter,
             OciReferenceError::EmptyTag,
             OciReferenceError::InvalidTagCharacter,
+            OciReferenceError::OverlongComponent,
             OciReferenceError::MalformedDigest,
         ] {
             assert!(!error.to_string().is_empty());
             assert!(!format!("{error:?}").is_empty());
         }
+    }
+
+    /// Length is part of what a registry accepts, so it is part of what a
+    /// reference means. A tag over 128 characters or a repository component
+    /// over 255 is one no registry resolves, and an author learns that from
+    /// the definition rather than from a pull that fails mid-Waking.
+    #[test]
+    fn a_reference_longer_than_a_registry_accepts_is_refused_at_its_boundary() {
+        assert_eq!(
+            OciReference::parse(&format!("example.test/base:{}", "v".repeat(129))),
+            Err(OciReferenceError::OverlongComponent)
+        );
+        assert!(
+            OciReference::parse(&format!("example.test/base:{}", "v".repeat(128))).is_ok(),
+            "the bound itself is accepted; it is the specification's own"
+        );
+        assert_eq!(
+            OciReference::parse(&format!("example.test/{}", "b".repeat(256))),
+            Err(OciReferenceError::OverlongComponent)
+        );
+        assert!(
+            OciReference::parse(&format!("example.test/{}", "b".repeat(255))).is_ok(),
+            "and a component at the bound is a component a registry serves"
+        );
     }
 
     /// Every accepted spelling prints back to itself, which is what lets one

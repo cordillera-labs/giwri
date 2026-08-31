@@ -4,7 +4,7 @@
 
 Normative for the M2.2 OCI Runtime provider.
 
-This document **supersedes the cache-verification sentence in §4.2 of `runtime-environment-and-secret-semantics.md`** that described both acquired blobs and materialized root filesystems as being re-hashed against the digest that names them. That sentence conflated two different objects. An OCI blob digest directly hashes that blob's bytes; a platform-manifest digest identifies the manifest and the userspace it selects, but is not a hash of the extracted root filesystem byte-for-byte. The two cache classes therefore cannot truthfully use the same verification rule.
+This document **owns the cache-verification rule that §4.2 of `runtime-environment-and-secret-semantics.md` summarizes and defers to**. An earlier revision of §4.2 described both acquired blobs and materialized root filesystems as being re-hashed against the digest that names them. That sentence conflated two different objects. An OCI blob digest directly hashes that blob's bytes; a platform-manifest digest identifies the manifest and the userspace it selects, but is not a hash of the extracted root filesystem byte-for-byte. The two cache classes therefore cannot truthfully use the same verification rule.
 
 ## Purpose
 

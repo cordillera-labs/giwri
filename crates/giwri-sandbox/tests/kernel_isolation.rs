@@ -999,6 +999,74 @@ fn a_sandboxed_waking_sees_its_realization_its_view_and_giwris_facilities_and_no
     );
 }
 
+/// A realization that ships the ordinary top-level directories a real image
+/// ships still launches, with GIWRI's own facilities inside them.
+///
+/// This is the common case rather than a corner: an OCI base image carries
+/// `/dev` and `/run` as part of its layer tree. The helper binds and seals each
+/// projected entry read-only in one pass, before it binds the device nodes and
+/// mounts the secret facility — so if a projection could ever reproduce a
+/// facility directory, the facility would land inside a read-only mount and the
+/// launch would fail with `EROFS` on the ordinary path.
+///
+/// It cannot, and this measures that end to end rather than trusting the two
+/// places that arrange it: `expand` drops every reserved name — GIWRI's own
+/// `/proc`, `/dev`, `/tmp`, and the first component of the declared secret
+/// facility — when it turns a whole-tree projection into top-level entries, and
+/// `SandboxSpec::validate_runtime` refuses an explicit projection that covers a
+/// facility, lies beneath one, or has a declared scope nested under it. Both
+/// refuse before anything is bound, with a stated reason rather than a mount
+/// failure several steps later. That is the arrangement this test pins: change
+/// either and a real payload stops launching.
+#[test]
+fn a_realization_shipping_giwris_own_facility_directories_still_launches() {
+    let Some(sandbox) = kernel_sandbox("m2.2 facility directories in the realization") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("m2.2 facility directories in the realization")
+    else {
+        return;
+    };
+    // What a base image ships and what GIWRI must build inside it are the same
+    // two paths.
+    for facility in ["dev", "run"] {
+        std::fs::create_dir_all(realization.root().join(facility)).unwrap();
+    }
+    let fixture = Fixture::new();
+
+    let spec = realized(
+        &fixture,
+        &realization,
+        "cat /dev/null && echo 'device nodes bound'; \
+         cat /run/giwri-secrets/token; \
+         echo written > /out/made.txt && echo 'nested scope writable'",
+    )
+    .delivering(SecretDelivery::none().into_facility(
+        ViewPath::new("/run/giwri-secrets").unwrap(),
+        BTreeMap::from([("token".to_owned(), DeliveredSecret::new("ghp_measured"))]),
+    ));
+
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    assert!(
+        said.contains("device nodes bound"),
+        "a projected /dev is still where GIWRI binds the device nodes: {said}"
+    );
+    assert!(
+        said.contains("ghp_measured"),
+        "a projected /run is still where the secret facility is mounted: {said}"
+    );
+    assert!(
+        said.contains("nested scope writable"),
+        "and a declared writable scope is still writable: {said}"
+    );
+}
+
 /// §9's other two acceptance cases, which are one fact: the realization is a
 /// read-only base, and it is engine-private state many Wakings share, so a
 /// payload that could write through it would be editing every later Waking's

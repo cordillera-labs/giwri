@@ -416,11 +416,22 @@ mod linux {
                         None,
                     ),
                 )?;
-                // The same second pass a read-only scope needs, and for a stronger
-                // reason: this tree is engine-private and shared by every Waking
-                // that resolves the same realization, so a writable "read-only"
-                // bind here would let one payload edit the base userspace of all of
-                // them.
+                // Sealed in the same call that bound it, and recursively, which
+                // is where this deliberately parts company with `bind_scope`.
+                // A scope needs two passes and a non-recursive remount because a
+                // writable scope may be authorized *inside* a read-only one, and
+                // flattening the child would deny a granted authorization.
+                // Nothing may be authorized inside projected userspace at all:
+                // `projected_entries` drops every GIWRI facility from a
+                // whole-tree expansion and refuses a scope nested under a
+                // projected directory, and `SandboxSpec::validate` refuses an
+                // explicit projection that covers a facility or holds a scope —
+                // all before this runs. So there is no nested writable mount to
+                // preserve here, and a submount the recursive bind carried over
+                // is part of the same engine-private tree: this tree is shared
+                // by every Waking that resolves the same realization, so a
+                // writable "read-only" bind here would let one payload edit the
+                // base userspace of all of them.
                 at(
                     SetupStep::ReadOnlyRemount,
                     mount::<str, Path, str, str>(

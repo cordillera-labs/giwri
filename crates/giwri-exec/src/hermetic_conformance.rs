@@ -623,12 +623,20 @@ fn a_response_this_provider_cannot_realize_is_refused() {
     assert!(!empty.digest.is_empty());
 
     // A reference this provider's own grammar accepts and the distribution
-    // protocol does not: a repository longer than a registry will name. The
-    // refusal is the reference's, before anything is contacted.
-    let overlong = format!("example.test/{}", "a".repeat(300));
+    // protocol does not. GIWRI's repository rule admits `-` anywhere in a
+    // component, because `localhost:5000/my-base` must parse; the
+    // distribution grammar requires every path component to *begin* with an
+    // alphanumeric and treats a separator as something between two of them.
+    // Only the distribution library can judge that, so the refusal arrives
+    // here — still the reference's own, before anything is contacted.
+    //
+    // Length is no longer one of these cases: a component over the
+    // specification's 255 characters is refused where it is authored, by
+    // `giwri_definition::runtime_source`'s
+    // `a_reference_longer_than_a_registry_accepts_is_refused_at_its_boundary`.
     assert_eq!(
-        realize(&provider, &sourced_graph(&overlong))
-            .expect_err("no registry names a repository that long")
+        realize(&provider, &sourced_graph("example.test/-base"))
+            .expect_err("no registry names a repository component starting with '-'")
             .code(),
         &name(UNUSABLE)
     );

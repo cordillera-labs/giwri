@@ -38,7 +38,7 @@ equivalent ambient credentials on the host by its own means.
 ## Ask the history
 
 ```sh
-giwri awaken ritual.toml --events ...   # three waking_terminal lines
+giwri awaken ritual.toml --events   # note the three waking_terminal lines
 giwri why waking <waking-id>
 ```
 

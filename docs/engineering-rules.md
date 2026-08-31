@@ -79,6 +79,17 @@ licenses that graph carries); the quality CI job runs
 `cargo deny --manifest-path lints/giwri_lints/Cargo.toml check` beside the
 root gate.
 
+`tools/complexity` is outside the root workspace for the same reason and is
+gated the same way. It is a report-only development tool, which does not make
+its dependency graph exempt: CI builds and runs it, so `tools/complexity/deny.toml`
+holds it to the root policy's shape with an allow-list narrowed to the licenses
+that graph actually carries, and the quality job runs
+`cargo deny --manifest-path tools/complexity/Cargo.toml check` beside the other
+two. The rule this states, once, for any future out-of-workspace member: a
+dependency graph the repository builds is a dependency graph it answers for, and
+excluding a crate from the root workspace excludes it from the root gate rather
+than from the policy.
+
 The permissive licenses those dependencies carry impose one obligation:
 attribution. `scripts/attributions.sh` (cargo-about, config in
 `packaging/about/`) generates `THIRD-PARTY-LICENSES.txt` — every shipped crate

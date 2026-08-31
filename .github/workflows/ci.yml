@@ -53,6 +53,11 @@ jobs:
         # own (see lints/giwri_lints/deny.toml and
         # docs/engineering-rules.md's supply-chain section).
         run: cargo deny --manifest-path lints/giwri_lints/Cargo.toml check
+      - name: Supply-chain gate for complexity tool (cargo-deny)
+        # tools/complexity is its own workspace for the same reason, and the
+        # step below builds and runs it. Report-only output does not make its
+        # dependency graph exempt (see tools/complexity/deny.toml).
+        run: cargo deny --manifest-path tools/complexity/Cargo.toml check
       - name: Complexity report (report-only)
         continue-on-error: true
         run: |
