@@ -20,7 +20,9 @@
 //! `awaken`.
 //!
 //! Run with `--nocapture` to see which of the four states this host is in.
-
+#![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+// justification: a payload's captured stdout/stderr is read best-effort;
+// an unreadable capture is an empty observation, not a failure to propagate.
 #![cfg(target_os = "linux")]
 // This suite measures real kernel isolation and is meaningless off Linux, so
 // the whole binary is gated: a non-Linux `cargo check --all-targets` compiles

@@ -330,6 +330,10 @@ mod tests {
     }
 
     /// Every `.partial.` entry under `directory`, by name.
+    // justification: a best-effort listing for a test assertion — a directory
+    // that cannot be read yields no residue names, which is the intended empty
+    // observation rather than a failure to propagate.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
     fn residue_in(directory: &Path) -> Vec<String> {
         fs::read_dir(directory)
             .map(|entries| {

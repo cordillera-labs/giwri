@@ -28,7 +28,7 @@ extern crate rustc_span;
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_ast::LitKind;
 use rustc_hir::def::Res;
-use rustc_hir::{Expr, ExprKind, LetStmt, PatKind};
+use rustc_hir::{Expr, ExprKind, LetStmt, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, LintStore};
 use rustc_middle::ty::Ty;
 use rustc_session::declare_lint_pass;
@@ -107,12 +107,91 @@ rustc_session::declare_lint! {
     "an environment variable read whose absence collapses into an empty string"
 }
 
-declare_lint_pass!(GiwriLints => [DISCARDED_STORAGE_RESULT, ENV_EMPTY_FALLBACK]);
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
+    /// Flags a storage or effect `Result` whose failure is silently swallowed:
+    /// `.unwrap_or_default()` or `.unwrap_or(<value>)` substitutes a fallback
+    /// for a failed operation, and a `.ok()` used as a bare statement drops the
+    /// outcome entirely.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// A storage or I/O failure turned into a default value, or dropped, is the
+    /// silent-catch defect: the operation failed and nothing downstream can
+    /// tell. It is the swallow sibling of `discarded_storage_result`, which
+    /// catches only the `let _ =` spelling. (Ported from the corpbook ESLint
+    /// rule `no-silent-catch-around-data-access`.)
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// let held = store.contains(&digest).unwrap_or_default();
+    /// store.remove(&id).ok();
+    /// ```
+    ///
+    /// Use instead:
+    ///
+    /// ```rust,ignore
+    /// let held = store.contains(&digest)?;
+    /// // or, with the justification stated:
+    /// #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+    /// let held = store.contains(&digest).unwrap_or_default(); // justification: ...
+    /// ```
+    pub EFFECT_RESULT_SWALLOWED,
+    Deny,
+    "a storage or effect Result whose failure is swallowed into a fallback or dropped"
+}
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
+    /// Flags a call returning a verification report — `giwri_store`'s
+    /// `VerificationReport`, `giwri_history`'s `HistoryVerificationReport`, or
+    /// `giwri_lore`'s `StoreAudit` — used as a bare statement, so its findings
+    /// are computed and thrown away.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// Verification exists to be consulted. A report produced and dropped is an
+    /// exhaustive integrity walk whose result nobody reads. (Ported from the
+    /// corpbook ESLint rule `require-postgrest-error-check`.) Distinct from
+    /// `discarded_storage_result`'s `let _ =` case and from rustc's own
+    /// `unused_must_use`: these report types are not `#[must_use]`.
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// store.verify();
+    /// ```
+    ///
+    /// Use instead:
+    ///
+    /// ```rust,ignore
+    /// let audit = store.verify();
+    /// assert!(audit.is_clean());
+    /// ```
+    pub DROPPED_VERIFICATION_REPORT,
+    Deny,
+    "a verification report computed and dropped without being consulted"
+}
+
+declare_lint_pass!(GiwriLints => [
+    DISCARDED_STORAGE_RESULT,
+    ENV_EMPTY_FALLBACK,
+    EFFECT_RESULT_SWALLOWED,
+    DROPPED_VERIFICATION_REPORT,
+]);
 
 #[unsafe(no_mangle)]
 pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut LintStore) {
     dylint_linting::init_config(sess);
-    lint_store.register_lints(&[DISCARDED_STORAGE_RESULT, ENV_EMPTY_FALLBACK]);
+    lint_store.register_lints(&[
+        DISCARDED_STORAGE_RESULT,
+        ENV_EMPTY_FALLBACK,
+        EFFECT_RESULT_SWALLOWED,
+        DROPPED_VERIFICATION_REPORT,
+    ]);
     lint_store.register_late_pass(|_| Box::new(GiwriLints));
 }
 
@@ -128,6 +207,31 @@ fn is_effect_error(cx: &LateContext<'_>, ty: Ty<'_>) -> bool {
     };
     is_item(cx, adt.did(), "giwri_store", "StoreError")
         || cx.tcx.def_path_str(adt.did()) == "std::io::Error"
+}
+
+/// Whether `expr` is a path-normalization call — `std::path::absolute` or
+/// `std::fs::canonicalize` — whose `Result` idiomatically falls back to its
+/// input. `path.unwrap_or(original)` on one of these is normalize-or-use-as-is,
+/// not a swallowed data-access failure, so it is excluded from the swallow lint.
+fn is_path_normalization(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    if let ExprKind::Call(callee, _) = &expr.kind
+        && let Some(did) = callee_def_id(cx, callee)
+    {
+        let path = cx.tcx.def_path_str(did);
+        return path == "std::path::absolute" || path == "std::fs::canonicalize";
+    }
+    false
+}
+
+/// Whether `ty` is a `Result` whose error is a storage or effect failure.
+fn is_effect_result(cx: &LateContext<'_>, ty: Ty<'_>) -> bool {
+    if let Some(adt) = ty.ty_adt_def()
+        && cx.tcx.is_diagnostic_item(sym::Result, adt.did())
+        && let rustc_middle::ty::TyKind::Adt(_, args) = ty.kind()
+    {
+        return is_effect_error(cx, args.type_at(1));
+    }
+    false
 }
 
 /// Whether `ty` is a verification report whose construction promises a
@@ -232,22 +336,77 @@ impl<'tcx> LateLintPass<'tcx> for GiwriLints {
         let ExprKind::MethodCall(segment, receiver, args, _) = &expr.kind else {
             return;
         };
-        if !is_env_read(cx, receiver) {
+        if is_env_read(cx, receiver) {
+            let empty = match (segment.ident.as_str(), args) {
+                ("unwrap_or_default", []) => true,
+                ("unwrap_or", [fallback]) => is_empty_string_value(cx, fallback),
+                _ => false,
+            };
+            if empty {
+                span_lint_and_help(
+                    cx,
+                    ENV_EMPTY_FALLBACK,
+                    expr.span,
+                    "an absent environment variable silently becomes an empty string",
+                    None,
+                    "handle absence explicitly (`.ok()` and match, or a stated non-empty default)",
+                );
+            }
+        }
+
+        // A storage or effect Result whose failure is swallowed into a fallback.
+        let receiver_ty = cx.typeck_results().expr_ty(receiver);
+        if is_effect_result(cx, receiver_ty) && !is_path_normalization(cx, receiver) {
+            let swallows = matches!(segment.ident.as_str(), "unwrap_or_default")
+                || (segment.ident.as_str() == "unwrap_or" && args.len() == 1);
+            if swallows {
+                span_lint_and_help(
+                    cx,
+                    EFFECT_RESULT_SWALLOWED,
+                    expr.span,
+                    "a storage or effect failure is silently swallowed into a fallback",
+                    None,
+                    "propagate the failure, or state why a fallback is correct beside \
+                     `#[cfg_attr(dylint_lib = \"giwri_lints\", allow(effect_result_swallowed))]`",
+                );
+            }
+        }
+    }
+
+    fn check_stmt(&mut self, cx: &LateContext<'tcx>, stmt: &'tcx Stmt<'tcx>) {
+        let StmtKind::Semi(expr) = &stmt.kind else {
+            return;
+        };
+        if expr.span.from_expansion() {
             return;
         }
-        let empty = match (segment.ident.as_str(), args) {
-            ("unwrap_or_default", []) => true,
-            ("unwrap_or", [fallback]) => is_empty_string_value(cx, fallback),
-            _ => false,
-        };
-        if empty {
+
+        // A `.ok()` on a storage or effect Result used as a bare statement
+        // drops the outcome: the Option it makes is thrown away unread.
+        if let ExprKind::MethodCall(segment, receiver, [], _) = &expr.kind
+            && segment.ident.as_str() == "ok"
+            && is_effect_result(cx, cx.typeck_results().expr_ty(receiver))
+        {
             span_lint_and_help(
                 cx,
-                ENV_EMPTY_FALLBACK,
-                expr.span,
-                "an absent environment variable silently becomes an empty string",
+                EFFECT_RESULT_SWALLOWED,
+                stmt.span,
+                "a storage or effect outcome is dropped by `.ok()` as a bare statement",
                 None,
-                "handle absence explicitly (`.ok()` and match, or a stated non-empty default)",
+                "consult or propagate it, or state why it may be dropped beside \
+                 `#[cfg_attr(dylint_lib = \"giwri_lints\", allow(effect_result_swallowed))]`",
+            );
+        }
+
+        // A verification report computed as a bare statement and dropped.
+        if is_verification_report(cx, cx.typeck_results().expr_ty(expr)) {
+            span_lint_and_help(
+                cx,
+                DROPPED_VERIFICATION_REPORT,
+                stmt.span,
+                "a verification report is computed and dropped without being consulted",
+                None,
+                "bind it and check its findings (`is_clean()` / the problems it lists)",
             );
         }
     }

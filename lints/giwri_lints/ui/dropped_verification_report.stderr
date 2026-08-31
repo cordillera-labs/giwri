@@ -1,0 +1,11 @@
+error: a verification report is computed and dropped without being consulted
+  --> $DIR/dropped_verification_report.rs:6:5
+   |
+LL |     giwri_store::verify();
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: bind it and check its findings (`is_clean()` / the problems it lists)
+   = note: `#[deny(dropped_verification_report)]` on by default
+
+error: aborting due to 1 previous error
+

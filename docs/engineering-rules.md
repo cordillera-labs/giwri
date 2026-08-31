@@ -41,15 +41,30 @@ Rules that need type information live one tier above the textual architecture
 check, in the dylint library `lints/giwri_lints`, run by `scripts/dylint.sh`
 and enforced in CI beside clippy. Each lint is the mechanized residue of a
 review finding and cites its motivating incident in its own documentation. The
-initial corpus: `discarded_storage_result` (a storage, effect, or verification
-outcome discarded with `let _ =`; motivated by PR #40 finding CWD-F1) and
-`env_empty_fallback` (absent environment variables collapsing into empty
-strings; ported from the corpbook ESLint corpus). A sanctioned exception is
+corpus: `discarded_storage_result` (a storage, effect, or verification outcome
+discarded with `let _ =`; PR #40 finding CWD-F1); `env_empty_fallback` (absent
+environment variables collapsing into empty strings); `effect_result_swallowed`
+(a storage or effect `Result` swallowed into a fallback by `unwrap_or_default`
+/`unwrap_or`, or dropped by a bare `.ok()` statement; the swallow sibling of the
+first rule); and `dropped_verification_report` (a verification report computed
+as a bare statement and never consulted). The last three are ported from the
+corpbook ESLint corpus. A sanctioned exception is
 spelled beside the code it excuses —
 `#[cfg_attr(dylint_lib = "giwri_lints", allow(<lint>))]` with a justification
 comment — inert under ordinary builds and greppable. New lints follow the same
 loop the architecture check uses: incident, rule citing the incident, valid
 and forbidden fixtures under `lints/giwri_lints/ui/`.
+
+## Supply-chain gate
+
+Dependency additions are reviewed mechanically rather than by an honour-system
+sentence. `deny.toml` at the repository root drives `cargo deny check` (locally
+and in CI, beside clippy and dylint): it fails on RustSec advisories and yanked
+crates, restricts licenses to an explicit allow-list, bans external wildcard
+version requirements and unknown sources, and warns on duplicate versions. A new
+or changed dependency that trips any of these is a deliberate decision — widen
+the allow-list, or record an exception — not a silent inclusion. This mechanizes
+the PR #40 dependency-surface review findings (the `[New Dependency]` notes).
 
 ## The banned VCS persistence verb has one narrow exemption
 

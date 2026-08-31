@@ -601,6 +601,10 @@ fn the_oci_adapter_reads_no_ambient_host_credential_location() {
     // The dependency itself must not exist in the workspace at all — a
     // transitive reintroduction would defeat a source scan of this crate
     // alone.
+    // justification: a best-effort read of Cargo.lock for a conformance check;
+    // an absent lockfile makes the scan find nothing, which the assertion
+    // below already treats as the clean case.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
     let manifest = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

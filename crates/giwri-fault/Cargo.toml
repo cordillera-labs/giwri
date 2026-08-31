@@ -2,6 +2,7 @@
 name = "giwri-fault"
 description = "Fault-injection boundary for GIWRI"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

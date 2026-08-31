@@ -21,6 +21,11 @@
 //! Run with `--nocapture` to see which criteria skipped and why.
 
 #![cfg(target_os = "linux")]
+// justification: this file measures host state with best-effort reads — the
+// contents of /proc, /etc, and a payload's captured stdout/stderr — where a
+// missing or unreadable file is a valid empty observation rather than a
+// failure to propagate. The swallow is the measurement contract here.
+#![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
 // This suite measures real kernel isolation and is meaningless off Linux, so
 // the whole binary is gated: a non-Linux `cargo check --all-targets` compiles
 // it to nothing rather than failing on the Linux-only sandbox API it uses.

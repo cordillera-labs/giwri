@@ -13,3 +13,7 @@ pub fn preserve() -> Result<(), StoreError> {
 pub fn verify() -> VerificationReport {
     VerificationReport
 }
+
+pub fn contains() -> Result<bool, StoreError> {
+    Ok(true)
+}

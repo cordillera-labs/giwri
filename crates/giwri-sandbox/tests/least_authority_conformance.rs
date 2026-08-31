@@ -42,6 +42,9 @@
 //! output, a file, or the network. Nothing here or in
 //! `crate::runtime_conformance`/`hermetic_least_authority_conformance` claims
 //! otherwise (their own module docs draw the same line).
+#![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+// justification: a payload's captured stdout/stderr is read best-effort;
+// an unreadable capture is an empty observation, not a failure to propagate.
 
 use giwri_definition::ViewPath;
 use giwri_sandbox::{

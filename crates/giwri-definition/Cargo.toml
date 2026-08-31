@@ -2,6 +2,7 @@
 name = "giwri-definition"
 description = "Typed authored-surface document model and strict parser for GIWRI"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -534,6 +534,10 @@ fn every_file(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
             if path.is_dir() {
                 pending.push(path);
             } else {
+                // justification: a conformance harness reading a file it just
+                // enumerated; an unreadable one contributes empty bytes to the
+                // comparison rather than aborting the whole walk.
+                #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
                 found.push((path.clone(), std::fs::read(&path).unwrap_or_default()));
             }
         }

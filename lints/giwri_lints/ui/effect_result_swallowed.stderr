@@ -1,0 +1,35 @@
+error: a storage or effect failure is silently swallowed into a fallback
+  --> $DIR/effect_result_swallowed.rs:12:17
+   |
+LL |     let _held = giwri_store::contains().unwrap_or_default();
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: propagate the failure, or state why a fallback is correct beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]`
+   = note: `#[deny(effect_result_swallowed)]` on by default
+
+error: a storage or effect failure is silently swallowed into a fallback
+  --> $DIR/effect_result_swallowed.rs:15:17
+   |
+LL |     let _held = giwri_store::contains().unwrap_or(false);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: propagate the failure, or state why a fallback is correct beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]`
+
+error: a storage or effect outcome is dropped by `.ok()` as a bare statement
+  --> $DIR/effect_result_swallowed.rs:18:5
+   |
+LL |     giwri_store::contains().ok();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: consult or propagate it, or state why it may be dropped beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]`
+
+error: a storage or effect failure is silently swallowed into a fallback
+  --> $DIR/effect_result_swallowed.rs:22:15
+   |
+LL |     let _ok = writeln!(sink, "x").unwrap_or_default();
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: propagate the failure, or state why a fallback is correct beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]`
+
+error: aborting due to 4 previous errors
+

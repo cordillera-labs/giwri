@@ -68,6 +68,10 @@
 //! alone.
 //!
 //! Run with `--nocapture` to see which cases skipped and why.
+#![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+// justification: this file measures host state with best-effort reads (/proc,
+// /etc, a payload's captured stdout/stderr) where a missing or unreadable
+// file is a valid empty observation rather than a failure to propagate.
 
 use giwri_definition::Capability;
 use giwri_sandbox::{
