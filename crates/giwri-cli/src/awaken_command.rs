@@ -1825,7 +1825,7 @@ mod tests {
             &mut Vec::new(),
         )
         .unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "event_stream_failed");
+        assert_eq!(crate::error_code::code(&error), "event_stream_unwritable");
     }
 
     /// A `Write` sink that accepts every event until the stream carries an
@@ -1872,7 +1872,7 @@ mod tests {
             &mut Vec::new(),
         )
         .unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "event_stream_failed");
+        assert_eq!(crate::error_code::code(&error), "event_stream_unwritable");
     }
 
     /// The same skip with no `--events` sink at all: the notification has
