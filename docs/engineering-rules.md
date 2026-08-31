@@ -141,6 +141,8 @@ Longitudinal evidence should distinguish at least synthetic challenge witnesses,
 
 Potential later measured checks include duplication, cyclomatic/cognitive complexity, module size, dependency direction, dependency centrality, and architectural carrying cost. Their thresholds are deliberately not specified before GIWRI has enough code to measure.
 
+Cyclomatic and cognitive complexity are now **measured** — as a report, not a gate. `scripts/complexity.sh` runs `rust-code-analysis` across the crates and ranks functions by cognitive and cyclomatic complexity, and a report-only CI step (`continue-on-error`, never blocking) prints the same distribution on every run. This is the "measure before setting a threshold" step the paragraph above prescribes: the report makes the current distribution visible so a future gate can be calibrated against real data rather than a guessed number. Cognitive complexity is the one to watch — a flat `match` table (an error-code map, a `Display`, an `as_str`) scores high cyclomatic but cognitive 1, correctly, because it is not hard to read; a deeply nested branch scores high cognitive. No threshold is enforced yet; adopting one is a separate decision made against the report.
+
 When persisted schema/store migrations arrive, transformations that claim reversibility or state preservation should be exercised against representative non-empty fixtures and compared after round trips. Destructive transformations should be explicit rather than smuggled into ordinary shape changes.
 
 Custom checks themselves also accumulate maintenance cost. If the rule set becomes substantial, GIWRI should eventually measure rule firings, false positives, runtime cost, and age rather than assuming every historical safeguard deserves immortality.

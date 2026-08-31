@@ -41,6 +41,12 @@ jobs:
         run: cargo install cargo-deny --locked
       - name: Supply-chain gate (cargo-deny)
         run: cargo deny check
+      - name: Complexity report (report-only)
+        continue-on-error: true
+        run: |
+          command -v rust-code-analysis-cli >/dev/null 2>&1 \
+            || cargo install rust-code-analysis-cli --locked
+          bash ./scripts/complexity.sh
 
   coverage:
     name: coverage-100
