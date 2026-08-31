@@ -1,6 +1,6 @@
 {
   "subsystem": "Workspace Plans and Verification",
   "specialization": "Security",
-  "summary": "No distinct security finding was identified in the assigned workspace, planning, and verification artifacts; the architecture-check exemption concern is reported under Maintainability because it is a guard-enforcement defect rather than a direct runtime security boundary.",
+  "summary": "No distinct security finding was identified in the assigned workspace, planning, and verification artifacts; the sandbox implementation concerns are outside this subsystem's assigned files.",
   "findings": []
 }

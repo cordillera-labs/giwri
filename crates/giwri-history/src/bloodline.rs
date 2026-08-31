@@ -189,7 +189,7 @@ mod tests {
                 r#""id":"grimoire:"#,
                 "record_kind_mismatch",
             ),
-            (r#""name""#, r#""scion""#, "missing_record_member"),
+            (r#""name""#, r#""label""#, "missing_record_member"),
         ];
         for (from, to, code) in cases {
             let corrupted = good.replace(from, to);

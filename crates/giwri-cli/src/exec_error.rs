@@ -52,6 +52,11 @@ pub enum ExecErrorKind {
     ExecutionAuthorization(String),
     /// An authorized Waking's outcome could not be observed.
     ExecutionUnobserved(String),
+    /// An NDJSON event could not be written to the requested `--events`
+    /// stream. A streamed invocation promises every authoritative fact as a
+    /// line, so a sink that will not take one fails the invocation rather
+    /// than letting it report success over a truncated stream.
+    EventStream(String),
     /// Kernel-enforced isolation is unavailable on this host and
     /// `--unsandboxed` was not given.
     SandboxUnavailable(String),
@@ -169,6 +174,7 @@ impl fmt::Display for ExecErrorKind {
             Self::InputConflicted(message) => {
                 write!(f, "the declared inputs contradict: {message}")
             }
+            Self::EventStream(message) => write!(f, "could not write an NDJSON event: {message}"),
             Self::SandboxUnavailable(message) => write!(
                 f,
                 "kernel-enforced isolation is unavailable on this host: {message}; run under the \
@@ -363,6 +369,10 @@ mod tests {
                 "bad",
             ),
             (ExecErrorKind::ExecutionUnobserved("bad".to_owned()), "bad"),
+            (
+                ExecErrorKind::EventStream("bad".to_owned()),
+                "could not write an NDJSON event: bad",
+            ),
             (
                 ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
                 "kernel-enforced isolation is unavailable on this host: no landlock; run under \

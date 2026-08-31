@@ -141,33 +141,38 @@ fn select_resolved_sandbox(
     if let Some(shadow) = installed.shadowed() {
         warnings.push(shadowed_helper_warning(shadow));
     }
-    // Before the probe: a helper the host will not confine cannot be trusted to
-    // isolate a payload, and a successful probe of one proves only that it can
-    // emit the expected report, not that it built the kernel boundary. A
-    // packaged helper that fails this is a tamper indicator and refuses; an
-    // override or development build is the operator's explicit insecure choice
-    // and proceeds with a warning, so no unconfined helper is selected
-    // silently. A helper that is simply *not there* is not a tamper case — it
-    // is unavailability, which the probe reports truthfully — so the trust gate
-    // acts only on a helper that actually exists.
-    if std::fs::symlink_metadata(installed.path()).is_ok()
-        && let Some(reason) = installed.trust().reason()
-    {
-        {
-            if installed.origin() == giwri_sandbox::HelperOrigin::Packaged {
-                return Err(GiwriError::from(ExecError::new(
-                    "sandbox-helper",
-                    ExecErrorKind::SandboxHelperUnauthenticated(reason.to_owned()),
-                )));
+    // Before the probe: a helper the host will not confine cannot be trusted
+    // to isolate a payload, and a successful probe of one proves only that it
+    // can emit the expected report, not that it built the kernel boundary.
+    // The inspection is `LinuxNamespaceSandbox::confined`'s own — the library
+    // constructor is the enforcement point, not a policy this function keeps
+    // a second copy of — and what remains here is what each refusal means for
+    // this invocation. A packaged helper the host will not confine is a
+    // tamper indicator and refuses; an override or development build is the
+    // operator's explicit insecure choice and proceeds unconfined with a
+    // warning, so no unconfined helper is selected silently. A helper that is
+    // simply *not there* is not a tamper case — it is unavailability, which
+    // the probe reports truthfully — so absence proceeds to the probe with no
+    // trust verdict at all.
+    let real = match LinuxNamespaceSandbox::confined(&installed) {
+        Ok(real) => real,
+        Err(refusal) => {
+            if refusal.reason() == giwri_sandbox::UnavailableReason::HelperUnconfined {
+                if installed.origin() == giwri_sandbox::HelperOrigin::Packaged {
+                    return Err(GiwriError::from(ExecError::new(
+                        "sandbox-helper",
+                        ExecErrorKind::SandboxHelperUnauthenticated(refusal.diagnosis().to_owned()),
+                    )));
+                }
+                warnings.push(unconfined_helper_warning(
+                    installed.origin(),
+                    &installed.path().display().to_string(),
+                    refusal.diagnosis(),
+                ));
             }
-            warnings.push(unconfined_helper_warning(
-                installed.origin(),
-                &installed.path().display().to_string(),
-                reason,
-            ));
+            LinuxNamespaceSandbox::unconfined_at(installed.path())
         }
-    }
-    let real = LinuxNamespaceSandbox::at(installed.path());
+    };
     let availability = probe(&real, workspace.join("sandbox-probe"));
     select_real_sandbox(real, &availability)
 }
@@ -301,7 +306,7 @@ struct EventDetail {
     waking: Option<String>,
 }
 
-fn write_event(out: &mut dyn Write, fact: &EventFact) {
+fn write_event(out: &mut dyn Write, fact: &EventFact) -> std::io::Result<()> {
     let detail = EventDetail {
         summon: fact.summon.clone(),
         activation: fact.activation.to_string(),
@@ -310,7 +315,14 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) {
     };
     let envelope = EventEnvelope::new(fact.kind, detail);
     let rendered = serde_json::to_string(&envelope).expect("an event envelope always serializes");
-    let _ = writeln!(out, "{rendered}");
+    writeln!(out, "{rendered}")
+}
+
+/// Maps a refused NDJSON event write to this CLI's located rejection. The
+/// stream was asked for with `--events`, so that flag is where the failure
+/// is located.
+fn event_stream_error(error: &std::io::Error) -> ExecError {
+    ExecError::new("--events", ExecErrorKind::EventStream(error.to_string()))
 }
 
 /// Composes the settled dataflow, reuse, and Waking machinery into one
@@ -582,7 +594,8 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     disposition,
                     waking,
                 },
-            );
+            )
+            .map_err(|error| event_stream_error(&error))?;
         }
         Ok(disposition)
     }
@@ -598,7 +611,8 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     disposition: Disposition::Skipped,
                     waking: None,
                 },
-            );
+            )
+            .map_err(|error| event_stream_error(&error))?;
         }
         Ok(())
     }
@@ -681,8 +695,9 @@ fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
 ///
 /// Returns [`GiwriError`] when the document does not parse/validate, the
 /// entry selection is not one this Ritual offers, the sandbox this
-/// invocation would run under is unavailable, or the engine infrastructure
-/// itself fails.
+/// invocation would run under is unavailable, an NDJSON event cannot be
+/// written to the requested stream, or the engine infrastructure itself
+/// fails.
 pub fn run(
     project_root: &Path,
     ritual_path: &Path,
@@ -885,13 +900,35 @@ fn run_observed(
     let traversal =
         traverse(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
 
-    let entries: Vec<String> = entry.to_vec();
+    let entries = effective_entries(&loaded.graph, &selected);
     let rendered_payload = payload(&entries, sandbox_kind, &traversal);
     let sound = is_sound(&rendered_payload);
     // The completed path, stated rather than implied. Every early return above
     // removes the same directory through the same guard.
     drop(invocation);
     Ok((rendered_payload, sound))
+}
+
+/// The effective entry selection a completed traversal ran with, in
+/// canonical name order: the deduplicated selected set when one was given,
+/// and otherwise the declared set — which a traversal that has already
+/// succeeded without a selection guarantees is the sole, auto-selected
+/// entry, by `giwri-exec`'s own selection rule. The terminal payload
+/// reports this rather than echoing the raw `--entry` argv, so an implicit
+/// selection and a repeated flag both read as what actually executed.
+fn effective_entries(
+    graph: &ValidatedRitual,
+    selected: &std::collections::BTreeSet<Name>,
+) -> Vec<String> {
+    let effective = if selected.is_empty() {
+        graph.entries()
+    } else {
+        selected
+    };
+    effective
+        .iter()
+        .map(|name| name.as_str().to_owned())
+        .collect()
 }
 
 /// The human-readable summary of a completed `awaken` report.
@@ -1620,6 +1657,18 @@ mod tests {
         assert!(render_summary(&payload).contains("not resolved"));
     }
 
+    /// A two-Summon Ritual whose producer fails, so its downstream consumer
+    /// is skipped by the ordinary AND-join.
+    const PRODUCER_FAILS: &str = concat!(
+        "giwri_schema = \"0.2.2\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"false\"]\n",
+        "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+        "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n\n",
+        "[ritual.summon.report]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
+    );
+
     /// A failed producer's default policy activates nothing, so its
     /// `from`-consuming downstream Summon is `skipped` by the ordinary
     /// AND-join — reported as `attempted: false`, and (under `--events`) as
@@ -1627,16 +1676,7 @@ mod tests {
     #[test]
     fn a_downstream_consumer_of_a_failed_producer_is_skipped_not_attempted() {
         let project = project();
-        let text = concat!(
-            "giwri_schema = \"0.2.2\"\n\n",
-            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
-            "[ritual.summon.build]\ncommand = [\"false\"]\n",
-            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
-            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n\n",
-            "[ritual.summon.report]\ncommand = [\"true\"]\n",
-            "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
-        );
-        let path = write_ritual(project.path(), text);
+        let path = write_ritual(project.path(), PRODUCER_FAILS);
         let mut events = Vec::new();
         let (payload, sound) = run(
             project.path(),
@@ -1663,6 +1703,142 @@ mod tests {
             "{rendered}"
         );
         assert!(rendered.contains("\"summon\":\"report\""), "{rendered}");
+    }
+
+    /// A `Write` sink that refuses every write: the broken end of an
+    /// `--events` pipe, observed on the very first event.
+    struct RefuseEveryWrite;
+
+    impl std::io::Write for RefuseEveryWrite {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the event sink is closed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// An invocation that promised to stream every authoritative fact and
+    /// cannot deliver even the first one must fail, never report success
+    /// over a truncated stream.
+    #[test]
+    fn a_sink_that_refuses_the_first_event_fails_the_invocation() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let mut sink = RefuseEveryWrite;
+        std::io::Write::flush(&mut sink).expect("refusal is per write; flush buffers nothing");
+        let error = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            Some(&mut sink),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "event_stream_failed");
+    }
+
+    /// A `Write` sink that accepts every event until the stream carries an
+    /// `activation_skipped` event, then refuses. `write_event`'s `writeln!`
+    /// may split one NDJSON line across several `write` calls (the formatted
+    /// content, then the newline), so this matches on the accumulated bytes
+    /// rather than on any single call or call count.
+    struct FailOnSkip {
+        buffered: String,
+    }
+
+    impl std::io::Write for FailOnSkip {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.buffered.push_str(&String::from_utf8_lossy(buf));
+            if self.buffered.contains("activation_skipped") {
+                return Err(std::io::Error::other("the event sink closed at the skip"));
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The skip notification is as much a promised fact as a terminal
+    /// disposition: a sink that swallows the run's Waking events but refuses
+    /// the `activation_skipped` line still fails the invocation.
+    #[test]
+    fn a_sink_that_refuses_the_skip_event_fails_the_invocation() {
+        let project = project();
+        let path = write_ritual(project.path(), PRODUCER_FAILS);
+        let mut sink = FailOnSkip {
+            buffered: String::new(),
+        };
+        std::io::Write::flush(&mut sink).expect("refusal is per write; flush buffers nothing");
+        let error = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            Some(&mut sink),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "event_stream_failed");
+    }
+
+    /// The same skip with no `--events` sink at all: the notification has
+    /// nowhere to go and the invocation still completes and reports the skip
+    /// in its terminal payload.
+    #[test]
+    fn a_skip_with_no_event_sink_completes_without_a_stream() {
+        let project = project();
+        let path = write_ritual(project.path(), PRODUCER_FAILS);
+        let (payload, sound) =
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
+        assert!(!sound);
+        let report = payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "report")
+            .unwrap();
+        assert_eq!(report.disposition, "skipped");
+        assert!(!report.attempted);
+    }
+
+    /// With no `--entry` given, a single-entry Ritual auto-selects its sole
+    /// entry — and the terminal payload reports that effective selection, not
+    /// the empty argv it was derived from.
+    #[test]
+    fn a_sole_declared_entry_is_reported_even_when_none_was_selected() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let (payload, sound) =
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
+        assert!(sound);
+        assert_eq!(payload.entries, vec!["build".to_owned()]);
+    }
+
+    /// A repeated `--entry` flag selects its entry once, and the terminal
+    /// payload reports the deduplicated selection the traversal actually
+    /// received, in canonical name order.
+    #[test]
+    fn duplicate_entry_flags_are_reported_once_in_canonical_order() {
+        let project = project();
+        let path = write_ritual(project.path(), TWO_ENTRIES);
+        let (payload, sound) = run(
+            project.path(),
+            &path,
+            &["b".to_owned(), "a".to_owned(), "a".to_owned()],
+            true,
+            &[],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(sound);
+        assert_eq!(payload.entries, vec!["a".to_owned(), "b".to_owned()]);
     }
 
     #[test]
@@ -2223,7 +2399,7 @@ mod tests {
     #[test]
     fn select_real_sandbox_chooses_by_availability_alone() {
         let selected = select_real_sandbox(
-            LinuxNamespaceSandbox::at("/nonexistent/helper"),
+            LinuxNamespaceSandbox::unconfined_at("/nonexistent/helper"),
             &giwri_sandbox::Availability::Available,
         )
         .unwrap();
@@ -2237,7 +2413,7 @@ mod tests {
         let scratch = TempDir::new().unwrap();
         let absent = scratch.path().join("giwri-sandbox-helper");
         let unavailable = probe(
-            &LinuxNamespaceSandbox::at(&absent),
+            &LinuxNamespaceSandbox::unconfined_at(&absent),
             scratch.path().join("sandbox-probe"),
         );
         assert!(!unavailable.is_available());
@@ -2249,8 +2425,46 @@ mod tests {
         );
 
         let refused =
-            select_real_sandbox(LinuxNamespaceSandbox::at(&absent), &unavailable).unwrap_err();
+            select_real_sandbox(LinuxNamespaceSandbox::unconfined_at(&absent), &unavailable)
+                .unwrap_err();
         assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
+    }
+
+    /// The trusted path constructs through `confined`: /bin/true is root-owned
+    /// and unwritable — the trust shape of a packaged install — so selection
+    /// reaches the probe with no warning, and the probe then refuses a binary
+    /// that speaks no sandbox protocol.
+    #[test]
+    fn a_helper_the_host_confines_is_selected_without_a_trust_warning() {
+        let scratch = TempDir::new().unwrap();
+        let mut warnings = Vec::new();
+        let installed = InstalledHelper::new("/bin/true", giwri_sandbox::HelperOrigin::Packaged);
+        let refused = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings)
+            .expect_err("/bin/true answers no report, so the probe refuses it");
+        assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
+        assert!(
+            warnings.is_empty(),
+            "a helper the host confines warns about nothing: {warnings:?}"
+        );
+    }
+
+    /// Absence is unavailability, not an operator's insecure choice: no
+    /// warning, no tamper refusal, and the probe names what is missing.
+    #[test]
+    fn an_absent_helper_is_unavailability_with_no_trust_verdict() {
+        let scratch = TempDir::new().unwrap();
+        let mut warnings = Vec::new();
+        let installed = InstalledHelper::new(
+            scratch.path().join("absent-helper"),
+            giwri_sandbox::HelperOrigin::Override,
+        );
+        let refused = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings)
+            .expect_err("nothing is installed to select");
+        assert_eq!(crate::error_code::code(&refused), "sandbox_unavailable");
+        assert!(
+            warnings.is_empty(),
+            "absence is not an insecure choice to warn about: {warnings:?}"
+        );
     }
 
     /// Every way the helper can fail to resolve is a refusal, attributed to
@@ -2448,7 +2662,7 @@ mod tests {
 
     #[test]
     fn any_sandbox_delegates_kind_and_launch_to_the_selected_implementation() {
-        let real = AnySandbox::Real(LinuxNamespaceSandbox::at("/nonexistent/helper"));
+        let real = AnySandbox::Real(LinuxNamespaceSandbox::unconfined_at("/nonexistent/helper"));
         assert_eq!(real.kind(), SandboxKind::LinuxNamespaces);
         let scratch = TempDir::new().unwrap();
         assert!(

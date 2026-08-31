@@ -96,7 +96,7 @@ pub use installation::{
 };
 pub use protocol::{
     BUILD_FINGERPRINT, HelperReport, PROTOCOL_VERSION, ProtocolError, decode_report,
-    decode_request, encode_report, encode_request,
+    decode_request, encode_payload_started, encode_report, encode_request, payload_started,
 };
 pub use spec::{
     DeliveredSecret, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,

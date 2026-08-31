@@ -18,7 +18,8 @@
 //! helper's own report arrives first and is what gets recorded.
 
 use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
-use crate::failure::{SandboxError, SetupStage};
+use crate::failure::{SandboxError, SetupStage, Unavailability, UnavailableReason};
+use crate::installation::{HelperTrust, InstalledHelper};
 use crate::protocol::encode_request;
 use crate::spec::SandboxSpec;
 use crate::supervision::Supervised;
@@ -41,15 +42,52 @@ pub struct LinuxNamespaceSandbox {
 }
 
 impl LinuxNamespaceSandbox {
-    /// The sandbox that reaches the kernel through the helper installed at
-    /// `helper`.
+    /// The production constructor: the sandbox that reaches the kernel
+    /// through `installed`, refusing a helper file the host will not confine.
     ///
     /// The path is ordinary configuration rather than a compiled-in constant
     /// for a reason the spike named: `AppArmor` attaches profiles by executable
     /// path, so a deployment confines the helper by installing it at a fixed,
-    /// non-user-writable location and telling the engine where that is.
+    /// non-user-writable location and telling the engine where that is. That
+    /// same fact is why this constructor inspects the file before believing
+    /// the path: a profile is worthless on a file an unprivileged user can
+    /// rewrite, and a launch through such a helper would carry the
+    /// [`SandboxKind::LinuxNamespaces`] label without the kernel boundary the
+    /// label claims. An absent helper is ordinary unavailability rather than a
+    /// trust verdict, so it is diagnosed the way a probe of it would be.
+    ///
+    /// # Errors
+    ///
+    /// The diagnosed unavailability: [`UnavailableReason::HelperMissing`] when
+    /// there is no file to inspect, [`UnavailableReason::HelperUnconfined`]
+    /// when the file is not one the host will confine.
+    pub fn confined(installed: &InstalledHelper) -> Result<Self, Unavailability> {
+        match std::fs::symlink_metadata(installed.path()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Unavailability::new(
+                UnavailableReason::HelperMissing,
+                format!("{} does not exist", installed.path().display()),
+            )),
+            _ => match installed.trust() {
+                HelperTrust::Trusted => Ok(Self {
+                    helper: installed.path().to_path_buf(),
+                }),
+                HelperTrust::Untrusted(reason) => Err(Unavailability::new(
+                    UnavailableReason::HelperUnconfined,
+                    reason,
+                )),
+            },
+        }
+    }
+
+    /// The sandbox that reaches the kernel through whatever is at `helper`,
+    /// with no inspection of the file at all.
+    ///
+    /// This is the operator's explicit insecure choice and the test suite's
+    /// stand-in seam: an override or development helper the host will not
+    /// confine, selected with a warning and never silently. Production
+    /// selection goes through [`Self::confined`].
     #[must_use]
-    pub fn at(helper: impl Into<PathBuf>) -> Self {
+    pub fn unconfined_at(helper: impl Into<PathBuf>) -> Self {
         Self {
             helper: helper.into(),
         }
@@ -88,7 +126,8 @@ impl Sandbox for LinuxNamespaceSandbox {
             .stdin(Stdio::piped())
             // The payload's own streams are routed by stage 2, from inside the
             // sandbox and against paths resolved before the pivot. What flows
-            // on this pipe is one bounded report line and nothing else.
+            // on this pipe is one payload-started marker and one bounded
+            // report line, and nothing else.
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .env_clear();
@@ -107,7 +146,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::boundary::TerminalOutcome;
     use crate::failure::{SetupStep, UnavailableReason};
-    use crate::protocol::{HelperReport, encode_report};
+    use crate::protocol::{HelperReport, encode_payload_started, encode_report};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -156,7 +195,7 @@ pub(crate) mod tests {
                 helper
             })
             .clone();
-        LinuxNamespaceSandbox::at(helper)
+        LinuxNamespaceSandbox::unconfined_at(helper)
     }
 
     pub(crate) fn reporting(report: &HelperReport) -> LinuxNamespaceSandbox {
@@ -173,7 +212,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_sandbox_states_its_kind_and_where_its_helper_lives() {
-        let sandbox = LinuxNamespaceSandbox::at("/usr/lib/giwri/giwri-sandbox-helper");
+        let sandbox = LinuxNamespaceSandbox::unconfined_at("/usr/lib/giwri/giwri-sandbox-helper");
         assert_eq!(sandbox.kind(), SandboxKind::LinuxNamespaces);
         assert!(sandbox.kind().is_kernel_enforced());
         assert_eq!(
@@ -189,7 +228,7 @@ pub(crate) mod tests {
     #[test]
     fn a_missing_helper_is_diagnosed_as_unavailability_before_anything_runs() {
         let scratch = tempfile::tempdir().unwrap();
-        let sandbox = LinuxNamespaceSandbox::at(scratch.path().join("absent-helper"));
+        let sandbox = LinuxNamespaceSandbox::unconfined_at(scratch.path().join("absent-helper"));
         let error = sandbox
             .launch(&spec(scratch.path()))
             .expect_err("there is no helper to launch");
@@ -199,6 +238,51 @@ pub(crate) mod tests {
         assert_eq!(unavailability.reason(), UnavailableReason::HelperMissing);
         assert!(unavailability.diagnosis().contains("absent-helper"));
         assert!(unavailability.guidance().contains("non-user-writable path"));
+    }
+
+    #[test]
+    fn a_confined_sandbox_refuses_a_helper_the_host_will_not_confine() {
+        let scratch = tempfile::tempdir().unwrap();
+        let helper = scratch.path().join("giwri-sandbox-helper");
+        fs::write(&helper, "#!/bin/sh\nexit 0\n").unwrap();
+        // World-writable: untrusted whatever user the suite runs as.
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o777)).unwrap();
+        let installed = InstalledHelper::new(
+            helper.as_path(),
+            crate::installation::HelperOrigin::Override,
+        );
+        let refusal = LinuxNamespaceSandbox::confined(&installed)
+            .expect_err("a world-writable helper is replaceable, so no profile confines it");
+        assert_eq!(refusal.reason(), UnavailableReason::HelperUnconfined);
+        // Which trust rule fires first depends on who runs the suite (a
+        // non-root owner is reported before the mode), so the pinned fact is
+        // that the diagnosis names the file it judged.
+        assert!(refusal.diagnosis().contains("giwri-sandbox-helper"));
+    }
+
+    #[test]
+    fn a_confined_sandbox_refuses_an_absent_helper_as_missing_not_untrusted() {
+        let scratch = tempfile::tempdir().unwrap();
+        let installed = InstalledHelper::new(
+            scratch.path().join("absent-helper"),
+            crate::installation::HelperOrigin::Packaged,
+        );
+        let refusal = LinuxNamespaceSandbox::confined(&installed)
+            .expect_err("there is nothing to inspect, let alone confine");
+        assert_eq!(refusal.reason(), UnavailableReason::HelperMissing);
+        assert!(refusal.diagnosis().contains("absent-helper"));
+    }
+
+    #[test]
+    fn a_confined_sandbox_accepts_a_root_owned_untouchable_file() {
+        // Root-owned, non-symlink, not group- or other-writable: the trust
+        // shape the packaged helper ships with, reached without this suite
+        // having to create a root-owned file of its own.
+        let installed =
+            InstalledHelper::new("/bin/true", crate::installation::HelperOrigin::Packaged);
+        let sandbox = LinuxNamespaceSandbox::confined(&installed)
+            .expect("a root-owned, unwritable file is one the host can confine");
+        assert_eq!(sandbox.helper(), Path::new("/bin/true"));
     }
 
     #[test]
@@ -371,10 +455,42 @@ pub(crate) mod tests {
         assert!(unavailability.diagnosis().contains("not a report"));
     }
 
+    /// A helper that dies before the payload-started marker has ended nothing
+    /// but setup. Recording a signal here would fabricate a terminal fact for
+    /// a Waking that never started.
     #[test]
-    fn a_helper_killed_before_it_could_report_reports_the_signal() {
+    fn a_helper_killed_during_setup_never_produced_a_waking() {
         let scratch = tempfile::tempdir().unwrap();
         let sandbox = stand_in("kill -9 $$");
+        let error = sandbox
+            .launch(&spec(scratch.path()))
+            .unwrap()
+            .wait()
+            .expect_err("a Waking that never started is not a Waking that ended");
+        let unavailability = error
+            .unavailability()
+            .expect("setup's death is unavailability, not a terminal fact");
+        assert_eq!(
+            unavailability.reason(),
+            UnavailableReason::HelperDiedInSetup
+        );
+        assert!(unavailability.diagnosis().contains("signal 9"));
+        assert!(
+            unavailability
+                .diagnosis()
+                .contains("before any payload started")
+        );
+    }
+
+    /// Once the marker is on the pipe, the same kill is the ambiguous end of a
+    /// running payload, which is exactly what `Signalled` exists to record.
+    #[test]
+    fn a_helper_killed_after_the_payload_started_reports_the_signal() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = stand_in(&format!(
+            "printf '%s' '{}'; kill -9 $$",
+            encode_payload_started()
+        ));
         assert_eq!(
             sandbox
                 .launch(&spec(scratch.path()))
@@ -385,13 +501,47 @@ pub(crate) mod tests {
         );
     }
 
-    /// The backstop is the engine's own ceiling behind stage 2's. A helper that
-    /// never reports at all must still end, and must end as a timeout carrying
-    /// the ceiling the specification asked for rather than the backstop.
+    /// The backstop is the engine's own ceiling behind stage 2's. A helper
+    /// that hangs before the marker must still end, and what it ends is setup:
+    /// there is no Waking to have timed out.
     #[test]
-    fn a_helper_that_never_reports_is_ended_by_the_engine_backstop() {
+    fn a_helper_that_hangs_in_setup_is_ended_and_never_produced_a_waking() {
         let scratch = tempfile::tempdir().unwrap();
         let sandbox = stand_in("sleep 30");
+        let spec = SandboxSpec::new(
+            scratch.path().to_path_buf(),
+            Vec::new(),
+            Duration::from_millis(1),
+        );
+        let error = sandbox
+            .launch(&spec)
+            .unwrap()
+            .wait()
+            .expect_err("setup that never ends is not a Waking that timed out");
+        let unavailability = error
+            .unavailability()
+            .expect("setup's death is unavailability, not a terminal fact");
+        assert_eq!(
+            unavailability.reason(),
+            UnavailableReason::HelperDiedInSetup
+        );
+        assert!(unavailability.diagnosis().contains("backstop"));
+        assert!(
+            unavailability
+                .diagnosis()
+                .contains("before any payload started")
+        );
+    }
+
+    /// And behind a marker, the backstop ends a running payload: a timeout
+    /// carrying the ceiling the specification asked for, not the backstop.
+    #[test]
+    fn a_helper_that_never_reports_after_the_payload_started_is_a_timeout() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = stand_in(&format!(
+            "printf '%s' '{}'; sleep 30",
+            encode_payload_started()
+        ));
         let spec = SandboxSpec::new(
             scratch.path().to_path_buf(),
             Vec::new(),

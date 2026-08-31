@@ -27,6 +27,7 @@
 //!                                        pivot_root; detach the old root
 //!                                        Landlock; setrlimit; host name
 //!                                        spawn the payload as PID 2
+//!                                        mark the payload started
 //!                                        reap, enforce the ceiling, report
 //! ```
 
@@ -53,8 +54,8 @@ fn main() -> ExitCode {
 mod linux {
     use giwri_sandbox::{
         HelperReport, NetworkAuthority, OutputRouting, ResourceCeiling, SandboxSpec, ScopeGrant,
-        SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_report,
-        encode_request,
+        SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_payload_started,
+        encode_report, encode_request,
     };
     use std::fs::{self, File};
     use std::io::{Read as _, Write as _};
@@ -396,6 +397,18 @@ mod linux {
     /// block the creation of a nested child's mount point — the defect a per-scope
     /// remount had when scopes arrive parent-before-child. Without it a read-only
     /// scope is silently writable, which `tests/kernel_isolation.rs` notices.
+    ///
+    /// The remount is deliberately non-recursive, and that is the other half of
+    /// honoring nested authorization. A writable scope granted *inside* a
+    /// read-only one — `/app/out` inside `/app` — is its own bind, already in
+    /// place when this pass runs, and a recursive remount would mark that child
+    /// mount read-only too: a flattening nothing later undoes, because Landlock
+    /// can only deny access, never override a read-only mount. Submounts the
+    /// initial recursive bind carried over from the host source keep the host's
+    /// own mount flags instead of gaining read-only ones, and that is not a
+    /// widened authorization: Landlock grants write access only to the scopes
+    /// the specification declared writable, so everything else under a
+    /// read-only scope stays write-denied whatever its mount flags say.
     fn remount_read_only(root: &Path, scope: &ScopeGrant) -> Staged<()> {
         let target = root.join(scope.view_path().as_node().trim_start_matches('/'));
         at(
@@ -404,7 +417,7 @@ mod linux {
                 None,
                 &target,
                 None,
-                MsFlags::MS_BIND | MsFlags::MS_REC | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
+                MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
                 None,
             ),
         )
@@ -619,6 +632,18 @@ mod linux {
                 };
             }
         };
+
+        // The payload exists from this instant, so the marker goes onto the
+        // engine's pipe before supervision begins. If this stage dies without
+        // reporting — killed with the namespace, or ended by the engine's
+        // backstop — the marker is what lets the engine record the ambiguous
+        // end of a running Waking rather than fabricate one for a Waking that
+        // never started.
+        {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(encode_payload_started().as_bytes());
+            let _ = out.flush();
+        }
 
         supervise(payload, spec.timeout())
     }

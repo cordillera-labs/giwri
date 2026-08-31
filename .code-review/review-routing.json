@@ -17,7 +17,7 @@
       "planner_retry_count": 0,
       "planner_failed": false,
       "shard_plan": null,
-      "estimated_review_tokens": 168534,
+      "estimated_review_tokens": 172942,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -28,8 +28,8 @@
         "fanout_hub_file_threshold": 2
       },
       "fanout": {
-        "changed_file_count": 21,
-        "distinct_top_level_directory_count": 1,
+        "changed_file_count": 25,
+        "distinct_top_level_directory_count": 2,
         "hub_file_count": 0,
         "hub_files": []
       },
@@ -45,7 +45,7 @@
       "planner_retry_count": 0,
       "planner_failed": false,
       "shard_plan": null,
-      "estimated_review_tokens": 173204,
+      "estimated_review_tokens": 197867,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -56,10 +56,20 @@
         "fanout_hub_file_threshold": 2
       },
       "fanout": {
-        "changed_file_count": 29,
-        "distinct_top_level_directory_count": 2,
-        "hub_file_count": 1,
+        "changed_file_count": 39,
+        "distinct_top_level_directory_count": 3,
+        "hub_file_count": 3,
         "hub_files": [
+          {
+            "filepath": "crates/giwri-core/Cargo.toml",
+            "fan_in_count": 4,
+            "directory_span": 2
+          },
+          {
+            "filepath": "crates/giwri-definition/Cargo.toml",
+            "fan_in_count": 4,
+            "directory_span": 2
+          },
           {
             "filepath": "docs/authored-surface-schema.md",
             "fan_in_count": 4,
@@ -79,7 +89,7 @@
       "planner_retry_count": 0,
       "planner_failed": false,
       "shard_plan": null,
-      "estimated_review_tokens": 442556,
+      "estimated_review_tokens": 420802,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -92,14 +102,8 @@
       "fanout": {
         "changed_file_count": 49,
         "distinct_top_level_directory_count": 3,
-        "hub_file_count": 1,
-        "hub_files": [
-          {
-            "filepath": "crates/giwri-store/src/conformance.rs",
-            "fan_in_count": 4,
-            "directory_span": 2
-          }
-        ]
+        "hub_file_count": 0,
+        "hub_files": []
       },
       "fallback_history": []
     },
@@ -113,7 +117,7 @@
       "planner_retry_count": 0,
       "planner_failed": false,
       "shard_plan": null,
-      "estimated_review_tokens": 336940,
+      "estimated_review_tokens": 333740,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -124,19 +128,19 @@
         "fanout_hub_file_threshold": 2
       },
       "fanout": {
-        "changed_file_count": 28,
-        "distinct_top_level_directory_count": 3,
+        "changed_file_count": 31,
+        "distinct_top_level_directory_count": 2,
         "hub_file_count": 2,
         "hub_files": [
           {
-            "filepath": "docs/storage-and-execution-view-semantics.md",
-            "fan_in_count": 7,
+            "filepath": "crates/giwri-exec/src/exec_records.rs",
+            "fan_in_count": 4,
             "directory_span": 1
           },
           {
             "filepath": "crates/giwri-exec/src/lib.rs",
-            "fan_in_count": 5,
-            "directory_span": 2
+            "fan_in_count": 4,
+            "directory_span": 1
           }
         ]
       },
@@ -152,7 +156,7 @@
       "planner_retry_count": 0,
       "planner_failed": false,
       "shard_plan": null,
-      "estimated_review_tokens": 177760,
+      "estimated_review_tokens": 160528,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -163,28 +167,18 @@
         "fanout_hub_file_threshold": 2
       },
       "fanout": {
-        "changed_file_count": 25,
-        "distinct_top_level_directory_count": 4,
-        "hub_file_count": 4,
+        "changed_file_count": 30,
+        "distinct_top_level_directory_count": 6,
+        "hub_file_count": 2,
         "hub_files": [
           {
-            "filepath": "packaging/apparmor/giwri-sandbox-helper",
-            "fan_in_count": 4,
+            "filepath": "crates/giwri-sandbox/Cargo.toml",
+            "fan_in_count": 6,
             "directory_span": 3
           },
           {
-            "filepath": "agent-plans/2026-08-27-m2-sandbox-spike-report.md",
-            "fan_in_count": 4,
-            "directory_span": 2
-          },
-          {
-            "filepath": "docs/execution-sandbox-isolation.md",
-            "fan_in_count": 4,
-            "directory_span": 2
-          },
-          {
-            "filepath": "docs/packaging-and-host-integration.md",
-            "fan_in_count": 4,
+            "filepath": "crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs",
+            "fan_in_count": 5,
             "directory_span": 2
           }
         ]
@@ -201,7 +195,7 @@
       "planner_retry_count": 0,
       "planner_failed": false,
       "shard_plan": null,
-      "estimated_review_tokens": 103319,
+      "estimated_review_tokens": 212787,
       "thresholds": {
         "pre_read_max_tokens": 65620,
         "rod_max_tokens": 100000,
@@ -212,19 +206,69 @@
         "fanout_hub_file_threshold": 2
       },
       "fanout": {
-        "changed_file_count": 12,
-        "distinct_top_level_directory_count": 4,
-        "hub_file_count": 2,
+        "changed_file_count": 44,
+        "distinct_top_level_directory_count": 7,
+        "hub_file_count": 12,
         "hub_files": [
           {
-            "filepath": "DEFERRED.md",
-            "fan_in_count": 5,
+            "filepath": "scripts/architecture-check.sh",
+            "fan_in_count": 19,
             "directory_span": 4
           },
           {
-            "filepath": "scripts/architecture-check.sh",
+            "filepath": "DEFERRED.md",
+            "fan_in_count": 17,
+            "directory_span": 5
+          },
+          {
+            "filepath": "scripts/architecture-check.test.sh",
+            "fan_in_count": 11,
+            "directory_span": 2
+          },
+          {
+            "filepath": "Cargo.toml",
+            "fan_in_count": 9,
+            "directory_span": 2
+          },
+          {
+            "filepath": "docs/roadmap.md",
+            "fan_in_count": 8,
+            "directory_span": 3
+          },
+          {
+            "filepath": "agent-plans/2026-08-27-m2-sandbox-spike-report.md",
+            "fan_in_count": 7,
+            "directory_span": 3
+          },
+          {
+            "filepath": "agent-plans/2026-08-27-m2-durability-conformance-report.md",
             "fan_in_count": 4,
             "directory_span": 3
+          },
+          {
+            "filepath": "docs/engineering-rules.md",
+            "fan_in_count": 4,
+            "directory_span": 3
+          },
+          {
+            "filepath": "docs/technical-spec.md",
+            "fan_in_count": 4,
+            "directory_span": 3
+          },
+          {
+            "filepath": "CLAUDE.md",
+            "fan_in_count": 4,
+            "directory_span": 2
+          },
+          {
+            "filepath": ".code-review/workspace-plans-and-verification/maintainability.json",
+            "fan_in_count": 4,
+            "directory_span": 1
+          },
+          {
+            "filepath": "Cargo.lock",
+            "fan_in_count": 4,
+            "directory_span": 1
           }
         ]
       },

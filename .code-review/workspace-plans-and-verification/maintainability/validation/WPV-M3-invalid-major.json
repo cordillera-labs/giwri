@@ -1,0 +1,7 @@
+{
+  "claim_id": "WPV-M3",
+  "verdict": "invalid",
+  "severity": "major",
+  "title": "Roadmap declares M2 implemented despite documented unfulfilled gates",
+  "analysis": "The underlying concern does not hold because the M2 section explicitly distinguishes implemented code from validated guarantees and documents the three open gates. It states that resource and concurrency ceilings are not wired, native unprivileged sandbox operation remains unvalidated, and device-level power-loss validation remains open. It then directs readers to DEFERRED.md and says to treat M2 as implemented-and-unit-covered rather than fully validated until those gaps are closed or removed from scope. The roadmap therefore does not present the unvalidated guarantees as complete; its wording qualifies implementation status and identifies the release-readiness limitations directly."
+}

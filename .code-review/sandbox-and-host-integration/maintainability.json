@@ -1,15 +1,15 @@
 {
   "subsystem": "Sandbox and Host Integration",
   "specialization": "Maintainability & Patterns",
-  "summary": "The implementation has a coherent protocol and typed failure vocabulary. It also adds direct Linux isolation dependencies, increasing the crate's supply-chain and platform-specific build surface.",
+  "summary": "The new sandbox crate introduces Linux-specific third-party dependencies for the namespace and Landlock mechanisms. They are relevant, but add build and supply-chain surface that should be tracked explicitly.",
   "findings": [
     {
       "claim_id": "SHI-M1",
-      "title": "[New Dependency] Adds direct landlock and nix dependencies",
+      "title": "[New Dependency] Adds landlock and nix to the Linux build",
       "severity": "Minor",
-      "location": "crates/giwri-sandbox/Cargo.toml:20",
-      "description": "This change introduces direct dependencies on the external `landlock` and `nix` crates for the new sandbox implementation. They are appropriately target-gated, but they add Linux-specific supply-chain, version-resolution, and build maintenance surface to the workspace. The addition should be tracked independently, including verification that the workspace-pinned versions and enabled features are intentional for the supported MSRV and kernels.",
-      "suggestion": "Record the dependency additions in the project's dependency policy/review process, keep versions and features explicitly pinned through the workspace, and add CI coverage for Linux builds with the required APIs and non-Linux builds where these dependencies must not be compiled."
+      "location": "crates/giwri-sandbox/Cargo.toml",
+      "description": "This change introduces the external landlock and nix crates to implement Landlock, namespaces, mounts, resource limits, signals, and process supervision. These are directly relevant dependencies, but they expand the supply-chain, licensing, and platform-build surface of the workspace; the new crate also adds tempfile as a development dependency. The assigned file does not show dependency-specific compatibility checks beyond the portable target check.",
+      "suggestion": "Record the dependency versions and supported Linux API ranges in the dependency policy and lockfile review, audit the crates and transitive graph, and keep the Linux-only gating and CI checks as release verification."
     }
   ]
 }

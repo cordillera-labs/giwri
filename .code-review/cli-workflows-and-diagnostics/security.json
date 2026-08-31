@@ -1,6 +1,6 @@
 {
   "subsystem": "CLI Workflows and Diagnostics",
   "specialization": "Security",
-  "summary": "No security finding was identified in the visible changed files. The unsandboxed execution mode is explicit and the default path refuses when isolation is unavailable.",
+  "summary": "No additional CLI-local security findings were identified in the supplied content. Sandbox trust and host-integration behavior are outside this lens's authoritative supplied files and are covered by the dedicated sandbox subsystem review.",
   "findings": []
 }

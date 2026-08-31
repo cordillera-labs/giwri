@@ -1,0 +1,7 @@
+{
+  "claim_id": "WPV-M5",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "Canonical review skill is resolved from an external sibling path",
+  "analysis": "The repository's canonical review-skill entry is a symlink whose target is ../../../corpbook_records/.agents/skills/code-review. From .agents/skills/code-review, that target resolves outside the repository, and .claude/skills/code-review is only a forwarding symlink to the externalized canonical entry. Therefore a clean or isolated checkout that does not also provide the corpbook_records sibling cannot resolve the prescribed review skill. When the sibling is present, the workflow content and any referenced scripts are mutable independently of this repository commit, so the review boundary and results are not reproducible from the reviewed tree alone. This is a real repository-process and verification-integrity issue, and major severity is appropriate because it can prevent required review automation from running or silently substitute externally changed instructions. The skill should be vendored into the repository or supplied as an explicitly pinned, integrity-checked dependency, with a clean-checkout validation that reports missing provisioning clearly."
+}

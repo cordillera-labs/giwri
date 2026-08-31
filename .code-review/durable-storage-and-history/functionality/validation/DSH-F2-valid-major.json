@@ -1,0 +1,7 @@
+{
+  "claim_id": "DSH-F2",
+  "verdict": "valid",
+  "severity": "major",
+  "title": "The decoder accepts non-canonical object member order",
+  "analysis": "The concern is valid. `BodyWriter` constructs objects through `CanonicalJson::object_of_distinct_members`, so emitted object members are canonically ordered. In contrast, `BodyReader::body` parses with `Scanner::object`, which checks syntax and duplicate names but never compares each member name with the preceding name or otherwise enforces RFC 8785 ordering. It then stores members in input order, and `BodyReader` claims them by name via `position`, so reordering top-level members does not affect decoding. Nested objects have the same behavior because `Scanner::value` recursively calls `object()` and `BodyReader::nested` preserves the resulting member list without a canonicality check. The existing checks for duplicate members, number spellings, escapes, and array ordering do not address object member order. Consequently, a syntactically valid closed body can be accepted in bytes different from the canonical bytes emitted by the writer, allowing distinct byte representations and therefore distinct content digests for the same decoded record semantics. Decoding should either enforce RFC 8785 member ordering recursively or canonicalize the parsed closed value and require an exact byte-for-byte match before returning it. Major severity is appropriate because this undermines the stated canonical-byte and content-identity invariant across persisted history records."
+}

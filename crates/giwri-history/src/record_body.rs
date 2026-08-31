@@ -419,7 +419,8 @@ impl BodyReader {
     /// # Errors
     ///
     /// Returns [`HistoryErrorKind::MalformedRecordBytes`] when `bytes` are not
-    /// the closed canonical shape, [`HistoryErrorKind::DuplicateRecordMember`]
+    /// the closed canonical shape — RFC 8785 member order included —
+    /// [`HistoryErrorKind::DuplicateRecordMember`]
     /// when a member name repeats, and
     /// [`HistoryErrorKind::MalformedMemberValue`] when the layout marker is not
     /// the version this build encodes.
@@ -583,11 +584,27 @@ impl Scanner<'_> {
             let name = self.string()?;
             self.expect(':')?;
             let value = self.value()?;
-            if members.iter().any(|(member, _)| *member == name) {
-                return Err(HistoryError::new(
-                    format!("{}:{name}", self.location),
-                    HistoryErrorKind::DuplicateRecordMember(name),
-                ));
+            // RFC 8785 sorts member names by the UTF-16 code units of the
+            // unescaped name — not by UTF-8 bytes, which order the
+            // supplementary planes differently — so each name must sort
+            // strictly after the one before it. Equality is the duplicate
+            // I-JSON forbids; any other descent is a second byte spelling of
+            // one canonical body, and must not decode.
+            if let Some((previous, _)) = members.last() {
+                match previous.encode_utf16().cmp(name.encode_utf16()) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => {
+                        return Err(HistoryError::new(
+                            format!("{}:{name}", self.location),
+                            HistoryErrorKind::DuplicateRecordMember(name),
+                        ));
+                    }
+                    std::cmp::Ordering::Greater => {
+                        return Err(self.malformed(format!(
+                            "the member '{name}' is not in canonical RFC 8785 member order"
+                        )));
+                    }
+                }
             }
             members.push((name, value));
             if self.eat('}') {
@@ -1123,7 +1140,7 @@ mod tests {
 
     #[test]
     fn an_unclaimed_member_is_rejected_when_the_object_closes() {
-        let mut reader = read(&marked(r#""name":"ci","mood":"grim","#)).expect("reads");
+        let mut reader = read(&marked(r#""mood":"grim","name":"ci","#)).expect("reads");
         assert_eq!(reader.text("name").expect("name"), "ci");
 
         let error = reader.finish().expect_err("'mood' was never claimed");
@@ -1153,7 +1170,7 @@ mod tests {
 
     #[test]
     fn a_member_of_the_wrong_shape_names_both_shapes() {
-        let body = marked(r#""name":["ci"],"parents":"one","count":{},"nest":7,"#);
+        let body = marked(r#""count":{},"name":["ci"],"nest":7,"parents":"one","#);
         let mut reader = read(&body).expect("reads");
 
         let cases = [
@@ -1269,7 +1286,7 @@ mod tests {
 
     #[test]
     fn structurally_valid_but_empty_shapes_still_read() {
-        let mut reader = read(&marked(r#""parents":[],"inner":{},"#)).expect("reads");
+        let mut reader = read(&marked(r#""inner":{},"parents":[],"#)).expect("reads");
         assert_eq!(
             reader.list("parents").expect("parents"),
             Vec::<String>::new()
@@ -1292,6 +1309,50 @@ mod tests {
         assert_eq!(
             error.kind(),
             &HistoryErrorKind::DuplicateRecordMember("name".to_owned())
+        );
+    }
+
+    /// RFC 8785 fixes member order, so a reordering of the same members is a
+    /// second byte spelling of one body and must not decode.
+    #[test]
+    fn members_out_of_canonical_order_are_rejected_while_reading() {
+        // Top-level members ascend strictly.
+        assert_eq!(
+            reason_of(br#"{"name":"a","alpha":"b","schema":1}"#),
+            HistoryErrorKind::MalformedRecordBytes(
+                "the member 'alpha' is not in canonical RFC 8785 member order".to_owned()
+            )
+        );
+        // A nested object meets the same rule.
+        assert_eq!(
+            reason_of(br#"{"inner":{"b":"x","a":"y"},"schema":1}"#),
+            HistoryErrorKind::MalformedRecordBytes(
+                "the member 'a' is not in canonical RFC 8785 member order".to_owned()
+            )
+        );
+        // A canonically ordered body still reads.
+        read(&marked(r#""alpha":"b","name":"a","#)).expect("canonical order reads");
+    }
+
+    /// JCS sorts member names by UTF-16 code units of the unescaped name,
+    /// which differs from byte order for supplementary-plane characters:
+    /// U+10000 encodes as UTF-16 0xD800 0xDC00 and sorts before U+FF61
+    /// (0xFF61), although its UTF-8 bytes sort after. Record member names are
+    /// the fixed ASCII vocabulary, so the divergence is pinned at the scanner.
+    #[test]
+    fn member_order_is_utf16_code_unit_order_not_byte_order() {
+        let canonical = "{\"schema\":1,\"\u{10000}\":\"a\",\"\u{FF61}\":\"b\"}";
+        BodyReader::body("grimoire:one", canonical.as_bytes())
+            .expect("canonical UTF-16 member order reads");
+
+        let byte_ordered = "{\"schema\":1,\"\u{FF61}\":\"b\",\"\u{10000}\":\"a\"}";
+        let refused = BodyReader::body("grimoire:one", byte_ordered.as_bytes())
+            .expect_err("UTF-8 byte order is not the canonical member order");
+        assert_eq!(
+            refused.kind(),
+            &HistoryErrorKind::MalformedRecordBytes(
+                "the member '\u{10000}' is not in canonical RFC 8785 member order".to_owned()
+            )
         );
     }
 
@@ -1703,7 +1764,7 @@ mod tests {
         );
         assert_eq!(read_source(&mut empty, "source").expect("absent"), None);
 
-        let mut bad = read(&marked(r#""source":{"origin":""},"#)).expect("reads");
+        let mut bad = read(br#"{"schema":1,"source":{"origin":""}}"#).expect("reads");
         assert_eq!(
             read_source(&mut bad, "source")
                 .expect_err("an empty origin is not recordable")

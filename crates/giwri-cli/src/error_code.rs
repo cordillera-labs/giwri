@@ -181,6 +181,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::ExecutionRuntimeUnavailable(_) => "execution_runtime_unavailable",
         ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
         ExecErrorKind::ExecutionUnobserved(_) => "execution_unobserved",
+        ExecErrorKind::EventStream(_) => "event_stream_failed",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
         ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
         ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
@@ -876,6 +877,10 @@ mod tests {
             (
                 ExecErrorKind::ExecutionUnobserved(String::new()),
                 "execution_unobserved",
+            ),
+            (
+                ExecErrorKind::EventStream(String::new()),
+                "event_stream_failed",
             ),
             (
                 ExecErrorKind::SandboxUnavailable(String::new()),
