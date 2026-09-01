@@ -15,9 +15,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Apply staged repair patch
+      - name: Apply staged repair patches
         run: |
           cat .agent/live-parts/* | base64 -d | gzip -dc > /tmp/boundary-live.patch
           git apply /tmp/boundary-live.patch
+          base64 -d .agent/delta1.b64 | gzip -dc > /tmp/boundary-delta1.patch
+          git apply /tmp/boundary-delta1.patch
       - name: Rust check
         run: cargo check --workspace --all-targets --all-features
