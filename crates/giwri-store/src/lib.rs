@@ -109,7 +109,8 @@ pub use content_index::{
     ContentRepresentation, MemoryContentIndex, render_hex as render_content_id,
 };
 pub use content_resolution::{
-    rebuild_local_content_index, resolve_content_ref, verify_local_content_index,
+    ContentIndexRecovery, rebuild_local_content_index, recover_local_content_index,
+    resolve_content_ref, verify_local_content_index,
 };
 pub use crash_conformance::{
     CrashCase, CrashConformanceReport, CrashOutcome, CrashProject, InterruptedAt, OpenProject,

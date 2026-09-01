@@ -5,6 +5,17 @@
 //! whole-object placement in every known digest domain, verifies any candidate,
 //! and repairs the index. Recovery can rebuild the table from the enumerable
 //! local object layout for the same reason.
+//!
+//! Reopening recovery ([`recover_local_content_index`]) distinguishes the two
+//! ways an index can disagree with the layout, because they mean different
+//! things. An index that is merely *behind* — every entry it holds agrees with
+//! the deterministic placement, and some placements are unindexed — is exactly
+//! the residue an interruption between object install and index install
+//! leaves, so recovery rebuilds it. An index that *asserts* something the
+//! layout contradicts is not crash residue at all; recovery leaves it in place
+//! for [`verify_local_content_index`] to report as a metadata defect, because
+//! silently rewriting a contradicted claim would hide the evidence that
+//! something other than a crash wrote it.
 
 use crate::content::{ContentStore, digest_from_physical_identity};
 use crate::content_index::{ContentDescriptor, ContentIndex};
@@ -58,11 +69,26 @@ pub fn resolve_content_ref<P: PhysicalObjectStore>(
         }
     }
 
-    match found.as_slice() {
+    adopt_probe_outcome(&key, stale, &found, index)
+}
+
+/// Adopts what the deterministic-placement probe proved about one bare key.
+///
+/// Split from [`resolve_content_ref`] so the collision refusal is a body a
+/// test can reach directly: two verified values sharing 256 identical bits
+/// under two derivation contexts is a state honest hashing cannot stage, and
+/// a refusal that cannot be shown to fire has not been tested.
+fn adopt_probe_outcome(
+    key: &str,
+    stale: bool,
+    found: &[ContentDescriptor],
+    index: &dyn ContentIndex,
+) -> StoreResult<ContentDescriptor> {
+    match found {
         [] => Err(StoreError::new(key, StoreErrorKind::MissingContent)),
         [descriptor] => {
             if stale {
-                index.discard(&key)?;
+                index.discard(key)?;
             }
             index.install(descriptor)?;
             Ok(descriptor.clone())
@@ -138,16 +164,103 @@ pub fn verify_local_content_index(
     Ok(defects)
 }
 
-fn descriptors_from_local_objects(
+/// What reopening recovery found the rebuildable index to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentIndexRecovery {
+    /// Every deterministic placement is indexed and every entry agrees.
+    Validated {
+        /// How many entries the validated index holds.
+        entries: usize,
+    },
+    /// The index held nothing the layout contradicts but had not learned
+    /// every placement — the residue an interruption between object install
+    /// and index install leaves — so it was rebuilt from the verified layout.
+    Rebuilt {
+        /// How many entries the rebuilt index holds.
+        entries: usize,
+    },
+    /// The index asserts something the layout contradicts, or holds metadata
+    /// this build cannot decode. That is not crash residue, so recovery
+    /// touches nothing and leaves the evidence for
+    /// [`verify_local_content_index`] to report.
+    Diverged {
+        /// How many deterministic placements the layout holds.
+        placements: usize,
+    },
+}
+
+/// Recovers the rebuildable content index of a reopened local store.
+///
+/// Validation is against the deterministic placement alone and reads no
+/// object bytes: the index is lookup metadata, never evidence about content,
+/// and content verification stays where it lives — the ordinary verified
+/// [`ContentStore::load`] and the exhaustive walks composed over it. Only a
+/// rebuild reads values, because replacing metadata is only done from objects
+/// that verify.
+///
+/// # Errors
+///
+/// Returns a store-integrity failure when enumeration finds an identity that
+/// is not a deterministic content placement, when a rebuild's read finds
+/// content that does not verify, or when the index backend cannot answer.
+pub fn recover_local_content_index(
+    content: &ContentStore<LocalObjectStore>,
+    index: &dyn ContentIndex,
+) -> StoreResult<ContentIndexRecovery> {
+    let expected = placement_descriptors(content)?;
+    let actual = match index.enumerate() {
+        Ok(actual) => actual,
+        Err(error) if matches!(error.kind(), StoreErrorKind::UnexpectedRegistryEntry(_)) => {
+            return Ok(ContentIndexRecovery::Diverged {
+                placements: expected.len(),
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    let known: BTreeMap<String, &ContentDescriptor> = expected
+        .iter()
+        .map(|descriptor| (descriptor.key(), descriptor))
+        .collect();
+    if actual
+        .iter()
+        .any(|entry| known.get(&entry.key()) != Some(&entry))
+    {
+        return Ok(ContentIndexRecovery::Diverged {
+            placements: expected.len(),
+        });
+    }
+    if actual.len() == expected.len() {
+        return Ok(ContentIndexRecovery::Validated {
+            entries: expected.len(),
+        });
+    }
+    let entries = rebuild_local_content_index(content, index)?;
+    Ok(ContentIndexRecovery::Rebuilt { entries })
+}
+
+/// Every descriptor the deterministic local whole-object layout implies, in
+/// key order, derived from placement alone without reading any value.
+fn placement_descriptors(
     content: &ContentStore<LocalObjectStore>,
 ) -> StoreResult<Vec<ContentDescriptor>> {
     let mut descriptors = Vec::new();
     for object in content.physical_objects().stored_identities()? {
         let digest = digest_from_physical_identity(&object)?;
-        content.load(&digest)?;
         descriptors.push(ContentDescriptor::whole(digest));
     }
     descriptors.sort_by_key(ContentDescriptor::key);
+    Ok(descriptors)
+}
+
+/// As [`placement_descriptors`], with every value read through the one
+/// verified load before its descriptor is trusted for replacement metadata.
+fn descriptors_from_local_objects(
+    content: &ContentStore<LocalObjectStore>,
+) -> StoreResult<Vec<ContentDescriptor>> {
+    let descriptors = placement_descriptors(content)?;
+    for descriptor in &descriptors {
+        content.load(&descriptor.digest())?;
+    }
     Ok(descriptors)
 }
 
@@ -297,5 +410,223 @@ mod tests {
         content
             .load(&ContentDigest::compute(DigestDomain::FileContent, b"file"))
             .expect("the immutable content still verifies");
+    }
+
+    #[test]
+    fn recovery_validates_an_index_that_agrees_with_the_layout() {
+        let (root, content) = project();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+        assert_eq!(
+            recover_local_content_index(&content, &index).unwrap(),
+            ContentIndexRecovery::Validated { entries: 0 },
+            "an empty layout and an empty index already agree"
+        );
+
+        let preserved = content
+            .preserve(DigestDomain::FileContent, b"indexed on preserve")
+            .unwrap();
+        index
+            .install(&ContentDescriptor::whole(preserved.digest()))
+            .unwrap();
+        assert_eq!(
+            recover_local_content_index(&content, &index).unwrap(),
+            ContentIndexRecovery::Validated { entries: 1 }
+        );
+    }
+
+    #[test]
+    fn recovery_rebuilds_the_index_a_crash_between_object_and_index_install_left() {
+        let root = TempDir::new().unwrap();
+        let index: Arc<DurableContentIndex> =
+            Arc::new(DurableContentIndex::create(root.path()).unwrap());
+        let observer = Arc::new(RecordingDurability::aborting_at(
+            FailPoint::BeforeAcknowledgement,
+        ));
+        let observation = DurabilityObservation::by(observer);
+        let objects = LocalObjectStore::observed_by(root.path(), observation.clone()).unwrap();
+        let interrupted = ContentStore::observed_by(objects, observation).with_index(index.clone());
+        interrupted
+            .preserve(DigestDomain::FileContent, b"durable but unindexed")
+            .expect_err("the interruption lands after the barrier, before the index");
+        assert!(
+            index.enumerate().unwrap().is_empty(),
+            "the crash window leaves a durable value the index never learned"
+        );
+
+        let reopened = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        assert_eq!(
+            recover_local_content_index(&reopened, index.as_ref()).unwrap(),
+            ContentIndexRecovery::Rebuilt { entries: 1 }
+        );
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"durable but unindexed");
+        assert_eq!(
+            index.lookup(&render_hex(digest.bytes())).unwrap(),
+            Some(ContentDescriptor::whole(digest))
+        );
+        assert!(
+            verify_local_content_index(&reopened, index.as_ref())
+                .unwrap()
+                .is_empty(),
+            "the rebuilt index agrees with the layout"
+        );
+    }
+
+    #[test]
+    fn recovery_leaves_a_contradicted_entry_for_verify_to_report() {
+        let (root, content) = project();
+        let preserved = content
+            .preserve(DigestDomain::Tree, b"contradicted")
+            .unwrap();
+        let imposter = ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+            DigestDomain::FileContent,
+            *preserved.digest().bytes(),
+        ));
+        let index = DurableContentIndex::create(root.path()).unwrap();
+        index.install(&imposter).unwrap();
+
+        assert_eq!(
+            recover_local_content_index(&content, &index).unwrap(),
+            ContentIndexRecovery::Diverged { placements: 1 }
+        );
+        assert_eq!(
+            index.lookup(&imposter.key()).unwrap(),
+            Some(imposter.clone()),
+            "recovery rewrote nothing: a contradicted claim is evidence, not residue"
+        );
+        let defects = verify_local_content_index(&content, &index).unwrap();
+        assert_eq!(defects.len(), 1, "{defects:?}");
+        assert!(
+            defects[0].contains("disagrees with immutable storage"),
+            "{defects:?}"
+        );
+        content
+            .load(&preserved.digest())
+            .expect("the content itself still verifies; only its lookup metadata lies");
+    }
+
+    #[test]
+    fn recovery_leaves_a_stale_entry_for_verify_to_report() {
+        let (root, content) = project();
+        let kept = content
+            .preserve(DigestDomain::FileContent, b"kept")
+            .unwrap();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+        index
+            .install(&ContentDescriptor::whole(kept.digest()))
+            .unwrap();
+        let stale = ContentDescriptor::whole(ContentDigest::compute(
+            DigestDomain::FileContent,
+            b"never preserved here",
+        ));
+        index.install(&stale).unwrap();
+
+        assert_eq!(
+            recover_local_content_index(&content, &index).unwrap(),
+            ContentIndexRecovery::Diverged { placements: 1 }
+        );
+        let defects = verify_local_content_index(&content, &index).unwrap();
+        assert_eq!(defects.len(), 1, "{defects:?}");
+        assert!(defects[0].contains("stale entry"), "{defects:?}");
+    }
+
+    #[test]
+    fn recovery_reports_undecodable_index_metadata_as_divergence() {
+        let (root, content) = project();
+        content
+            .preserve(DigestDomain::FileContent, b"sound value")
+            .unwrap();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+        index
+            .corrupt_raw(&"a".repeat(64), "{\"descriptor_version\":999}")
+            .unwrap();
+
+        assert_eq!(
+            recover_local_content_index(&content, &index).unwrap(),
+            ContentIndexRecovery::Diverged { placements: 1 },
+            "metadata this build cannot decode is divergence, never something to read past"
+        );
+    }
+
+    #[test]
+    fn recovery_propagates_an_index_that_cannot_be_read_at_all() {
+        /// An index whose enumeration refuses outright, so the propagation of
+        /// a backend failure is exercised rather than inferred.
+        #[derive(Debug)]
+        struct UnreadableIndex;
+
+        impl ContentIndex for UnreadableIndex {
+            fn install(&self, _descriptor: &ContentDescriptor) -> StoreResult<()> {
+                Ok(())
+            }
+
+            fn lookup(&self, _key: &str) -> StoreResult<Option<ContentDescriptor>> {
+                Ok(None)
+            }
+
+            fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
+                Err(StoreError::new(
+                    "content-index",
+                    StoreErrorKind::UnreadableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn discard(&self, _key: &str) -> StoreResult<()> {
+                Ok(())
+            }
+
+            fn clear(&self) -> StoreResult<()> {
+                Ok(())
+            }
+        }
+
+        let (_root, content) = project();
+        let refused = recover_local_content_index(&content, &UnreadableIndex).unwrap_err();
+        assert!(
+            matches!(refused.kind(), StoreErrorKind::UnreadableRecordRegistry(_)),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_probe_error_that_is_not_absence_reaches_the_caller() {
+        let (root, content) = project();
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"the honest value");
+        content
+            .physical_objects()
+            .put_if_absent(
+                &crate::content::physical_identity(&digest),
+                b"planted damage",
+            )
+            .unwrap();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+
+        let reference: ContentRef = render_hex(digest.bytes()).parse().unwrap();
+        let error = resolve_content_ref(&content, &index, reference).unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::ContentDigestMismatch);
+        assert!(
+            index.enumerate().unwrap().is_empty(),
+            "a probe that could not verify installs nothing"
+        );
+    }
+
+    #[test]
+    fn two_verified_domains_for_one_key_are_an_identity_conflict_not_a_choice() {
+        let index = MemoryContentIndex::new();
+        let file = ContentDigest::compute(DigestDomain::FileContent, b"colliding bits");
+        let found = vec![
+            ContentDescriptor::whole(file),
+            ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+                DigestDomain::Tree,
+                *file.bytes(),
+            )),
+        ];
+
+        let error =
+            adopt_probe_outcome(&render_hex(file.bytes()), false, &found, &index).unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::ObjectIdentityConflict);
+        assert!(
+            index.enumerate().unwrap().is_empty(),
+            "a collision is surfaced, never settled by installing one claimant"
+        );
     }
 }
