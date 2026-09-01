@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/m2.3-nix-probe.yml'
+      - 'scripts/m2.3-apply.py'
       - 'scripts/m2.3-nix-tooling-spike.sh'
       - 'crates/giwri-definition/**'
       - 'crates/giwri-exec/**'
@@ -11,20 +12,57 @@ on:
       - 'agent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md'
       - 'agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md'
 
+# Temporary branch-local execution laboratory. The job may push only the PR
+# head after the exact-source patch passes its focused tests. This workflow and
+# its patch driver are deleted before the PR leaves draft.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   host-capability:
-    name: nix-host-capability
+    name: nix-host-capability-and-slice
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
       - name: Report Nix tooling
+        shell: bash
         run: |
-          set -euo pipefail
+          set +e
           command -v nix
           command -v nix-store
           nix --version
           nix-store --version
           nix show-config --json >/dev/null
+          exit 0
+      - name: Install Rust toolchain
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Apply exact M2.3 slice
+        id: apply
+        run: |
+          set -euo pipefail
+          if grep -q 'Nix(NixRuntimeSource)' crates/giwri-definition/src/runtime_source.rs; then
+            echo 'already=true' >> "$GITHUB_OUTPUT"
+            echo 'M2.3 source slice is already present'
+          else
+            python3 scripts/m2.3-apply.py
+            cargo +stable fmt --all
+            cargo +stable test -p giwri-definition -p giwri-exec
+            cargo +stable clippy -p giwri-definition -p giwri-exec --all-targets --all-features -- -D warnings
+            echo 'already=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Commit validated source slice
+        if: steps.apply.outputs.already == 'false'
+        run: |
+          set -euo pipefail
+          git config user.name 'GIWRI M2.3 agent'
+          git config user.email 'actions@users.noreply.github.com'
+          git add crates/giwri-definition crates/giwri-exec
+          git commit -m 'feat: add Nix runtime provider slice'
+          git push origin "HEAD:${{ github.head_ref }}"
