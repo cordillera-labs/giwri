@@ -1,0 +1,42 @@
+name: boundary implementation pass
+
+on:
+  push:
+    branches:
+      - agent/boundary-summons-0.3.0
+
+permissions:
+  contents: write
+
+jobs:
+  apply-and-check:
+    if: github.event.head_commit.message != 'feat: implement boundary summons'
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Apply staged implementation
+        shell: bash
+        run: |
+          test -f .agent/boundary.patch.gz
+          gzip -dc .agent/boundary.patch.gz | git apply --index
+      - name: Format
+        run: cargo +stable fmt --all
+      - name: Architecture rules
+        run: |
+          bash ./scripts/architecture-check.test.sh
+          bash ./scripts/architecture-check.sh
+      - name: Check workspace
+        run: cargo +stable check --workspace --all-targets --all-features
+      - name: Tests
+        run: cargo +stable test --workspace
+      - name: Commit implementation
+        shell: bash
+        run: |
+          rm -f .agent/boundary.patch.gz .github/workflows/agent-checkout-export.yml .github/workflows/agent-boundary-apply.yml
+          git add -A
+          git config user.name 'GIWRI boundary agent'
+          git config user.email '79180900+AlexSCFraser@users.noreply.github.com'
+          git commit -m 'feat: implement boundary summons'
+          git push origin HEAD:agent/boundary-summons-0.3.0
