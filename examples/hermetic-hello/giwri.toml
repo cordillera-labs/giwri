@@ -1,4 +1,4 @@
-giwri_schema = "0.2.3"
+giwri_schema = "0.3.0"
 
 [project]
 name = "hermetic-hello"

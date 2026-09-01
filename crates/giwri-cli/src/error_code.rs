@@ -92,6 +92,14 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnexpectedRecordKind { .. } => "unexpected_record_kind",
         DefinitionErrorKind::DuplicateTrackedPath { .. } => "duplicate_tracked_path",
         DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",
+        DefinitionErrorKind::MissingCommandSlotPath(_) => "missing_command_slot_path",
+        DefinitionErrorKind::MissingSummonKind => "missing_summon_kind",
+        DefinitionErrorKind::ConflictingSummonKind => "conflicting_summon_kind",
+        DefinitionErrorKind::CommandFieldOnBoundarySummon => "command_field_on_boundary_summon",
+        DefinitionErrorKind::CaptureSlotCardinality => "capture_slot_cardinality",
+        DefinitionErrorKind::CaptureSlotPath => "capture_slot_path",
+        DefinitionErrorKind::CaptureSlotKind => "capture_slot_kind",
+        DefinitionErrorKind::PublishHasSlots => "publish_has_slots",
     }
 }
 
@@ -128,6 +136,8 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::OverlappingInputTargets { .. } => "overlapping_input_targets",
         GraphErrorKind::ContradictoryScopes { .. } => "contradictory_scopes",
         GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
+        GraphErrorKind::EvidenceProducerIsNotAWaking(_) => "evidence_producer_is_not_a_waking",
+        GraphErrorKind::CollectionCannotBePublished(_) => "collection_cannot_be_published",
     }
 }
 
@@ -650,7 +660,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

@@ -435,7 +435,7 @@ mod tests {
 
     fn config(capture: &str) -> ProjectConfig {
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n{capture}"
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n{capture}"
         ))
         .expect("the fixture configuration parses")
     }

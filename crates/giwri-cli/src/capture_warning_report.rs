@@ -41,7 +41,7 @@ mod tests {
 
     fn config(text: &str) -> ProjectConfig {
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n{text}"
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n{text}"
         ))
         .unwrap()
     }

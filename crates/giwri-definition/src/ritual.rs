@@ -17,7 +17,7 @@ use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::runtime_source::{OciReference, OciRuntimeSource, RuntimeSource};
-use crate::scope::ViewPath;
+use crate::scope::{CapturePattern, ViewPath};
 use crate::secret_requirement::{
     EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
     secret_path_variable,
@@ -205,7 +205,7 @@ impl fmt::Display for Capability {
 /// no Runtime-definition identity can hold one.
 ///
 /// `source` is the Runtime's optional declared provider source (Milestone 2.2
-/// O1, `giwri_schema = "0.2.3"`): a tagged table naming which provider
+/// O1, `giwri_schema = "0.3.0"`): a tagged table naming which provider
 /// realizes this Runtime's userspace and that provider's own reference. A
 /// Runtime with no `source` keeps meaning today's bootstrap/host realization,
 /// unchanged. See [`RuntimeSource`].
@@ -449,25 +449,18 @@ impl Keyword for AccessMode {
     }
 }
 
-/// The closed five filesystem binding kinds.
+/// The closed four filesystem binding kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BindingKind {
     Read,
     Edit,
     Create,
     Scratch,
-    Effect,
 }
 
 impl BindingKind {
     /// Every declarable binding kind, in the order the vocabulary is stated.
-    const ALL: [Self; 5] = [
-        Self::Read,
-        Self::Edit,
-        Self::Create,
-        Self::Scratch,
-        Self::Effect,
-    ];
+    const ALL: [Self; 4] = [Self::Read, Self::Edit, Self::Create, Self::Scratch];
 
     /// The authored `kind` keyword this binding is written as, and the
     /// spelling every canonical record carries.
@@ -478,7 +471,6 @@ impl BindingKind {
             Self::Edit => "edit",
             Self::Create => "create",
             Self::Scratch => "scratch",
-            Self::Effect => "effect",
         }
     }
 
@@ -493,7 +485,7 @@ impl BindingKind {
 }
 
 impl Keyword for BindingKind {
-    const EXPECTED: &'static str = "\"read\", \"edit\", \"create\", \"scratch\", \"effect\"";
+    const EXPECTED: &'static str = "\"read\", \"edit\", \"create\", \"scratch\"";
 
     fn from_keyword(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.keyword() == value)
@@ -579,17 +571,17 @@ impl fmt::Display for SlotKind {
 /// the spelling of `path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummonSlot {
-    pub path: ViewPath,
+    pub path: Option<ViewPath>,
     pub kind: SlotKind,
 }
 
 impl SummonSlot {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let path = reader
-            .optional("path")
-            .ok_or_else(|| value.error(DefinitionErrorKind::MissingSlotPath))?
-            .view_path()?;
+        let path = match reader.optional("path") {
+            Some(path) => Some(path.view_path()?),
+            None => None,
+        };
         let kind = reader.required("kind")?.keyword()?;
         reader.finish()?;
         Ok(Self { path, kind })
@@ -682,19 +674,21 @@ pub enum Disposition {
     InputConflicted,
     Abandoned,
     Skipped,
+    PublishAmbiguous,
 }
 
 impl Disposition {
     /// Every terminal disposition an output policy may route, in a fixed
     /// order so that effective-policy iteration never depends on which
     /// classes an author happened to declare.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
         Self::InputConflicted,
         Self::Abandoned,
         Self::Skipped,
+        Self::PublishAmbiguous,
     ];
 
     /// The authored `policy` key that routes this disposition.
@@ -707,6 +701,7 @@ impl Disposition {
             Self::InputConflicted => "input_conflicted",
             Self::Abandoned => "abandoned",
             Self::Skipped => "skipped",
+            Self::PublishAmbiguous => "publish_ambiguous",
         }
     }
 
@@ -749,11 +744,69 @@ impl OutputPolicy {
     }
 }
 
+/// One explicit mutable-filesystem observation performed by the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureSummon {
+    pub source: CapturePattern,
+    pub include: Vec<CapturePattern>,
+    pub exclude: Vec<CapturePattern>,
+}
+
+impl CaptureSummon {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let source = reader.required("source")?.capture_pattern()?;
+        let mut include = Vec::new();
+        if let Some(entry) = reader.optional("include") {
+            for pattern in entry.array()? {
+                include.push(pattern.capture_pattern()?);
+            }
+        }
+        let mut exclude = Vec::new();
+        if let Some(entry) = reader.optional("exclude") {
+            for pattern in entry.array()? {
+                exclude.push(pattern.capture_pattern()?);
+            }
+        }
+        reader.finish()?;
+        Ok(Self {
+            source,
+            include,
+            exclude,
+        })
+    }
+}
+
+/// One safe/create-only publication of an immutable value to project-relative mutable state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishSummon {
+    pub from: SlotRef,
+    pub destination: CapturePattern,
+}
+
+impl PublishSummon {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let from = reader.required("from")?.slot_ref()?;
+        let destination = reader.required("destination")?.capture_pattern()?;
+        reader.finish()?;
+        Ok(Self { from, destination })
+    }
+}
+
+/// Engine-side mutable/immutable boundary transition. Boundary Summons never create a Waking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundarySummon {
+    Capture(CaptureSummon),
+    Publish(PublishSummon),
+}
+
 /// One authored action: a command, its view, its result contract, and its
 /// activation routing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summon {
     pub command: Vec<String>,
+    pub boundary: Option<BoundarySummon>,
     /// `None` selects the settled [`ReusePolicy::Never`] default rather than
     /// declaring it: normalization must be able to tell an omitted field from
     /// an explicitly authored one.
@@ -785,14 +838,41 @@ pub struct Summon {
 }
 
 impl Summon {
+    #[allow(clippy::too_many_lines)]
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
 
-        let command = reader.required("command")?.non_empty_array()?;
-        let command = command
-            .iter()
-            .map(|argument| argument.string().map(str::to_owned))
-            .collect::<Result<Vec<_>>>()?;
+        let command_entry = reader.optional("command");
+        let capture_entry = reader.optional("capture");
+        let publish_entry = reader.optional("publish");
+        let kinds = usize::from(command_entry.is_some())
+            + usize::from(capture_entry.is_some())
+            + usize::from(publish_entry.is_some());
+        if kinds == 0 {
+            return Err(value.error(DefinitionErrorKind::MissingSummonKind));
+        }
+        if kinds != 1 {
+            return Err(value.error(DefinitionErrorKind::ConflictingSummonKind));
+        }
+        let (command, boundary) = if let Some(entry) = command_entry {
+            let command = entry
+                .non_empty_array()?
+                .iter()
+                .map(|argument| argument.string().map(str::to_owned))
+                .collect::<Result<Vec<_>>>()?;
+            (command, None)
+        } else if let Some(entry) = capture_entry {
+            (
+                Vec::new(),
+                Some(BoundarySummon::Capture(CaptureSummon::parse(&entry)?)),
+            )
+        } else {
+            let entry = publish_entry.expect("exactly one Summon kind is present");
+            (
+                Vec::new(),
+                Some(BoundarySummon::Publish(PublishSummon::parse(&entry)?)),
+            )
+        };
 
         let reuse = match reader.optional("reuse") {
             Some(entry) => Some(entry.keyword()?),
@@ -855,9 +935,57 @@ impl Summon {
             }
         }
 
+        match &boundary {
+            None => {
+                for (name, slot) in &slots {
+                    if slot.path.is_none() {
+                        return Err(
+                            value.error(DefinitionErrorKind::MissingCommandSlotPath(name.clone()))
+                        );
+                    }
+                }
+            }
+            Some(BoundarySummon::Capture(_)) => {
+                if reuse.is_some()
+                    || ambiguous_retry.is_some()
+                    || runtime.is_some()
+                    || timeout.is_some()
+                    || !inputs.is_empty()
+                    || !bindings.is_empty()
+                {
+                    return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
+                }
+                if slots.len() != 1 {
+                    return Err(value.error(DefinitionErrorKind::CaptureSlotCardinality));
+                }
+                let slot = slots.values().next().expect("one Capture slot");
+                if slot.path.is_some() {
+                    return Err(value.error(DefinitionErrorKind::CaptureSlotPath));
+                }
+                if slot.kind == SlotKind::Collection {
+                    return Err(value.error(DefinitionErrorKind::CaptureSlotKind));
+                }
+            }
+            Some(BoundarySummon::Publish(_)) => {
+                if reuse.is_some()
+                    || ambiguous_retry.is_some()
+                    || runtime.is_some()
+                    || timeout.is_some()
+                    || !inputs.is_empty()
+                    || !bindings.is_empty()
+                {
+                    return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
+                }
+                if !slots.is_empty() {
+                    return Err(value.error(DefinitionErrorKind::PublishHasSlots));
+                }
+            }
+        }
+
         reader.finish()?;
         Ok(Self {
             command,
+            boundary,
             reuse,
             ambiguous_retry,
             runtime,
@@ -885,11 +1013,13 @@ impl Summon {
     /// grew no second branch for the two ways a Runtime can be selected.
     #[must_use]
     pub fn has_external_effect_authority(&self, runtime: &RuntimeDefinition) -> bool {
-        let effect_binding = self
-            .bindings
-            .iter()
-            .any(|binding| binding.kind == BindingKind::Effect);
-        effect_binding || runtime.grants_external_effect()
+        runtime.grants_external_effect()
+    }
+
+    /// The engine-side boundary transition, if this is not a command Summon.
+    #[must_use]
+    pub const fn boundary(&self) -> Option<&BoundarySummon> {
+        self.boundary.as_ref()
     }
 
     /// The [`AmbiguousRetry`] policy this Summon actually has under `runtime`.
@@ -1126,14 +1256,14 @@ mod tests {
     /// Runtime of its own, for the tests whose subject *is* the Runtime
     /// declaration.
     fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.2.3\"\n[ritual]\n{body}\n");
+        let text = format!("giwri_schema = \"0.3.0\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
         let text = format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
         );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
@@ -1287,7 +1417,6 @@ mod tests {
             "  { kind = \"edit\",    path = \"/workspace/generated/\" },\n",
             "  { kind = \"create\",  path = \"/dist/\" },\n",
             "  { kind = \"scratch\", path = \"/scratch/\" },\n",
-            "  { kind = \"effect\",  path = \"/external/registry\" },\n",
             "]\n"
         ))
         .unwrap();
@@ -1302,7 +1431,6 @@ mod tests {
                 BindingKind::Edit,
                 BindingKind::Create,
                 BindingKind::Scratch,
-                BindingKind::Effect,
             ]
         );
 
@@ -2079,7 +2207,7 @@ mod tests {
         assert_eq!(
             parsed.slots[&name("report")],
             SummonSlot {
-                path: ViewPath::new("/report.json").unwrap(),
+                path: Some(ViewPath::new("/report.json").unwrap()),
                 kind: SlotKind::File,
             }
         );
@@ -2479,7 +2607,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.2.3\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.3.0\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),
@@ -2602,7 +2730,6 @@ mod tests {
             (BindingKind::Edit, "edit"),
             (BindingKind::Create, "create"),
             (BindingKind::Scratch, "scratch"),
-            (BindingKind::Effect, "effect"),
         ] {
             assert_eq!(kind.to_string(), spelling);
         }

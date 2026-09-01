@@ -40,6 +40,10 @@ pub enum GraphErrorKind {
     ExpansionIsNotAValueProducer(SlotRef),
     /// Evidence is retained per Waking, so only a Summon can supply it.
     EvidenceProducerIsNotASummon(Name),
+    /// Boundary Summons are Summons but never create Wakings, so they cannot supply evidence.
+    EvidenceProducerIsNotAWaking(Name),
+    /// Publish accepts one immutable file or tree value, never a collection.
+    CollectionCannotBePublished(SlotRef),
     /// An input-derived edge exists but the producer can never activate it.
     InputEdgeNeverActivated { producer: Name, consumer: Name },
     /// `from` requires an `ActivationResolution`, which this disposition lacks.
@@ -139,6 +143,14 @@ impl fmt::Display for GraphErrorKind {
             Self::EvidenceProducerIsNotASummon(producer) => write!(
                 f,
                 "'{producer}' is not a Summon, and evidence is retained per Waking"
+            ),
+            Self::EvidenceProducerIsNotAWaking(producer) => write!(
+                f,
+                "boundary Summon '{producer}' creates no Waking and therefore supplies no Waking evidence"
+            ),
+            Self::CollectionCannotBePublished(reference) => write!(
+                f,
+                "Publish source '{reference}' is a collection; safe Publish accepts one immutable file or tree value"
             ),
             Self::InputEdgeNeverActivated { producer, consumer } => write!(
                 f,

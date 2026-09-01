@@ -40,7 +40,15 @@ pub enum DefinitionErrorKind {
     ConflictingInputSource,
     MissingInputSource,
     MissingSlotPath,
+    MissingCommandSlotPath(Name),
     UnexpectedSlotPath,
+    MissingSummonKind,
+    ConflictingSummonKind,
+    CommandFieldOnBoundarySummon,
+    CaptureSlotCardinality,
+    CaptureSlotPath,
+    CaptureSlotKind,
+    PublishHasSlots,
     /// A Summon's `timeout` is not an authored duration.
     InvalidTimeout(crate::authored_duration::AuthoredDurationError),
     /// Capabilities were declared on a Summon rather than on the named Runtime
@@ -102,6 +110,7 @@ pub enum DefinitionErrorKind {
 }
 
 impl fmt::Display for DefinitionErrorKind {
+    #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax(message) => write!(f, "invalid TOML: {message}"),
@@ -141,8 +150,33 @@ impl fmt::Display for DefinitionErrorKind {
             Self::MissingSlotPath => {
                 f.write_str("a Summon slot is observed through the filesystem and requires a path")
             }
+            Self::MissingCommandSlotPath(name) => write!(
+                f,
+                "command Summon slot '{name}' is observed through the private filesystem and requires a path"
+            ),
             Self::UnexpectedSlotPath => f.write_str(
                 "a gather slot is engine-produced and has no filesystem path adapter",
+            ),
+            Self::MissingSummonKind => f.write_str(
+                "a Summon declares exactly one of 'command', 'capture', or 'publish'",
+            ),
+            Self::ConflictingSummonKind => f.write_str(
+                "'command', 'capture', and 'publish' are mutually exclusive Summon kinds",
+            ),
+            Self::CommandFieldOnBoundarySummon => f.write_str(
+                "Capture and Publish are engine-side boundary Summons and cannot declare command-only runtime, retry, timeout, input, or binding fields",
+            ),
+            Self::CaptureSlotCardinality => f.write_str(
+                "a Capture Summon declares exactly one immutable file or tree slot",
+            ),
+            Self::CaptureSlotPath => f.write_str(
+                "a Capture Summon slot is engine-produced and therefore has no authored view path",
+            ),
+            Self::CaptureSlotKind => f.write_str(
+                "a Capture Summon slot must be 'file' or 'tree', never 'collection'",
+            ),
+            Self::PublishHasSlots => f.write_str(
+                "a Publish Summon is a dataflow sink and declares no value slots",
             ),
             Self::InvalidTimeout(error) => write!(f, "{error}"),
             Self::CapabilitiesOnSummon => f.write_str(
@@ -284,7 +318,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.2.3'",
+                "unsupported schema version '0.0.2'; this build accepts '0.3.0'",
             ),
             (
                 DefinitionErrorKind::EmptyList,

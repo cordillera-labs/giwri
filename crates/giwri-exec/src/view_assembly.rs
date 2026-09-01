@@ -338,8 +338,6 @@ enum Origin {
     Inherited(MaterializationSource),
     /// `create` and `scratch`: a fresh private namespace.
     Fresh,
-    /// `effect`: external mutable reality, materialized here as nothing.
-    External,
 }
 
 /// One scope after equal-scope composition, ready to be placed.
@@ -416,7 +414,6 @@ fn build<P: PhysicalObjectStore>(
 
     let coverage: Vec<(PathBuf, BindingKind)> = scopes
         .iter()
-        .filter(|scope| scope.kind != BindingKind::Effect)
         .map(|scope| (scope.host.clone(), scope.kind))
         .collect();
     apply_authority(root, &coverage).view_write(root)?;
@@ -489,7 +486,6 @@ fn compose(spec: &ViewSpec, root: &Path) -> Result<Vec<EffectiveScope>, Assembly
                     AssemblyErrorKind::MissingInput(scope.kind),
                 ));
             }
-            (BindingKind::Effect, None) => Origin::External,
             (BindingKind::Create | BindingKind::Scratch, None) => Origin::Fresh,
             (kind, Some(_)) => {
                 return Err(AssemblyError::new(
@@ -540,7 +536,6 @@ fn place<P: PhysicalObjectStore>(
     match &scope.origin {
         // §7: an effect binding addresses external mutable reality. It is not
         // ordinary CAS materialization and contributes no content here.
-        Origin::External => Ok(()),
         Origin::Inherited(source) => materialize(source, store, cache, &scope.host),
         // §9 and §10: a fresh namespace hides whatever a broader scope already
         // placed here, so inherited content is removed rather than merged into.
@@ -1232,7 +1227,6 @@ mod tests {
             ),
             BoundScope::fresh(BindingKind::Create, path("/app/src/generated")),
             BoundScope::fresh(BindingKind::Scratch, path("/app/src/generated/tmp")),
-            BoundScope::fresh(BindingKind::Effect, path("/app/publish")),
             BoundScope::fresh(BindingKind::Scratch, path("/detached")),
         ]);
 
@@ -1296,11 +1290,7 @@ mod tests {
     fn a_fresh_scope_handed_a_value_is_a_declaration_failure() {
         let store = store();
         let tree = app_tree(&store);
-        for kind in [
-            BindingKind::Create,
-            BindingKind::Scratch,
-            BindingKind::Effect,
-        ] {
+        for kind in [BindingKind::Create, BindingKind::Scratch] {
             let fixture = fixture(CopyMechanism::Cloning);
             let spec = ViewSpec::new([BoundScope::inheriting(
                 kind,

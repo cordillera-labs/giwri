@@ -383,7 +383,10 @@ impl TerminalDisposition {
             }
             // `resolved` may or may not have had a Waking — exact substitution
             // resolves an Activation with none — so it is not claimed here.
-            Disposition::Resolved | Disposition::InputConflicted | Disposition::Skipped => false,
+            Disposition::Resolved
+            | Disposition::InputConflicted
+            | Disposition::Skipped
+            | Disposition::PublishAmbiguous => false,
         }
     }
 

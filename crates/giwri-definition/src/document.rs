@@ -22,7 +22,7 @@ use std::fmt;
 /// major, a breaking change to the surface the minor while the major is 0,
 /// and a backward-compatible addition the patch. `1.0.0` is reserved for the
 /// complete public release.
-pub const SCHEMA_VERSION: &str = "0.2.3";
+pub const SCHEMA_VERSION: &str = "0.3.0";
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.
@@ -279,12 +279,36 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     // row. The overlay and project surfaces are untouched, so both versions
     // deliberately stay where they were.
     (
-        "0.2.3",
+        "0.3.0",
         DomainSchemas {
             ritual: SchemaVersion {
                 major: 0,
                 minor: 2,
                 patch: 3,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+        },
+    ),
+    // Boundary Summons replace path-shaped `effect` bindings with explicit
+    // engine-side Capture/Publish transitions. This is a breaking Ritual-only
+    // surface change, so the pre-1.0 authored minor advances while the project
+    // and fault-overlay domains remain byte-identical.
+    (
+        "0.3.0",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 0,
             },
             fault_overlay: SchemaVersion {
                 major: 0,
@@ -408,7 +432,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.2.3\"\n",
+                "giwri_schema = \"0.3.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -424,7 +448,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.2.3\"\n",
+                "giwri_schema = \"0.3.0\"\n",
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -508,7 +532,11 @@ mod tests {
         assert_eq!(fetch.inputs[0].access, AccessMode::Read);
         assert_eq!(fetch.slots[&name("sources")].kind, SlotKind::Tree);
         assert_eq!(
-            fetch.slots[&name("sources")].path.to_authored(),
+            fetch.slots[&name("sources")]
+                .path
+                .as_ref()
+                .unwrap()
+                .to_authored(),
             "/workspace/"
         );
         assert!(
@@ -774,7 +802,7 @@ mod tests {
                     }
                 ),
                 (
-                    "0.2.3",
+                    "0.3.0",
                     DomainSchemas {
                         ritual: SchemaVersion {
                             major: 0,
@@ -1047,7 +1075,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.2.3\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.3.0\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.3\"\n",
+        "giwri_schema = \"0.3.0\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.3\"\n",
+        "giwri_schema = \"0.3.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -353,7 +353,7 @@ mod tests {
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
     ///
-    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, and `0.2.3` bumps were
+    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, and `0.3.0` bumps were
     /// such decisions, and
     /// their shape is visible here: the definition text changed each time (the
     /// document declares a new constant) and the normalized Ritual changed

@@ -71,6 +71,7 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed
 const fn provenance_kind(source: ValueSource) -> RecordKind {
     match source {
         ValueSource::Resolution => RecordKind::ActivationResolution,
+        ValueSource::Capture => RecordKind::Capture,
         ValueSource::Evidence => RecordKind::WakingResult,
     }
 }

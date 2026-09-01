@@ -525,7 +525,7 @@ pub(crate) mod tests {
 
     pub(crate) fn bootstrap_graph() -> ValidatedRitual {
         graph(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\n\
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n",
         )
@@ -533,7 +533,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sourced_graph(source: &str) -> ValidatedRitual {
         graph(&format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\n\
+            "giwri_schema = \"0.3.0\"\n[ritual]\n\
              runtime.local = {{ source = {{ oci = \"{source}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"

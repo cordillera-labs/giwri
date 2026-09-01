@@ -14,8 +14,8 @@ use crate::graph_error::{GraphError, GraphErrorKind};
 use crate::name::{Name, RESERVED_PROJECT_SLOT, SlotRef};
 use crate::path_overlap::{Containment, containment, equal_scope_join, refines};
 use crate::ritual::{
-    AccessMode, BindingKind, Disposition, InputEntry, InputSource, Ritual, RuntimeDefinition,
-    SlotKind, Summon,
+    AccessMode, BindingKind, BoundarySummon, Disposition, InputEntry, InputSource, Ritual,
+    RuntimeDefinition, SlotKind, Summon,
 };
 use crate::scope::ViewPath;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,19 +41,22 @@ pub enum ProducerKind {
 pub enum ValueSource {
     /// The producer's recorded `ActivationResolution` output.
     Resolution,
+    /// An immutable value produced by project-admission or explicit Capture.
+    Capture,
     /// The retained candidate slot evidence of the triggering Waking.
     Evidence,
 }
 
 impl ValueSource {
     /// Both source classes, in the order the closed vocabulary states them.
-    pub const ALL: [Self; 2] = [Self::Resolution, Self::Evidence];
+    pub const ALL: [Self; 3] = [Self::Resolution, Self::Capture, Self::Evidence];
 
     /// The keyword this source class is recorded and reported as.
     #[must_use]
     pub const fn keyword(self) -> &'static str {
         match self {
             Self::Resolution => "resolution",
+            Self::Capture => "capture",
             Self::Evidence => "evidence",
         }
     }
@@ -349,6 +352,9 @@ fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError>
 
     let mut selection = BTreeMap::new();
     for (name, summon) in &ritual.summons {
+        if summon.boundary().is_some() {
+            continue;
+        }
         let selected = match &summon.runtime {
             Some(reference) => {
                 if !ritual.runtimes.contains_key(reference) {
@@ -386,6 +392,31 @@ fn resolve_input_references(ritual: &Ritual) -> Result<(), GraphError> {
                     kind,
                 )
             })?;
+        }
+        if let Some(BoundarySummon::Publish(publish)) = summon.boundary() {
+            let source = InputSource::Resolution(publish.from.clone());
+            resolve_input(ritual, &source).map_err(|kind| {
+                GraphError::new(format!("ritual.summon.{consumer}.publish.from"), kind)
+            })?;
+            let reference = &publish.from;
+            if reference.producer.is_reserved_producer() {
+                if reference.slot.as_str() != RESERVED_PROJECT_SLOT {
+                    return Err(GraphError::new(
+                        format!("ritual.summon.{consumer}.publish.from"),
+                        GraphErrorKind::UndeclaredProjectSlot(reference.slot.clone()),
+                    ));
+                }
+            } else if let Some(source_summon) = ritual.summons.get(&reference.producer)
+                && source_summon
+                    .slots
+                    .get(&reference.slot)
+                    .is_some_and(|slot| slot.kind == SlotKind::Collection)
+            {
+                return Err(GraphError::new(
+                    format!("ritual.summon.{consumer}.publish.from"),
+                    GraphErrorKind::CollectionCannotBePublished(reference.clone()),
+                ));
+            }
         }
     }
     Ok(())
@@ -451,6 +482,11 @@ fn resolve_input(ritual: &Ritual, source: &InputSource) -> Result<(), GraphError
     }
 
     if let Some(summon) = ritual.summons.get(producer) {
+        if source.is_evidence() && summon.boundary().is_some() {
+            return Err(GraphErrorKind::EvidenceProducerIsNotAWaking(
+                producer.clone(),
+            ));
+        }
         return declares_slot(summon.slots.contains_key(&reference.slot), reference);
     }
     if !ritual.declares_producer(producer) {
@@ -605,6 +641,14 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
                     slot: reference.slot.clone(),
                     source: if input.source.is_evidence() {
                         ValueSource::Evidence
+                    } else if ritual
+                        .summons
+                        .get(&reference.producer)
+                        .is_some_and(|producer| {
+                            matches!(producer.boundary(), Some(BoundarySummon::Capture(_)))
+                        })
+                    {
+                        ValueSource::Capture
                     } else {
                         ValueSource::Resolution
                     },
@@ -618,6 +662,11 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
     for (consumer, summon) in &ritual.summons {
         for producer in &summon.after {
             ordered.insert((producer.clone(), consumer.clone()));
+        }
+        if let Some(BoundarySummon::Publish(publish)) = summon.boundary()
+            && !publish.from.producer.is_reserved_producer()
+        {
+            ordered.insert((publish.from.producer.clone(), consumer.clone()));
         }
     }
     for (producer, summon) in &ritual.summons {
@@ -893,8 +942,6 @@ struct DeclaredScope {
 /// Every scope one Summon composes: its input targets, whose `read` binding is
 /// implied, and its declared bindings.
 ///
-/// `effect` bindings name external mutable reality rather than a scope of the
-/// composed view, and the settled refinement table does not govern them.
 fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
     let mut scopes = Vec::new();
     for (index, input) in summon.inputs.iter().enumerate() {
@@ -906,9 +953,6 @@ fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
         });
     }
     for (index, binding) in summon.bindings.iter().enumerate() {
-        if binding.kind == BindingKind::Effect {
-            continue;
-        }
         scopes.push(DeclaredScope {
             path: binding.path.clone(),
             kind: binding.kind,
@@ -1105,7 +1149,7 @@ mod tests {
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
         );
         ValidatedRitual::validate(document(&text))
     }
