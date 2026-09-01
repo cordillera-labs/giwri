@@ -226,14 +226,14 @@ mod tests {
     }
 
     struct Assembled {
-        _project: tempfile::TempDir,
-        _views: tempfile::TempDir,
+        _project: crate::execution_view::Scratch,
+        _views: crate::execution_view::Scratch,
         view: ExecutionView,
     }
 
     fn assembled(spec: &ViewSpec, store: &Store) -> Assembled {
-        let project = tempfile::tempdir().unwrap();
-        let views = tempfile::tempdir().unwrap();
+        let project = crate::execution_view::Scratch::new();
+        let views = crate::execution_view::Scratch::new();
         let cache = MaterializationCache::with_mechanism(project.path(), CopyMechanism::Cloning);
         let view = assemble(spec, store, &cache, &views.path().join("w0")).unwrap();
         Assembled {

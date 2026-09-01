@@ -593,7 +593,7 @@ mod tests {
         use giwri_store::{ContentStore, MemoryObjectStore};
 
         let project = tempdir().unwrap();
-        let views = tempdir().unwrap();
+        let views = crate::execution_view::Scratch::new();
         let engine = tempdir().unwrap();
         let elsewhere = tempdir().unwrap();
 

@@ -1052,8 +1052,32 @@ mod tests {
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
     );
 
-    fn project() -> TempDir {
-        TempDir::new().unwrap()
+    /// A project directory that disposes of what a Waking sealed inside it.
+    ///
+    /// An executed Waking assembles a read-only execution view under this
+    /// root, and a read-only directory refuses the removal of its own
+    /// children — so a bare `TempDir` cannot delete one, and reports nothing
+    /// when it fails to. The disposal is `giwri_exec::discard_tree`, the same
+    /// primitive the engine discards a view with: write authority is restored
+    /// first so read scopes cannot refuse their own disposal.
+    struct Project(TempDir);
+
+    impl Project {
+        fn path(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            // Relaxed, not removed: `TempDir` still owns the removal, and a
+            // failure here is not worth a panic while a test is unwinding.
+            drop(giwri_exec::discard_tree(self.0.path()));
+        }
+    }
+
+    fn project() -> Project {
+        Project(TempDir::new().unwrap())
     }
 
     fn write_ritual(project: &Path, text: &str) -> std::path::PathBuf {

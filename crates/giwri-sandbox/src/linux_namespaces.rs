@@ -179,9 +179,24 @@ pub(crate) mod tests {
         use std::sync::{Mutex, OnceLock};
 
         static SCRIPTS: OnceLock<Mutex<BTreeMap<String, PathBuf>>> = OnceLock::new();
-        static DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
+        static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
-        let directory = DIRECTORY.get_or_init(|| tempfile::tempdir().unwrap());
+        // One directory for every run of every test binary, holding one file
+        // per distinct script, named by what the script *is*. Neither of the
+        // obvious alternatives works: a `TempDir` in a `static` is never
+        // dropped, so each run would abandon one more in the system temporary
+        // directory with nothing left running to remove it; and a directory
+        // beside the test binary lands inside the coverage target tree, where
+        // `llvm-cov` walks every file and refuses a shell script as a malformed
+        // object file. A content-addressed cache needs neither: it is reused by
+        // every later run rather than added to, so what it holds is bounded by
+        // how many distinct stand-ins this suite has, not by how many times it
+        // has been run.
+        let directory = DIRECTORY.get_or_init(|| {
+            let shared = std::env::temp_dir().join("giwri-stand-ins");
+            fs::create_dir_all(&shared).expect("the temporary directory is writable");
+            shared
+        });
         let mut written = SCRIPTS
             .get_or_init(|| Mutex::new(BTreeMap::new()))
             .lock()
@@ -190,10 +205,19 @@ pub(crate) mod tests {
         let helper = written
             .entry(script.to_owned())
             .or_insert_with(|| {
-                let helper = directory
-                    .path()
-                    .join(format!("giwri-sandbox-helper-{next}"));
-                let mut writer = fs::File::create(&helper).unwrap();
+                use std::hash::{Hash as _, Hasher as _};
+
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                script.hash(&mut hasher);
+                let helper =
+                    directory.join(format!("giwri-sandbox-helper-{:016x}", hasher.finish()));
+                // Written under a name only this process uses and renamed into
+                // place, so a concurrently running test binary either sees no
+                // file or sees a whole one — never the half a shell would run.
+                // The rename also makes the write idempotent across runs: the
+                // content decides the name, so re-writing it changes nothing.
+                let staged = directory.join(format!("staged-{}-{next}", std::process::id()));
+                let mut writer = fs::File::create(&staged).unwrap();
                 writer
                     .write_all(format!("#!/bin/sh\n{script}\n").as_bytes())
                     .unwrap();
@@ -201,7 +225,8 @@ pub(crate) mod tests {
                 // Closed before anybody can try to execute it: this thread must
                 // never be the writer that makes its own file unexecutable.
                 drop(writer);
-                fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+                fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+                fs::rename(&staged, &helper).unwrap();
                 helper
             })
             .clone();

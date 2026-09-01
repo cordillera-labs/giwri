@@ -58,12 +58,19 @@ fn sandbox() -> LinuxNamespaceSandbox {
 /// The one probe this test binary performs, on the real helper.
 fn availability() -> &'static Availability {
     static PROBED: OnceLock<Availability> = OnceLock::new();
-    static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
     PROBED.get_or_init(|| {
-        let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+        // Cargo's own per-target scratch, rather than a `TempDir` held in a
+        // `static`: a static is never dropped, so such a directory outlives
+        // every run of this binary and accumulates one more in the system
+        // temporary directory each time. This one lives under `target`, is
+        // reused rather than multiplied, and `cargo clean` disposes of it.
+        let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("probe-root");
+        std::fs::create_dir_all(&root).expect("cargo's target scratch is writable");
         // The same shape the engine hands a probe: a leaf beneath a workspace
         // that nothing has created yet.
-        probe(&sandbox(), root.path().join("sandbox-probe"))
+        let leaf = root.join("sandbox-probe");
+        drop(std::fs::remove_dir_all(&leaf));
+        probe(&sandbox(), leaf)
     })
 }
 
