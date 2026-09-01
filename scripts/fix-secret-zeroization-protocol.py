@@ -121,6 +121,17 @@ replacement = r'''pub fn encode_request(
 '''
 text = text[:start] + replacement + text[end:]
 
+# Exercise every direct secret-escaping arm, including carriage return, in the
+# existing exact round-trip test. These bytes live only inside the zeroizing
+# carrier and final zeroizing request.
+old_secret = 'DeliveredSecret::new("gh p\\tt\\nok\\\\en"),'
+new_secret = 'DeliveredSecret::new("gh p\\tt\\nok\\r\\\\en"),'
+old_expected = '            "gh p\\tt\\nok\\\\en"\n'
+new_expected = '            "gh p\\tt\\nok\\r\\\\en"\n'
+if old_secret not in text or old_expected not in text:
+    raise SystemExit("secret escaping round-trip fixture not found")
+text = text.replace(old_secret, new_secret, 1).replace(old_expected, new_expected, 1)
+
 # Make the UI corpus prove the two independent properties instead of allowing
 # one String-backed diagnostic to hide a broken Clone check.
 ui = Path("lints/giwri_lints/ui/secret_plaintext_carrier.rs")
@@ -145,3 +156,21 @@ fn main() {}
 ''')
 
 p.write_text(text)
+
+# The custom equality implementation exists because the zeroizing carrier does
+# not derive PartialEq. Exercise it directly so the repository's exact line
+# coverage gate proves the implementation rather than merely its public value.
+secret_resolution = Path("crates/giwri-exec/src/secret_resolution.rs")
+secret_text = secret_resolution.read_text()
+old = '''        assert_eq!(value.expose_for_delivery(), plaintext);
+        assert_eq!(value.buffer_capacity(), value.expose_for_delivery().len());
+        fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+'''
+new = '''        assert_eq!(value.expose_for_delivery(), plaintext);
+        assert_eq!(value.buffer_capacity(), value.expose_for_delivery().len());
+        assert_eq!(value, SecretValue::new(plaintext));
+        fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+'''
+if old not in secret_text:
+    raise SystemExit("SecretValue coverage test insertion point not found")
+secret_resolution.write_text(secret_text.replace(old, new, 1))
