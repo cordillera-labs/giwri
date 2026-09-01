@@ -1,0 +1,229 @@
+//! Resolution and recovery for concise content references.
+//!
+//! A bare id is an ergonomic lookup spelling, never identity authority. A hit
+//! is checked against the immutable store. A miss probes the deterministic
+//! whole-object placement in every known digest domain, verifies any candidate,
+//! and repairs the index. Recovery can rebuild the table from the enumerable
+//! local object layout for the same reason.
+
+use crate::content::ContentStore;
+use crate::content_index::{ContentDescriptor, ContentIndex, render_hex};
+use crate::local_objects::LocalObjectStore;
+use crate::object_store::PhysicalObjectStore;
+use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
+use giwri_core::{ContentDigest, ContentRef, DigestDomain, StorageObjectId};
+use std::collections::BTreeMap;
+
+/// Resolves an operator-facing reference to its canonical descriptor.
+///
+/// # Errors
+///
+/// Returns `missing_content` when no immutable value exists, the ordinary
+/// content-integrity failure when stored bytes do not verify, an immutable
+/// identity conflict if the same 256 bits resolve in more than one domain, or
+/// the index/storage failure that prevented a truthful answer.
+pub fn resolve_content_ref<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    index: &dyn ContentIndex,
+    reference: ContentRef,
+) -> StoreResult<ContentDescriptor> {
+    if let Some(digest) = reference.canonical() {
+        content.load(&digest)?;
+        let descriptor = ContentDescriptor::whole(digest);
+        index.install(&descriptor)?;
+        return Ok(descriptor);
+    }
+
+    let key = reference.bare_hex();
+    if let Some(descriptor) = index.lookup(&key)? {
+        content.load(&descriptor.digest())?;
+        return Ok(descriptor);
+    }
+
+    let mut found = Vec::new();
+    for domain in DigestDomain::ALL {
+        let candidate = ContentDigest::from_blake3_bytes(domain, *reference.bytes());
+        match content.load(&candidate) {
+            Ok(_) => found.push(ContentDescriptor::whole(candidate)),
+            Err(error) if error.kind() == &StoreErrorKind::MissingContent => {}
+            Err(error) => return Err(error),
+        }
+    }
+
+    match found.as_slice() {
+        [] => Err(StoreError::new(key, StoreErrorKind::MissingContent)),
+        [descriptor] => {
+            index.install(descriptor)?;
+            Ok(descriptor.clone())
+        }
+        _ => Err(StoreError::new(key, StoreErrorKind::ObjectIdentityConflict)),
+    }
+}
+
+/// Rebuilds a content index from the deterministic local whole-object layout.
+///
+/// The operation reads and verifies every object before replacing lookup
+/// metadata. No record admission is consulted and no historical authority is
+/// changed.
+///
+/// # Errors
+///
+/// Returns a store-integrity failure if enumeration finds an identity that is
+/// not one of the deterministic content placements, if content fails to verify,
+/// or if the index cannot be replaced.
+pub fn rebuild_local_content_index(
+    content: &ContentStore<LocalObjectStore>,
+    index: &dyn ContentIndex,
+) -> StoreResult<usize> {
+    let descriptors = descriptors_from_local_objects(content)?;
+    index.clear()?;
+    for descriptor in &descriptors {
+        index.install(descriptor)?;
+    }
+    Ok(descriptors.len())
+}
+
+/// Compares rebuildable index metadata with the local immutable object set.
+///
+/// The returned strings are metadata defects only. Content verification errors
+/// still return as errors because those are failures of the immutable store,
+/// not merely of its lookup accelerator.
+pub fn verify_local_content_index(
+    content: &ContentStore<LocalObjectStore>,
+    index: &dyn ContentIndex,
+) -> StoreResult<Vec<String>> {
+    let expected = descriptors_from_local_objects(content)?;
+    let expected: BTreeMap<String, ContentDescriptor> = expected
+        .into_iter()
+        .map(|descriptor| (descriptor.key(), descriptor))
+        .collect();
+    let actual = index.enumerate()?;
+    let actual: BTreeMap<String, ContentDescriptor> = actual
+        .into_iter()
+        .map(|descriptor| (descriptor.key(), descriptor))
+        .collect();
+
+    let mut defects = Vec::new();
+    for (key, expected) in &expected {
+        match actual.get(key) {
+            None => defects.push(format!("content index is missing {key}")),
+            Some(actual) if actual != expected => defects.push(format!(
+                "content index descriptor for {key} disagrees with immutable storage"
+            )),
+            Some(_) => {}
+        }
+    }
+    for key in actual.keys() {
+        if !expected.contains_key(key) {
+            defects.push(format!("content index contains stale entry {key}"));
+        }
+    }
+    Ok(defects)
+}
+
+fn descriptors_from_local_objects(
+    content: &ContentStore<LocalObjectStore>,
+) -> StoreResult<Vec<ContentDescriptor>> {
+    let mut descriptors = Vec::new();
+    for object in content.physical_objects().stored_identities()? {
+        let digest = digest_from_physical_identity(&object)?;
+        content.load(&digest)?;
+        descriptors.push(ContentDescriptor::whole(digest));
+    }
+    descriptors.sort_by_key(ContentDescriptor::key);
+    Ok(descriptors)
+}
+
+fn digest_from_physical_identity(object: &StorageObjectId) -> StoreResult<ContentDigest> {
+    let mut parts = object.as_str().split('/');
+    let domain_text = parts.next().unwrap_or_default();
+    let prefix = parts.next().unwrap_or_default();
+    let suffix = parts.next().unwrap_or_default();
+    if parts.next().is_some() || prefix.len() != 2 || suffix.len() != 62 {
+        return Err(unexpected_object(object));
+    }
+    let domain: DigestDomain = domain_text.parse().map_err(|_| unexpected_object(object))?;
+    let bare_text = format!("{prefix}{suffix}");
+    let bare: ContentRef = bare_text.parse().map_err(|_| unexpected_object(object))?;
+    let digest = ContentDigest::from_blake3_bytes(domain, *bare.bytes());
+    if crate::physical_identity(&digest) != *object {
+        return Err(unexpected_object(object));
+    }
+    Ok(digest)
+}
+
+fn unexpected_object(object: &StorageObjectId) -> StoreError {
+    StoreError::new(
+        object.to_string(),
+        StoreErrorKind::UnexpectedStoreEntry(object.to_string()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ContentKind, DurableContentIndex};
+    use tempfile::TempDir;
+
+    fn project() -> (TempDir, ContentStore<LocalObjectStore>) {
+        let root = TempDir::new().unwrap();
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        (root, ContentStore::new(objects))
+    }
+
+    #[test]
+    fn miss_is_repaired_from_deterministic_placement() {
+        let (root, content) = project();
+        let preserved = content
+            .preserve(DigestDomain::FileContent, b"review round")
+            .unwrap();
+        let reference: ContentRef = render_hex(preserved.digest().bytes()).parse().unwrap();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+
+        assert_eq!(index.lookup(&reference.bare_hex()).unwrap(), None);
+        let resolved = resolve_content_ref(&content, &index, reference).unwrap();
+        assert_eq!(resolved.digest(), preserved.digest());
+        assert_eq!(resolved.kind(), ContentKind::File);
+        assert_eq!(index.lookup(&resolved.key()).unwrap(), Some(resolved));
+    }
+
+    #[test]
+    fn absent_bare_reference_is_not_invented() {
+        let (root, content) = project();
+        let absent = ContentDigest::compute(DigestDomain::FileContent, b"absent");
+        let reference: ContentRef = render_hex(absent.bytes()).parse().unwrap();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+        let error = resolve_content_ref(&content, &index, reference).unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::MissingContent);
+        assert!(index.enumerate().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rebuild_after_object_only_preserve_matches_incremental_repair() {
+        let (root, content) = project();
+        let file = content.preserve(DigestDomain::FileContent, b"file").unwrap();
+        let tree = content.preserve_tree(&giwri_core::TreeRecord::new(vec![]).unwrap()).unwrap();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+
+        assert_eq!(rebuild_local_content_index(&content, &index).unwrap(), 2);
+        let indexed = index.enumerate().unwrap();
+        assert_eq!(indexed.len(), 2);
+        assert!(indexed.iter().any(|entry| entry.digest() == file.digest()));
+        assert!(indexed.iter().any(|entry| entry.digest() == tree.digest()));
+        assert!(verify_local_content_index(&content, &index).unwrap().is_empty());
+    }
+
+    #[test]
+    fn verify_calls_missing_index_state_metadata_not_content_damage() {
+        let (root, content) = project();
+        content.preserve(DigestDomain::FileContent, b"file").unwrap();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+
+        let defects = verify_local_content_index(&content, &index).unwrap();
+        assert_eq!(defects.len(), 1);
+        assert!(defects[0].starts_with("content index is missing "));
+        content
+            .load(&ContentDigest::compute(DigestDomain::FileContent, b"file"))
+            .expect("the immutable content still verifies");
+    }
+}
