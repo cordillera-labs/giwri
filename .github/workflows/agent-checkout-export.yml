@@ -64,71 +64,48 @@ jobs:
                   variants.append((name, shape))
               return variants
 
-          replace_once(
-              Path('crates/giwri-definition/src/error.rs'),
-              'impl fmt::Display for DefinitionErrorKind {\n    fn fmt',
-              'impl fmt::Display for DefinitionErrorKind {\n    #[allow(clippy::too_many_lines)]\n    fn fmt',
-          )
-          replace_once(
-              Path('crates/giwri-definition/src/ritual.rs'),
-              'impl Summon {\n    fn parse',
-              'impl Summon {\n    #[allow(clippy::too_many_lines)]\n    fn parse',
-          )
+          replace_once(Path('crates/giwri-definition/src/error.rs'), 'impl fmt::Display for DefinitionErrorKind {\n    fn fmt', 'impl fmt::Display for DefinitionErrorKind {\n    #[allow(clippy::too_many_lines)]\n    fn fmt')
+          replace_once(Path('crates/giwri-definition/src/ritual.rs'), 'impl Summon {\n    fn parse', 'impl Summon {\n    #[allow(clippy::too_many_lines)]\n    fn parse')
 
           path = Path('crates/giwri-exec/src/input_conflict.rs')
           text = path.read_text()
           old = 'Disposition::Resolved | Disposition::InputConflicted | Disposition::Skipped => false,'
           new = 'Disposition::Resolved\n            | Disposition::InputConflicted\n            | Disposition::Skipped\n            | Disposition::PublishAmbiguous => false,'
           if 'Disposition::PublishAmbiguous => false' not in text:
-              if old not in text:
-                  raise SystemExit('expected TerminalDisposition::is_waking_backed false arm missing')
+              if old not in text: raise SystemExit('expected TerminalDisposition::is_waking_backed false arm missing')
               path.write_text(text.replace(old, new, 1))
 
           path = Path('crates/giwri-exec/src/view_assembly.rs')
           text = path.read_text()
           obsolete = '    /// `effect`: external mutable reality, materialized here as nothing.\n    External,\n'
-          if obsolete in text:
-              path.write_text(text.replace(obsolete, '', 1))
+          if obsolete in text: path.write_text(text.replace(obsolete, '', 1))
 
           path = Path('crates/giwri-cli/src/awaken_command.rs')
           text = path.read_text()
           if 'Disposition::PublishAmbiguous => "publish_ambiguous"' not in text:
               anchor = '        Disposition::Skipped => "skipped",\n'
-              if anchor not in text:
-                  raise SystemExit('disposition keyword anchor missing')
-              text = text.replace(anchor, anchor + '        Disposition::PublishAmbiguous => "publish_ambiguous",\n', 1)
-              path.write_text(text)
+              if anchor not in text: raise SystemExit('disposition keyword anchor missing')
+              path.write_text(text.replace(anchor, anchor + '        Disposition::PublishAmbiguous => "publish_ambiguous",\n', 1))
 
           path = Path('crates/giwri-cli/src/error_code.rs')
           text = path.read_text()
           additions = []
           for name, shape in enum_variants(Path('crates/giwri-definition/src/error.rs'), 'DefinitionErrorKind'):
-              needle = f'DefinitionErrorKind::{name}'
-              if needle in text:
-                  continue
-              pat = f'DefinitionErrorKind::{name}'
-              if shape == 'tuple': pat += '(_)'
-              elif shape == 'struct': pat += ' { .. }'
+              if f'DefinitionErrorKind::{name}' in text: continue
+              pat = f'DefinitionErrorKind::{name}' + ('(_)' if shape == 'tuple' else ' { .. }' if shape == 'struct' else '')
               additions.append(f'        {pat} => "{snake(name)}",\n')
           anchor = '        DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",\n'
           if additions:
-              if anchor not in text:
-                  raise SystemExit('definition error-code insertion anchor missing')
+              if anchor not in text: raise SystemExit('definition error-code insertion anchor missing')
               text = text.replace(anchor, anchor + ''.join(additions), 1)
-
           additions = []
           for name, shape in enum_variants(Path('crates/giwri-definition/src/graph_error.rs'), 'GraphErrorKind'):
-              needle = f'GraphErrorKind::{name}'
-              if needle in text:
-                  continue
-              pat = f'GraphErrorKind::{name}'
-              if shape == 'tuple': pat += '(_)'
-              elif shape == 'struct': pat += ' { .. }'
+              if f'GraphErrorKind::{name}' in text: continue
+              pat = f'GraphErrorKind::{name}' + ('(_)' if shape == 'tuple' else ' { .. }' if shape == 'struct' else '')
               additions.append(f'        {pat} => "{snake(name)}",\n')
           anchor = '        GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",\n'
           if additions:
-              if anchor not in text:
-                  raise SystemExit('graph error-code insertion anchor missing')
+              if anchor not in text: raise SystemExit('graph error-code insertion anchor missing')
               text = text.replace(anchor, anchor + ''.join(additions), 1)
           path.write_text(text)
 
@@ -137,19 +114,23 @@ jobs:
           marker = 'pub fn observe_slots<P: PhysicalObjectStore>('
           panics = '/// # Panics\n///\n/// Panics only if an invalid command Summon reaches execution with a slot lacking\n/// its structurally required path; definition validation excludes that state.\n'
           if panics not in text:
-              idx = text.index(marker)
-              text = text[:idx] + panics + text[idx:]
+              idx = text.index(marker); text = text[:idx] + panics + text[idx:]
           text = text.replace('                        path: view_path(path),\n', '                        path: Some(view_path(path)),\n')
           path.write_text(text)
 
-          # Command-Summon unit fixtures likewise carry an explicit view path.
           path = Path('crates/giwri-definition/src/ritual.rs')
-          text = path.read_text()
-          text = text.replace(
-              '                path: ViewPath::new("/report.json").unwrap(),\n',
-              '                path: Some(ViewPath::new("/report.json").unwrap()),\n',
-          )
+          text = path.read_text().replace('                path: ViewPath::new("/report.json").unwrap(),\n', '                path: Some(ViewPath::new("/report.json").unwrap()),\n')
           path.write_text(text)
+
+          # 0.3.0 is intentionally breaking. Current fixtures and shipped examples must
+          # exercise the current authored surface rather than fail before their subject.
+          for root in (Path('crates'), Path('examples')):
+              for path in root.rglob('*'):
+                  if path.is_file() and path.suffix in {'.rs', '.toml'}:
+                      try: text = path.read_text()
+                      except UnicodeDecodeError: continue
+                      if '0.2.3' in text:
+                          path.write_text(text.replace('0.2.3', '0.3.0'))
           PY
           cargo fmt --all
           cargo clippy --fix --workspace --all-targets --all-features --allow-dirty --allow-staged -- -W clippy::pedantic
