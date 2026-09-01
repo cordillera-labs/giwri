@@ -61,3 +61,21 @@ replace(
         }
 ''',
 )
+
+# The repository pins a rustc-private API through dylint. Keep the new lint on
+# that API rather than assuming the current stable rustc_hir Item shape.
+replace(
+    "lints/giwri_lints/src/lib.rs",
+    "use rustc_lint::{LateContext, LateLintPass, LintStore};",
+    "use rustc_lint::{LateContext, LateLintPass, LintContext, LintStore};",
+)
+replace(
+    "lints/giwri_lints/src/lib.rs",
+    "let name = item.ident.name.as_str();",
+    "let name = cx.tcx.item_name(item.owner_id.def_id.to_def_id()).as_str();",
+)
+replace(
+    "lints/giwri_lints/src/lib.rs",
+    '''"use a fixed-capacity zeroizing byte carrier; a deliberate exception states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(secret_plaintext_carrier))]`",''',
+    '''"use a fixed-capacity zeroizing byte carrier; sanctioned exceptions must carry a local allow(secret_plaintext_carrier) justification",''',
+)
