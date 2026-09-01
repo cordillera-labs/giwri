@@ -1,0 +1,25 @@
+name: agent checkout export
+
+on:
+  push:
+    branches:
+      - agent/boundary-summons-0.3.0
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Pack checkout
+        run: |
+          tar --exclude=.git -czf /tmp/giwri-checkout.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: giwri-agent-checkout
+          path: /tmp/giwri-checkout.tar.gz
+          retention-days: 1
