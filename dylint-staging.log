@@ -2,56 +2,56 @@ Building workspace metadata entry `giwri_lints`
     Updating git repository `https://github.com/rust-lang/rust-clippy`
     Updating crates.io index
  Downloading crates ...
-  Downloaded dylint_linting v6.0.4
   Downloaded either v1.18.0
+  Downloaded dylint_linting v6.0.4
   Downloaded paste v1.0.15
+  Downloaded indexmap v2.14.1
   Downloaded itertools v0.12.1
   Downloaded rustc_apfloat v0.2.3+llvm-462a31f5a5ab
-  Downloaded indexmap v2.14.1
   Downloaded syn v3.0.4
   Downloaded libgit2-sys v0.18.8+1.9.7
    Compiling libc v0.2.189
    Compiling serde_core v1.0.229
    Compiling jobserver v0.1.35
-   Compiling proc-macro2 v1.0.107
-   Compiling shlex v2.0.1
    Compiling find-msvc-tools v0.1.11
+   Compiling shlex v2.0.1
+   Compiling proc-macro2 v1.0.107
    Compiling cc v1.4.4
    Compiling quote v1.0.47
-   Compiling pkg-config v0.3.34
    Compiling unicode-ident v1.0.24
+   Compiling pkg-config v0.3.34
    Compiling vcpkg v0.2.15
    Compiling anyhow v1.0.104
-   Compiling libz-sys v1.1.29
    Compiling syn v3.0.4
+   Compiling libz-sys v1.1.29
    Compiling libgit2-sys v0.18.8+1.9.7
-   Compiling bitflags v2.13.1
-   Compiling winnow v1.0.4
    Compiling memchr v2.8.3
-   Compiling getrandom v0.4.3
+   Compiling winnow v1.0.4
    Compiling rustix v1.1.4
-   Compiling aho-corasick v1.1.5
+   Compiling bitflags v2.13.1
+   Compiling getrandom v0.4.3
    Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling aho-corasick v1.1.5
    Compiling toml_datetime v1.1.1+spec-1.1.0
-   Compiling zmij v1.0.23
-   Compiling cfg-if v1.0.4
-   Compiling toml_writer v1.1.2+spec-1.1.0
-   Compiling equivalent v1.0.2
-   Compiling regex-syntax v0.8.11
    Compiling serde v1.0.229
-   Compiling linux-raw-sys v0.12.1
+   Compiling regex-syntax v0.8.11
+   Compiling cfg-if v1.0.4
    Compiling hashbrown v0.17.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling equivalent v1.0.2
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling zmij v1.0.23
    Compiling indexmap v2.14.1
    Compiling regex-automata v0.4.18
-   Compiling serde_derive v1.0.229
    Compiling serde_spanned v1.1.1
-   Compiling log v0.4.34
-   Compiling fastrand v2.5.0
+   Compiling serde_derive v1.0.229
    Compiling dylint_internal v6.0.4
-   Compiling thiserror v2.0.20
-   Compiling once_cell v1.21.4
    Compiling serde_json v1.0.151
+   Compiling once_cell v1.21.4
    Compiling camino v1.2.5
+   Compiling fastrand v2.5.0
+   Compiling log v0.4.34
+   Compiling thiserror v2.0.20
    Compiling tempfile v3.27.0
    Compiling toml v1.1.4+spec-1.1.0
    Compiling regex v1.13.1
@@ -64,91 +64,211 @@ Building workspace metadata entry `giwri_lints`
    Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
    Compiling paste v1.0.15
    Compiling git2 v0.21.0
-   Compiling cargo_metadata v0.23.1
    Compiling dylint_linting v6.0.4
+   Compiling cargo_metadata v0.23.1
    Compiling smallvec v1.15.2
    Compiling either v1.18.0
    Compiling itertools v0.12.1
    Compiling arrayvec v0.7.8
    Compiling clippy_utils v0.1.98 (https://github.com/rust-lang/rust-clippy?rev=9fca3bc9fc2bc83c60bde26d18ed68f11564b228#9fca3bc9)
    Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
-error[E0716]: temporary value dropped while borrowed
-   --> src/lib.rs:358:20
-    |
-358 |         let name = cx.tcx.item_name(item.owner_id.def_id.to_def_id()).as_str();
-    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^         - temporary value is freed at the end of this statement
-    |                    |
-    |                    creates a temporary value which is freed while still in use
-359 |         if name != "SecretValue" && name != "DeliveredSecret" {
-    |            ---- borrow later used here
-    |
-help: consider using a `let` binding to create a longer lived value
-    |
-358 ~         let binding = cx.tcx.item_name(item.owner_id.def_id.to_def_id());
-359 ~         let name = binding.as_str();
-    |
-
-For more information about this error, try `rustc --explain E0716`.
-error: could not compile `giwri_lints` (lib) due to 1 previous error
-Error: Error: command failed: cd "/home/runner/work/giwri/giwri/lints/giwri_lints" && env -u CARGO -u RUSTC -u RUSTFLAGS -u RUSTUP_TOOLCHAIN "cargo" "build" "--release" "--target-dir" "/home/runner/work/giwri/giwri/target/dylint/libraries/nightly-2026-05-28-x86_64-unknown-linux-gnu"
+    Finished `release` profile [optimized] target(s) in 1m 55s
+Building driver for toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
+    Updating crates.io index
+     Locking 86 packages to latest compatible versions
  Downloading crates ...
-  Downloaded dirs-next v2.0.0
+  Downloaded dylint_driver v6.0.4
+  Downloaded libloading v0.9.0
+  Downloaded openssl-probe v0.1.6
+  Downloaded openssl-sys v0.9.117
+  Downloaded curl v0.4.50
+  Downloaded curl-sys v0.4.90+curl-8.21.0
+   Compiling libc v0.2.189
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.11
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling jobserver v0.1.35
+   Compiling serde_core v1.0.229
+   Compiling cc v1.4.4
+   Compiling libz-sys v1.1.29
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
+   Compiling memchr v2.8.3
+   Compiling syn v3.0.4
+   Compiling openssl-sys v0.9.117
+   Compiling aho-corasick v1.1.5
+   Compiling zmij v1.0.23
+   Compiling regex-syntax v0.8.11
+   Compiling libgit2-sys v0.18.8+1.9.7
+   Compiling curl-sys v0.4.90+curl-8.21.0
+   Compiling cfg-if v1.0.4
+   Compiling rustix v1.1.4
+   Compiling log v0.4.34
+   Compiling getrandom v0.4.3
+   Compiling serde_json v1.0.151
+   Compiling regex-automata v0.4.18
+   Compiling thiserror v2.0.20
+   Compiling bitflags v2.13.1
+   Compiling winnow v1.0.4
+   Compiling camino v1.2.5
+   Compiling serde v1.0.229
+   Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling regex v1.13.1
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.20
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling itoa v1.0.18
+   Compiling hashbrown v0.17.1
+   Compiling anyhow v1.0.104
+   Compiling linux-raw-sys v0.12.1
+   Compiling equivalent v1.0.2
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling indexmap v2.14.1
+   Compiling serde_spanned v1.1.1
+   Compiling cargo-platform v0.3.3
+   Compiling semver v1.0.28
+   Compiling curl v0.4.50
+   Compiling rustversion v1.0.23
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling dylint_internal v6.0.4
+   Compiling tempfile v3.27.0
+   Compiling cargo_metadata v0.23.1
+   Compiling toml v1.1.4+spec-1.1.0
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling socket2 v0.6.5
+   Compiling openssl-probe v0.1.6
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling anstyle v1.0.14
+   Compiling jiff-core v0.1.0
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstream v1.0.0
+   Compiling jiff v0.2.35
+   Compiling env_filter v2.0.0
+   Compiling libloading v0.9.0
+   Compiling env_logger v0.11.11
+   Compiling git2 v0.21.0
+   Compiling dylint_driver v6.0.4
+   Compiling dylint_driver-nightly-2026-05-28-x86_64-unknown-linux-gnu v0.1.0 (/tmp/.tmpBAtuMV)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 27s
+Checking with toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
+   Compiling libc v0.2.189
+   Compiling syn v3.0.3
+   Compiling syn v2.0.119
+   Compiling jobserver v0.1.35
+   Compiling find-msvc-tools v0.1.11
+   Compiling shlex v2.0.1
+   Compiling cc v1.4.4
+   Compiling serde_core v1.0.229
+    Checking itoa v1.0.18
+   Compiling pkg-config v0.3.34
+    Checking memchr v2.8.3
+   Compiling serde v1.0.229
+   Compiling serde_derive v1.0.229
+    Checking cfg-if v1.0.4
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.151
+   Compiling getrandom v0.4.3
+    Checking cpufeatures v0.3.0
+   Compiling blake3 v1.8.7
+   Compiling cmake v0.1.58
+   Compiling zeroize_derive v1.5.0
+   Compiling dunce v1.0.5
+   Compiling fs_extra v1.3.0
+   Compiling aws-lc-sys v0.44.0
+    Checking zeroize v1.9.0
+    Checking arrayvec v0.7.8
+    Checking bitflags v2.13.1
+    Checking once_cell v1.21.4
+    Checking constant_time_eq v0.4.2
+    Checking uuid v1.25.0
+   Compiling synstructure v0.13.2
+    Checking tinyvec_macros v0.1.1
+   Compiling aws-lc-rs v1.18.0
+    Checking tinyvec v1.12.0
+   Compiling zerofrom-derive v0.1.7
+    Checking giwri-core v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-core)
+error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }
+
+
+thread 'rustc' (25910) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
+Box<dyn Any>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+error: could not compile `giwri-core` (lib)
+
+Caused by:
+  process didn't exit successfully: `/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/bin/rustc --crate-name giwri_core --edition=2024 crates/giwri-core/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata -C embed-bitcode=no -C debuginfo=2 --forbid=unsafe_code --deny=unexpected_cfgs '--deny=clippy::pedantic' '--deny=clippy::all' --check-cfg 'cfg(dylint_lib, values(any()))' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=fc58b6b852474b70 -C extra-filename=-b4427c95bc8c605d --out-dir /home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps -C incremental=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/incremental -L dependency=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps --extern blake3=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps/libblake3-e43673eb4d7f327c.rmeta --extern serde=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps/libserde-7e89c8974f31714c.rmeta --extern uuid=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps/libuuid-a4bdd8c7bd5705a3.rmeta -L native=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/build/blake3-e472d4a5f0f7419c/out -L native=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/build/blake3-e472d4a5f0f7419c/out` (exit status: 101)
+warning: build failed, waiting for other jobs to finish...
+Error: Error: Compilation failed with toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
+
+Caused by:
+    command failed: env -u CARGO -u RUSTC CLIPPY_DISABLE_DOCS_LINKS="null" DYLINT_LIBS="[\"/home/runner/work/giwri/giwri/target/dylint/libraries/nightly-2026-05-28-x86_64-unknown-linux-gnu/release/libgiwri_lints@nightly-2026-05-28-x86_64-unknown-linux-gnu.so\"]" DYLINT_METADATA="{\"libraries\":[{\"path\":\"lints/giwri_lints\"}]}" DYLINT_NO_DEPS="0" RUSTC_WORKSPACE_WRAPPER="/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" RUSTUP_TOOLCHAIN="nightly-2026-05-28-x86_64-unknown-linux-gnu" "cargo" "check" "--target-dir" "/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu" "--workspace" "--all-targets"
+ Downloading crates ...
   Downloaded dirs-sys-next v0.1.2
-  Downloaded compiletest_rs v0.11.2
+  Downloaded dirs-next v2.0.0
   Downloaded diff v0.1.13
+  Downloaded compiletest_rs v0.11.2
   Downloaded dylint_testing v6.0.4
   Downloaded num_cpus v1.17.0
+  Downloaded term v0.7.0
+  Downloaded getopts v0.2.24
   Downloaded thiserror v1.0.69
   Downloaded thiserror-impl v1.0.69
   Downloaded rustfix v0.8.7
-  Downloaded getopts v0.2.24
-  Downloaded term v0.7.0
   Downloaded tester v0.9.1
   Downloaded unicode-width v0.2.2
    Compiling libc v0.2.189
    Compiling serde_core v1.0.229
    Compiling proc-macro2 v1.0.107
-   Compiling quote v1.0.47
    Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
    Compiling jobserver v0.1.35
-   Compiling find-msvc-tools v0.1.11
-   Compiling memchr v2.8.3
-   Compiling shlex v2.0.1
    Compiling bitflags v2.13.1
+   Compiling shlex v2.0.1
+   Compiling memchr v2.8.3
    Compiling cfg-if v1.0.4
+   Compiling find-msvc-tools v0.1.11
    Compiling cc v1.4.4
    Compiling syn v3.0.4
    Compiling pkg-config v0.3.34
    Compiling vcpkg v0.2.15
    Compiling libz-sys v1.1.29
-   Compiling zmij v1.0.23
    Compiling serde v1.0.229
    Compiling rustix v1.1.4
+   Compiling zmij v1.0.23
    Compiling serde_derive v1.0.229
    Compiling aho-corasick v1.1.5
-   Compiling serde_json v1.0.151
    Compiling regex-syntax v0.8.11
    Compiling linux-raw-sys v0.12.1
+   Compiling serde_json v1.0.151
    Compiling regex-automata v0.4.18
    Compiling libgit2-sys v0.18.8+1.9.7
    Compiling itoa v1.0.18
    Compiling regex v1.13.1
-   Compiling getrandom v0.4.3
    Compiling camino v1.2.5
+   Compiling getrandom v0.4.3
    Compiling thiserror v2.0.20
    Compiling thiserror-impl v2.0.20
    Compiling serde_spanned v1.1.1
-   Compiling anstyle v1.0.14
    Compiling winnow v1.0.4
+   Compiling anstyle v1.0.14
    Compiling anyhow v1.0.104
    Compiling toml_parser v1.1.3+spec-1.1.0
    Compiling semver v1.0.28
    Compiling cargo-platform v0.3.3
    Compiling toml_datetime v1.1.1+spec-1.1.0
-   Compiling hashbrown v0.17.1
    Compiling fastrand v2.5.0
-   Compiling toml_writer v1.1.2+spec-1.1.0
    Compiling equivalent v1.0.2
+   Compiling hashbrown v0.17.1
+   Compiling toml_writer v1.1.2+spec-1.1.0
    Compiling indexmap v2.14.1
    Compiling cargo_metadata v0.23.1
    Compiling once_cell v1.21.4
@@ -167,302 +287,279 @@ Error: Error: command failed: cd "/home/runner/work/giwri/giwri/lints/giwri_lin
    Compiling thiserror-impl v1.0.69
    Compiling tar v0.4.46
    Compiling tracing-core v0.1.36
-   Compiling unicode-width v0.2.2
    Compiling utf8parse v0.2.2
    Compiling pin-project-lite v0.2.17
+   Compiling unicode-width v0.2.2
+   Compiling getopts v0.2.24
    Compiling tracing v0.1.44
    Compiling anstyle-parse v1.0.0
-   Compiling getopts v0.2.24
    Compiling term v0.7.0
    Compiling num_cpus v1.17.0
+   Compiling colorchoice v1.0.5
+   Compiling paste v1.0.15
    Compiling is_terminal_polyfill v1.70.2
-   Compiling anstyle-query v1.1.5
+   Compiling compiletest_rs v0.11.2
    Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
    Compiling jiff-core v0.1.0
+   Compiling anstyle-query v1.1.5
    Compiling rustversion v1.0.23
-   Compiling compiletest_rs v0.11.2
-   Compiling paste v1.0.15
-   Compiling colorchoice v1.0.5
    Compiling anstream v1.0.0
    Compiling jiff v0.2.35
    Compiling tester v0.9.1
    Compiling rustfix v0.8.7
    Compiling env_filter v2.0.0
+   Compiling lazy_static v1.5.0
    Compiling diff v0.1.13
    Compiling either v1.18.0
-   Compiling lazy_static v1.5.0
    Compiling smallvec v1.15.2
    Compiling itertools v0.12.1
    Compiling env_logger v0.11.11
    Compiling arrayvec v0.7.8
    Compiling clippy_utils v0.1.98 (https://github.com/rust-lang/rust-clippy?rev=9fca3bc9fc2bc83c60bde26d18ed68f11564b228#9fca3bc9)
-error[E0463]: can't find crate for `rustc_abi`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:18:1
-   |
-18 | extern crate rustc_abi;
-   | ^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+   Compiling git2 v0.21.0
+   Compiling dylint v6.0.4
+   Compiling dylint_linting v6.0.4
+   Compiling dylint_testing v6.0.4
+   Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 10s
+     Running unittests src/lib.rs (target/debug/deps/giwri_lints-4c7734b9e847f587)
 
-error[E0463]: can't find crate for `rustc_ast`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:19:1
-   |
-19 | extern crate rustc_ast;
-   | ^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+running 1 test
+Building library `giwri_lints`
+   Compiling libc v0.2.189
+   Compiling serde_core v1.0.229
+   Compiling jobserver v0.1.35
+   Compiling cc v1.4.4
+   Compiling bitflags v2.13.1
+   Compiling rustix v1.1.4
+   Compiling getrandom v0.4.3
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling libz-sys v1.1.29
+   Compiling libgit2-sys v0.18.8+1.9.7
+   Compiling log v0.4.34
+   Compiling linux-raw-sys v0.12.1
+   Compiling cfg-if v1.0.4
+   Compiling serde_spanned v1.1.1
+   Compiling fastrand v2.5.0
+   Compiling dylint_internal v6.0.4
+   Compiling tempfile v3.27.0
+   Compiling toml v1.1.4+spec-1.1.0
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling semver v1.0.28
+   Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+   Compiling clippy_utils v0.1.98 (https://github.com/rust-lang/rust-clippy?rev=9fca3bc9fc2bc83c60bde26d18ed68f11564b228#9fca3bc9)
+   Compiling git2 v0.21.0
+   Compiling dylint_linting v6.0.4
+   Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.84s
 
-error[E0463]: can't find crate for `rustc_attr_parsing`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:20:1
-   |
-20 | extern crate rustc_attr_parsing;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+running 5 tests
+test [ui] ui/discarded_storage_result.rs ... FAILED
+test [ui] ui/dropped_verification_report.rs ... FAILED
+test [ui] ui/effect_result_swallowed.rs ... FAILED
+test [ui] ui/env_empty_fallback.rs ... FAILED
+test [ui] ui/secret_plaintext_carrier.rs ... FAILED
 
-error[E0463]: can't find crate for `rustc_const_eval`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:21:1
-   |
-21 | extern crate rustc_const_eval;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+failures:
 
-error[E0463]: can't find crate for `rustc_data_structures`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:22:1
-   |
-22 | extern crate rustc_data_structures;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+failures:
+    [ui] ui/discarded_storage_result.rs
+    [ui] ui/dropped_verification_report.rs
+    [ui] ui/effect_result_swallowed.rs
+    [ui] ui/env_empty_fallback.rs
+    [ui] ui/secret_plaintext_carrier.rs
 
-error[E0463]: can't find crate for `rustc_driver`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:27:1
-   |
-27 | extern crate rustc_driver;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
 
-error[E0463]: can't find crate for `rustc_errors`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:28:1
-   |
-28 | extern crate rustc_errors;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+test ui ... FAILED
 
-error[E0463]: can't find crate for `rustc_hir`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:29:1
-   |
-29 | extern crate rustc_hir;
-   | ^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+failures:
 
-error[E0463]: can't find crate for `rustc_hir_analysis`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:30:1
-   |
-30 | extern crate rustc_hir_analysis;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+---- ui stdout ----
 
-error[E0463]: can't find crate for `rustc_hir_typeck`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:31:1
-   |
-31 | extern crate rustc_hir_typeck;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+error: auxiliary build of "ui/auxiliary/giwri_store.rs" failed to compile: 
+status: exit status: 101
+command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/auxiliary/giwri_store.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "--out-dir" "/tmp/discarded_storage_result.stage-id.aux" "--emit=metadata" "-Zui-testing" "--crate-type" "dylib" "-L" "/tmp/discarded_storage_result.stage-id.aux"
+stdout:
+------------------------------------------
 
-error[E0463]: can't find crate for `rustc_index`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:32:1
-   |
-32 | extern crate rustc_index;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+------------------------------------------
+stderr:
+------------------------------------------
+{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
 
-error[E0463]: can't find crate for `rustc_infer`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:33:1
-   |
-33 | extern crate rustc_infer;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+thread 'rustc' (30510) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
+Box<dyn Any>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
 
-error[E0463]: can't find crate for `rustc_lexer`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:34:1
-   |
-34 | extern crate rustc_lexer;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+------------------------------------------
 
-error[E0463]: can't find crate for `rustc_lint`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:35:1
-   |
-35 | extern crate rustc_lint;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
 
-error[E0463]: can't find crate for `rustc_middle`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:36:1
-   |
-36 | extern crate rustc_middle;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+error: auxiliary build of "ui/auxiliary/giwri_store.rs" failed to compile: 
+status: exit status: 101
+command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/auxiliary/giwri_store.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "--out-dir" "/tmp/dropped_verification_report.stage-id.aux" "--emit=metadata" "-Zui-testing" "--crate-type" "dylib" "-L" "/tmp/dropped_verification_report.stage-id.aux"
+stdout:
+------------------------------------------
 
-error[E0463]: can't find crate for `rustc_mir_dataflow`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:37:1
-   |
-37 | extern crate rustc_mir_dataflow;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+------------------------------------------
+stderr:
+------------------------------------------
+{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
 
-error[E0463]: can't find crate for `rustc_session`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:38:1
-   |
-38 | extern crate rustc_session;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+thread 'rustc' (30514) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
+Box<dyn Any>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
 
-error[E0463]: can't find crate for `rustc_span`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:39:1
-   |
-39 | extern crate rustc_span;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+------------------------------------------
 
-error[E0463]: can't find crate for `rustc_trait_selection`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:40:1
-   |
-40 | extern crate rustc_trait_selection;
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
-   |
-   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
 
-error[E0432]: unresolved import `BinOpKind`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:17:9
-   |
-17 |     use BinOpKind::*;
-   |         ^^^^^^^^^ use of undeclared type `BinOpKind`
+error: auxiliary build of "ui/auxiliary/giwri_store.rs" failed to compile: 
+status: exit status: 101
+command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/auxiliary/giwri_store.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "--out-dir" "/tmp/effect_result_swallowed.stage-id.aux" "--emit=metadata" "-Zui-testing" "--crate-type" "dylib" "-L" "/tmp/effect_result_swallowed.stage-id.aux"
+stdout:
+------------------------------------------
 
-error[E0432]: unresolved import `PatKind`
-  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:34:9
-   |
-34 |     use PatKind::*;
-   |         ^^^^^^^ use of undeclared type `PatKind`
+------------------------------------------
+stderr:
+------------------------------------------
+{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
 
-error[E0432]: unresolved import `ExprKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:146:9
-    |
-146 |     use ExprKind::*;
-    |         ^^^^^^^^ use of undeclared type `ExprKind`
+thread 'rustc' (30518) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
+Box<dyn Any>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
 
-error[E0432]: unresolved import `StmtKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:297:9
-    |
-297 |     use StmtKind::*;
-    |         ^^^^^^^^ use of undeclared type `StmtKind`
+------------------------------------------
 
-error[E0432]: unresolved import `LocalKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:316:9
-    |
-316 |     use LocalKind::*;
-    |         ^^^^^^^^^ use of undeclared type `LocalKind`
+diff of stderr:
 
-error[E0432]: unresolved import `ItemKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:331:9
-    |
-331 |     use ItemKind::*;
-    |         ^^^^^^^^ use of undeclared type `ItemKind`
+-error: an absent environment variable silently becomes an empty string
+-  --> $DIR/env_empty_fallback.rs:3:14
+-   |
+-LL |     let _a = std::env::var("GIWRI_FIXTURE").unwrap_or_default();
+-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+-   |
+-   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+-   = note: `#[deny(env_empty_fallback)]` on by default
++error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }
+ 
+-error: an absent environment variable silently becomes an empty string
+-  --> $DIR/env_empty_fallback.rs:6:14
+-   |
+-LL |     let _b = std::env::var("GIWRI_FIXTURE").unwrap_or(String::new());
+-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+-   |
+-   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+ 
+-error: an absent environment variable silently becomes an empty string
+-  --> $DIR/env_empty_fallback.rs:9:14
+-   |
+-LL |     let _c = std::env::var("GIWRI_FIXTURE").unwrap_or("".to_string());
+-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+-   |
+-   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+-
+-error: an absent environment variable silently becomes an empty string
+-  --> $DIR/env_empty_fallback.rs:12:14
+-   |
+-LL |     let _d = std::env::var_os("GIWRI_FIXTURE").unwrap_or_default();
+-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+-   |
+-   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+-
+-error: an absent environment variable silently becomes an empty string
+-  --> $DIR/env_empty_fallback.rs:15:14
+-   |
+-LL |     let _h = std::env::var("GIWRI_FIXTURE").unwrap_or(Default::default());
+-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+-   |
+-   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+-
+-error: an absent environment variable silently becomes an empty string
+-  --> $DIR/env_empty_fallback.rs:18:14
+-   |
+-LL |     let _i = std::env::var_os("GIWRI_FIXTURE").unwrap_or(Default::default());
+-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+-   |
+-   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
+-
+-error: aborting due to 6 previous errors
++thread 'rustc' (30522) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
++Box<dyn Any>
++note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
++error: aborting due to 1 previous error
+ 
+ 
 
-error[E0432]: unresolved import `ForeignItemKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:536:9
-    |
-536 |     use ForeignItemKind::*;
-    |         ^^^^^^^^^^^^^^^ use of undeclared type `ForeignItemKind`
+The actual stderr differed from the expected stderr.
+Actual stderr saved to /tmp/env_empty_fallback.stage-id.stderr
+To update references, rerun the tests and pass the `--bless` flag
+To only update this specific test, also pass `--test-args env_empty_fallback.rs`
 
-error[E0432]: unresolved import `AssocItemKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:618:9
-    |
-618 |     use AssocItemKind::*;
-    |         ^^^^^^^^^^^^^ use of undeclared type `AssocItemKind`
+error: 1 errors occurred comparing output.
+status: exit status: 101
+command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/env_empty_fallback.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "-o" "/tmp/env_empty_fallback.stage-id" "-A" "unused" "--emit=metadata" "-Zui-testing" "-L" "/tmp/env_empty_fallback.stage-id.aux"
+stdout:
+------------------------------------------
 
-error[E0432]: unresolved import `VariantData`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:715:9
-    |
-715 |     use VariantData::*;
-    |         ^^^^^^^^^^^ use of undeclared type `VariantData`
+------------------------------------------
+stderr:
+------------------------------------------
+{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
 
-error[E0432]: unresolved import `WherePredicateKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:778:9
-    |
-778 |     use WherePredicateKind::*;
-    |         ^^^^^^^^^^^^^^^^^^ use of undeclared type `WherePredicateKind`
+thread 'rustc' (30522) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
+Box<dyn Any>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
 
-error[E0432]: unresolved import `ConstItemRhsKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:804:9
-    |
-804 |     use ConstItemRhsKind::*;
-    |         ^^^^^^^^^^^^^^^^ use of undeclared type `ConstItemRhsKind`
+------------------------------------------
 
-error[E0432]: unresolved import `UseTreeKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:819:9
-    |
-819 |     use UseTreeKind::*;
-    |         ^^^^^^^^^^^ use of undeclared type `UseTreeKind`
+normalized stderr:
+error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }
 
-error[E0432]: unresolved import `VisibilityKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:838:9
-    |
-838 |     use VisibilityKind::*;
-    |         ^^^^^^^^^^^^^^ use of undeclared type `VisibilityKind`
 
-error[E0432]: unresolved import `TyKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:902:9
-    |
-902 |     use TyKind::*;
-    |         ^^^^^^ use of undeclared type `TyKind`
+thread 'rustc' (30526) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
+Box<dyn Any>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+error: aborting due to 1 previous error
 
-error[E0432]: unresolved import `Extern`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:934:9
-    |
-934 |     use Extern::*;
-    |         ^^^^^^ use of undeclared type `Extern`
 
-error[E0432]: unresolved import `GenericParamKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:955:9
-    |
-955 |     use GenericParamKind::*;
-    |         ^^^^^^^^^^^^^^^^ use of undeclared type `GenericParamKind`
 
-error[E0432]: unresolved import `GenericBound`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:980:9
-    |
-980 |     use GenericBound::*;
-    |         ^^^^^^^^^^^^ use of undeclared type `GenericBound`
 
-error[E0432]: unresolved import `AssocItemConstraintKind`
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:997:9
-    |
-997 |     use AssocItemConstraintKind::*;
-    |         ^^^^^^^^^^^^^^^^^^^^^^^ use of undeclared type `AssocItemConstraintKind`
+The actual stderr differed from the expected stderr.
+Actual stderr saved to /tmp/secret_plaintext_carrier.stage-id.stderr
+To update references, rerun the tests and pass the `--bless` flag
+To only update this specific test, also pass `--test-args secret_plaintext_carrier.rs`
 
-error[E0432]: unresolved import `AttrKind`
-    --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:1011:9
-     |
-1011 |     use AttrKind::*;
-     |         ^^^^^^^^ use of undeclared type `AttrKind`
+error: 1 errors occurred comparing output.
+status: exit status: 101
+command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/secret_plaintext_carrier.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "-o" "/tmp/secret_plaintext_carrier.stage-id" "-A" "unused" "--emit=metadata" "-Zui-testing" "-L" "/tmp/secret_plaintext_carrier.stage-id.aux"
+stdout:
+------------------------------------------
 
-Some errors have detailed explanations: E0432, E0463.
-For more information about an error, try `rustc --explain E0432`.
-error: could not compile `clippy_utils` (lib) due to 38 previous errors
-warning: build failed, waiting for other jobs to finish...
+------------------------------------------
+stderr:
+------------------------------------------
+{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
+
+thread 'rustc' (30526) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
+Box<dyn Any>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
+
+------------------------------------------
+
+
+thread 'ui' (29376) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/compiletest_rs-0.11.2/src/lib.rs:113:22:
+Some tests failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.65s
+
+error: test failed, to rerun pass `--lib`
