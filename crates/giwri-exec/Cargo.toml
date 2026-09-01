@@ -26,6 +26,11 @@ giwri-sandbox = { path = "../giwri-sandbox" }
 # are GIWRI's; only the unique-name-and-remove mechanism is borrowed.
 tempfile.workspace = true
 
+# Resolved secret plaintext is held only in zeroizing carriers. This is a
+# direct dependency because the zeroization guarantee is part of the carrier's
+# type contract rather than an incidental transitive dependency of TLS.
+zeroize.workspace = true
+
 # The OCI provider adapter, and nothing else in this crate, composes these.
 # They are gated with the adapter module itself (`lib.rs` admits
 # `hermetic_provider` only on Linux), so a non-Linux build pays for neither the
