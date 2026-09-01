@@ -9,32 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  boundary-repair:
-    name: boundary-repair
-    if: github.event_name == 'pull_request' && github.head_ref == 'agent/boundary-summons-0.3.0'
-    runs-on: [self-hosted, linux]
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.head_ref }}
-          fetch-depth: 0
-      - name: Apply staged B1 reconciliation
-        run: |
-          python3 .agent/boundary_repair3.py
-          cargo +stable fmt --all
-          cargo +stable test -p giwri-definition --all-features
-      - name: Persist B1 reconciliation and remove temporary machinery
-        run: |
-          git rm .agent/boundary_repair.py .agent/boundary_repair2.py .agent/boundary_repair3.py .github/workflows/agent-boundary-diagnostic.yml
-          git show origin/main:.github/workflows/ci.yml > .github/workflows/ci.yml
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "fix: reconcile boundary definition migration tests"
-          git push origin HEAD:${{ github.head_ref }}
-
   quality:
     name: quality
     runs-on: [self-hosted, linux]
@@ -60,6 +34,9 @@ jobs:
           rustup target add aarch64-apple-darwin
           bash ./scripts/portable-check.sh
       - name: Install dylint
+        # Pinned per TOOL-S3 (reviewed versions, matching what is installed
+        # locally). `cargo install` only accepts one --version for a single
+        # crate, so these are two invocations rather than one.
         run: |
           cargo install cargo-dylint --version "=6.0.4" --locked
           cargo install dylint-link --version "=6.0.4" --locked
@@ -70,12 +47,25 @@ jobs:
       - name: Supply-chain gate (cargo-deny)
         run: cargo deny check
       - name: Supply-chain gate for lint library (cargo-deny)
+        # lints/giwri_lints is excluded from the root workspace (own
+        # [workspace], own pinned nightly) and so is unreached by the check
+        # above, but CI builds it and it carries a dependency graph of its
+        # own (see lints/giwri_lints/deny.toml and
+        # docs/engineering-rules.md's supply-chain section).
         run: cargo deny --manifest-path lints/giwri_lints/Cargo.toml check
       - name: Supply-chain gate for complexity tool (cargo-deny)
+        # tools/complexity is its own workspace for the same reason, and the
+        # step below builds and runs it. Report-only output does not make its
+        # dependency graph exempt (see tools/complexity/deny.toml).
         run: cargo deny --manifest-path tools/complexity/Cargo.toml check
       - name: Complexity report (report-only)
         continue-on-error: true
         run: |
+          # Version-pinned per TOOL-S3. `command -v` only checks presence,
+          # not version, so a binary already cached at a different version
+          # would not be caught and reinstalled by this check alone; this
+          # tool is report-only (continue-on-error), so that gap is accepted
+          # rather than worth a more elaborate version-aware cache check.
           command -v rust-code-analysis-cli >/dev/null 2>&1 \
             || cargo install rust-code-analysis-cli --version "=0.0.25" --locked
           bash ./scripts/complexity.sh
@@ -93,12 +83,24 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal --component llvm-tools-preview
       - name: Install cargo-llvm-cov
+        # Pinned per TOOL-S3. See the dylint step above for the same
+        # command-v-is-existence-only-not-version-aware caveat.
         run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --version "=0.9.0" --locked
       - name: Require 100% coverage
         run: ./scripts/coverage.sh
 
   package:
+    # This job only *constructs* the .deb (build + cargo-deb + upload); it does
+    # not install the package, load kernel policy, or change host-wide security
+    # config. docs/packaging-and-host-integration.md ("Privileged package
+    # validation requires a disposable clean host") reserves the ephemeral
+    # clean-host rule for privileged VALIDATION and states construction may run
+    # self-hosted, so it does. A future install/AppArmor/durability VALIDATION
+    # job is the one that must pin an ephemeral clean host.
     name: package-deb
+    # Gate artifact construction on the quality and coverage gates passing;
+    # otherwise a failing lint/deny/coverage run would not stop the package
+    # job from building and uploading a .deb anyway (TOOL-F1).
     needs: [quality, coverage]
     runs-on: [self-hosted, linux]
     env:
@@ -110,8 +112,11 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add "$GIWRI_TARGET" --toolchain stable
       - name: Install cargo-deb
+        # Pinned per TOOL-S3. See the dylint step in the quality job above
+        # for the same command-v-is-existence-only-not-version-aware caveat.
         run: command -v cargo-deb >/dev/null 2>&1 || cargo +stable install cargo-deb --version "=3.7.0" --locked
       - name: Install cargo-about
+        # Pinned: cargo-about 0.9.x installs no binary under default features.
         run: command -v cargo-about >/dev/null 2>&1 || cargo +stable install cargo-about --version "=0.6.6" --locked
       - name: Third-party license attributions
         run: bash ./scripts/attributions.sh
