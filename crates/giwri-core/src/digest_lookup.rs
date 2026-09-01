@@ -15,6 +15,14 @@ impl ContentDigest {
     /// callers must verify loaded bytes before trusting it. It exists for
     /// resolving concise content references against storage, where the bytes
     /// are known before the domain is.
+    ///
+    /// # Panics
+    ///
+    /// Cannot panic in practice: a known domain, the literal `b3` algorithm
+    /// tag, and 32 bytes rendered as lowercase hexadecimal always form a
+    /// canonical digest. The assertion is kept rather than silently coerced
+    /// because a violation would mean the canonical spelling had changed
+    /// underneath the lookup machinery.
     #[must_use]
     pub fn from_blake3_bytes(domain: DigestDomain, bytes: [u8; 32]) -> Self {
         const HEX: &[u8; 16] = b"0123456789abcdef";

@@ -29,11 +29,13 @@
 //! store it however they like; what they must never do is let their storage
 //! arrangement become part of what a `ContentDigest` means.
 
+use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::durability::{DurabilityObservation, FailPoint};
 use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
 use crate::record_registry::PreservedContent;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
 use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
+use std::sync::Arc;
 
 /// Lowercase hexadecimal, written by hand so that deriving a physical name is
 /// an infallible operation with no formatting machinery behind it.
@@ -129,6 +131,7 @@ fn require_durability_claim(
 pub struct ContentStore<P: PhysicalObjectStore> {
     objects: P,
     observation: DurabilityObservation,
+    index: Option<Arc<dyn ContentIndex>>,
 }
 
 impl<P: PhysicalObjectStore> ContentStore<P> {
@@ -149,7 +152,23 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
         Self {
             objects,
             observation,
+            index: None,
         }
+    }
+
+    /// Attaches a rebuildable content-index collaborator.
+    ///
+    /// The index never joins the durability contract: Preserve acknowledges
+    /// exactly as it does without one, and the descriptor install is a
+    /// best-effort follow-on after the barrier. A store with no index, or
+    /// with one that cannot answer, differs only in how quickly a bare-hex
+    /// lookup later finds the value. The one exception is a same-hex
+    /// collision between distinct canonical digests, which is an integrity
+    /// failure Preserve surfaces rather than swallows.
+    #[must_use]
+    pub fn with_index(mut self, index: Arc<dyn ContentIndex>) -> Self {
+        self.index = Some(index);
+        self
     }
 
     /// The physical adapter underneath.
@@ -186,6 +205,19 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
             .put_if_absent(&physical_identity(&digest), bytes)?;
         self.observation
             .pass(FailPoint::BeforeAcknowledgement, &digest.to_string())?;
+        if let Some(index) = &self.index
+            && let Err(error) = index.install(&ContentDescriptor::whole(digest))
+        {
+            // A same-hex/different-canonical-digest collision is an integrity
+            // failure the system must surface, never resolve by picking one.
+            // Every other install failure is best-effort follow-on the
+            // acknowledgement law does not wait on: the value is durable and
+            // merely unindexed, and the next bare-hex resolution repairs it
+            // from deterministic placement.
+            if matches!(error.kind(), StoreErrorKind::ObjectIdentityConflict) {
+                return Err(error);
+            }
+        }
         Ok(Preserved(digest))
     }
 
@@ -251,6 +283,8 @@ mod tests {
     use std::sync::Arc;
     use tempfile::TempDir;
 
+    use crate::content_index::MemoryContentIndex;
+
     /// The fast semantic fixture: memory, with durability *assumed* so that
     /// Preserve can be exercised at all. Nothing here is evidence about crash
     /// survival; the tests over `observed_local` are.
@@ -299,6 +333,102 @@ mod tests {
                 .expect_err("reading what was refused is an ordinary miss")
                 .kind(),
             &StoreErrorKind::MissingContent
+        );
+    }
+
+    #[test]
+    fn an_attached_index_learns_each_acknowledged_descriptor() {
+        let index = Arc::new(MemoryContentIndex::new());
+        let store = memory().with_index(index.clone());
+
+        let preserved = store
+            .preserve(DigestDomain::FileContent, b"indexed on the way out")
+            .expect("preserves");
+
+        let descriptor = ContentDescriptor::whole(preserved.digest());
+        assert_eq!(
+            index.lookup(&descriptor.key()).expect("answers"),
+            Some(descriptor),
+            "the acknowledged value's descriptor reaches the collaborator"
+        );
+    }
+
+    #[test]
+    fn an_index_that_cannot_answer_never_touches_the_acknowledgement() {
+        /// An index that refuses everything, so best-effort means what it
+        /// says: the Preserve acknowledgement owes this collaborator nothing.
+        #[derive(Debug)]
+        struct RefusingIndex;
+
+        impl ContentIndex for RefusingIndex {
+            fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
+                Err(StoreError::new(
+                    descriptor.key(),
+                    StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>> {
+                Err(StoreError::new(
+                    key.to_owned(),
+                    StoreErrorKind::UnreadableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
+                Err(StoreError::new(
+                    "content-index",
+                    StoreErrorKind::UnreadableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn clear(&self) -> StoreResult<()> {
+                Err(StoreError::new(
+                    "content-index",
+                    StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+                ))
+            }
+        }
+
+        let store = memory().with_index(Arc::new(RefusingIndex));
+
+        let preserved = store
+            .preserve(DigestDomain::FileContent, b"acknowledged regardless")
+            .expect("the acknowledgement law does not wait on lookup metadata");
+        assert_eq!(
+            store.load(&preserved.digest()).expect("loads"),
+            b"acknowledged regardless"
+        );
+
+        // The refusals themselves, so the helper's honesty is evidence
+        // rather than assumption.
+        assert!(RefusingIndex.lookup("00").is_err());
+        assert!(RefusingIndex.enumerate().is_err());
+        assert!(RefusingIndex.clear().is_err());
+    }
+
+    #[test]
+    fn a_same_hex_collision_in_the_index_is_surfaced_not_swallowed() {
+        let index = Arc::new(MemoryContentIndex::new());
+        let store = memory().with_index(index.clone());
+
+        // The same 256 bits under another domain: exactly the collision the
+        // descriptor semantics refuse to resolve by picking one.
+        let file = ContentDigest::compute(DigestDomain::FileContent, b"colliding bits");
+        let imposter = ContentDigest::from_blake3_bytes(DigestDomain::Tree, *file.bytes());
+        index
+            .install(&ContentDescriptor::whole(imposter))
+            .expect("seeds the conflicting descriptor");
+
+        let surfaced = store
+            .preserve(DigestDomain::FileContent, b"colliding bits")
+            .expect_err("a collision is an integrity failure, not a lookup inconvenience");
+        assert_eq!(surfaced.kind(), &StoreErrorKind::ObjectIdentityConflict);
+        assert_eq!(
+            store
+                .load(&file)
+                .expect("the value itself is already durable"),
+            b"colliding bits"
         );
     }
 

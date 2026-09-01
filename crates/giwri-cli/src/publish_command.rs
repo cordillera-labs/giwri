@@ -3,7 +3,7 @@
 //!
 //! Operator references may be the concise 64-hex form or a canonical digest.
 //! Resolution verifies immutable storage and repairs the rebuildable content
-//! index before the authoritative PublishAttempt registry is opened.
+//! index before the authoritative `PublishAttempt` registry is opened.
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
@@ -128,12 +128,14 @@ pub fn run(
     content_ref: &str,
     destination: &Path,
 ) -> Result<(String, bool), GiwriError> {
-    let reference: ContentRef = content_ref.parse().map_err(|error: giwri_core::DigestError| {
-        GiwriError::from(ExecError::new(
-            "<content-ref>",
-            ExecErrorKind::MalformedTreeDigest(error.to_string()),
-        ))
-    })?;
+    let reference: ContentRef = content_ref
+        .parse()
+        .map_err(|error: giwri_core::DigestError| {
+            GiwriError::from(ExecError::new(
+                "<content-ref>",
+                ExecErrorKind::MalformedTreeDigest(error.to_string()),
+            ))
+        })?;
 
     let observation = DurabilityObservation::unobserved();
     let content = Arc::new(ContentStore::observed_by(
@@ -146,22 +148,21 @@ pub fn run(
         observation.clone(),
     ));
 
-    // redb keeps one exclusive process handle. Resolve/repair the rebuildable
-    // index first, close that handle, then open the authoritative registry.
-    let descriptor = {
-        let index = DurableContentIndex::create(project_root).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                project_root.display().to_string(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        })?;
-        resolve_content_ref(content.as_ref(), &index, reference).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                content_ref,
-                ExecErrorKind::PublishSource(error.to_string()),
-            ))
-        })?
-    };
+    // Both metadata roles share redb's one exclusive handle: the rebuildable
+    // index resolves and repairs first, then the authoritative registry opens
+    // over the same handle rather than the same file.
+    let index = DurableContentIndex::create(project_root).map_err(|error| {
+        GiwriError::from(ExecError::new(
+            project_root.display().to_string(),
+            ExecErrorKind::Storage(error.to_string()),
+        ))
+    })?;
+    let descriptor = resolve_content_ref(content.as_ref(), &index, reference).map_err(|error| {
+        GiwriError::from(ExecError::new(
+            content_ref,
+            ExecErrorKind::PublishSource(error.to_string()),
+        ))
+    })?;
 
     if !matches!(descriptor.kind(), ContentKind::File | ContentKind::Tree) {
         return Err(GiwriError::from(ExecError::new(
@@ -173,13 +174,8 @@ pub fn run(
         )));
     }
 
-    let registry = DurableRecordRegistry::observed_by(project_root, content.clone(), observation)
-        .map_err(|error| {
-            GiwriError::from(ExecError::new(
-                project_root.display().to_string(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        })?;
+    let registry =
+        DurableRecordRegistry::observed_by_with_content_index(content.clone(), observation, &index);
 
     let rendered_payload = match descriptor.kind() {
         ContentKind::Tree => {
@@ -199,7 +195,7 @@ pub fn run(
             let outcome = publish_safe_file(
                 descriptor.digest(),
                 destination,
-                invocation_authority(),
+                &invocation_authority(),
                 content.as_ref(),
                 &registry,
             )
@@ -316,7 +312,10 @@ mod tests {
         fs::write(destination.path().join("file.txt"), "occupied\n").unwrap();
         let (rendered, sound) =
             run(false, source.path(), &tree.to_string(), destination.path()).unwrap();
-        assert!(rendered.starts_with("refused: 1 collision(s):"), "{rendered}");
+        assert!(
+            rendered.starts_with("refused: 1 collision(s):"),
+            "{rendered}"
+        );
         assert!(!sound);
     }
 
@@ -337,7 +336,10 @@ mod tests {
             run(false, source.path(), &tree.to_string(), destination.path()).unwrap();
         permissions.set_mode(0o755);
         fs::set_permissions(destination.path(), permissions).unwrap();
-        assert!(rendered.starts_with("partial after 0 path(s):"), "{rendered}");
+        assert!(
+            rendered.starts_with("partial after 0 path(s):"),
+            "{rendered}"
+        );
         assert!(!sound);
     }
 
@@ -357,7 +359,10 @@ mod tests {
         let error = run(true, source.path(), &tree.to_string(), &unreachable).unwrap_err();
         permissions.set_mode(0o755);
         fs::set_permissions(blocked.path(), permissions).unwrap();
-        assert_eq!(crate::error_code::code(&error), "publish_destination_failed");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "publish_destination_failed"
+        );
     }
 
     #[test]
@@ -378,7 +383,10 @@ mod tests {
         let error = run(true, source.path(), &tree.to_string(), &target).unwrap_err();
         permissions.set_mode(0o755);
         fs::set_permissions(source.path(), permissions).unwrap();
-        assert_eq!(crate::error_code::code(&error), "unwritable_engine_substrate");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
     }
 
     #[test]
@@ -408,7 +416,10 @@ mod tests {
         let error = run(true, source.path(), &tree.to_string(), &target).unwrap_err();
         permissions.set_mode(0o755);
         fs::set_permissions(&store_directory, permissions).unwrap();
-        assert_eq!(crate::error_code::code(&error), "unwritable_engine_substrate");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
     }
 
     #[test]
@@ -441,7 +452,8 @@ mod tests {
         let digest = preserved_file(project.path(), b"new\n");
         let destination = project.path().join("round.json");
         fs::write(&destination, b"old\n").unwrap();
-        let (rendered, sound) = run(true, project.path(), &digest.to_string(), &destination).unwrap();
+        let (rendered, sound) =
+            run(true, project.path(), &digest.to_string(), &destination).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(value["payload"]["outcome"], "refused_collision");
         assert_eq!(fs::read(&destination).unwrap(), b"old\n");

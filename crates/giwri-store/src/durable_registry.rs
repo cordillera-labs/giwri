@@ -95,6 +95,7 @@
 
 use crate::content::Preserved;
 use crate::durability::{DurabilityObservation, RegistryFailPoint};
+use crate::durable_content_index::DurableContentIndex;
 use crate::record_registry::{
     Finalized, PreservedContent, RecordRegistry, RecordTransaction, RegisteredRecord,
     RegistryCapabilities, RegistryProperty,
@@ -153,7 +154,7 @@ const DURABLE_REGISTRY_CAPABILITIES: RegistryCapabilities = RegistryCapabilities
 
 /// Authoritative admissions held in an embedded transactional file.
 pub struct DurableRecordRegistry {
-    database: Database,
+    database: Arc<Database>,
     bodies: Arc<dyn PreservedContent>,
     observation: DurabilityObservation,
 }
@@ -193,10 +194,40 @@ impl DurableRecordRegistry {
         let database =
             Database::create(directory.join(REGISTRY_FILE)).registry_write(REGISTRY_LOCATION)?;
         Ok(Self {
-            database,
+            database: Arc::new(database),
             bodies,
             observation,
         })
+    }
+
+    /// Opens the registry over the metadata handle a content-index role
+    /// already holds, instead of opening the file a second time.
+    ///
+    /// redb keeps one exclusive handle per open database, so a caller that
+    /// needs both semantic roles at once shares the handle rather than using
+    /// the roles sequentially. The sharing is operational, not semantic: the
+    /// roles own disjoint tables, and admissions never read the index.
+    #[must_use]
+    pub fn observed_by_with_content_index(
+        bodies: Arc<dyn PreservedContent>,
+        observation: DurabilityObservation,
+        index: &DurableContentIndex,
+    ) -> Self {
+        Self {
+            database: index.shared_database(),
+            bodies,
+            observation,
+        }
+    }
+
+    /// A content-index role over this registry's own metadata handle.
+    ///
+    /// The derived role stays rebuildable lookup metadata and never becomes
+    /// authority; a shared handle is a convenience of the one embedded file,
+    /// not a coupling between what the two tables mean.
+    #[must_use]
+    pub fn content_index(&self) -> DurableContentIndex {
+        DurableContentIndex::from_shared_database(Arc::clone(&self.database))
     }
 
     /// Regenerates the kind-scoped index from the admitted associations,
@@ -579,6 +610,42 @@ mod tests {
             "the registry must live inside the engine-private subtree"
         );
         assert!(format!("{registry:?}").contains("DurableRecordRegistry"));
+    }
+
+    #[test]
+    fn both_metadata_roles_run_over_one_shared_exclusive_handle() {
+        use crate::content_index::{ContentDescriptor, ContentIndex as _};
+
+        let project = Project::new();
+        let index = crate::DurableContentIndex::create(project.root.path())
+            .expect("opens the index role first");
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            project.bodies.clone(),
+            DurabilityObservation::unobserved(),
+            &index,
+        );
+
+        let id = RecordId::generate(RecordKind::Waking);
+        let body = project.body(b"an admission beside the index");
+        record(&registry, id, body);
+
+        let descriptor = ContentDescriptor::whole(body.digest());
+        index
+            .install(&descriptor)
+            .expect("the index role still answers while the registry is open");
+        assert_eq!(
+            registry
+                .content_index()
+                .lookup(&descriptor.key())
+                .expect("answers"),
+            Some(descriptor),
+            "the derived role reads what its sibling wrote, because there is one handle"
+        );
+        assert_eq!(
+            registry.lookup(id),
+            Ok(Some(RegisteredRecord::new(id, body.digest()))),
+            "authority is untouched by sharing the handle"
+        );
     }
 
     #[test]

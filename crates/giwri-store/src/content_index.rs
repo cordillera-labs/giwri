@@ -184,9 +184,8 @@ impl ContentDescriptor {
     /// malformed, forward-versioned, internally inconsistent, or does not
     /// match `key`. The content itself remains independently verifiable.
     pub fn decode(key: &str, encoded: &str) -> StoreResult<Self> {
-        let value: Value = serde_json::from_str(encoded).map_err(|error| {
-            malformed_index(key, format!("descriptor is not JSON: {error}"))
-        })?;
+        let value: Value = serde_json::from_str(encoded)
+            .map_err(|error| malformed_index(key, format!("descriptor is not JSON: {error}")))?;
         let object = value
             .as_object()
             .ok_or_else(|| malformed_index(key, "descriptor is not an object"))?;
@@ -203,14 +202,17 @@ impl ContentDescriptor {
             .parse()
             .map_err(|_| malformed_index(key, "digest is not canonical"))?;
         if render_hex(digest.bytes()) != key {
-            return Err(malformed_index(key, "digest bytes do not match the lookup key"));
+            return Err(malformed_index(
+                key,
+                "digest bytes do not match the lookup key",
+            ));
         }
         let kind_text = object
             .get("kind")
             .and_then(Value::as_str)
             .ok_or_else(|| malformed_index(key, "missing kind"))?;
-        let kind = ContentKind::parse(kind_text)
-            .ok_or_else(|| malformed_index(key, "unknown kind"))?;
+        let kind =
+            ContentKind::parse(kind_text).ok_or_else(|| malformed_index(key, "unknown kind"))?;
         if kind != ContentKind::for_domain(digest.domain()) {
             return Err(malformed_index(key, "kind disagrees with digest domain"));
         }
@@ -243,20 +245,41 @@ impl ContentDescriptor {
 }
 
 /// Backend-neutral rebuildable content-index operations.
-pub trait ContentIndex: Send + Sync {
+pub trait ContentIndex: Send + Sync + fmt::Debug {
     /// Installs a descriptor idempotently. A same-key/different-digest collision
     /// is an integrity failure and uses the existing immutable-identity
     /// conflict class rather than being treated as ambiguity.
+    ///
+    /// # Errors
+    ///
+    /// Returns the immutable-identity conflict for a same-key collision
+    /// between distinct canonical digests, or the backend failure that
+    /// prevented the metadata write.
     fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()>;
 
     /// Looks up one bare 64-hex key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an index-defect rejection for a stored descriptor that does
+    /// not decode, or the backend failure that prevented an answer.
     fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>>;
 
     /// Enumerates every descriptor in key order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an index-defect rejection for a stored descriptor that does
+    /// not decode, or the backend failure that prevented the enumeration.
     fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>>;
 
     /// Discards all lookup metadata. Canonical content and record authority are
     /// unaffected by construction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the backend failure that prevented the metadata from being
+    /// discarded.
     fn clear(&self) -> StoreResult<()>;
 }
 
@@ -285,10 +308,9 @@ impl ContentIndex for MemoryContentIndex {
         let key = descriptor.key();
         let mut entries = self.entries();
         match entries.get(&key) {
-            Some(existing) if existing.digest() != descriptor.digest() => Err(StoreError::new(
-                key,
-                StoreErrorKind::ObjectIdentityConflict,
-            )),
+            Some(existing) if existing.digest() != descriptor.digest() => {
+                Err(StoreError::new(key, StoreErrorKind::ObjectIdentityConflict))
+            }
             Some(_) => Ok(()),
             None => {
                 entries.insert(key, descriptor.clone());
@@ -345,16 +367,31 @@ mod tests {
         assert_eq!(descriptor.descriptor_version(), 1);
         assert_eq!(descriptor.kind(), ContentKind::File);
         assert_eq!(descriptor.representation().keyword(), "whole-v1");
-        assert_eq!(descriptor.representation().object(), &physical_identity(&digest));
+        assert_eq!(
+            descriptor.representation().object(),
+            &physical_identity(&digest)
+        );
         assert_eq!(descriptor.key().len(), 64);
     }
 
     #[test]
     fn domain_implies_the_dispatch_kind() {
-        assert_eq!(ContentKind::for_domain(DigestDomain::FileContent), ContentKind::File);
-        assert_eq!(ContentKind::for_domain(DigestDomain::Tree), ContentKind::Tree);
-        assert_eq!(ContentKind::for_domain(DigestDomain::Waking), ContentKind::Record);
-        assert_eq!(ContentKind::for_domain(DigestDomain::CollectionValue), ContentKind::Other);
+        assert_eq!(
+            ContentKind::for_domain(DigestDomain::FileContent),
+            ContentKind::File
+        );
+        assert_eq!(
+            ContentKind::for_domain(DigestDomain::Tree),
+            ContentKind::Tree
+        );
+        assert_eq!(
+            ContentKind::for_domain(DigestDomain::Waking),
+            ContentKind::Record
+        );
+        assert_eq!(
+            ContentKind::for_domain(DigestDomain::CollectionValue),
+            ContentKind::Other
+        );
     }
 
     #[test]
@@ -368,10 +405,8 @@ mod tests {
         index.install(&descriptor).unwrap();
         assert_eq!(index.enumerate().unwrap(), vec![descriptor.clone()]);
 
-        let conflicting_digest = ContentDigest::from_blake3_bytes(
-            DigestDomain::Tree,
-            *descriptor.digest().bytes(),
-        );
+        let conflicting_digest =
+            ContentDigest::from_blake3_bytes(DigestDomain::Tree, *descriptor.digest().bytes());
         let conflicting = ContentDescriptor::whole(conflicting_digest);
         let error = index.install(&conflicting).unwrap_err();
         assert_eq!(error.kind(), &StoreErrorKind::ObjectIdentityConflict);
@@ -387,6 +422,9 @@ mod tests {
             physical_identity(&digest)
         );
         let error = ContentDescriptor::decode(&key, &malformed).unwrap_err();
-        assert!(matches!(error.kind(), StoreErrorKind::UnexpectedRegistryEntry(_)));
+        assert!(matches!(
+            error.kind(),
+            StoreErrorKind::UnexpectedRegistryEntry(_)
+        ));
     }
 }

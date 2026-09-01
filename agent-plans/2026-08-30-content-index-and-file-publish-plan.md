@@ -84,9 +84,9 @@ Every slice is red-first. The gate is `scripts/architecture-check.sh` and `.test
 
 ### C1 — content index in `giwri-store`
 
-- [ ] Write failing tests first: index insert on Preserve of a file and of a tree; idempotent re-insert; same-hex/different-digest refused as integrity failure; lookup hit; lookup miss repaired from placement when the object exists; lookup absent when no object exists; a simulated crash between object install and index install leaves the value retrievable by canonical digest and repairable by bare hex; full rebuild from `stored_identities` equals the incrementally built index; `verify` reports a deliberately corrupted index entry as an index defect while the content still verifies; RecordRegistry admission and its indexes are byte-for-byte unaffected (registry conformance suite unchanged).
-- [ ] Implement the `giwri.content-by-id` table and descriptor (`descriptor_version`, `digest`, `kind`, `representation = whole-v1`) in the durable registry backend as a separate role with its own API, and the in-memory backend equivalently, so the conformance suites cover both.
-- [ ] Thread index installation into Preserve as a post-acknowledgement step; implement miss-repair; extend recovery with rebuild/validate; extend `verify`.
+- [x] Write failing tests first: index insert on Preserve of a file and of a tree; idempotent re-insert; same-hex/different-digest refused as integrity failure; lookup hit; lookup miss repaired from placement when the object exists; lookup absent when no object exists; a simulated crash between object install and index install leaves the value retrievable by canonical digest and repairable by bare hex; full rebuild from `stored_identities` equals the incrementally built index; `verify` reports a deliberately corrupted index entry as an index defect while the content still verifies; RecordRegistry admission and its indexes are byte-for-byte unaffected (registry conformance suite unchanged).
+- [x] Implement the `giwri.content-by-id` table and descriptor (`descriptor_version`, `digest`, `kind`, `representation = whole-v1`) in the durable registry backend as a separate role with its own API, and the in-memory backend equivalently, so the conformance suites cover both.
+- [x] Thread index installation into Preserve as a post-acknowledgement step; implement miss-repair; extend recovery with rebuild/validate; extend `verify`.
 - [ ] Run the slice gate.
 
 ### C2 — `ContentRef` on the CLI

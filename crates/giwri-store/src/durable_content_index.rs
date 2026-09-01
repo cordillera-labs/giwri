@@ -1,25 +1,28 @@
 //! Durable rebuildable content lookup metadata in the existing redb file.
 //!
 //! This adapter owns the `giwri.content-by-id` table and nothing authoritative.
-//! It intentionally opens the same metadata file used by `DurableRecordRegistry`;
-//! callers that need both roles in one process use them sequentially until the
-//! shared metadata-handle refactor makes simultaneous handles unnecessary.
+//! It intentionally lives in the same metadata file used by
+//! `DurableRecordRegistry`. redb keeps one exclusive handle per open database,
+//! so callers that need both roles in one process share one handle — open
+//! either role, then derive the other from it — rather than opening the file
+//! twice. Sharing the handle shares nothing semantic: the roles own disjoint
+//! tables, and nothing authoritative ever reads this one.
 
 use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::store_error::{LocatedRegistry, StoreError, StoreErrorKind, StoreResult};
 use giwri_core::EnginePrivateRoot;
 use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
 use std::path::Path;
+use std::sync::Arc;
 
 const REGISTRY_DIRECTORY: &str = "store";
 const REGISTRY_FILE: &str = "registry.giwri";
 const INDEX_LOCATION: &str = "store/registry.giwri:giwri.content-by-id";
-const CONTENT_BY_ID: TableDefinition<'_, &str, &str> =
-    TableDefinition::new("giwri.content-by-id");
+const CONTENT_BY_ID: TableDefinition<'_, &str, &str> = TableDefinition::new("giwri.content-by-id");
 
 /// Durable rebuildable content lookup metadata.
 pub struct DurableContentIndex {
-    database: Database,
+    database: Arc<Database>,
 }
 
 impl DurableContentIndex {
@@ -28,9 +31,11 @@ impl DurableContentIndex {
     /// # Errors
     ///
     /// Returns a registry-storage failure when the file cannot be created or
-    /// opened. This handle should not coexist with `DurableRecordRegistry` on
-    /// the same project because redb intentionally locks the file per open
-    /// database handle.
+    /// opened. redb intentionally locks the file per open database handle, so
+    /// a caller that also needs the authoritative registry derives it from
+    /// this handle through
+    /// [`DurableRecordRegistry::observed_by_with_content_index`](crate::DurableRecordRegistry::observed_by_with_content_index)
+    /// rather than opening the file a second time.
     pub fn create(project_root: &Path) -> StoreResult<Self> {
         let directory = project_root
             .join(EnginePrivateRoot::giwri_state().location().as_str())
@@ -38,15 +43,27 @@ impl DurableContentIndex {
         std::fs::create_dir_all(&directory).registry_write(INDEX_LOCATION)?;
         let database =
             Database::create(directory.join(REGISTRY_FILE)).registry_write(INDEX_LOCATION)?;
-        Ok(Self { database })
+        Ok(Self {
+            database: Arc::new(database),
+        })
+    }
+
+    /// The content-index role over an already-open shared metadata database.
+    ///
+    /// This is how a second semantic role joins a metadata file whose one
+    /// exclusive handle another role already holds.
+    pub(crate) fn from_shared_database(database: Arc<Database>) -> Self {
+        Self { database }
+    }
+
+    /// The exclusive metadata handle, for a sibling semantic role to share.
+    pub(crate) fn shared_database(&self) -> Arc<Database> {
+        Arc::clone(&self.database)
     }
 
     #[cfg(test)]
     pub(crate) fn corrupt_raw(&self, key: &str, value: &str) -> StoreResult<()> {
-        let transaction = self
-            .database
-            .begin_write()
-            .registry_write(INDEX_LOCATION)?;
+        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
         {
             let mut table = transaction
                 .open_table(CONTENT_BY_ID)
@@ -67,10 +84,7 @@ impl ContentIndex for DurableContentIndex {
     fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
         let key = descriptor.key();
         let encoded = descriptor.encode();
-        let transaction = self
-            .database
-            .begin_write()
-            .registry_write(INDEX_LOCATION)?;
+        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
         {
             let mut table = transaction
                 .open_table(CONTENT_BY_ID)
@@ -93,17 +107,16 @@ impl ContentIndex for DurableContentIndex {
     }
 
     fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>> {
-        let transaction = self
-            .database
-            .begin_read()
-            .registry_read(INDEX_LOCATION)?;
+        let transaction = self.database.begin_read().registry_read(INDEX_LOCATION)?;
         let table = match transaction.open_table(CONTENT_BY_ID) {
             Ok(table) => table,
             Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
-            Err(error) => return Err(StoreError::new(
-                INDEX_LOCATION,
-                StoreErrorKind::UnreadableRecordRegistry(error.to_string()),
-            )),
+            Err(error) => {
+                return Err(StoreError::new(
+                    INDEX_LOCATION,
+                    StoreErrorKind::UnreadableRecordRegistry(error.to_string()),
+                ));
+            }
         };
         match table.get(key).registry_read(INDEX_LOCATION)? {
             Some(value) => ContentDescriptor::decode(key, value.value()).map(Some),
@@ -112,17 +125,16 @@ impl ContentIndex for DurableContentIndex {
     }
 
     fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
-        let transaction = self
-            .database
-            .begin_read()
-            .registry_read(INDEX_LOCATION)?;
+        let transaction = self.database.begin_read().registry_read(INDEX_LOCATION)?;
         let table = match transaction.open_table(CONTENT_BY_ID) {
             Ok(table) => table,
             Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
-            Err(error) => return Err(StoreError::new(
-                INDEX_LOCATION,
-                StoreErrorKind::UnreadableRecordRegistry(error.to_string()),
-            )),
+            Err(error) => {
+                return Err(StoreError::new(
+                    INDEX_LOCATION,
+                    StoreErrorKind::UnreadableRecordRegistry(error.to_string()),
+                ));
+            }
         };
         let mut descriptors = Vec::new();
         for entry in table.iter().registry_read(INDEX_LOCATION)? {
@@ -133,10 +145,7 @@ impl ContentIndex for DurableContentIndex {
     }
 
     fn clear(&self) -> StoreResult<()> {
-        let transaction = self
-            .database
-            .begin_write()
-            .registry_write(INDEX_LOCATION)?;
+        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
         transaction
             .delete_table(CONTENT_BY_ID)
             .registry_write(INDEX_LOCATION)?;
@@ -160,7 +169,10 @@ mod tests {
             let index = DurableContentIndex::create(project.path()).unwrap();
             index.install(&descriptor).unwrap();
             index.install(&descriptor).unwrap();
-            assert_eq!(index.lookup(&descriptor.key()).unwrap(), Some(descriptor.clone()));
+            assert_eq!(
+                index.lookup(&descriptor.key()).unwrap(),
+                Some(descriptor.clone())
+            );
         }
         let reopened = DurableContentIndex::create(project.path()).unwrap();
         assert_eq!(reopened.enumerate().unwrap(), vec![descriptor]);
@@ -176,7 +188,10 @@ mod tests {
             .corrupt_raw(&descriptor.key(), "{\"descriptor_version\":999}")
             .unwrap();
         let error = index.lookup(&descriptor.key()).unwrap_err();
-        assert!(matches!(error.kind(), StoreErrorKind::UnexpectedRegistryEntry(_)));
+        assert!(matches!(
+            error.kind(),
+            StoreErrorKind::UnexpectedRegistryEntry(_)
+        ));
         assert_eq!(descriptor.kind(), ContentKind::File);
     }
 }

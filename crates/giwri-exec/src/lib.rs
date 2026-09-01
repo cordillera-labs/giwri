@@ -93,7 +93,7 @@
 //!   happened. It is an explicit effect: nothing else in this crate reaches it,
 //!   and no Preserve or Record implies it.
 //! - [`file_publish`] applies one preserved file-content value under the same
-//!   safe/create-only boundary and records the same PublishAttempt family.
+//!   safe/create-only boundary and records the same `PublishAttempt` family.
 //!
 //! Merge and force publication, which displace existing destination state and
 //! therefore carry §15's preservation-first obligations, are not implemented.

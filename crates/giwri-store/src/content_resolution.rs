@@ -88,6 +88,12 @@ pub fn rebuild_local_content_index(
 /// The returned strings are metadata defects only. Content verification errors
 /// still return as errors because those are failures of the immutable store,
 /// not merely of its lookup accelerator.
+///
+/// # Errors
+///
+/// Returns a store-integrity failure when enumeration finds an identity that
+/// is not a deterministic content placement, when stored content fails to
+/// verify, or when the index cannot be read.
 pub fn verify_local_content_index(
     content: &ContentStore<LocalObjectStore>,
     index: &dyn ContentIndex,
@@ -162,7 +168,10 @@ fn unexpected_object(object: &StorageObjectId) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ContentKind, DurableContentIndex, render_hex};
+    use crate::content_index::{MemoryContentIndex, render_hex};
+    use crate::durability::{DurabilityObservation, FailPoint, RecordingDurability};
+    use crate::{ContentKind, DurableContentIndex};
+    use std::sync::Arc;
     use tempfile::TempDir;
 
     fn project() -> (TempDir, ContentStore<LocalObjectStore>) {
@@ -188,6 +197,34 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_between_object_install_and_index_install_repairs_on_the_next_lookup() {
+        let root = TempDir::new().unwrap();
+        let observer = Arc::new(RecordingDurability::aborting_at(
+            FailPoint::BeforeAcknowledgement,
+        ));
+        let observation = DurabilityObservation::by(observer);
+        let objects = LocalObjectStore::observed_by(root.path(), observation.clone()).unwrap();
+        let index = Arc::new(MemoryContentIndex::new());
+        let content = ContentStore::observed_by(objects, observation).with_index(index.clone());
+
+        content
+            .preserve(DigestDomain::FileContent, b"durable but unindexed")
+            .expect_err("the interruption lands after the barrier, before the index");
+
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"durable but unindexed");
+        assert_eq!(content.load(&digest).unwrap(), b"durable but unindexed");
+        assert!(
+            index.enumerate().unwrap().is_empty(),
+            "the crash window leaves a durable value that is merely unindexed"
+        );
+
+        let reference: ContentRef = render_hex(digest.bytes()).parse().unwrap();
+        let repaired = resolve_content_ref(&content, index.as_ref(), reference).unwrap();
+        assert_eq!(repaired.digest(), digest);
+        assert_eq!(index.lookup(&repaired.key()).unwrap(), Some(repaired));
+    }
+
+    #[test]
     fn absent_bare_reference_is_not_invented() {
         let (root, content) = project();
         let absent = ContentDigest::compute(DigestDomain::FileContent, b"absent");
@@ -201,7 +238,9 @@ mod tests {
     #[test]
     fn rebuild_after_object_only_preserve_matches_incremental_repair() {
         let (root, content) = project();
-        let file = content.preserve(DigestDomain::FileContent, b"file").unwrap();
+        let file = content
+            .preserve(DigestDomain::FileContent, b"file")
+            .unwrap();
         let tree = content
             .preserve_tree(&giwri_core::TreeRecord::new(vec![]).unwrap(), &[])
             .unwrap();
@@ -212,13 +251,19 @@ mod tests {
         assert_eq!(indexed.len(), 2);
         assert!(indexed.iter().any(|entry| entry.digest() == file.digest()));
         assert!(indexed.iter().any(|entry| entry.digest() == tree.digest()));
-        assert!(verify_local_content_index(&content, &index).unwrap().is_empty());
+        assert!(
+            verify_local_content_index(&content, &index)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
     fn verify_calls_missing_index_state_metadata_not_content_damage() {
         let (root, content) = project();
-        content.preserve(DigestDomain::FileContent, b"file").unwrap();
+        content
+            .preserve(DigestDomain::FileContent, b"file")
+            .unwrap();
         let index = DurableContentIndex::create(root.path()).unwrap();
 
         let defects = verify_local_content_index(&content, &index).unwrap();

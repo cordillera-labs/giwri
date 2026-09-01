@@ -90,31 +90,26 @@ impl FilePublishAttemptOutcome {
                         CanonicalJson::array([CanonicalJson::object_of_distinct_members(vec![
                             member("found", CanonicalJson::string("file")),
                             member("needed", CanonicalJson::string("file")),
-                            member(
-                                "path",
-                                CanonicalJson::string(collision.to_string_lossy()),
-                            ),
+                            member("path", CanonicalJson::string(collision.to_string_lossy())),
                         ])]),
                     ),
                     member("kind", CanonicalJson::string(self.keyword())),
                 ])
             }
-            Self::Partial { created, refusal } => {
-                CanonicalJson::object_of_distinct_members(vec![
-                    member(
-                        "created",
-                        CanonicalJson::array([CanonicalJson::string(created.to_string_lossy())]),
-                    ),
-                    member("kind", CanonicalJson::string(self.keyword())),
-                    member(
-                        "refusal",
-                        CanonicalJson::object_of_distinct_members(vec![
-                            member("message", CanonicalJson::string(refusal)),
-                            member("path", CanonicalJson::string(created.to_string_lossy())),
-                        ]),
-                    ),
-                ])
-            }
+            Self::Partial { created, refusal } => CanonicalJson::object_of_distinct_members(vec![
+                member(
+                    "created",
+                    CanonicalJson::array([CanonicalJson::string(created.to_string_lossy())]),
+                ),
+                member("kind", CanonicalJson::string(self.keyword())),
+                member(
+                    "refusal",
+                    CanonicalJson::object_of_distinct_members(vec![
+                        member("message", CanonicalJson::string(refusal)),
+                        member("path", CanonicalJson::string(created.to_string_lossy())),
+                    ]),
+                ),
+            ]),
         }
     }
 }
@@ -178,10 +173,17 @@ impl std::error::Error for FilePublishFailure {}
 /// a destination failure if the parent cannot be inspected, an encoding
 /// failure if the authority envelope is not canonicalizable, or a storage
 /// failure if the attempt body cannot be preserved/admitted.
+///
+/// # Panics
+///
+/// Cannot panic in practice: a generated `PublishAttemptId` is a version 7
+/// UUID by construction, so the record identity it names always forms. The
+/// assertion is kept rather than silently coerced because a violation would
+/// mean identity generation had changed underneath the effect recorder.
 pub fn publish_safe_file<P, R>(
     source: ContentDigest,
     destination: &Path,
-    authority: AuthorityContext,
+    authority: &AuthorityContext,
     content: &ContentStore<P>,
     registry: &R,
 ) -> Result<FilePublishOutcome, FilePublishFailure>
@@ -196,7 +198,9 @@ where
         )));
     }
     let bytes = content.load(&source).map_err(FilePublishFailure::Source)?;
-    let parent = destination.parent().filter(|path| !path.as_os_str().is_empty());
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty());
     if let Some(parent) = parent {
         let metadata = fs::metadata(parent).map_err(|error| FilePublishFailure::Destination {
             path: parent.to_path_buf(),
@@ -221,11 +225,7 @@ where
         }
     };
 
-    let outcome = if pre_state != "absent" {
-        FilePublishAttemptOutcome::RefusedCollision {
-            collision: destination.to_path_buf(),
-        }
-    } else {
+    let outcome = if pre_state == "absent" {
         match create_file(destination, &bytes) {
             Ok(()) => FilePublishAttemptOutcome::Created {
                 created: destination.to_path_buf(),
@@ -240,13 +240,20 @@ where
                 refusal: error.to_string(),
             },
         }
+    } else {
+        FilePublishAttemptOutcome::RefusedCollision {
+            collision: destination.to_path_buf(),
+        }
     };
 
     let attempt = PublishAttemptId::generate();
     let record_id = RecordId::new(RecordKind::PublishAttempt, attempt.as_uuid())
         .expect("a generated PublishAttemptId is a valid version 7 UUID");
     let body = body(vec![
-        member("authority", authority_envelope(&authority).map_err(FilePublishFailure::Encoding)?),
+        member(
+            "authority",
+            authority_envelope(authority).map_err(FilePublishFailure::Encoding)?,
+        ),
         member(
             "destination",
             CanonicalJson::object_of_distinct_members(vec![
@@ -266,7 +273,9 @@ where
     transaction
         .admit(record_id, preserved)
         .map_err(FilePublishFailure::Storage)?;
-    let finalized = transaction.finalize().map_err(FilePublishFailure::Storage)?;
+    let finalized = transaction
+        .finalize()
+        .map_err(FilePublishFailure::Storage)?;
 
     Ok(FilePublishOutcome {
         source,
@@ -289,17 +298,19 @@ fn create_file(destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_core::{Assurance, Interface, InvocationCause, PrincipalCandidates, PrincipalRef};
+    use giwri_core::{
+        ClockQuality, Interface, InvocationCause, ObservationTimestamp, PrincipalCandidates,
+    };
     use giwri_store::{ContentStore, DurableRecordRegistry, LocalObjectStore};
     use tempfile::TempDir;
 
     fn authority() -> AuthorityContext {
         AuthorityContext::new(
-            PrincipalCandidates::new(vec![]),
-            PrincipalRef::unresolved(),
-            Assurance::Unknown,
-            Interface::Cli,
-            InvocationCause::Explicit,
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Direct {
+                interface: Interface::Cli,
+            },
         )
     }
 
@@ -319,7 +330,7 @@ mod tests {
         let published = publish_safe_file(
             source,
             &destination,
-            authority(),
+            &authority(),
             content.as_ref(),
             &registry,
         )
@@ -327,7 +338,10 @@ mod tests {
 
         assert_eq!(published.source(), source);
         assert_eq!(fs::read(&destination).unwrap(), b"review round\n");
-        assert_eq!(fs::metadata(&destination).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(
+            fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
         assert_eq!(published.outcome().keyword(), "created");
         assert_eq!(published.finalized().len(), 1);
     }
@@ -349,7 +363,7 @@ mod tests {
         let published = publish_safe_file(
             source,
             &destination,
-            authority(),
+            &authority(),
             content.as_ref(),
             &registry,
         )
