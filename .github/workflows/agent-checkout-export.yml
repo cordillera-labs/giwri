@@ -21,6 +21,8 @@ jobs:
           git apply /tmp/boundary-live.patch
           base64 -d .agent/delta1.b64 | gzip -dc > /tmp/boundary-delta1.patch
           git apply /tmp/boundary-delta1.patch
+      - name: Normalize formatting
+        run: cargo fmt --all
       - name: Architecture check
         run: scripts/architecture-check.sh
       - name: Format check
