@@ -2,56 +2,56 @@ Building workspace metadata entry `giwri_lints`
     Updating git repository `https://github.com/rust-lang/rust-clippy`
     Updating crates.io index
  Downloading crates ...
-  Downloaded paste v1.0.15
   Downloaded dylint_linting v6.0.4
-  Downloaded indexmap v2.14.1
   Downloaded either v1.18.0
-  Downloaded rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+  Downloaded paste v1.0.15
   Downloaded itertools v0.12.1
+  Downloaded rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+  Downloaded indexmap v2.14.1
   Downloaded syn v3.0.4
   Downloaded libgit2-sys v0.18.8+1.9.7
    Compiling libc v0.2.189
    Compiling serde_core v1.0.229
    Compiling jobserver v0.1.35
-   Compiling find-msvc-tools v0.1.11
-   Compiling shlex v2.0.1
    Compiling proc-macro2 v1.0.107
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.11
    Compiling cc v1.4.4
    Compiling quote v1.0.47
-   Compiling unicode-ident v1.0.24
    Compiling pkg-config v0.3.34
+   Compiling unicode-ident v1.0.24
    Compiling vcpkg v0.2.15
-   Compiling libz-sys v1.1.29
    Compiling anyhow v1.0.104
+   Compiling libz-sys v1.1.29
    Compiling syn v3.0.4
    Compiling libgit2-sys v0.18.8+1.9.7
-   Compiling getrandom v0.4.3
+   Compiling bitflags v2.13.1
    Compiling winnow v1.0.4
    Compiling memchr v2.8.3
+   Compiling getrandom v0.4.3
    Compiling rustix v1.1.4
-   Compiling bitflags v2.13.1
-   Compiling toml_parser v1.1.3+spec-1.1.0
    Compiling aho-corasick v1.1.5
+   Compiling toml_parser v1.1.3+spec-1.1.0
    Compiling toml_datetime v1.1.1+spec-1.1.0
-   Compiling cfg-if v1.0.4
-   Compiling equivalent v1.0.2
-   Compiling linux-raw-sys v0.12.1
-   Compiling serde v1.0.229
-   Compiling regex-syntax v0.8.11
-   Compiling hashbrown v0.17.1
-   Compiling toml_writer v1.1.2+spec-1.1.0
    Compiling zmij v1.0.23
+   Compiling cfg-if v1.0.4
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling equivalent v1.0.2
+   Compiling regex-syntax v0.8.11
+   Compiling serde v1.0.229
+   Compiling linux-raw-sys v0.12.1
+   Compiling hashbrown v0.17.1
    Compiling indexmap v2.14.1
    Compiling regex-automata v0.4.18
    Compiling serde_derive v1.0.229
    Compiling serde_spanned v1.1.1
-   Compiling fastrand v2.5.0
-   Compiling camino v1.2.5
    Compiling log v0.4.34
-   Compiling serde_json v1.0.151
-   Compiling once_cell v1.21.4
-   Compiling thiserror v2.0.20
+   Compiling fastrand v2.5.0
    Compiling dylint_internal v6.0.4
+   Compiling thiserror v2.0.20
+   Compiling once_cell v1.21.4
+   Compiling serde_json v1.0.151
+   Compiling camino v1.2.5
    Compiling tempfile v3.27.0
    Compiling toml v1.1.4+spec-1.1.0
    Compiling regex v1.13.1
@@ -61,76 +61,408 @@ Building workspace metadata entry `giwri_lints`
    Compiling semver v1.0.28
    Compiling cargo-platform v0.3.3
    Compiling rustversion v1.0.23
-   Compiling paste v1.0.15
    Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+   Compiling paste v1.0.15
    Compiling git2 v0.21.0
    Compiling cargo_metadata v0.23.1
    Compiling dylint_linting v6.0.4
-   Compiling either v1.18.0
    Compiling smallvec v1.15.2
+   Compiling either v1.18.0
    Compiling itertools v0.12.1
    Compiling arrayvec v0.7.8
    Compiling clippy_utils v0.1.98 (https://github.com/rust-lang/rust-clippy?rev=9fca3bc9fc2bc83c60bde26d18ed68f11564b228#9fca3bc9)
    Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
-error: expected one of `)`, `,`, `.`, `?`, or an operator, found `", allow(secret_plaintext_carrier))]`"`
-   --> src/lib.rs:372:155
+error[E0716]: temporary value dropped while borrowed
+   --> src/lib.rs:358:20
     |
-372 | ..._lib = "giwri_lints", allow(secret_plaintext_carrier))]`",
-    |                       -^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    |                       |
-    |                       expected one of `)`, `,`, `.`, `?`, or an operator
-    |                       help: missing `,`
-
-error: suffixes on string literals are invalid
-   --> src/lib.rs:372:17
+358 |         let name = cx.tcx.item_name(item.owner_id.def_id.to_def_id()).as_str();
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^         - temporary value is freed at the end of this statement
+    |                    |
+    |                    creates a temporary value which is freed while still in use
+359 |         if name != "SecretValue" && name != "DeliveredSecret" {
+    |            ---- borrow later used here
     |
-372 | ...   "use a fixed-capacity zeroizing byte carrier; a deliberate exception states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", ...
-    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid suffix `giwri_lints`
-
-error[E0609]: no field `ident` on type `&'tcx rustc_hir::Item<'tcx>`
-   --> src/lib.rs:358:25
+help: consider using a `let` binding to create a longer lived value
     |
-358 |         let name = item.ident.name.as_str();
-    |                         ^^^^^ unknown field
-    |
-    = note: available fields are: `owner_id`, `kind`, `span`, `vis_span`, `has_delayed_lints`, `eii`
-
-error[E0599]: no method named `sess` found for reference `&LateContext<'tcx>` in the current scope
-   --> src/lib.rs:362:30
-    |
-362 |         let Ok(snippet) = cx.sess().source_map().span_to_snippet(item.span) else {
-    |                              ^^^^ method not found in `&LateContext<'tcx>`
-    |
-    = help: items from traits can only be used if the trait is in scope
-help: the following traits which provide `sess` are implemented but not in scope; perhaps you want to import one of them
-    |
- 21 + use clippy_utils::source::HasSession;
-    |
- 21 + use crate::rustc_lint::LintContext;
+358 ~         let binding = cx.tcx.item_name(item.owner_id.def_id.to_def_id());
+359 ~         let name = binding.as_str();
     |
 
-error[E0061]: this function takes 6 arguments but 7 arguments were supplied
-   --> src/lib.rs:366:13
-    |
-366 | ...   span_lint_and_help(
-    |       ^^^^^^^^^^^^^^^^^^
-...
-372 | ...       "use a fixed-capacity zeroizing byte carrier; a deliberate exception states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", ...
-    |           ------------------------------------------------------------------------------------------------------------------------------------------ unexpected argument #6
-    |
-note: function defined here
-   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/diagnostics.rs:145:8
-    |
-145 | pub fn span_lint_and_help<T: LintContext>(
-    |        ^^^^^^^^^^^^^^^^^^
-help: remove the extra argument
-    |
-371 -                 None,
-372 -                 "use a fixed-capacity zeroizing byte carrier; a deliberate exception states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(secret_plaintext_carrier))]`",
-371 +                 None", allow(secret_plaintext_carrier))]`",
-    |
-
-Some errors have detailed explanations: E0061, E0599, E0609.
-For more information about an error, try `rustc --explain E0061`.
-error: could not compile `giwri_lints` (lib) due to 5 previous errors
+For more information about this error, try `rustc --explain E0716`.
+error: could not compile `giwri_lints` (lib) due to 1 previous error
 Error: Error: command failed: cd "/home/runner/work/giwri/giwri/lints/giwri_lints" && env -u CARGO -u RUSTC -u RUSTFLAGS -u RUSTUP_TOOLCHAIN "cargo" "build" "--release" "--target-dir" "/home/runner/work/giwri/giwri/target/dylint/libraries/nightly-2026-05-28-x86_64-unknown-linux-gnu"
+ Downloading crates ...
+  Downloaded dirs-next v2.0.0
+  Downloaded dirs-sys-next v0.1.2
+  Downloaded compiletest_rs v0.11.2
+  Downloaded diff v0.1.13
+  Downloaded dylint_testing v6.0.4
+  Downloaded num_cpus v1.17.0
+  Downloaded thiserror v1.0.69
+  Downloaded thiserror-impl v1.0.69
+  Downloaded rustfix v0.8.7
+  Downloaded getopts v0.2.24
+  Downloaded term v0.7.0
+  Downloaded tester v0.9.1
+  Downloaded unicode-width v0.2.2
+   Compiling libc v0.2.189
+   Compiling serde_core v1.0.229
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
+   Compiling jobserver v0.1.35
+   Compiling find-msvc-tools v0.1.11
+   Compiling memchr v2.8.3
+   Compiling shlex v2.0.1
+   Compiling bitflags v2.13.1
+   Compiling cfg-if v1.0.4
+   Compiling cc v1.4.4
+   Compiling syn v3.0.4
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling libz-sys v1.1.29
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.229
+   Compiling rustix v1.1.4
+   Compiling serde_derive v1.0.229
+   Compiling aho-corasick v1.1.5
+   Compiling serde_json v1.0.151
+   Compiling regex-syntax v0.8.11
+   Compiling linux-raw-sys v0.12.1
+   Compiling regex-automata v0.4.18
+   Compiling libgit2-sys v0.18.8+1.9.7
+   Compiling itoa v1.0.18
+   Compiling regex v1.13.1
+   Compiling getrandom v0.4.3
+   Compiling camino v1.2.5
+   Compiling thiserror v2.0.20
+   Compiling thiserror-impl v2.0.20
+   Compiling serde_spanned v1.1.1
+   Compiling anstyle v1.0.14
+   Compiling winnow v1.0.4
+   Compiling anyhow v1.0.104
+   Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling semver v1.0.28
+   Compiling cargo-platform v0.3.3
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling hashbrown v0.17.1
+   Compiling fastrand v2.5.0
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling equivalent v1.0.2
+   Compiling indexmap v2.14.1
+   Compiling cargo_metadata v0.23.1
+   Compiling once_cell v1.21.4
+   Compiling log v0.4.34
+   Compiling dylint_internal v6.0.4
+   Compiling home v0.5.12
+   Compiling tempfile v3.27.0
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling toml v1.1.4+spec-1.1.0
+   Compiling filetime v0.2.29
+   Compiling xattr v1.6.1
+   Compiling syn v2.0.119
+   Compiling dirs-sys-next v0.1.2
+   Compiling thiserror v1.0.69
+   Compiling dirs-next v2.0.0
+   Compiling thiserror-impl v1.0.69
+   Compiling tar v0.4.46
+   Compiling tracing-core v0.1.36
+   Compiling unicode-width v0.2.2
+   Compiling utf8parse v0.2.2
+   Compiling pin-project-lite v0.2.17
+   Compiling tracing v0.1.44
+   Compiling anstyle-parse v1.0.0
+   Compiling getopts v0.2.24
+   Compiling term v0.7.0
+   Compiling num_cpus v1.17.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle-query v1.1.5
+   Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+   Compiling jiff-core v0.1.0
+   Compiling rustversion v1.0.23
+   Compiling compiletest_rs v0.11.2
+   Compiling paste v1.0.15
+   Compiling colorchoice v1.0.5
+   Compiling anstream v1.0.0
+   Compiling jiff v0.2.35
+   Compiling tester v0.9.1
+   Compiling rustfix v0.8.7
+   Compiling env_filter v2.0.0
+   Compiling diff v0.1.13
+   Compiling either v1.18.0
+   Compiling lazy_static v1.5.0
+   Compiling smallvec v1.15.2
+   Compiling itertools v0.12.1
+   Compiling env_logger v0.11.11
+   Compiling arrayvec v0.7.8
+   Compiling clippy_utils v0.1.98 (https://github.com/rust-lang/rust-clippy?rev=9fca3bc9fc2bc83c60bde26d18ed68f11564b228#9fca3bc9)
+error[E0463]: can't find crate for `rustc_abi`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:18:1
+   |
+18 | extern crate rustc_abi;
+   | ^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_ast`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:19:1
+   |
+19 | extern crate rustc_ast;
+   | ^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_attr_parsing`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:20:1
+   |
+20 | extern crate rustc_attr_parsing;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_const_eval`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:21:1
+   |
+21 | extern crate rustc_const_eval;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_data_structures`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:22:1
+   |
+22 | extern crate rustc_data_structures;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_driver`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:27:1
+   |
+27 | extern crate rustc_driver;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_errors`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:28:1
+   |
+28 | extern crate rustc_errors;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_hir`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:29:1
+   |
+29 | extern crate rustc_hir;
+   | ^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_hir_analysis`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:30:1
+   |
+30 | extern crate rustc_hir_analysis;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_hir_typeck`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:31:1
+   |
+31 | extern crate rustc_hir_typeck;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_index`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:32:1
+   |
+32 | extern crate rustc_index;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_infer`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:33:1
+   |
+33 | extern crate rustc_infer;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_lexer`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:34:1
+   |
+34 | extern crate rustc_lexer;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_lint`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:35:1
+   |
+35 | extern crate rustc_lint;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_middle`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:36:1
+   |
+36 | extern crate rustc_middle;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_mir_dataflow`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:37:1
+   |
+37 | extern crate rustc_mir_dataflow;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_session`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:38:1
+   |
+38 | extern crate rustc_session;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_span`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:39:1
+   |
+39 | extern crate rustc_span;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0463]: can't find crate for `rustc_trait_selection`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/lib.rs:40:1
+   |
+40 | extern crate rustc_trait_selection;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate
+   |
+   = help: maybe you need to install the missing components with: `rustup component add rust-src rustc-dev llvm-tools-preview`
+
+error[E0432]: unresolved import `BinOpKind`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:17:9
+   |
+17 |     use BinOpKind::*;
+   |         ^^^^^^^^^ use of undeclared type `BinOpKind`
+
+error[E0432]: unresolved import `PatKind`
+  --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:34:9
+   |
+34 |     use PatKind::*;
+   |         ^^^^^^^ use of undeclared type `PatKind`
+
+error[E0432]: unresolved import `ExprKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:146:9
+    |
+146 |     use ExprKind::*;
+    |         ^^^^^^^^ use of undeclared type `ExprKind`
+
+error[E0432]: unresolved import `StmtKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:297:9
+    |
+297 |     use StmtKind::*;
+    |         ^^^^^^^^ use of undeclared type `StmtKind`
+
+error[E0432]: unresolved import `LocalKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:316:9
+    |
+316 |     use LocalKind::*;
+    |         ^^^^^^^^^ use of undeclared type `LocalKind`
+
+error[E0432]: unresolved import `ItemKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:331:9
+    |
+331 |     use ItemKind::*;
+    |         ^^^^^^^^ use of undeclared type `ItemKind`
+
+error[E0432]: unresolved import `ForeignItemKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:536:9
+    |
+536 |     use ForeignItemKind::*;
+    |         ^^^^^^^^^^^^^^^ use of undeclared type `ForeignItemKind`
+
+error[E0432]: unresolved import `AssocItemKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:618:9
+    |
+618 |     use AssocItemKind::*;
+    |         ^^^^^^^^^^^^^ use of undeclared type `AssocItemKind`
+
+error[E0432]: unresolved import `VariantData`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:715:9
+    |
+715 |     use VariantData::*;
+    |         ^^^^^^^^^^^ use of undeclared type `VariantData`
+
+error[E0432]: unresolved import `WherePredicateKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:778:9
+    |
+778 |     use WherePredicateKind::*;
+    |         ^^^^^^^^^^^^^^^^^^ use of undeclared type `WherePredicateKind`
+
+error[E0432]: unresolved import `ConstItemRhsKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:804:9
+    |
+804 |     use ConstItemRhsKind::*;
+    |         ^^^^^^^^^^^^^^^^ use of undeclared type `ConstItemRhsKind`
+
+error[E0432]: unresolved import `UseTreeKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:819:9
+    |
+819 |     use UseTreeKind::*;
+    |         ^^^^^^^^^^^ use of undeclared type `UseTreeKind`
+
+error[E0432]: unresolved import `VisibilityKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:838:9
+    |
+838 |     use VisibilityKind::*;
+    |         ^^^^^^^^^^^^^^ use of undeclared type `VisibilityKind`
+
+error[E0432]: unresolved import `TyKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:902:9
+    |
+902 |     use TyKind::*;
+    |         ^^^^^^ use of undeclared type `TyKind`
+
+error[E0432]: unresolved import `Extern`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:934:9
+    |
+934 |     use Extern::*;
+    |         ^^^^^^ use of undeclared type `Extern`
+
+error[E0432]: unresolved import `GenericParamKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:955:9
+    |
+955 |     use GenericParamKind::*;
+    |         ^^^^^^^^^^^^^^^^ use of undeclared type `GenericParamKind`
+
+error[E0432]: unresolved import `GenericBound`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:980:9
+    |
+980 |     use GenericBound::*;
+    |         ^^^^^^^^^^^^ use of undeclared type `GenericBound`
+
+error[E0432]: unresolved import `AssocItemConstraintKind`
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:997:9
+    |
+997 |     use AssocItemConstraintKind::*;
+    |         ^^^^^^^^^^^^^^^^^^^^^^^ use of undeclared type `AssocItemConstraintKind`
+
+error[E0432]: unresolved import `AttrKind`
+    --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/ast_utils/mod.rs:1011:9
+     |
+1011 |     use AttrKind::*;
+     |         ^^^^^^^^ use of undeclared type `AttrKind`
+
+Some errors have detailed explanations: E0432, E0463.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `clippy_utils` (lib) due to 38 previous errors
+warning: build failed, waiting for other jobs to finish...
