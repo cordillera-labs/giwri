@@ -511,6 +511,45 @@ mod tests {
         );
     }
 
+    /// The object store is the second substrate component to open: the
+    /// shared metadata file's content-index role creates fine beneath a
+    /// writable `store`, and then the object store's own layout is refused
+    /// because a file squats where its directories belong.
+    #[test]
+    fn an_object_store_the_engine_cannot_create_reports_its_own_storage_error() {
+        let project = TempDir::new().unwrap();
+        let store_directory = project
+            .path()
+            .join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store");
+        fs::create_dir_all(&store_directory).unwrap();
+        fs::write(store_directory.join("objects"), b"a file, not a directory").unwrap();
+
+        let destination = project.path().join("must-not-exist");
+        let error = run(true, project.path(), &"0".repeat(64), &destination).unwrap_err();
+
+        assert!(!destination.exists());
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+    }
+
+    /// A well-formed reference that resolves to nothing is a source failure
+    /// located at the reference, and the destination stays untouched.
+    #[test]
+    fn an_unresolvable_content_ref_is_a_located_source_error() {
+        let project = TempDir::new().unwrap();
+        let destination = project.path().join("must-not-exist");
+        let error = run(true, project.path(), &"0".repeat(64), &destination).unwrap_err();
+        assert!(!destination.exists());
+        assert_eq!(crate::error_code::code(&error), "publish_source_failed");
+    }
+
     #[test]
     fn malformed_content_ref_is_located() {
         let project = TempDir::new().unwrap();

@@ -1765,6 +1765,34 @@ mod tests {
         );
     }
 
+    /// The object store is the second substrate component to open: the
+    /// shared metadata file's content-index role creates fine beneath a
+    /// writable `store`, and then the object store's own layout is refused
+    /// because a file squats where its directories belong.
+    #[test]
+    fn an_object_store_the_engine_cannot_create_reports_its_own_storage_error() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+
+        let store_directory = project
+            .path()
+            .join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store");
+        fs::create_dir_all(&store_directory).unwrap();
+        fs::write(store_directory.join("objects"), b"a file, not a directory").unwrap();
+
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+    }
+
     #[test]
     fn a_broken_document_fails_before_any_execution() {
         let project = project();

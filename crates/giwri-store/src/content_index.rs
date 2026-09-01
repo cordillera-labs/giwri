@@ -504,10 +504,11 @@ mod tests {
 
         for (encoded, reason) in cases {
             let error = ContentDescriptor::decode(&key, &encoded).unwrap_err();
-            let StoreErrorKind::UnexpectedRegistryEntry(defect) = error.kind() else {
-                panic!("'{reason}' must be an index defect, not {error}");
-            };
-            assert!(defect.starts_with(reason), "{defect} for {encoded}");
+            assert!(
+                matches!(error.kind(), StoreErrorKind::UnexpectedRegistryEntry(defect)
+                    if defect.starts_with(reason)),
+                "'{reason}' must be an index defect for {encoded}, not {error}"
+            );
             assert_eq!(error.location(), format!("content-index/{key}"));
         }
     }

@@ -178,15 +178,44 @@ mod tests {
         let descriptor = ContentDescriptor::whole(digest);
         {
             let index = DurableContentIndex::create(project.path()).unwrap();
+            assert!(format!("{index:?}").contains("DurableContentIndex"));
             index.install(&descriptor).unwrap();
             index.install(&descriptor).unwrap();
             assert_eq!(
                 index.lookup(&descriptor.key()).unwrap(),
                 Some(descriptor.clone())
             );
+            assert_eq!(index.lookup(&"0".repeat(64)).unwrap(), None);
         }
         let reopened = DurableContentIndex::create(project.path()).unwrap();
         assert_eq!(reopened.enumerate().unwrap(), vec![descriptor]);
+    }
+
+    #[test]
+    fn a_durable_hash_collision_is_refused_not_adopted() {
+        let project = TempDir::new().unwrap();
+        let index = DurableContentIndex::create(project.path()).unwrap();
+        let descriptor = ContentDescriptor::whole(ContentDigest::compute(
+            DigestDomain::FileContent,
+            b"same durable descriptor",
+        ));
+        index.install(&descriptor).unwrap();
+
+        let conflicting = ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+            DigestDomain::Tree,
+            *descriptor.digest().bytes(),
+        ));
+        let error = index.install(&conflicting).unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::ObjectIdentityConflict);
+        assert_eq!(
+            error.location(),
+            format!("content-index/{}", descriptor.key())
+        );
+        assert_eq!(
+            index.lookup(&descriptor.key()).unwrap(),
+            Some(descriptor),
+            "the first installation stands untouched by the refused conflict"
+        );
     }
 
     #[test]

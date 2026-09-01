@@ -585,6 +585,16 @@ mod tests {
             matches!(refused.kind(), StoreErrorKind::UnreadableRecordRegistry(_)),
             "{refused}"
         );
+
+        // The stub's inert surfaces are part of what the assertion above
+        // relies on: everything except enumeration answers without effect,
+        // so the refusal can only have come from the enumeration itself.
+        let inert =
+            ContentDescriptor::whole(ContentDigest::compute(DigestDomain::FileContent, b"inert"));
+        UnreadableIndex.install(&inert).unwrap();
+        assert_eq!(UnreadableIndex.lookup(&inert.key()).unwrap(), None);
+        UnreadableIndex.discard(&inert.key()).unwrap();
+        UnreadableIndex.clear().unwrap();
     }
 
     #[test]

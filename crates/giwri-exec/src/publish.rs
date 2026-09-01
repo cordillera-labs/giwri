@@ -1279,9 +1279,12 @@ mod tests {
         assert_eq!(fs::read(&destination).unwrap(), b"old\n");
         assert_eq!(published.outcome().keyword(), "refused_collision");
         assert!(published.outcome().created().is_empty());
-        let [collision] = published.outcome().collisions() else {
-            panic!("exactly one collision names the occupied destination");
-        };
+        assert_eq!(
+            published.outcome().collisions().len(),
+            1,
+            "exactly one collision names the occupied destination"
+        );
+        let collision = &published.outcome().collisions()[0];
         assert_eq!(collision.found(), NodeState::File);
         assert_eq!(collision.needed(), NodeState::File);
         assert_eq!(
@@ -1308,9 +1311,12 @@ mod tests {
         let published =
             publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
 
-        let [collision] = published.outcome().collisions() else {
-            panic!("exactly one collision names the occupied destination");
-        };
+        assert_eq!(
+            published.outcome().collisions().len(),
+            1,
+            "exactly one collision names the occupied destination"
+        );
+        let collision = &published.outcome().collisions()[0];
         assert_eq!(collision.found(), NodeState::Directory);
         assert_eq!(collision.needed(), NodeState::File);
         assert_eq!(
@@ -1337,9 +1343,12 @@ mod tests {
         let published =
             publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
 
-        let [collision] = published.outcome().collisions() else {
-            panic!("exactly one collision names the occupied destination");
-        };
+        assert_eq!(
+            published.outcome().collisions().len(),
+            1,
+            "exactly one collision names the occupied destination"
+        );
+        let collision = &published.outcome().collisions()[0];
         assert_eq!(collision.found(), NodeState::Symlink);
         assert_eq!(
             published.record().destination().pre_state(),
@@ -1426,11 +1435,35 @@ mod tests {
         let beneath = blocker.join("out");
         let error =
             publish_safe_file(source, &beneath, authority(), &store, &registry).unwrap_err();
-        let PublishFailure::Destination(refusal) = error else {
-            panic!("a non-directory parent is a destination failure");
-        };
-        assert_eq!(refusal.path(), blocker.as_path());
-        assert!(refusal.message().contains("not a directory"));
+        assert!(
+            matches!(&error, PublishFailure::Destination(refusal)
+                if refusal.path() == blocker.as_path()
+                    && refusal.message().contains("not a directory")),
+            "a non-directory parent is a destination failure: {error}"
+        );
+    }
+
+    /// A destination with no parent has no parent pre-flight to run: the
+    /// filesystem root reaches the ordinary pre-state observation directly
+    /// and is refused as the directory collision it is, untouched.
+    #[test]
+    fn a_destination_with_no_parent_skips_the_parent_preflight() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let source = store
+            .preserve(DigestDomain::FileContent, b"rootward\n")
+            .expect("the fixture value preserves")
+            .digest();
+
+        let published =
+            publish_safe_file(source, Path::new("/"), authority(), &store, &registry).unwrap();
+
+        assert_eq!(published.outcome().keyword(), "refused_collision");
+        assert!(published.outcome().created().is_empty());
+        assert_eq!(
+            published.record().destination().pre_state(),
+            NodeState::Directory
+        );
     }
 
     /// The happy path, and most of the fidelity contract with it: every entry
