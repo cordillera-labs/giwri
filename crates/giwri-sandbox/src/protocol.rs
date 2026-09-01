@@ -85,6 +85,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// The protocol revision this build speaks.
 ///
@@ -338,72 +339,114 @@ fn message(lines: &[String]) -> String {
 ///
 /// Returns [`SandboxError::Refused`] when the specification cannot be realized;
 /// the encoding never invents an authorization the specification did not carry.
-pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, SandboxError> {
+pub fn encode_request(
+    spec: &SandboxSpec,
+    stage: SetupStage,
+) -> Result<Zeroizing<String>, SandboxError> {
+    fn line(text: &mut String, value: &str) {
+        text.push_str(value);
+        text.push('\n');
+    }
+
+    fn escaped_into(text: &mut String, value: &str) {
+        for character in value.chars() {
+            match character {
+                '\\' => text.push_str("\\\\"),
+                ' ' => text.push_str("\\s"),
+                '\n' => text.push_str("\\n"),
+                '\r' => text.push_str("\\r"),
+                '\t' => text.push_str("\\t"),
+                other => text.push(other),
+            }
+        }
+    }
+
     spec.validate()?;
-    let mut lines = vec![
-        header_line(REQUEST_HEADER),
-        format!("stage {}", stage.keyword()),
-        format!("root {}", escape(&spec.sandbox_root().to_string_lossy())),
-    ];
+    let mut text = Zeroizing::new(String::new());
+    line(&mut text, &header_line(REQUEST_HEADER));
+    line(&mut text, &format!("stage {}", stage.keyword()));
+    line(
+        &mut text,
+        &format!("root {}", escape(&spec.sandbox_root().to_string_lossy())),
+    );
     // Before the scopes, because the wire order is the order the helper applies
     // them and the realization's base userspace is what everything else is
     // layered over.
     for projection in spec.runtime() {
-        lines.push(format!(
-            "runtime {} {}",
-            escape(&projection.target().to_string_lossy()),
-            escape(&projection.source().to_string_lossy()),
-        ));
+        line(
+            &mut text,
+            &format!(
+                "runtime {} {}",
+                escape(&projection.target().to_string_lossy()),
+                escape(&projection.source().to_string_lossy()),
+            ),
+        );
     }
     for scope in spec.scopes() {
-        lines.push(format!(
-            "scope {} {} {}",
-            scope.writability().keyword(),
-            escape(&scope.view_path().to_authored()),
-            escape(&scope.host_path().to_string_lossy()),
-        ));
+        line(
+            &mut text,
+            &format!(
+                "scope {} {} {}",
+                scope.writability().keyword(),
+                escape(&scope.view_path().to_authored()),
+                escape(&scope.host_path().to_string_lossy()),
+            ),
+        );
     }
-    lines.push(format!("network {}", spec.network().keyword()));
-    lines.push(format!(
-        "timeout-ms {}",
-        u64::try_from(spec.timeout().as_millis()).unwrap_or(u64::MAX)
-    ));
+    line(&mut text, &format!("network {}", spec.network().keyword()));
+    line(
+        &mut text,
+        &format!(
+            "timeout-ms {}",
+            u64::try_from(spec.timeout().as_millis()).unwrap_or(u64::MAX)
+        ),
+    );
     for (ceiling, value) in spec.ceilings() {
-        lines.push(format!("rlimit {} {value}", ceiling.keyword()));
+        line(&mut text, &format!("rlimit {} {value}", ceiling.keyword()));
     }
     for (name, value) in spec.environment() {
-        lines.push(format!("env {} {}", escape(name), escape(value)));
+        line(
+            &mut text,
+            &format!("env {} {}", escape(name), escape(value)),
+        );
     }
     if let Some(facility) = spec.secrets().facility() {
-        lines.push(format!(
-            "secret-facility {}",
-            escape(&facility.to_authored())
-        ));
+        line(
+            &mut text,
+            &format!("secret-facility {}", escape(&facility.to_authored())),
+        );
     }
+    // These two lines are deliberately assembled directly into the final
+    // zeroizing request. `escape()` returns an ordinary String, and using it in
+    // `format!` here would leave an unzeroized escaped copy behind before the
+    // final request was even written to the helper pipe.
     for (name, value) in spec.secrets().files() {
-        lines.push(format!(
-            "secret-file {} {}",
-            escape(name),
-            escape(value.expose_for_delivery())
-        ));
+        text.push_str("secret-file ");
+        escaped_into(&mut text, name);
+        text.push(' ');
+        escaped_into(&mut text, value.expose_for_delivery());
+        text.push('\n');
     }
     for (name, value) in spec.secrets().environment() {
-        lines.push(format!(
-            "secret-env {} {}",
-            escape(name),
-            escape(value.expose_for_delivery())
-        ));
+        text.push_str("secret-env ");
+        escaped_into(&mut text, name);
+        text.push(' ');
+        escaped_into(&mut text, value.expose_for_delivery());
+        text.push('\n');
     }
-    lines.push(format!(
-        "workdir {}",
-        escape(&spec.working_directory().to_authored())
-    ));
-    lines.push(encode_routing("stdout", spec.stdout()));
-    lines.push(encode_routing("stderr", spec.stderr()));
+    line(
+        &mut text,
+        &format!(
+            "workdir {}",
+            escape(&spec.working_directory().to_authored())
+        ),
+    );
+    line(&mut text, &encode_routing("stdout", spec.stdout()));
+    line(&mut text, &encode_routing("stderr", spec.stderr()));
     for argument in spec.argv() {
-        lines.push(format!("arg {}", escape(argument)));
+        line(&mut text, &format!("arg {}", escape(argument)));
     }
-    Ok(message(&lines))
+    Ok(text)
 }
 
 /// Reads a request back as the stage it addresses and the sandbox it describes.
@@ -753,7 +796,7 @@ mod tests {
         let text = encode_request(&spec, SetupStage::RootConstruction).unwrap();
         let (stage, decoded) = decode_request(&text).unwrap();
         assert_eq!(stage, SetupStage::RootConstruction);
-        assert_eq!(decoded, spec, "encoded: {text}");
+        assert_eq!(decoded, spec, "encoded: {}", text.as_str());
         assert_eq!(
             decoded.working_directory().to_authored(),
             "/app/out",
@@ -791,7 +834,7 @@ mod tests {
                 path("/run/giwri-secrets"),
                 BTreeMap::from([(
                     "github-token".to_owned(),
-                    DeliveredSecret::new("gh p\tt\nok\\en"),
+                    DeliveredSecret::new("gh p\tt\nok\r\\en"),
                 )]),
             )
             .telling(BTreeMap::from([(
@@ -805,7 +848,7 @@ mod tests {
         assert_eq!(decoded, spec);
         assert_eq!(
             decoded.secrets().files()["github-token"].expose_for_delivery(),
-            "gh p\tt\nok\\en"
+            "gh p\tt\nok\r\\en"
         );
         assert_eq!(
             decoded.secrets().environment()["API_KEY"].expose_for_delivery(),
@@ -971,7 +1014,7 @@ mod tests {
         decode_request(text).expect_err("the request is malformed")
     }
 
-    fn valid_request() -> String {
+    fn valid_request() -> Zeroizing<String> {
         encode_request(&full_spec(), SetupStage::NamespaceCreation).unwrap()
     }
 

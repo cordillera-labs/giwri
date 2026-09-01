@@ -600,6 +600,8 @@ They must not retain by default:
 
 Hashing a secret is not automatically secret-safe: low-entropy values may become offline-guessable, and stable hashes can create tracking identifiers.
 
+GIWRI-owned plaintext carriers are also ephemeral in memory. The resolved value, the unsandboxed environment contribution, the sandbox delivery carrier, and the engine-side encoded helper request use non-`Clone` zeroizing buffers; construction allocates the complete buffer before plaintext is copied so growth does not strand earlier secret-bearing allocations. Those buffers are cleared on drop using the `zeroize` crate's volatile-write/compiler-fence guarantee. This is heap-residue hardening, not a claim that the receiving payload, the operating system, an operator-supplied environment, a kernel pipe buffer, or the helper's whole address space contains no other copy.
+
 ### 8.4 Secret leakage limits
 
 GIWRI can structurally guarantee that it does not deliberately persist secret values as Runtime configuration/provenance and that unrelated sandboxed Wakings are not granted the secret.

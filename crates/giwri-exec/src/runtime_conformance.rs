@@ -249,11 +249,62 @@ impl SecretSource for Vault {
 /// look at, while the specification *is* the whole environment and the whole
 /// secret delivery the launch would carry.
 #[derive(Debug)]
+struct ObservedSpec {
+    environment: BTreeMap<String, String>,
+    secrets: giwri_sandbox::SecretDelivery,
+}
+
+impl ObservedSpec {
+    fn of(spec: &SandboxSpec) -> Self {
+        let files = spec
+            .secrets()
+            .files()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    giwri_sandbox::DeliveredSecret::new(value.expose_for_delivery()),
+                )
+            })
+            .collect();
+        let environment = spec
+            .secrets()
+            .environment()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    giwri_sandbox::DeliveredSecret::new(value.expose_for_delivery()),
+                )
+            })
+            .collect();
+        let secrets = match spec.secrets().facility() {
+            Some(facility) => giwri_sandbox::SecretDelivery::none()
+                .into_facility(facility.clone(), files)
+                .telling(environment),
+            None => giwri_sandbox::SecretDelivery::none().telling(environment),
+        };
+        Self {
+            environment: spec.environment().clone(),
+            secrets,
+        }
+    }
+
+    fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
+    }
+
+    fn secrets(&self) -> &giwri_sandbox::SecretDelivery {
+        &self.secrets
+    }
+}
+
+#[derive(Debug)]
 struct Recording {
     kind: SandboxKind,
     launches: bool,
     inner: Unsandboxed,
-    specs: Mutex<Vec<SandboxSpec>>,
+    specs: Mutex<Vec<ObservedSpec>>,
 }
 
 impl Recording {
@@ -279,11 +330,8 @@ impl Recording {
     }
 
     /// Every specification this sandbox was asked to realize, in order.
-    fn specs(&self) -> Vec<SandboxSpec> {
-        self.specs
-            .lock()
-            .expect("the capture is not poisoned")
-            .clone()
+    fn specs(&self) -> std::sync::MutexGuard<'_, Vec<ObservedSpec>> {
+        self.specs.lock().expect("the capture is not poisoned")
     }
 }
 
@@ -296,7 +344,7 @@ impl Sandbox for Recording {
         self.specs
             .lock()
             .expect("the capture is not poisoned")
-            .push(spec.clone());
+            .push(ObservedSpec::of(spec));
         if self.launches {
             self.inner.launch(spec)
         } else {

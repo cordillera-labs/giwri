@@ -28,8 +28,8 @@ extern crate rustc_span;
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_ast::LitKind;
 use rustc_hir::def::Res;
-use rustc_hir::{Expr, ExprKind, LetStmt, PatKind, Stmt, StmtKind};
-use rustc_lint::{LateContext, LateLintPass, LintStore};
+use rustc_hir::{Expr, ExprKind, Item, ItemKind, LetStmt, PatKind, Stmt, StmtKind};
+use rustc_lint::{LateContext, LateLintPass, LintContext, LintStore};
 use rustc_middle::ty::Ty;
 use rustc_session::declare_lint_pass;
 use rustc_span::def_id::DefId;
@@ -146,6 +146,23 @@ rustc_session::declare_lint! {
 rustc_session::declare_lint! {
     /// ### What it does
     ///
+    /// Flags the concrete plaintext carriers `SecretValue` and
+    /// `DeliveredSecret` when their definition is backed by `String` or derives
+    /// `Clone`.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// PR #45 review finding SEC-S1 found that the resolved credential lived in
+    /// an ordinary cloneable String. Growing or cloning that value leaves
+    /// plaintext predecessor allocations outside the zeroization lifetime.
+    pub SECRET_PLAINTEXT_CARRIER,
+    Deny,
+    "a GIWRI plaintext secret carrier is cloneable or String-backed"
+}
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
     /// Flags a call returning a verification report — `giwri_store`'s
     /// `VerificationReport`, `giwri_history`'s `HistoryVerificationReport`, or
     /// `giwri_lore`'s `StoreAudit` — used as a bare statement, so its findings
@@ -181,6 +198,7 @@ declare_lint_pass!(GiwriLints => [
     ENV_EMPTY_FALLBACK,
     EFFECT_RESULT_SWALLOWED,
     DROPPED_VERIFICATION_REPORT,
+    SECRET_PLAINTEXT_CARRIER,
 ]);
 
 #[unsafe(no_mangle)]
@@ -191,6 +209,7 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut LintStore)
         ENV_EMPTY_FALLBACK,
         EFFECT_RESULT_SWALLOWED,
         DROPPED_VERIFICATION_REPORT,
+        SECRET_PLAINTEXT_CARRIER,
     ]);
     lint_store.register_late_pass(|_| Box::new(GiwriLints));
 }
@@ -335,6 +354,44 @@ fn is_empty_string_value(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
 }
 
 impl<'tcx> LateLintPass<'tcx> for GiwriLints {
+    fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
+        if !matches!(item.kind, ItemKind::Struct(..)) {
+            return;
+        }
+        let item_name = cx.tcx.item_name(item.owner_id.def_id.to_def_id());
+        let name = item_name.as_str();
+        if name != "SecretValue" && name != "DeliveredSecret" {
+            return;
+        }
+        let Ok(snippet) = cx.sess().source_map().span_to_snippet(item.span) else {
+            return;
+        };
+        if snippet.contains("String") {
+            span_lint_and_help(
+                cx,
+                SECRET_PLAINTEXT_CARRIER,
+                item.span,
+                "a plaintext secret carrier is backed by growable String storage",
+                None,
+                "use a fixed-capacity zeroizing byte carrier; sanctioned exceptions must carry a local allow(secret_plaintext_carrier) justification",
+            );
+        }
+        // Item spans include the derive attributes in the pinned compiler used
+        // by this dylint library. Keep this source-level check deliberately
+        // narrow to the two concrete carrier names; generated Clone impls are
+        // expansion spans and are a worse diagnostic anchor.
+        if snippet.contains("derive") && snippet.contains("Clone") {
+            span_lint_and_help(
+                cx,
+                SECRET_PLAINTEXT_CARRIER,
+                item.span,
+                "a plaintext secret carrier derives Clone",
+                None,
+                "remove Clone so every plaintext copy is explicit and reviewable",
+            );
+        }
+    }
+
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
         if !matches!(local.pat.kind, PatKind::Wild) {
             return;

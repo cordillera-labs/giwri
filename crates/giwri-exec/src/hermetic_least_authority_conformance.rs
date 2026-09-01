@@ -277,13 +277,14 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
         ViewSpec::new(Vec::new()),
     );
 
+    let delivery = delivered.into_delivery();
     sandbox_spec(
         &view,
         &plan,
         root.join("sandbox"),
         projections,
         &environment,
-        delivered.delivery().clone(),
+        delivery,
     )
 }
 

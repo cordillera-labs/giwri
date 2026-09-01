@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 /// Whether a bound scope may be written through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -357,24 +358,48 @@ impl fmt::Display for OutputRouting {
 /// The wrapper exists for the same reason `giwri-exec`'s own secret value type
 /// does: a derived `Debug` anywhere above it would otherwise put a credential
 /// into every panic message and every rendered [`SandboxSpec`].
-#[derive(Clone, PartialEq, Eq)]
-pub struct DeliveredSecret(String);
+pub struct DeliveredSecret(Zeroizing<Vec<u8>>);
 
 impl DeliveredSecret {
-    /// The value `value`, held for delivery and for nothing else.
+    /// The value `value`, held for delivery and for nothing else. The carrier
+    /// allocates its complete capacity before copying plaintext into it, so it
+    /// never grows through a secret-bearing predecessor allocation.
     #[must_use]
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
+    pub fn new(value: impl AsRef<str>) -> Self {
+        let value = value.as_ref();
+        let mut bytes = Zeroizing::new(Vec::with_capacity(value.len()));
+        bytes.extend_from_slice(value.as_bytes());
+        debug_assert_eq!(bytes.capacity(), bytes.len());
+        Self(bytes)
     }
 
     /// The value itself, at the one boundary where it must exist in the clear:
     /// the environment a payload is told, or the bytes of the ephemeral file it
     /// is written into.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the carrier's internal UTF-8 invariant is broken;
+    /// public construction accepts Rust strings and preserves their bytes.
     #[must_use]
     pub fn expose_for_delivery(&self) -> &str {
-        &self.0
+        std::str::from_utf8(self.0.as_slice())
+            .expect("DeliveredSecret is constructed only from Rust strings")
+    }
+
+    #[cfg(test)]
+    fn buffer_capacity(&self) -> usize {
+        self.0.capacity()
     }
 }
+
+impl PartialEq for DeliveredSecret {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_slice() == other.0.as_slice()
+    }
+}
+impl Eq for DeliveredSecret {}
+impl ZeroizeOnDrop for DeliveredSecret {}
 
 impl fmt::Debug for DeliveredSecret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -398,7 +423,7 @@ impl fmt::Debug for DeliveredSecret {
 /// the same reason [`DeliveredSecret`] exists: the composed non-secret
 /// environment is a value the engine explains and retains, and a credential
 /// merged into it would be retained with it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct SecretDelivery {
     facility: Option<ViewPath>,
     files: BTreeMap<String, DeliveredSecret>,
@@ -475,7 +500,7 @@ impl SecretDelivery {
 }
 
 /// The complete authorization one Waking runs under.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct SandboxSpec {
     sandbox_root: PathBuf,
     runtime: Vec<RuntimeProjection>,
@@ -1107,7 +1132,6 @@ mod tests {
             &OutputRouting::File(PathBuf::from("/engine/err.log"))
         );
         built.validate().unwrap();
-        assert_eq!(built.clone(), built);
         assert_ne!(built, spec());
         assert!(format!("{built:?}").contains("Granted"));
 
@@ -1582,8 +1606,9 @@ mod tests {
     /// not in a log line somebody added later.
     #[test]
     fn a_delivered_secret_is_carried_without_ever_being_rendered() {
+        fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
         let delivery = delivering(&[("github-token", "ghp_live")], &[("API_KEY", "sk_live")]);
-        let built = spec().delivering(delivery.clone());
+        let built = spec().delivering(delivery);
 
         assert_eq!(
             built.secrets().facility().map(ViewPath::as_node),
@@ -1608,9 +1633,14 @@ mod tests {
             "a rendered specification published a credential: {rendered}"
         );
         assert!(rendered.contains("DeliveredSecret(<redacted>)"));
-        assert!(format!("{:?}", secret("ghp_live")).contains("<redacted>"));
-        assert_eq!(delivery.clone(), delivery);
-        assert_ne!(delivery, SecretDelivery::none());
+        let carried = secret("ghp_live");
+        assert!(format!("{carried:?}").contains("<redacted>"));
+        assert_eq!(
+            carried.buffer_capacity(),
+            carried.expose_for_delivery().len()
+        );
+        requires_zeroize_on_drop(&carried);
+        assert_ne!(built.secrets(), &SecretDelivery::none());
         assert_eq!(secret("a"), secret("a"));
         assert_ne!(secret("a"), secret("b"));
     }

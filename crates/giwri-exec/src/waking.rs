@@ -552,6 +552,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                     .iter()
                     .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
             );
+        let secrets = delivered.provenance().clone();
+        let delivery = delivered.into_delivery();
         AttemptedOutcome {
             outcome: self.run(
                 view,
@@ -559,9 +561,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 sandbox_root,
                 projections,
                 &environment,
-                delivered.delivery().clone(),
+                delivery,
             ),
-            secrets: delivered.provenance().clone(),
+            secrets,
         }
     }
 
@@ -630,7 +632,12 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             delivered
                 .process_environment_contribution()
                 .iter()
-                .map(|(name, value)| (name.clone(), DeliveredSecret::new(value)))
+                .map(|(name, value)| {
+                    (
+                        name.clone(),
+                        DeliveredSecret::new(value.expose_for_delivery()),
+                    )
+                })
                 .collect(),
         );
         let outcome = self.run(view, plan, sandbox_root, projections, &environment, secrets);
@@ -1266,15 +1273,66 @@ mod tests {
     /// instantiation: three near-identical doubles would each leave the others'
     /// paths unmeasured while proving nothing extra.
     #[derive(Debug)]
+    struct ObservedSpec {
+        environment: BTreeMap<String, String>,
+        secrets: SandboxSecretDelivery,
+    }
+
+    impl ObservedSpec {
+        fn of(spec: &SandboxSpec) -> Self {
+            let files = spec
+                .secrets()
+                .files()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.clone(),
+                        DeliveredSecret::new(value.expose_for_delivery()),
+                    )
+                })
+                .collect();
+            let environment = spec
+                .secrets()
+                .environment()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.clone(),
+                        DeliveredSecret::new(value.expose_for_delivery()),
+                    )
+                })
+                .collect();
+            let secrets = match spec.secrets().facility() {
+                Some(facility) => SandboxSecretDelivery::none()
+                    .into_facility(facility.clone(), files)
+                    .telling(environment),
+                None => SandboxSecretDelivery::none().telling(environment),
+            };
+            Self {
+                environment: spec.environment().clone(),
+                secrets,
+            }
+        }
+
+        fn environment(&self) -> &BTreeMap<String, String> {
+            &self.environment
+        }
+
+        fn secrets(&self) -> &SandboxSecretDelivery {
+            &self.secrets
+        }
+    }
+
+    #[derive(Debug)]
     struct Watched {
         timeline: Timeline,
         behaviour: Behaviour,
         kind: SandboxKind,
         inner: Unsandboxed,
-        /// The last specification this sandbox was asked to realize, so a test
-        /// can assert what the payload would have been given without having to
-        /// run one on a host that cannot sandbox.
-        last: Mutex<Option<SandboxSpec>>,
+        /// The last specification this sandbox was asked to realize, copied
+        /// explicitly into a test-only observation shape. Secret copying here
+        /// is intentional test instrumentation, never a production Clone path.
+        last: Mutex<Option<ObservedSpec>>,
     }
 
     impl Watched {
@@ -1289,12 +1347,8 @@ mod tests {
         }
 
         /// The specification the last launch carried.
-        fn last(&self) -> SandboxSpec {
-            self.last
-                .lock()
-                .expect("the capture is not poisoned")
-                .clone()
-                .expect("a launch was reached")
+        fn last(&self) -> std::sync::MutexGuard<'_, Option<ObservedSpec>> {
+            self.last.lock().expect("the capture is not poisoned")
         }
 
         fn refusing(timeline: &Timeline) -> Self {
@@ -1321,7 +1375,7 @@ mod tests {
 
         fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
             note(&self.timeline, format!("launch:{}", spec.argv().join(" ")));
-            *self.last.lock().expect("the capture is not poisoned") = Some(spec.clone());
+            *self.last.lock().expect("the capture is not poisoned") = Some(ObservedSpec::of(spec));
             match self.behaviour {
                 Behaviour::Run => self.inner.launch(spec),
                 Behaviour::Refuse => Err(SandboxError::Refused(
@@ -2168,7 +2222,7 @@ mod tests {
         assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
 
         let told = sandbox.last();
-        let environment = told.environment();
+        let environment = told.as_ref().expect("a launch was reached").environment();
         assert_eq!(
             environment["GIWRI_SCOPE_DIST"], "/dist",
             "inside the namespace the scope is exactly its authored view path"
@@ -3631,6 +3685,7 @@ mod tests {
 
         let attempt = executor.execute(&plan, runtime).expect("a known outcome");
         let spec = sandbox.last();
+        let spec = spec.as_ref().expect("a launch was reached");
 
         assert_eq!(
             spec.secrets()

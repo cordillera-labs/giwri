@@ -843,6 +843,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -892,6 +893,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]

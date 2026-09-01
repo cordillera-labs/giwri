@@ -71,6 +71,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
+use zeroize::{Zeroize as _, ZeroizeOnDrop, Zeroizing};
 
 /// One resolved secret value, on its way from an engine-private source into
 /// exactly one payload.
@@ -79,14 +80,20 @@ use std::path::PathBuf;
 /// canonical form, and no digest. [`Self::expose_for_delivery`] is the only
 /// exit, and the only two callers it exists for are the environment adapter and
 /// the ephemeral-file adapter.
-#[derive(Clone, PartialEq, Eq)]
-pub struct SecretValue(String);
+pub struct SecretValue(Zeroizing<Vec<u8>>);
 
 impl SecretValue {
-    /// The value a source resolved.
+    /// The value a source resolved, copied once into the fixed-capacity buffer
+    /// this carrier owns. The source String is zeroized before it is dropped so
+    /// construction does not leave the predecessor allocation behind.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
+        let mut source = value.into();
+        let mut bytes = Zeroizing::new(Vec::with_capacity(source.len()));
+        bytes.extend_from_slice(source.as_bytes());
+        source.zeroize();
+        debug_assert_eq!(bytes.capacity(), bytes.len());
+        Self(bytes)
     }
 
     /// The value itself, for the delivery adapter that is about to place it in
@@ -94,11 +101,35 @@ impl SecretValue {
     ///
     /// Nothing else may call this. It is not a getter: reading a secret out of
     /// this type is exactly the act §8.3 forbids everywhere except delivery.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the carrier's internal UTF-8 invariant is broken;
+    /// public construction accepts Rust strings and preserves their bytes.
     #[must_use]
     pub fn expose_for_delivery(&self) -> &str {
-        &self.0
+        std::str::from_utf8(self.0.as_slice())
+            .expect("SecretValue is constructed only from a Rust String")
+    }
+
+    #[cfg(test)]
+    fn buffer_capacity(&self) -> usize {
+        self.0.capacity()
     }
 }
+
+impl PartialEq for SecretValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_slice() == other.0.as_slice()
+    }
+}
+
+impl Eq for SecretValue {}
+
+// The marker is an API promise consumed by compile-time tests. The actual Drop
+// implementation is owned by Zeroizing, whose volatile writes and compiler
+// fence are the reason this carrier uses the zeroize crate at all.
+impl ZeroizeOnDrop for SecretValue {}
 
 impl fmt::Debug for SecretValue {
     /// Renders a placeholder.
@@ -595,10 +626,7 @@ pub fn deliver_secrets(
         };
         match &requirement.delivery {
             SecretDelivery::Environment(variable) => {
-                environment.insert(
-                    variable.as_str().to_owned(),
-                    value.expose_for_delivery().to_owned(),
-                );
+                environment.insert(variable.as_str().to_owned(), value);
             }
             SecretDelivery::File(file) => {
                 let placement = placement.ok_or_else(|| {
@@ -718,6 +746,13 @@ impl SandboxDeliveredSecrets {
         &self.delivery
     }
 
+    /// Consumes the delivery so the launch path can hand its non-Clone
+    /// plaintext carriers to the sandbox without manufacturing a second copy.
+    #[must_use]
+    pub fn into_delivery(self) -> SandboxSecretDelivery {
+        self.delivery
+    }
+
     /// Where each file-delivered secret will be, as the payload sees it.
     #[must_use]
     pub const fn paths(&self) -> &BTreeMap<Name, ViewPath> {
@@ -736,7 +771,7 @@ impl SandboxDeliveredSecrets {
 /// provenance of both.
 #[derive(Debug)]
 pub struct DeliveredSecrets {
-    environment: BTreeMap<String, String>,
+    environment: BTreeMap<String, SecretValue>,
     files: BTreeMap<Name, PathBuf>,
     provenance: SecretDeliveryProvenance,
 }
@@ -750,7 +785,7 @@ impl DeliveredSecrets {
     /// *non-secret* environment, and merging secrets into it would put
     /// credentials into a value built to be explained and retained.
     #[must_use]
-    pub const fn process_environment_contribution(&self) -> &BTreeMap<String, String> {
+    pub const fn process_environment_contribution(&self) -> &BTreeMap<String, SecretValue> {
         &self.environment
     }
 
@@ -1419,8 +1454,8 @@ mod tests {
         let delivered = deliver_secrets(resolved, Some(&placement)).expect("both adapters deliver");
 
         assert_eq!(
-            delivered.process_environment_contribution(),
-            &BTreeMap::from([("AGENT_API_KEY".to_owned(), fixture_plaintext())])
+            delivered.process_environment_contribution()["AGENT_API_KEY"].expose_for_delivery(),
+            fixture_plaintext()
         );
         let file = delivered.files()[&name("github")].clone();
         assert_eq!(file, placement.path().join("github-token"));
@@ -1664,6 +1699,7 @@ mod tests {
     /// rule catches: the `Debug` rendering of every value the pipeline holds.
     #[test]
     fn no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it() {
+        fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
         let plaintext = fixture_plaintext();
         let digests: Vec<String> = [
             DigestDomain::Waking,
@@ -1764,7 +1800,9 @@ mod tests {
         let value = SecretValue::new(plaintext.clone());
         assert_eq!(format!("{value:?}"), "SecretValue(<redacted>)");
         assert_eq!(value.expose_for_delivery(), plaintext);
-        assert_eq!(value.clone(), value);
+        assert_eq!(value.buffer_capacity(), value.expose_for_delivery().len());
+        assert_eq!(value, SecretValue::new(plaintext.as_str()));
+        requires_zeroize_on_drop(&value);
         for rendered in [
             format!("{provenance:?}"),
             format!("{:?}", delivered.provenance()),
