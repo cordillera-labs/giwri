@@ -513,6 +513,8 @@ Because safe Publish displaces no pre-existing state, it does **not** perform a 
 
 This is appropriate for new experiment reports, summaries, generated artifacts, and other outputs intended to coexist with existing project content.
 
+Safe Publish consumes one immutable **file or tree**. Standalone invocation selects the source by `ContentRef` — a bare 64-hex content id or a full canonical digest ([`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §2.5) — and dispatches on the resolved logical kind: a tree publishes as above; a bare file-content value publishes as exactly one created destination file, byte-exact, at mode `0644` (a file value carries no intent flags, so an executable single file is published from the tree that records its bit); any other kind is refused before external mutation, naming the kind.
+
 Every Publish mode renders tree entries into host state through the operating-system codec of [`portable-tree-and-effect-semantics.md`](portable-tree-and-effect-semantics.md): a tree carries intent flags only, an entry the destination filesystem cannot represent is a refusal naming it, and a mode that writes over existing destination state adjusts only the access bits the tree's flags govern, preserving a narrower host-declared mode unchanged.
 
 ### 13.2 Merge Publish
@@ -617,9 +619,9 @@ A crash may leave a mutable root requiring repair after mutation has begun, but 
 
 ## 16. Publish does not change source identity
 
-Publishing an immutable tree does not mutate or consume it.
+Publishing an immutable value — file or tree — does not mutate or consume it.
 
-The same tree may be published repeatedly to different destinations or at different times:
+The same value may be published repeatedly to different destinations or at different times:
 
 ```text
 TreeDigest R17

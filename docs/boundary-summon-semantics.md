@@ -185,6 +185,19 @@ A Publish operation becomes `publish_ambiguous` when external mutation may have 
 
 This is separate from Waking `ambiguous_retry`. No Waking exists, and the uncertainty concerns the mutable destination relative to the Publish intent rather than whether an arbitrary payload process may have exercised external authority.
 
+Safe Publish consumes one immutable **file or tree**; neither the Summon surface of §5 nor the standalone operation is tree-only. Standalone invocation selects the source by `ContentRef` — a bare 64-hex content id or a full canonical digest — and dispatches on the resolved logical kind:
+
+```text
+file  -> create exactly one destination file, create-only, byte-exact;
+         a bare file-content value carries no intent flags, so it publishes
+         at mode 0644 — an executable single file is published from the
+         tree that records its bit
+tree  -> the safe tree Publish above, unchanged
+other -> refused before any external mutation, naming the kind
+```
+
+Collision refusal is unchanged for a file source: an occupied destination is established and refused before mutation. A file destination the pre-flight found absent but whose creation the kernel then refuses — an unwritable parent, or a lost race — records the same truthful partial outcome a one-node tree attempt would: the created paths listed exactly (for a single file, truthfully empty), the refusal named.
+
 `execution_failed` is used only when the Publish attempt can establish a failed outcome without uncertain external mutation. If the engine cannot establish that distinction, it must prefer `publish_ambiguous`.
 
 ---
