@@ -26,22 +26,42 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          replacements = {
-              Path('crates/giwri-definition/src/error.rs'): (
-                  'impl fmt::Display for DefinitionErrorKind {\n    fn fmt',
-                  'impl fmt::Display for DefinitionErrorKind {\n    #[allow(clippy::too_many_lines)]\n    fn fmt',
-              ),
-              Path('crates/giwri-definition/src/ritual.rs'): (
-                  'impl Summon {\n    fn parse',
-                  'impl Summon {\n    #[allow(clippy::too_many_lines)]\n    fn parse',
-              ),
-          }
-          for path, (old, new) in replacements.items():
+
+          def replace_once(path, old, new):
               text = path.read_text()
-              if new not in text:
-                  if old not in text:
-                      raise SystemExit(f'expected normalization anchor missing in {path}')
-                  path.write_text(text.replace(old, new, 1))
+              if new in text:
+                  return
+              if old not in text:
+                  raise SystemExit(f'expected normalization anchor missing in {path}: {old!r}')
+              path.write_text(text.replace(old, new, 1))
+
+          replace_once(
+              Path('crates/giwri-definition/src/error.rs'),
+              'impl fmt::Display for DefinitionErrorKind {\n    fn fmt',
+              'impl fmt::Display for DefinitionErrorKind {\n    #[allow(clippy::too_many_lines)]\n    fn fmt',
+          )
+          replace_once(
+              Path('crates/giwri-definition/src/ritual.rs'),
+              'impl Summon {\n    fn parse',
+              'impl Summon {\n    #[allow(clippy::too_many_lines)]\n    fn parse',
+          )
+
+          # Boundary terminal uncertainty is engine-side and has no Waking.
+          path = Path('crates/giwri-exec/src/input_conflict.rs')
+          text = path.read_text()
+          old = 'Disposition::Resolved | Disposition::InputConflicted | Disposition::Skipped => false,'
+          new = 'Disposition::Resolved\n            | Disposition::InputConflicted\n            | Disposition::Skipped\n            | Disposition::PublishAmbiguous => false,'
+          if 'Disposition::PublishAmbiguous => false' not in text:
+              if old not in text:
+                  raise SystemExit('expected TerminalDisposition::is_waking_backed false arm missing')
+              path.write_text(text.replace(old, new, 1))
+
+          # Generic effect bindings are retired in 0.3.0; External can no longer be constructed.
+          path = Path('crates/giwri-exec/src/view_assembly.rs')
+          text = path.read_text()
+          obsolete = '    /// `effect`: external mutable reality, materialized here as nothing.\n    External,\n'
+          if obsolete in text:
+              path.write_text(text.replace(obsolete, '', 1))
           PY
           cargo fmt --all
           cargo clippy --fix --workspace --all-targets --all-features --allow-dirty --allow-staged -- -W clippy::pedantic
