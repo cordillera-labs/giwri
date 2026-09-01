@@ -113,7 +113,7 @@ pub fn run(
         .map_err(|error: giwri_core::DigestError| {
             GiwriError::from(ExecError::new(
                 "<content-ref>",
-                ExecErrorKind::MalformedTreeDigest(error.to_string()),
+                ExecErrorKind::MalformedContentRef(error.to_string()),
             ))
         })?;
 
@@ -478,6 +478,6 @@ mod tests {
     fn malformed_content_ref_is_located() {
         let project = TempDir::new().unwrap();
         let error = run(true, project.path(), "not-a-digest", project.path()).unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "malformed_tree_digest");
+        assert_eq!(crate::error_code::code(&error), "malformed_content_ref");
     }
 }

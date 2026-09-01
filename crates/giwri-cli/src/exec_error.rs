@@ -83,8 +83,9 @@ pub enum ExecErrorKind {
     /// lands before any destination mutation and names the kind that was
     /// actually resolved.
     UnpublishableContentKind(String),
-    /// The `<tree-digest>` argument to `publish` does not name a value.
-    MalformedTreeDigest(String),
+    /// The `<content-ref>` argument to `publish` is neither a bare 64-hex
+    /// content id nor a canonical digest.
+    MalformedContentRef(String),
     /// `why waking`/`why activation`/`why input-conflict`: the given value is
     /// not a durable observation identity at all.
     MalformedObservationId {
@@ -218,8 +219,8 @@ impl fmt::Display for ExecErrorKind {
                     "safe Publish applies one immutable file or tree: {message}"
                 )
             }
-            Self::MalformedTreeDigest(message) => {
-                write!(f, "'<tree-digest>' does not name a value: {message}")
+            Self::MalformedContentRef(message) => {
+                write!(f, "'<content-ref>' does not name a value: {message}")
             }
             Self::MalformedObservationId { expected, value } => write!(
                 f,
@@ -431,8 +432,8 @@ mod tests {
                 "safe Publish applies one immutable file or tree: 'aa' resolved to record content",
             ),
             (
-                ExecErrorKind::MalformedTreeDigest("bad".to_owned()),
-                "'<tree-digest>' does not name a value: bad",
+                ExecErrorKind::MalformedContentRef("bad".to_owned()),
+                "'<content-ref>' does not name a value: bad",
             ),
         ];
         for (kind, message) in cases {
@@ -561,7 +562,7 @@ mod tests {
             ExecErrorKind::PublishEncoding("bad".to_owned()),
             ExecErrorKind::PublishStorage("bad".to_owned()),
             ExecErrorKind::UnpublishableContentKind("bad".to_owned()),
-            ExecErrorKind::MalformedTreeDigest("bad".to_owned()),
+            ExecErrorKind::MalformedContentRef("bad".to_owned()),
             ExecErrorKind::MalformedObservationId {
                 expected: "Waking",
                 value: "nope".to_owned(),
