@@ -39,7 +39,11 @@ The current rule is enforced by `scripts/architecture-check.sh`.
 
 Rules that need type information live one tier above the textual architecture
 check, in the dylint library `lints/giwri_lints`, run by `scripts/dylint.sh`
-and enforced in CI beside clippy. Each lint is the mechanized residue of a
+and enforced in CI beside clippy. Running it needs `pkg-config` and the OpenSSL
+development headers on the host, because building dylint's rustc driver reaches
+`openssl-sys`; `scripts/dylint.sh` checks for both first and names what to
+install, rather than letting the absence surface as build-script output. The
+Cordillera Labs dev bootstrap installs them. Each lint is the mechanized residue of a
 review finding and cites its motivating incident in its own documentation. The
 corpus: `discarded_storage_result` (a storage, effect, or verification outcome
 discarded with `let _ =`; PR #40 finding CWD-F1); `env_empty_fallback` (absent
