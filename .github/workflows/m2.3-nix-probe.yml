@@ -44,7 +44,7 @@ jobs:
           sudo mkdir /nix
           sudo chown "$USER":"$(id -gn)" /nix
           curl --proto '=https' --tlsv1.2 -fsSL https://nixos.org/nix/install -o /tmp/giwri-nix-install.sh
-          sh /tmp/giwri-nix-install.sh --no-daemon
+          sh /tmp/giwri-nix-install.sh --no-daemon --yes
           echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
           . "$HOME/.nix-profile/etc/profile.d/nix.sh"
           nix --version
