@@ -75,7 +75,6 @@ jobs:
               'impl Summon {\n    #[allow(clippy::too_many_lines)]\n    fn parse',
           )
 
-          # Boundary terminal uncertainty is engine-side and has no Waking.
           path = Path('crates/giwri-exec/src/input_conflict.rs')
           text = path.read_text()
           old = 'Disposition::Resolved | Disposition::InputConflicted | Disposition::Skipped => false,'
@@ -85,14 +84,12 @@ jobs:
                   raise SystemExit('expected TerminalDisposition::is_waking_backed false arm missing')
               path.write_text(text.replace(old, new, 1))
 
-          # Generic effect bindings are retired in 0.3.0; External can no longer be constructed.
           path = Path('crates/giwri-exec/src/view_assembly.rs')
           text = path.read_text()
           obsolete = '    /// `effect`: external mutable reality, materialized here as nothing.\n    External,\n'
           if obsolete in text:
               path.write_text(text.replace(obsolete, '', 1))
 
-          # Every terminal disposition remains explicit in operator output.
           path = Path('crates/giwri-cli/src/awaken_command.rs')
           text = path.read_text()
           if 'Disposition::PublishAmbiguous => "publish_ambiguous"' not in text:
@@ -102,8 +99,6 @@ jobs:
               text = text.replace(anchor, anchor + '        Disposition::PublishAmbiguous => "publish_ambiguous",\n', 1)
               path.write_text(text)
 
-          # Preserve the CLI's closed, stable error-code tables. New definition/graph
-          # variants get explicit snake-case codes; no wildcard may hide future variants.
           path = Path('crates/giwri-cli/src/error_code.rs')
           text = path.read_text()
           additions = []
@@ -137,8 +132,6 @@ jobs:
               text = text.replace(anchor, anchor + ''.join(additions), 1)
           path.write_text(text)
 
-          # Slot observation's expect is an internal invariant after definition validation;
-          # document that invariant for the public API rather than suppressing the lint.
           path = Path('crates/giwri-exec/src/slot_observation.rs')
           text = path.read_text()
           marker = 'pub fn observe_slots<P: PhysicalObjectStore>('
@@ -146,7 +139,10 @@ jobs:
           if panics not in text:
               idx = text.index(marker)
               text = text[:idx] + panics + text[idx:]
-              path.write_text(text)
+          # SummonSlot.path is optional only for boundary Summons; command-slot test
+          # fixtures must continue to construct the required path explicitly.
+          text = text.replace('                        path: view_path(path),\n', '                        path: Some(view_path(path)),\n')
+          path.write_text(text)
           PY
           cargo fmt --all
           cargo clippy --fix --workspace --all-targets --all-features --allow-dirty --allow-staged -- -W clippy::pedantic
