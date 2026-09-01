@@ -18,7 +18,7 @@ jobs:
           fetch-depth: 0
       - name: Install Rust toolchain
         run: |
-          command -v rustup >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rust.rs | sh -s -- -y --profile minimal
+          command -v rustup >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install stable --profile minimal --component rustfmt,clippy,llvm-tools-preview
