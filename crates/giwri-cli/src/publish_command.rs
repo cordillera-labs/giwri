@@ -73,12 +73,21 @@ fn indented(lines: &[String]) -> String {
 fn publish_failure(location: &str, error: PublishFailure) -> GiwriError {
     let kind = match error {
         PublishFailure::Source(error) => ExecErrorKind::PublishSource(error.to_string()),
-        PublishFailure::SourceKind { .. } => ExecErrorKind::PublishSource(error.to_string()),
+        PublishFailure::SourceKind { .. } => {
+            ExecErrorKind::UnpublishableContentKind(error.to_string())
+        }
         PublishFailure::Destination(error) => ExecErrorKind::PublishDestination(error.to_string()),
         PublishFailure::Encoding(error) => ExecErrorKind::PublishEncoding(error.to_string()),
         PublishFailure::Storage(error) => ExecErrorKind::PublishStorage(error.to_string()),
     };
     GiwriError::from(ExecError::new(location.to_owned(), kind))
+}
+
+/// The two shapes safe Publish applies, decided once at dispatch so no later
+/// arm has to claim impossibility.
+enum Publishable {
+    Tree,
+    File,
 }
 
 fn sound_keyword(keyword: &str) -> bool {
@@ -135,21 +144,28 @@ pub fn run(
         ))
     })?;
 
-    if !matches!(descriptor.kind(), ContentKind::File | ContentKind::Tree) {
-        return Err(GiwriError::from(ExecError::new(
-            content_ref,
-            ExecErrorKind::PublishSource(format!(
-                "safe Publish accepts file or tree content; resolved {}",
-                descriptor.kind()
-            )),
-        )));
-    }
+    // Dispatch is decided before the authoritative registry opens: the two
+    // publishable shapes are the only values that survive the decision, and a
+    // kind that is neither is refused here, truthfully named, with the
+    // destination untouched.
+    let publishable = match descriptor.kind() {
+        ContentKind::Tree => Publishable::Tree,
+        ContentKind::File => Publishable::File,
+        kind @ (ContentKind::Record | ContentKind::Other) => {
+            return Err(GiwriError::from(ExecError::new(
+                content_ref,
+                ExecErrorKind::UnpublishableContentKind(format!(
+                    "'{content_ref}' resolved to {kind} content"
+                )),
+            )));
+        }
+    };
 
     let registry =
         DurableRecordRegistry::observed_by_with_content_index(content.clone(), observation, &index);
 
-    let rendered_payload = match descriptor.kind() {
-        ContentKind::Tree => {
+    let rendered_payload = match publishable {
+        Publishable::Tree => {
             let cache = MaterializationCache::under(project_root);
             let outcome = publish_safe(
                 &descriptor.digest(),
@@ -162,7 +178,7 @@ pub fn run(
             .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
             attempt_payload(outcome.outcome())
         }
-        ContentKind::File => {
+        Publishable::File => {
             let outcome = publish_safe_file(
                 descriptor.digest(),
                 destination,
@@ -173,7 +189,6 @@ pub fn run(
             .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
             attempt_payload(outcome.outcome())
         }
-        ContentKind::Record | ContentKind::Other => unreachable!("filtered before registry open"),
     };
 
     let sound = sound_keyword(&rendered_payload.outcome);
@@ -253,6 +268,17 @@ mod tests {
         assert!(matches!(
             error,
             GiwriError::Exec(ref inner) if matches!(inner.kind(), ExecErrorKind::PublishStorage(_))
+        ));
+
+        let wrong_kind = PublishFailure::SourceKind {
+            source: ContentDigest::compute(DigestDomain::Tree, b"a tree"),
+            needed: DigestDomain::FileContent,
+        };
+        let error = publish_failure("dest", wrong_kind);
+        assert!(matches!(
+            error,
+            GiwriError::Exec(ref inner)
+                if matches!(inner.kind(), ExecErrorKind::UnpublishableContentKind(_))
         ));
     }
 
@@ -442,7 +468,10 @@ mod tests {
         let destination = project.path().join("must-not-exist");
         let error = run(true, project.path(), &digest.to_string(), &destination).unwrap_err();
         assert!(!destination.exists());
-        assert_eq!(crate::error_code::code(&error), "publish_source_failed");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unpublishable_content_kind"
+        );
     }
 
     #[test]

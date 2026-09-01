@@ -196,6 +196,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
         ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
+        ExecErrorKind::UnpublishableContentKind(_) => "unpublishable_content_kind",
         ExecErrorKind::MalformedTreeDigest(_) => "malformed_tree_digest",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
         ExecErrorKind::MalformedRuntimeResolutionId { .. } => "malformed_runtime_resolution_id",
@@ -949,6 +950,10 @@ mod tests {
             (
                 ExecErrorKind::PublishStorage(String::new()),
                 "publish_storage_failed",
+            ),
+            (
+                ExecErrorKind::UnpublishableContentKind(String::new()),
+                "unpublishable_content_kind",
             ),
             (
                 ExecErrorKind::MalformedTreeDigest(String::new()),
