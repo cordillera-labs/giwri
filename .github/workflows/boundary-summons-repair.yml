@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   repair:
+    # This staging job is intentionally one-shot and deletes itself after the repair commit.
     if: github.event.head_commit.message == 'ci: repair stale Boundary Summons tests'
     runs-on: [self-hosted, linux]
     steps:
