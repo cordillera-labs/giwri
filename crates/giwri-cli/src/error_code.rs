@@ -755,6 +755,9 @@ mod tests {
                 b"x",
             )
             .unwrap();
+            // The first substrate role a reopening touches is the metadata
+            // file's content-index role, so that is whose refusal this
+            // staged failure carries.
             giwri_lore::LoreStore::initialize(directory.path())
                 .expect_err("a file where the engine-private root belongs is a storage failure")
                 .kind()
@@ -816,7 +819,11 @@ mod tests {
                 LoreErrorKind::LegacyDefinitionDigestMismatch,
                 "snapshot_digest_mismatch",
             ),
-            (storage, "unwritable_object_store"),
+            (
+                LoreErrorKind::ContentIndexDefect(String::new()),
+                "content_index_defect",
+            ),
+            (storage, "unwritable_record_registry"),
             (history, "cross_grimoire_parent"),
         ];
         for (kind, expected) in cases {

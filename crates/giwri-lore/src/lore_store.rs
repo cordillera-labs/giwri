@@ -60,7 +60,10 @@ use giwri_history::{
     SourceEvidence, advance_frontier, establish_grimoire, load_history, record_observation, scion,
     verify_history,
 };
-use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
+use giwri_store::{
+    ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
+    LocalObjectStore, recover_local_content_index, verify_local_content_index,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -78,6 +81,10 @@ pub const DEFAULT_BLOODLINE_NAME: &str = "stable";
 /// because an origin GIWRI parsed would be a claim about history it never
 /// observed.
 const APOCRYPHAL_ORIGIN: &str = "apocryphal import: origin not locally verifiable";
+
+/// Where a content-index metadata defect is located: the index's own table,
+/// never the content it mislays.
+const CONTENT_INDEX_LOCATION: &str = "store/registry.giwri:giwri.content-by-id";
 
 /// Whether a record of byte-identical content is an authoring event or a
 /// mistake.
@@ -342,12 +349,27 @@ impl LoreStore {
         project_root: &Path,
         observation: DurabilityObservation,
     ) -> LoreResult<Self> {
-        let content = Arc::new(ContentStore::observed_by(
-            LocalObjectStore::observed_by(project_root, observation.clone())?,
-            observation.clone(),
-        ));
-        let registry =
-            DurableRecordRegistry::observed_by(project_root, content.clone(), observation)?;
+        // The rebuildable content index shares the metadata file's one
+        // exclusive handle with the authoritative registry, so the index role
+        // opens first and the registry derives from it. Attaching it to the
+        // content store keeps it learning each Preserve; recovering it here is
+        // the reopening half of the same law — an index an interruption left
+        // behind is rebuilt from the enumerable layout, while one that
+        // contradicts the layout is left for [`Self::verify`] to report.
+        let index = Arc::new(DurableContentIndex::create(project_root)?);
+        let content = Arc::new(
+            ContentStore::observed_by(
+                LocalObjectStore::observed_by(project_root, observation.clone())?,
+                observation.clone(),
+            )
+            .with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
+        );
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            content.clone(),
+            observation,
+            index.as_ref(),
+        );
+        recover_local_content_index(content.as_ref(), index.as_ref())?;
         let history = load_history(content.as_ref(), &registry)?;
         Ok(Self {
             content,
@@ -618,6 +640,21 @@ impl LoreStore {
                 Ok(()) => audit.revisions += 1,
                 Err(problem) => audit.problems.push(problem),
             }
+        }
+        // The rebuildable content index is audited last and as metadata only:
+        // a diverging entry is an index defect, never a claim about content,
+        // whose own verification is the walks above. A content value the
+        // index check cannot read still surfaces under the content taxonomy,
+        // because that failure belongs to the immutable store rather than to
+        // its lookup accelerator.
+        match verify_local_content_index(self.content.as_ref(), &self.registry.content_index()) {
+            Ok(defects) => audit.problems.extend(defects.into_iter().map(|defect| {
+                LoreError::new(
+                    CONTENT_INDEX_LOCATION,
+                    LoreErrorKind::ContentIndexDefect(defect),
+                )
+            })),
+            Err(problem) => audit.problems.push(problem.into()),
         }
         audit
     }
@@ -2030,6 +2067,72 @@ mod tests {
             reopened.definition_of(&root).unwrap_err().code(),
             "content_digest_mismatch"
         );
+    }
+
+    /// A crash between object install and index install leaves a durable,
+    /// unindexed value; so does any older layout that never kept the index.
+    /// Reopening is the recovery path, and it rebuilds rather than reports.
+    #[test]
+    fn opening_a_store_recovers_content_the_index_never_learned() {
+        let Probe {
+            directory, store, ..
+        } = Probe::new();
+        drop(store);
+        {
+            let content = ContentStore::new(
+                LocalObjectStore::create(directory.path()).expect("reopens the object layout"),
+            );
+            content
+                .preserve(DigestDomain::FileContent, b"durable but unindexed")
+                .expect("preserves without any index attached");
+        }
+
+        let reopened = LoreStore::open(directory.path()).unwrap();
+        let audit = reopened.verify();
+        assert!(
+            audit.is_clean(),
+            "recovery rebuilt the index before the audit: {:?}",
+            audit.problems
+        );
+    }
+
+    /// An index entry the layout contradicts is not crash residue: recovery
+    /// leaves it in place, and `verify` reports it as a metadata defect while
+    /// the content itself keeps verifying under its own taxonomy.
+    #[test]
+    fn verify_reports_index_divergence_as_a_metadata_defect_not_content_damage() {
+        let probe = Probe::new();
+        let stale = giwri_store::ContentDescriptor::whole(ContentDigest::compute(
+            DigestDomain::FileContent,
+            b"never preserved here",
+        ));
+        probe
+            .store
+            .registry
+            .content_index()
+            .install(&stale)
+            .expect("plants a stale lookup entry");
+
+        let audit = probe.store.verify();
+        assert!(!audit.is_clean());
+        assert_eq!(audit.problems.len(), 1, "{:?}", audit.problems);
+        let defect = &audit.problems[0];
+        assert_eq!(defect.code(), "content_index_defect");
+        assert_eq!(defect.location(), CONTENT_INDEX_LOCATION);
+        assert!(defect.to_string().contains("stale entry"), "{defect}");
+        assert!(
+            audit.admissions > 0 && audit.revisions > 0,
+            "every content and history walk still passed: {audit:?}"
+        );
+
+        // Reopening does not silently rewrite a contradicted claim either:
+        // the defect is still there for the next audit to report.
+        let directory = probe.directory;
+        drop(probe.store);
+        let reopened = LoreStore::open(directory.path()).unwrap();
+        let audit = reopened.verify();
+        assert_eq!(audit.problems.len(), 1, "{:?}", audit.problems);
+        assert_eq!(audit.problems[0].code(), "content_index_defect");
     }
 
     /// Overwrites the stored object whose bytes are `original`.
