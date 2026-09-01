@@ -22,12 +22,12 @@ jobs:
           fetch-depth: 0
       - name: Apply staged B1 reconciliation
         run: |
-          python3 .agent/boundary_repair2.py
+          python3 .agent/boundary_repair3.py
           cargo +stable fmt --all
           cargo +stable test -p giwri-definition --all-features
       - name: Persist B1 reconciliation and remove temporary machinery
         run: |
-          git rm .agent/boundary_repair.py .agent/boundary_repair2.py .github/workflows/agent-boundary-diagnostic.yml
+          git rm .agent/boundary_repair.py .agent/boundary_repair2.py .agent/boundary_repair3.py .github/workflows/agent-boundary-diagnostic.yml
           git show origin/main:.github/workflows/ci.yml > .github/workflows/ci.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
