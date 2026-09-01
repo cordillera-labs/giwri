@@ -1,0 +1,20 @@
+name: agent boundary diagnostic
+on:
+  push:
+    branches: [agent/boundary-summons-0.3.0]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Inspect boundary implementation and stale tests
+        shell: bash
+        run: |
+          echo '=== boundary syntax/tests ==='
+          rg -n 'CaptureSummon|PublishSummon|BoundarySummon|capture =|publish =|publish_ambiguous' crates/giwri-definition/src || true
+          echo '=== stale effect references ==='
+          rg -n 'kind = \\"effect\\"|effect binding|effect_binding|BindingKind::Effect|Origin::External' crates docs examples || true
+          echo '=== boundary exec ==='
+          rg -n 'boundary|PublishAttempt|CaptureRecord|publish_ambiguous' crates/giwri-exec crates/giwri-cli crates/giwri-history | head -n 500 || true
