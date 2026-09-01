@@ -6,12 +6,12 @@
 //! and repairs the index. Recovery can rebuild the table from the enumerable
 //! local object layout for the same reason.
 
-use crate::content::ContentStore;
+use crate::content::{ContentStore, digest_from_physical_identity};
 use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::local_objects::LocalObjectStore;
 use crate::object_store::PhysicalObjectStore;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, ContentRef, DigestDomain, StorageObjectId};
+use giwri_core::{ContentDigest, ContentRef, DigestDomain};
 use std::collections::BTreeMap;
 
 /// Resolves an operator-facing reference to its canonical descriptor.
@@ -138,31 +138,6 @@ fn descriptors_from_local_objects(
     }
     descriptors.sort_by_key(ContentDescriptor::key);
     Ok(descriptors)
-}
-
-fn digest_from_physical_identity(object: &StorageObjectId) -> StoreResult<ContentDigest> {
-    let mut parts = object.as_str().split('/');
-    let domain_text = parts.next().unwrap_or_default();
-    let prefix = parts.next().unwrap_or_default();
-    let suffix = parts.next().unwrap_or_default();
-    if parts.next().is_some() || prefix.len() != 2 || suffix.len() != 62 {
-        return Err(unexpected_object(object));
-    }
-    let domain: DigestDomain = domain_text.parse().map_err(|_| unexpected_object(object))?;
-    let bare_text = format!("{prefix}{suffix}");
-    let bare: ContentRef = bare_text.parse().map_err(|_| unexpected_object(object))?;
-    let digest = ContentDigest::from_blake3_bytes(domain, *bare.bytes());
-    if crate::physical_identity(&digest) != *object {
-        return Err(unexpected_object(object));
-    }
-    Ok(digest)
-}
-
-fn unexpected_object(object: &StorageObjectId) -> StoreError {
-    StoreError::new(
-        object.to_string(),
-        StoreErrorKind::UnexpectedStoreEntry(object.to_string()),
-    )
 }
 
 #[cfg(test)]

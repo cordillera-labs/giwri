@@ -34,12 +34,13 @@ use crate::durability::{DurabilityObservation, FailPoint};
 use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
 use crate::record_registry::PreservedContent;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
+use giwri_core::{ContentDigest, ContentRef, DigestDomain, StorageObjectId, render_bare_hex};
 use std::sync::Arc;
 
-/// Lowercase hexadecimal, written by hand so that deriving a physical name is
-/// an infallible operation with no formatting machinery behind it.
-const HEX: &[u8; 16] = b"0123456789abcdef";
+/// Hex characters in the shard segment of a deterministic placement.
+const PLACEMENT_SHARD_HEX: usize = 2;
+/// Hex characters in the remainder segment of a deterministic placement.
+const PLACEMENT_REMAINDER_HEX: usize = 64 - PLACEMENT_SHARD_HEX;
 
 /// The physical identity under which a logical value is stored.
 ///
@@ -59,17 +60,49 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 /// changed underneath the storage layer.
 #[must_use]
 pub fn physical_identity(digest: &ContentDigest) -> StorageObjectId {
-    let mut rendered = String::with_capacity(digest.domain().as_str().len() + 66);
-    rendered.push_str(digest.domain().as_str());
-    rendered.push('/');
-    for (index, byte) in digest.bytes().iter().enumerate() {
-        rendered.push(HEX[usize::from(byte >> 4)] as char);
-        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
-        if index == 0 {
-            rendered.push('/');
-        }
-    }
+    let hex = render_bare_hex(digest.bytes());
+    let (shard, remainder) = hex.split_at(PLACEMENT_SHARD_HEX);
+    let rendered = format!("{}/{shard}/{remainder}", digest.domain().as_str());
     StorageObjectId::new(rendered).expect("a rendered content digest is a canonical identifier")
+}
+
+/// The inverse of [`physical_identity`]: the logical identity one deterministic
+/// whole-object placement names.
+///
+/// The `<domain>/<shard>/<remainder>` split is read back here, beside the one
+/// place it is written, so the two directions can never drift apart. The
+/// reconstructed identity is checked against the forward map before it is
+/// trusted; an identity that is not such a placement is reported as an
+/// unexpected store entry rather than guessed at.
+pub(crate) fn digest_from_physical_identity(
+    object: &StorageObjectId,
+) -> StoreResult<ContentDigest> {
+    let mut parts = object.as_str().split('/');
+    let domain_text = parts.next().unwrap_or_default();
+    let shard = parts.next().unwrap_or_default();
+    let remainder = parts.next().unwrap_or_default();
+    if parts.next().is_some()
+        || shard.len() != PLACEMENT_SHARD_HEX
+        || remainder.len() != PLACEMENT_REMAINDER_HEX
+    {
+        return Err(unexpected_object(object));
+    }
+    let domain: DigestDomain = domain_text.parse().map_err(|_| unexpected_object(object))?;
+    let bare: ContentRef = format!("{shard}{remainder}")
+        .parse()
+        .map_err(|_| unexpected_object(object))?;
+    let digest = ContentDigest::from_blake3_bytes(domain, *bare.bytes());
+    if physical_identity(&digest) != *object {
+        return Err(unexpected_object(object));
+    }
+    Ok(digest)
+}
+
+fn unexpected_object(object: &StorageObjectId) -> StoreError {
+    StoreError::new(
+        object.to_string(),
+        StoreErrorKind::UnexpectedStoreEntry(object.to_string()),
+    )
 }
 
 /// Proof that Preserve completed durably for one content identity.

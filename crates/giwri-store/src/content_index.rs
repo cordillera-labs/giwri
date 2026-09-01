@@ -341,15 +341,13 @@ fn malformed_index(key: &str, reason: impl Into<String>) -> StoreError {
 }
 
 /// Lowercase hexadecimal for a digest's raw bytes.
+///
+/// A thin delegation: [`giwri_core::render_bare_hex`] is the one rendering of
+/// digest bytes, and this spelling survives only as the store's established
+/// name for it (re-exported as `render_content_id`).
 #[must_use]
 pub fn render_hex(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut rendered = String::with_capacity(64);
-    for byte in bytes {
-        rendered.push(HEX[usize::from(byte >> 4)] as char);
-        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
-    }
-    rendered
+    giwri_core::render_bare_hex(bytes)
 }
 
 #[cfg(test)]
