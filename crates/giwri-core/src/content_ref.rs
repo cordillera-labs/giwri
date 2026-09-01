@@ -11,8 +11,6 @@ use crate::{ContentDigest, DigestError};
 use std::fmt;
 use std::str::FromStr;
 
-const HEX: &[u8; 16] = b"0123456789abcdef";
-
 /// A content reference accepted at operator-facing boundaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ContentRef {
@@ -45,7 +43,7 @@ impl ContentRef {
     /// Renders the short operator-facing form.
     #[must_use]
     pub fn bare_hex(&self) -> String {
-        render_hex(self.bytes())
+        render_bare_hex(self.bytes())
     }
 
     /// Renders the canonical form when this reference carries one.
@@ -98,7 +96,16 @@ fn nibble(value: u8) -> Result<u8, DigestError> {
     }
 }
 
-fn render_hex(bytes: &[u8; 32]) -> String {
+/// The one canonical rendering of 32 digest bytes as 64 lowercase
+/// hexadecimal characters.
+///
+/// Every spelling of a content identity's bytes — a bare [`ContentRef`], the
+/// hex tail of a canonical [`ContentDigest`], a storage lookup key — routes
+/// through here, so the workspace has exactly one opinion about what those 64
+/// characters look like.
+#[must_use]
+pub fn render_bare_hex(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut rendered = String::with_capacity(64);
     for byte in bytes {
         rendered.push(HEX[usize::from(byte >> 4)] as char);
@@ -151,6 +158,18 @@ mod tests {
                 "{invalid:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_one_hex_rendering_matches_the_canonical_digest_spelling() {
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"one spelling");
+        let rendered = render_bare_hex(digest.bytes());
+        assert_eq!(rendered.len(), 64);
+        assert!(digest.to_string().ends_with(&rendered));
+        assert_eq!(
+            rendered.parse::<ContentRef>(),
+            Ok(ContentRef::Bare(*digest.bytes()))
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! miss-repair must therefore be able to ask whether *these already-computed
 //! bytes* exist in each known domain without re-hashing unknown content.
 
+use crate::digest::DigestAlgorithm;
 use crate::{ContentDigest, DigestDomain};
 
 impl ContentDigest {
@@ -14,28 +15,13 @@ impl ContentDigest {
     /// This does not claim that any content actually hashes to the candidate;
     /// callers must verify loaded bytes before trusting it. It exists for
     /// resolving concise content references against storage, where the bytes
-    /// are known before the domain is.
-    ///
-    /// # Panics
-    ///
-    /// Cannot panic in practice: a known domain, the literal `b3` algorithm
-    /// tag, and 32 bytes rendered as lowercase hexadecimal always form a
-    /// canonical digest. The assertion is kept rather than silently coerced
-    /// because a violation would mean the canonical spelling had changed
-    /// underneath the lookup machinery.
+    /// are known before the domain is. The candidate is assembled through the
+    /// identity's own typed representation — a known domain, the BLAKE3
+    /// algorithm, and exactly 32 bytes leave nothing for a rendered-text
+    /// round trip to validate.
     #[must_use]
-    pub fn from_blake3_bytes(domain: DigestDomain, bytes: [u8; 32]) -> Self {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut rendered = String::with_capacity(domain.as_str().len() + 68);
-        rendered.push_str(domain.as_str());
-        rendered.push_str(":b3:");
-        for byte in bytes {
-            rendered.push(HEX[usize::from(byte >> 4)] as char);
-            rendered.push(HEX[usize::from(byte & 0x0f)] as char);
-        }
-        rendered
-            .parse()
-            .expect("known domain, algorithm, and 32 bytes always form a canonical digest")
+    pub const fn from_blake3_bytes(domain: DigestDomain, bytes: [u8; 32]) -> Self {
+        Self::assembled(domain, DigestAlgorithm::Blake3, bytes)
     }
 }
 

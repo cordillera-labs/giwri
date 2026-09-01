@@ -16,7 +16,7 @@ mod tree;
 pub use authority::{
     AuthorityClass, AuthorityTarget, EnginePrivateRoot, ReservedNamespace, WorkflowBinding,
 };
-pub use content_ref::ContentRef;
+pub use content_ref::{ContentRef, render_bare_hex};
 pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError};
 pub use error::{BindingError, ErrorCode};
 pub use identity::{ExpansionSiteId, GraphDefinitionId, IdError, PrincipalId, StorageObjectId};

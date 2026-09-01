@@ -324,6 +324,24 @@ impl ContentDigest {
         &self.bytes
     }
 
+    /// Assembles an identity from already-validated parts.
+    ///
+    /// This is the typed constructor behind lookup-candidate reconstruction:
+    /// the domain and algorithm are already values of their own vocabularies
+    /// and the bytes are already exactly 32, so there is nothing left for a
+    /// rendered-text round trip to validate.
+    pub(crate) const fn assembled(
+        domain: DigestDomain,
+        algorithm: DigestAlgorithm,
+        bytes: [u8; 32],
+    ) -> Self {
+        Self {
+            domain,
+            algorithm,
+            bytes,
+        }
+    }
+
     /// Verifies that canonical `content` is the exact value this identity
     /// names. A mismatch on import/merge is an integrity failure, never
     /// ordinary convergence.
@@ -335,13 +353,13 @@ impl ContentDigest {
 
 impl fmt::Display for ContentDigest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut hex = String::with_capacity(64);
-        for byte in self.bytes {
-            hex.push(HEX[usize::from(byte >> 4)] as char);
-            hex.push(HEX[usize::from(byte & 0x0f)] as char);
-        }
-        write!(f, "{}:{}:{hex}", self.domain, self.algorithm)
+        write!(
+            f,
+            "{}:{}:{}",
+            self.domain,
+            self.algorithm,
+            crate::content_ref::render_bare_hex(&self.bytes)
+        )
     }
 }
 
