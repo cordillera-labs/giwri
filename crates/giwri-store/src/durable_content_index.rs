@@ -235,13 +235,10 @@ mod tests {
             matches!(lookup.kind(), StoreErrorKind::UnreadableRecordRegistry(_)),
             "{lookup}"
         );
-        let enumerate = index.enumerate().unwrap_err();
+        let refused = index.enumerate().unwrap_err();
         assert!(
-            matches!(
-                enumerate.kind(),
-                StoreErrorKind::UnreadableRecordRegistry(_)
-            ),
-            "{enumerate}"
+            matches!(refused.kind(), StoreErrorKind::UnreadableRecordRegistry(_)),
+            "{refused}"
         );
     }
 

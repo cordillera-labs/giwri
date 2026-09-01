@@ -539,6 +539,28 @@ mod tests {
         );
     }
 
+    /// A destination beneath a file parent fails the file Publish before any
+    /// mutation, and the CLI locates that failure at the destination.
+    #[test]
+    fn a_file_destination_beneath_a_file_parent_is_a_located_destination_error() {
+        let project = TempDir::new().unwrap();
+        let digest = preserved_file(project.path(), b"blocked\n");
+        let blocker = project.path().join("blocker");
+        fs::write(&blocker, b"a file where the parent must be\n").unwrap();
+
+        let beneath = blocker.join("out");
+        let error = run(true, project.path(), &digest.to_string(), &beneath).unwrap_err();
+
+        assert_eq!(
+            fs::read(&blocker).unwrap(),
+            b"a file where the parent must be\n"
+        );
+        assert_eq!(
+            crate::error_code::code(&error),
+            "publish_destination_failed"
+        );
+    }
+
     /// A well-formed reference that resolves to nothing is a source failure
     /// located at the reference, and the destination stays untouched.
     #[test]
