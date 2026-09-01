@@ -52,9 +52,9 @@ tests = r'''    #[test]
         let Some(BoundarySummon::Capture(capture)) = summon.boundary() else {
             panic!("the Summon must be Capture");
         };
-        assert_eq!(capture.source.as_str(), "src");
-        assert_eq!(capture.include[0].as_str(), "src/lib.rs");
-        assert_eq!(capture.exclude[0].as_str(), "src/generated");
+        assert_eq!(capture.source.path().as_str(), "src");
+        assert_eq!(capture.include[0].path().as_str(), "src/lib.rs");
+        assert_eq!(capture.exclude[0].path().as_str(), "src/generated");
         assert_eq!(summon.slots[&name("snapshot")].path, None);
         assert_eq!(summon.slots[&name("snapshot")].kind, SlotKind::Tree);
 
@@ -104,7 +104,7 @@ tests = r'''    #[test]
             panic!("the Summon must be Publish");
         };
         assert_eq!(publish.from, SlotRef::parse("a.out").unwrap());
-        assert_eq!(publish.destination.as_str(), "dist/out");
+        assert_eq!(publish.destination.path().as_str(), "dist/out");
 
         let with_slot = ritual(concat!(
             "name = \"r\"\nentries = [\"p\"]\n",
