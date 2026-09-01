@@ -168,7 +168,7 @@ old = '''        assert_eq!(value.expose_for_delivery(), plaintext);
 '''
 new = '''        assert_eq!(value.expose_for_delivery(), plaintext);
         assert_eq!(value.buffer_capacity(), value.expose_for_delivery().len());
-        assert_eq!(value, SecretValue::new(plaintext));
+        assert_eq!(value, SecretValue::new(plaintext.as_str()));
         fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
 '''
 if old not in secret_text:
