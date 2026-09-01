@@ -98,7 +98,7 @@ Every slice is red-first. The gate is `scripts/architecture-check.sh` and `.test
 ### C3 — file-or-tree Publish
 
 - [ ] Write failing tests first: `giwri publish <bare-hex-of-a-file> --to <dest>` creates exactly one file with byte equality and mode `0644`; the same by canonical digest; tree Publish unchanged against existing fixtures; collision refusal before mutation for a file destination that exists; `record`/`other` kinds refuse before mutation naming the kind; a partial file Publish cannot occur (one node) and the attempt records `Created`; `why` renders a file-source attempt; a `publish_ambiguous` tree outcome is unchanged.
-- [ ] Generalize `publish_safe` to dispatch on the resolved descriptor's kind; generalize the CLI argument from `tree_digest` to `content_ref`; reconcile `PublishAttempt`/`why` only if they assume a tree.
+- [x] Generalize `publish_safe` to dispatch on the resolved descriptor's kind; generalize the CLI argument from `tree_digest` to `content_ref`; reconcile `PublishAttempt`/`why` only if they assume a tree.
 - [ ] Run the slice gate.
 
 ### C4 — reconciliation and hand-off
