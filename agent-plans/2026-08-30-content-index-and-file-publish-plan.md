@@ -80,7 +80,7 @@ Every slice is red-first. The gate is `scripts/architecture-check.sh` and `.test
 
 ### C0 — normative reconciliation
 
-- [ ] Land §3's document changes; run the architecture checks.
+- [x] Land §3's document changes; run the architecture checks.
 
 ### C1 — content index in `giwri-store`
 
@@ -91,19 +91,19 @@ Every slice is red-first. The gate is `scripts/architecture-check.sh` and `.test
 
 ### C2 — `ContentRef` on the CLI
 
-- [ ] Write failing tests first: bare hex and canonical digest both parse to the same reference; malformed hex, wrong length, uppercase, and a canonical digest with an unknown domain are located errors; `why waking`, `why runtime-resolution`, `capture --json`, and `--events` render bare hex by default with the canonical form available under an explicit flag; the examples' READMEs are updated to the bare form.
+- [ ] Write failing tests first: bare hex and canonical digest both parse to the same reference; malformed hex, wrong length, uppercase, and a canonical digest with an unknown domain are located errors; `why waking`, `why runtime-resolution`, `capture --json`, and `--events` render bare hex by default with the canonical form available under an explicit flag; the examples' READMEs are updated to the bare form. _(deferred: the explicit canonical-rendering flag only — see `DEFERRED.md`. Everything else landed with two recorded decisions: machine payloads stay canonical rather than going bare — `capture --json`'s tree field and the `--events` envelopes keep the self-describing digest while the operator summary lines and `why` value renderings print bare — and the examples' READMEs contain no content-reference spellings, so no README change was needed.)_
 - [x] Implement `ContentRef` parsing and rendering once in `giwri-core`, used by every surface.
 - [ ] Run the slice gate.
 
 ### C3 — file-or-tree Publish
 
-- [ ] Write failing tests first: `giwri publish <bare-hex-of-a-file> --to <dest>` creates exactly one file with byte equality and mode `0644`; the same by canonical digest; tree Publish unchanged against existing fixtures; collision refusal before mutation for a file destination that exists; `record`/`other` kinds refuse before mutation naming the kind; a partial file Publish cannot occur (one node) and the attempt records `Created`; `why` renders a file-source attempt; a `publish_ambiguous` tree outcome is unchanged.
+- [x] Write failing tests first: `giwri publish <bare-hex-of-a-file> --to <dest>` creates exactly one file with byte equality and mode `0644`; the same by canonical digest; tree Publish unchanged against existing fixtures; collision refusal before mutation for a file destination that exists; `record`/`other` kinds refuse before mutation naming the kind; a file Publish whose destination the pre-flight found absent but whose creation the kernel then refuses (an unwritable parent, or a lost race) records `Partial` with a truthfully empty created list, exactly as a one-node tree attempt would, while an unobstructed file Publish records `Created`; `why` renders a file-source attempt; a `publish_ambiguous` tree outcome is unchanged. _(As implemented, the original "a partial file Publish cannot occur (one node)" wording was wrong: `Partial` is reachable for a single file, and recording it truthfully is the semantics the canonical `PublishAttempt` machinery already carries.)_
 - [x] Generalize `publish_safe` to dispatch on the resolved descriptor's kind; generalize the CLI argument from `tree_digest` to `content_ref`; reconcile `PublishAttempt`/`why` only if they assume a tree.
 - [ ] Run the slice gate.
 
 ### C4 — reconciliation and hand-off
 
-- [ ] Re-read the §3 documents against landed behaviour; update `FUTURE_SCALING_CONCERNS.md` migration paths to name the descriptor; update the plan-review plan's R2 prerequisite 3 to "landed."
+- [x] Re-read the §3 documents against landed behaviour; update `FUTURE_SCALING_CONCERNS.md` migration paths to name the descriptor; update the plan-review plan's R2 prerequisite 3 to "landed."
 - [ ] Run the full validation gate; `cargo clean`.
 
 ## 5. Non-goals and future boundary

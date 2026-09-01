@@ -268,3 +268,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Bounded today:** nothing durable or rendered carries the value or a stable digest of it — `Debug` is redacted, there is no `Display`, serialization, or digest, and `no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it` asserts that as bytes. The residual exposure is the ordinary Rust-`String` one, not a leak through GIWRI's own surfaces.
 - **Prerequisite:** none external. Planned in `agent-plans/2026-08-31-secret-value-zeroization-plan.md`, which carries the design, the carriers the value's copies live in, and the boundary where GIWRI's control of the plaintext ends.
 - **Status:** Pending
+
+## Canonical-rendering flag for bare-hex operator surfaces (2026-09-01)
+- **Deferred from:** `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` slice C2.
+- **What remains:** An explicit CLI flag that renders the full canonical `domain:algorithm:hex` digest instead of the bare 64-hex content id on the operator surfaces that now print bare by default (`capture`'s summary line, the `why waking` / `why runtime-resolution` value and slot renderings). No information is unreachable today: every surface that takes a reference accepts either spelling, and the machine payloads — `capture --json`'s tree field and the `--events` envelopes — keep the canonical self-describing digest.
+- **Why deferred:** The bare rendering also appears inside `why`'s `--json` payload values and statement strings, so the flag forces a surface-design decision — whether it flips machine payloads too, against the recorded decision that machine payloads stay canonical — that deserves its own review rather than a mechanical flag added during documentation reconciliation.
+- **Status:** Pending
