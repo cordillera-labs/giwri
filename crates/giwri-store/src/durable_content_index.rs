@@ -190,6 +190,33 @@ mod tests {
     }
 
     #[test]
+    fn a_mistyped_metadata_table_is_reported_not_adopted() {
+        let project = TempDir::new().unwrap();
+        let index = DurableContentIndex::create(project.path()).unwrap();
+        let mistyped: TableDefinition<'_, &str, u64> = TableDefinition::new("giwri.content-by-id");
+        let transaction = index.database.begin_write().unwrap();
+        {
+            let mut table = transaction.open_table(mistyped).unwrap();
+            table.insert("aa", &1_u64).unwrap();
+        }
+        transaction.commit().unwrap();
+
+        let lookup = index.lookup("aa").unwrap_err();
+        assert!(
+            matches!(lookup.kind(), StoreErrorKind::UnreadableRecordRegistry(_)),
+            "{lookup}"
+        );
+        let enumerate = index.enumerate().unwrap_err();
+        assert!(
+            matches!(
+                enumerate.kind(),
+                StoreErrorKind::UnreadableRecordRegistry(_)
+            ),
+            "{enumerate}"
+        );
+    }
+
+    #[test]
     fn malformed_entry_is_an_index_defect_not_a_content_claim() {
         let project = TempDir::new().unwrap();
         let digest = ContentDigest::compute(DigestDomain::FileContent, b"file");

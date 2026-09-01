@@ -429,6 +429,127 @@ mod tests {
     }
 
     #[test]
+    fn every_domain_round_trips_through_its_descriptor_and_dispatch_kind() {
+        for domain in DigestDomain::ALL {
+            let descriptor = ContentDescriptor::whole(ContentDigest::compute(domain, b"one value"));
+            let decoded =
+                ContentDescriptor::decode(&descriptor.key(), &descriptor.encode()).unwrap();
+            assert_eq!(decoded, descriptor);
+            assert_eq!(decoded.kind(), ContentKind::for_domain(domain), "{domain}");
+        }
+    }
+
+    #[test]
+    fn every_rejected_descriptor_shape_names_its_own_defect() {
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"decoded");
+        let key = render_hex(digest.bytes());
+        let other = ContentDigest::compute(DigestDomain::FileContent, b"a different value");
+        let canonical = digest.to_string();
+        let cases = [
+            ("not json".to_owned(), "descriptor is not JSON"),
+            ("[]".to_owned(), "descriptor is not an object"),
+            (
+                json!({"descriptor_version": 2}).to_string(),
+                "unsupported descriptor_version",
+            ),
+            (
+                json!({"descriptor_version": 1}).to_string(),
+                "missing digest",
+            ),
+            (
+                json!({"descriptor_version": 1, "digest": "gruel"}).to_string(),
+                "digest is not canonical",
+            ),
+            (
+                json!({"descriptor_version": 1, "digest": other.to_string()}).to_string(),
+                "digest bytes do not match the lookup key",
+            ),
+            (
+                json!({"descriptor_version": 1, "digest": canonical}).to_string(),
+                "missing kind",
+            ),
+            (
+                json!({"descriptor_version": 1, "digest": canonical, "kind": "gruel"}).to_string(),
+                "unknown kind",
+            ),
+            (
+                json!({"descriptor_version": 1, "digest": canonical, "kind": "tree"}).to_string(),
+                "kind disagrees with digest domain",
+            ),
+            (
+                json!({"descriptor_version": 1, "digest": canonical, "kind": "file"}).to_string(),
+                "missing whole-v1 object",
+            ),
+            (
+                json!({
+                    "descriptor_version": 1,
+                    "digest": canonical,
+                    "kind": "file",
+                    "representation": {"whole-v1": {"object": ""}},
+                })
+                .to_string(),
+                "whole-v1 object is not a storage identity",
+            ),
+            (
+                json!({
+                    "descriptor_version": 1,
+                    "digest": canonical,
+                    "kind": "file",
+                    "representation": {"whole-v1": {"object": physical_identity(&other).as_str()}},
+                })
+                .to_string(),
+                "whole-v1 object disagrees with deterministic placement",
+            ),
+        ];
+
+        for (encoded, reason) in cases {
+            let error = ContentDescriptor::decode(&key, &encoded).unwrap_err();
+            let StoreErrorKind::UnexpectedRegistryEntry(defect) = error.kind() else {
+                panic!("'{reason}' must be an index defect, not {error}");
+            };
+            assert!(defect.starts_with(reason), "{defect} for {encoded}");
+            assert_eq!(error.location(), format!("content-index/{key}"));
+        }
+    }
+
+    #[test]
+    fn clearing_the_memory_index_discards_every_entry() {
+        let index = MemoryContentIndex::new();
+        let descriptor =
+            ContentDescriptor::whole(ContentDigest::compute(DigestDomain::Tree, b"cleared"));
+        index.install(&descriptor).unwrap();
+
+        index.clear().unwrap();
+
+        assert_eq!(index.enumerate().unwrap(), Vec::new());
+        assert_eq!(index.lookup(&descriptor.key()).unwrap(), None);
+    }
+
+    #[test]
+    fn a_poisoned_lock_still_answers_from_the_entries_it_protects() {
+        let index = std::sync::Arc::new(MemoryContentIndex::new());
+        let descriptor = ContentDescriptor::whole(ContentDigest::compute(
+            DigestDomain::FileContent,
+            b"survives poison",
+        ));
+        index.install(&descriptor).unwrap();
+
+        let poisoner = std::sync::Arc::clone(&index);
+        std::thread::spawn(move || {
+            let _held = poisoner.entries.lock().unwrap();
+            panic!("poison the lock while holding it");
+        })
+        .join()
+        .expect_err("the panicking holder poisons the lock");
+
+        assert_eq!(
+            index.lookup(&descriptor.key()).unwrap(),
+            Some(descriptor),
+            "lookup metadata behind a poisoned lock is still lookup metadata"
+        );
+    }
+
+    #[test]
     fn malformed_metadata_is_reported_as_an_index_defect() {
         let digest = ContentDigest::compute(DigestDomain::Tree, b"tree");
         let key = render_hex(digest.bytes());

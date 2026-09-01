@@ -70,10 +70,12 @@ pub fn physical_identity(digest: &ContentDigest) -> StorageObjectId {
 /// whole-object placement names.
 ///
 /// The `<domain>/<shard>/<remainder>` split is read back here, beside the one
-/// place it is written, so the two directions can never drift apart. The
-/// reconstructed identity is checked against the forward map before it is
-/// trusted; an identity that is not such a placement is reported as an
-/// unexpected store entry rather than guessed at.
+/// place it is written, so the two directions can never drift apart: the
+/// domain parse accepts only a domain's own stable name, the bare parse
+/// accepts only the one lowercase rendering [`render_bare_hex`] produces, and
+/// re-joining what they accepted reproduces the placement byte for byte. An
+/// identity that is not such a placement is reported as an unexpected store
+/// entry rather than guessed at.
 pub(crate) fn digest_from_physical_identity(
     object: &StorageObjectId,
 ) -> StoreResult<ContentDigest> {
@@ -91,11 +93,7 @@ pub(crate) fn digest_from_physical_identity(
     let bare: ContentRef = format!("{shard}{remainder}")
         .parse()
         .map_err(|_| unexpected_object(object))?;
-    let digest = ContentDigest::from_blake3_bytes(domain, *bare.bytes());
-    if physical_identity(&digest) != *object {
-        return Err(unexpected_object(object));
-    }
-    Ok(digest)
+    Ok(ContentDigest::from_blake3_bytes(domain, *bare.bytes()))
 }
 
 fn unexpected_object(object: &StorageObjectId) -> StoreError {
@@ -596,6 +594,37 @@ mod tests {
         assert!(
             digest.to_string().ends_with(&hex),
             "the name renders the same digest bytes the identity does"
+        );
+    }
+
+    #[test]
+    fn a_physical_name_that_is_not_a_deterministic_placement_is_refused() {
+        let remainder = "a".repeat(PLACEMENT_REMAINDER_HEX);
+        for name in [
+            "file-content".to_owned(),
+            "file-content/ab".to_owned(),
+            format!("file-content/ab/{remainder}/extra"),
+            format!("file-content/abc/{}", "a".repeat(61)),
+            format!("gruel/ab/{remainder}"),
+            format!("file-content/ab/{}", "z".repeat(PLACEMENT_REMAINDER_HEX)),
+            format!("file-content/AB/{remainder}"),
+        ] {
+            let object = StorageObjectId::new(name.clone()).expect("a nameable entry");
+            let refused = digest_from_physical_identity(&object)
+                .expect_err("an identity that is not a placement is never guessed at");
+            assert_eq!(
+                refused.kind(),
+                &StoreErrorKind::UnexpectedStoreEntry(name.clone()),
+                "{name}"
+            );
+            assert_eq!(refused.location(), name);
+        }
+
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"a placement that reads back");
+        assert_eq!(
+            digest_from_physical_identity(&physical_identity(&digest)).expect("reads back"),
+            digest,
+            "the inverse map reproduces exactly the identity the forward map rendered"
         );
     }
 
