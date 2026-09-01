@@ -26,6 +26,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           def replace_once(path, old, new):
               text = path.read_text()
@@ -34,6 +35,34 @@ jobs:
               if old not in text:
                   raise SystemExit(f'expected normalization anchor missing in {path}: {old!r}')
               path.write_text(text.replace(old, new, 1))
+
+          def snake(name):
+              return re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower()
+
+          def enum_variants(path, enum_name):
+              text = path.read_text()
+              start = text.index(f'pub enum {enum_name} {{')
+              pos = text.index('{', start) + 1
+              depth = 1
+              end = pos
+              while depth:
+                  if text[end] == '{': depth += 1
+                  elif text[end] == '}': depth -= 1
+                  end += 1
+              body = text[pos:end-1]
+              variants = []
+              for line in body.splitlines():
+                  m = re.match(r'^    ([A-Z][A-Za-z0-9_]*)(.*)$', line)
+                  if not m:
+                      continue
+                  name, tail = m.groups()
+                  tail = tail.strip()
+                  if tail.startswith('('): shape = 'tuple'
+                  elif tail.startswith('{'): shape = 'struct'
+                  elif tail.startswith(','): shape = 'unit'
+                  else: continue
+                  variants.append((name, shape))
+              return variants
 
           replace_once(
               Path('crates/giwri-definition/src/error.rs'),
@@ -62,6 +91,62 @@ jobs:
           obsolete = '    /// `effect`: external mutable reality, materialized here as nothing.\n    External,\n'
           if obsolete in text:
               path.write_text(text.replace(obsolete, '', 1))
+
+          # Every terminal disposition remains explicit in operator output.
+          path = Path('crates/giwri-cli/src/awaken_command.rs')
+          text = path.read_text()
+          if 'Disposition::PublishAmbiguous => "publish_ambiguous"' not in text:
+              anchor = '        Disposition::Skipped => "skipped",\n'
+              if anchor not in text:
+                  raise SystemExit('disposition keyword anchor missing')
+              text = text.replace(anchor, anchor + '        Disposition::PublishAmbiguous => "publish_ambiguous",\n', 1)
+              path.write_text(text)
+
+          # Preserve the CLI's closed, stable error-code tables. New definition/graph
+          # variants get explicit snake-case codes; no wildcard may hide future variants.
+          path = Path('crates/giwri-cli/src/error_code.rs')
+          text = path.read_text()
+          additions = []
+          for name, shape in enum_variants(Path('crates/giwri-definition/src/error.rs'), 'DefinitionErrorKind'):
+              needle = f'DefinitionErrorKind::{name}'
+              if needle in text:
+                  continue
+              pat = f'DefinitionErrorKind::{name}'
+              if shape == 'tuple': pat += '(_)'
+              elif shape == 'struct': pat += ' { .. }'
+              additions.append(f'        {pat} => "{snake(name)}",\n')
+          anchor = '        DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",\n'
+          if additions:
+              if anchor not in text:
+                  raise SystemExit('definition error-code insertion anchor missing')
+              text = text.replace(anchor, anchor + ''.join(additions), 1)
+
+          additions = []
+          for name, shape in enum_variants(Path('crates/giwri-definition/src/graph_error.rs'), 'GraphErrorKind'):
+              needle = f'GraphErrorKind::{name}'
+              if needle in text:
+                  continue
+              pat = f'GraphErrorKind::{name}'
+              if shape == 'tuple': pat += '(_)'
+              elif shape == 'struct': pat += ' { .. }'
+              additions.append(f'        {pat} => "{snake(name)}",\n')
+          anchor = '        GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",\n'
+          if additions:
+              if anchor not in text:
+                  raise SystemExit('graph error-code insertion anchor missing')
+              text = text.replace(anchor, anchor + ''.join(additions), 1)
+          path.write_text(text)
+
+          # Slot observation's expect is an internal invariant after definition validation;
+          # document that invariant for the public API rather than suppressing the lint.
+          path = Path('crates/giwri-exec/src/slot_observation.rs')
+          text = path.read_text()
+          marker = 'pub fn observe_slots<P: PhysicalObjectStore>('
+          panics = '/// # Panics\n///\n/// Panics only if an invalid command Summon reaches execution with a slot lacking\n/// its structurally required path; definition validation excludes that state.\n'
+          if panics not in text:
+              idx = text.index(marker)
+              text = text[:idx] + panics + text[idx:]
+              path.write_text(text)
           PY
           cargo fmt --all
           cargo clippy --fix --workspace --all-targets --all-features --allow-dirty --allow-staged -- -W clippy::pedantic
