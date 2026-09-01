@@ -92,6 +92,8 @@
 //!   anything and recording one `PublishAttempt` that states what actually
 //!   happened. It is an explicit effect: nothing else in this crate reaches it,
 //!   and no Preserve or Record implies it.
+//! - [`file_publish`] applies one preserved file-content value under the same
+//!   safe/create-only boundary and records the same PublishAttempt family.
 //!
 //! Merge and force publication, which displace existing destination state and
 //! therefore carry §15's preservation-first obligations, are not implemented.
@@ -197,6 +199,7 @@ mod capture;
 mod capture_walk;
 mod exec_records;
 mod execution_view;
+mod file_publish;
 mod git_provenance;
 mod harvest;
 mod input_conflict;
@@ -216,9 +219,6 @@ mod slot_observation;
 mod terminal;
 mod view_assembly;
 
-// The Waking lifecycle composes a sandbox, and `giwri-sandbox` provides a
-// mechanism on Linux and a vocabulary everywhere. Gating by target keeps a
-// non-Linux build compiling everything that is not a running process.
 #[cfg(target_os = "linux")]
 mod hermetic_blob_cache;
 #[cfg(target_os = "linux")]
@@ -228,10 +228,6 @@ mod hermetic_resolution;
 #[cfg(target_os = "linux")]
 mod waking;
 
-// The hermetic local registry the OCI provider's tests run against, and the
-// O2 laws measured through it. Both speak one provider ecosystem's protocol
-// deliberately, and both are named in `runtime_realization`'s exemption
-// allowlist for that reason.
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_conformance;
 #[cfg(all(test, target_os = "linux"))]
@@ -243,15 +239,9 @@ mod dataflow_fixture;
 #[cfg(test)]
 mod runtime_fixture;
 
-// The M2.1 least-authority conformance specimen runs real processes through the
-// whole Waking lifecycle, so it lives where the lifecycle does.
 #[cfg(all(test, target_os = "linux"))]
 mod runtime_conformance;
 
-// The M2.2 O6 sequel: the same repair/test/publish separation, over a real
-// provider realization obtained through the hermetic registry fixture. Named
-// alongside the adapter's own interior (`runtime_realization`'s exemption
-// allowlist) rather than after the provider ecosystem it exercises.
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_least_authority_conformance;
 
@@ -273,6 +263,9 @@ pub use exec_records::{
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
+};
+pub use file_publish::{
+    FilePublishAttemptOutcome, FilePublishFailure, FilePublishOutcome, publish_safe_file,
 };
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
 pub use harvest::{
