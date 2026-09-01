@@ -7,7 +7,7 @@
 //! local object layout for the same reason.
 
 use crate::content::ContentStore;
-use crate::content_index::{ContentDescriptor, ContentIndex, render_hex};
+use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::local_objects::LocalObjectStore;
 use crate::object_store::PhysicalObjectStore;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
@@ -162,7 +162,7 @@ fn unexpected_object(object: &StorageObjectId) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ContentKind, DurableContentIndex};
+    use crate::{ContentKind, DurableContentIndex, render_hex};
     use tempfile::TempDir;
 
     fn project() -> (TempDir, ContentStore<LocalObjectStore>) {
@@ -202,7 +202,9 @@ mod tests {
     fn rebuild_after_object_only_preserve_matches_incremental_repair() {
         let (root, content) = project();
         let file = content.preserve(DigestDomain::FileContent, b"file").unwrap();
-        let tree = content.preserve_tree(&giwri_core::TreeRecord::new(vec![]).unwrap()).unwrap();
+        let tree = content
+            .preserve_tree(&giwri_core::TreeRecord::new(vec![]).unwrap(), &[])
+            .unwrap();
         let index = DurableContentIndex::create(root.path()).unwrap();
 
         assert_eq!(rebuild_local_content_index(&content, &index).unwrap(), 2);
