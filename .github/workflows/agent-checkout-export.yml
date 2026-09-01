@@ -10,11 +10,15 @@ permissions:
 
 jobs:
   export:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Install Rust toolchain and coverage component
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - name: Apply boundary implementation patch
         run: |
           if [ -f .agent/boundary.patch.gz ]; then
@@ -28,8 +32,14 @@ jobs:
           bash ./scripts/architecture-check.sh
       - name: Check workspace
         run: cargo +stable check --workspace --all-targets --all-features
+      - name: Pedantic Clippy
+        run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
       - name: Tests
         run: cargo +stable test --workspace
+      - name: Coverage gate
+        run: bash ./scripts/coverage.sh
+      - name: Clean build artifacts
+        run: cargo +stable clean
       - name: Commit implementation
         if: success()
         run: |
