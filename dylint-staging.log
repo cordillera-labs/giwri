@@ -2,10 +2,10 @@ Building workspace metadata entry `giwri_lints`
     Updating git repository `https://github.com/rust-lang/rust-clippy`
     Updating crates.io index
  Downloading crates ...
-  Downloaded either v1.18.0
-  Downloaded dylint_linting v6.0.4
-  Downloaded paste v1.0.15
   Downloaded indexmap v2.14.1
+  Downloaded dylint_linting v6.0.4
+  Downloaded either v1.18.0
+  Downloaded paste v1.0.15
   Downloaded itertools v0.12.1
   Downloaded rustc_apfloat v0.2.3+llvm-462a31f5a5ab
   Downloaded syn v3.0.4
@@ -13,56 +13,56 @@ Building workspace metadata entry `giwri_lints`
    Compiling libc v0.2.189
    Compiling serde_core v1.0.229
    Compiling jobserver v0.1.35
-   Compiling find-msvc-tools v0.1.11
    Compiling shlex v2.0.1
    Compiling proc-macro2 v1.0.107
+   Compiling find-msvc-tools v0.1.11
    Compiling cc v1.4.4
-   Compiling quote v1.0.47
-   Compiling unicode-ident v1.0.24
    Compiling pkg-config v0.3.34
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
    Compiling vcpkg v0.2.15
+   Compiling libz-sys v1.1.29
    Compiling anyhow v1.0.104
    Compiling syn v3.0.4
-   Compiling libz-sys v1.1.29
    Compiling libgit2-sys v0.18.8+1.9.7
-   Compiling memchr v2.8.3
    Compiling winnow v1.0.4
+   Compiling getrandom v0.4.3
+   Compiling memchr v2.8.3
    Compiling rustix v1.1.4
    Compiling bitflags v2.13.1
-   Compiling getrandom v0.4.3
    Compiling toml_parser v1.1.3+spec-1.1.0
    Compiling aho-corasick v1.1.5
    Compiling toml_datetime v1.1.1+spec-1.1.0
    Compiling serde v1.0.229
-   Compiling regex-syntax v0.8.11
-   Compiling cfg-if v1.0.4
    Compiling hashbrown v0.17.1
-   Compiling linux-raw-sys v0.12.1
-   Compiling equivalent v1.0.2
+   Compiling cfg-if v1.0.4
    Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling equivalent v1.0.2
+   Compiling regex-syntax v0.8.11
    Compiling zmij v1.0.23
-   Compiling indexmap v2.14.1
+   Compiling linux-raw-sys v0.12.1
    Compiling regex-automata v0.4.18
-   Compiling serde_spanned v1.1.1
+   Compiling indexmap v2.14.1
    Compiling serde_derive v1.0.229
+   Compiling serde_spanned v1.1.1
    Compiling dylint_internal v6.0.4
-   Compiling serde_json v1.0.151
-   Compiling once_cell v1.21.4
-   Compiling camino v1.2.5
    Compiling fastrand v2.5.0
-   Compiling log v0.4.34
    Compiling thiserror v2.0.20
+   Compiling serde_json v1.0.151
+   Compiling camino v1.2.5
+   Compiling once_cell v1.21.4
+   Compiling log v0.4.34
    Compiling tempfile v3.27.0
    Compiling toml v1.1.4+spec-1.1.0
-   Compiling regex v1.13.1
    Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling regex v1.13.1
    Compiling thiserror-impl v2.0.20
    Compiling itoa v1.0.18
    Compiling semver v1.0.28
    Compiling cargo-platform v0.3.3
-   Compiling rustversion v1.0.23
    Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
    Compiling paste v1.0.15
+   Compiling rustversion v1.0.23
    Compiling git2 v0.21.0
    Compiling dylint_linting v6.0.4
    Compiling cargo_metadata v0.23.1
@@ -72,68 +72,68 @@ Building workspace metadata entry `giwri_lints`
    Compiling arrayvec v0.7.8
    Compiling clippy_utils v0.1.98 (https://github.com/rust-lang/rust-clippy?rev=9fca3bc9fc2bc83c60bde26d18ed68f11564b228#9fca3bc9)
    Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
-    Finished `release` profile [optimized] target(s) in 1m 55s
+    Finished `release` profile [optimized] target(s) in 2m 02s
 Building driver for toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
     Updating crates.io index
      Locking 86 packages to latest compatible versions
  Downloading crates ...
-  Downloaded dylint_driver v6.0.4
   Downloaded libloading v0.9.0
+  Downloaded dylint_driver v6.0.4
   Downloaded openssl-probe v0.1.6
-  Downloaded openssl-sys v0.9.117
   Downloaded curl v0.4.50
+  Downloaded openssl-sys v0.9.117
   Downloaded curl-sys v0.4.90+curl-8.21.0
    Compiling libc v0.2.189
    Compiling shlex v2.0.1
    Compiling find-msvc-tools v0.1.11
    Compiling pkg-config v0.3.34
    Compiling vcpkg v0.2.15
-   Compiling jobserver v0.1.35
    Compiling serde_core v1.0.229
+   Compiling jobserver v0.1.35
    Compiling cc v1.4.4
    Compiling libz-sys v1.1.29
    Compiling proc-macro2 v1.0.107
-   Compiling quote v1.0.47
    Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
    Compiling memchr v2.8.3
    Compiling syn v3.0.4
    Compiling openssl-sys v0.9.117
    Compiling aho-corasick v1.1.5
-   Compiling zmij v1.0.23
    Compiling regex-syntax v0.8.11
-   Compiling libgit2-sys v0.18.8+1.9.7
+   Compiling zmij v1.0.23
    Compiling curl-sys v0.4.90+curl-8.21.0
-   Compiling cfg-if v1.0.4
-   Compiling rustix v1.1.4
-   Compiling log v0.4.34
+   Compiling libgit2-sys v0.18.8+1.9.7
    Compiling getrandom v0.4.3
-   Compiling serde_json v1.0.151
-   Compiling regex-automata v0.4.18
    Compiling thiserror v2.0.20
+   Compiling serde_json v1.0.151
+   Compiling log v0.4.34
+   Compiling regex-automata v0.4.18
    Compiling bitflags v2.13.1
+   Compiling cfg-if v1.0.4
    Compiling winnow v1.0.4
-   Compiling camino v1.2.5
    Compiling serde v1.0.229
+   Compiling rustix v1.1.4
+   Compiling camino v1.2.5
    Compiling toml_parser v1.1.3+spec-1.1.0
    Compiling regex v1.13.1
-   Compiling serde_derive v1.0.229
    Compiling thiserror-impl v2.0.20
+   Compiling serde_derive v1.0.229
    Compiling toml_datetime v1.1.1+spec-1.1.0
-   Compiling itoa v1.0.18
-   Compiling hashbrown v0.17.1
-   Compiling anyhow v1.0.104
-   Compiling linux-raw-sys v0.12.1
-   Compiling equivalent v1.0.2
    Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling hashbrown v0.17.1
+   Compiling equivalent v1.0.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling itoa v1.0.18
+   Compiling anyhow v1.0.104
    Compiling indexmap v2.14.1
-   Compiling serde_spanned v1.1.1
    Compiling cargo-platform v0.3.3
+   Compiling serde_spanned v1.1.1
    Compiling semver v1.0.28
-   Compiling curl v0.4.50
    Compiling rustversion v1.0.23
-   Compiling fastrand v2.5.0
    Compiling once_cell v1.21.4
    Compiling dylint_internal v6.0.4
+   Compiling curl v0.4.50
+   Compiling fastrand v2.5.0
    Compiling tempfile v3.27.0
    Compiling cargo_metadata v0.23.1
    Compiling toml v1.1.4+spec-1.1.0
@@ -142,11 +142,11 @@ Building driver for toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
    Compiling openssl-probe v0.1.6
    Compiling utf8parse v0.2.2
    Compiling anstyle-parse v1.0.0
-   Compiling anstyle v1.0.14
-   Compiling jiff-core v0.1.0
-   Compiling anstyle-query v1.1.5
    Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
    Compiling is_terminal_polyfill v1.70.2
+   Compiling jiff-core v0.1.0
+   Compiling anstyle v1.0.14
    Compiling anstream v1.0.0
    Compiling jiff v0.2.35
    Compiling env_filter v2.0.0
@@ -154,23 +154,23 @@ Building driver for toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
    Compiling env_logger v0.11.11
    Compiling git2 v0.21.0
    Compiling dylint_driver v6.0.4
-   Compiling dylint_driver-nightly-2026-05-28-x86_64-unknown-linux-gnu v0.1.0 (/tmp/.tmpBAtuMV)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 27s
+   Compiling dylint_driver-nightly-2026-05-28-x86_64-unknown-linux-gnu v0.1.0 (/tmp/.tmpgRH2Hh)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 36s
 Checking with toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
    Compiling proc-macro2 v1.0.107
-   Compiling unicode-ident v1.0.24
    Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
    Compiling libc v0.2.189
    Compiling syn v3.0.3
    Compiling syn v2.0.119
    Compiling jobserver v0.1.35
-   Compiling find-msvc-tools v0.1.11
    Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.11
    Compiling cc v1.4.4
    Compiling serde_core v1.0.229
     Checking itoa v1.0.18
-   Compiling pkg-config v0.3.34
     Checking memchr v2.8.3
+   Compiling pkg-config v0.3.34
    Compiling serde v1.0.229
    Compiling serde_derive v1.0.229
     Checking cfg-if v1.0.4
@@ -181,14 +181,14 @@ Checking with toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
    Compiling blake3 v1.8.7
    Compiling cmake v0.1.58
    Compiling zeroize_derive v1.5.0
-   Compiling dunce v1.0.5
    Compiling fs_extra v1.3.0
+   Compiling dunce v1.0.5
    Compiling aws-lc-sys v0.44.0
     Checking zeroize v1.9.0
+    Checking constant_time_eq v0.4.2
+    Checking once_cell v1.21.4
     Checking arrayvec v0.7.8
     Checking bitflags v2.13.1
-    Checking once_cell v1.21.4
-    Checking constant_time_eq v0.4.2
     Checking uuid v1.25.0
    Compiling synstructure v0.13.2
     Checking tinyvec_macros v0.1.1
@@ -196,52 +196,230 @@ Checking with toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
     Checking tinyvec v1.12.0
    Compiling zerofrom-derive v0.1.7
     Checking giwri-core v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-core)
-error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }
-
-
-thread 'rustc' (25910) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-Box<dyn Any>
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-error: could not compile `giwri-core` (lib)
-
-Caused by:
-  process didn't exit successfully: `/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/bin/rustc --crate-name giwri_core --edition=2024 crates/giwri-core/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata -C embed-bitcode=no -C debuginfo=2 --forbid=unsafe_code --deny=unexpected_cfgs '--deny=clippy::pedantic' '--deny=clippy::all' --check-cfg 'cfg(dylint_lib, values(any()))' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=fc58b6b852474b70 -C extra-filename=-b4427c95bc8c605d --out-dir /home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps -C incremental=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/incremental -L dependency=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps --extern blake3=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps/libblake3-e43673eb4d7f327c.rmeta --extern serde=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps/libserde-7e89c8974f31714c.rmeta --extern uuid=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/deps/libuuid-a4bdd8c7bd5705a3.rmeta -L native=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/build/blake3-e472d4a5f0f7419c/out -L native=/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu/debug/build/blake3-e472d4a5f0f7419c/out` (exit status: 101)
-warning: build failed, waiting for other jobs to finish...
-Error: Error: Compilation failed with toolchain `nightly-2026-05-28-x86_64-unknown-linux-gnu`
-
-Caused by:
-    command failed: env -u CARGO -u RUSTC CLIPPY_DISABLE_DOCS_LINKS="null" DYLINT_LIBS="[\"/home/runner/work/giwri/giwri/target/dylint/libraries/nightly-2026-05-28-x86_64-unknown-linux-gnu/release/libgiwri_lints@nightly-2026-05-28-x86_64-unknown-linux-gnu.so\"]" DYLINT_METADATA="{\"libraries\":[{\"path\":\"lints/giwri_lints\"}]}" DYLINT_NO_DEPS="0" RUSTC_WORKSPACE_WRAPPER="/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" RUSTUP_TOOLCHAIN="nightly-2026-05-28-x86_64-unknown-linux-gnu" "cargo" "check" "--target-dir" "/home/runner/work/giwri/giwri/target/dylint/target/nightly-2026-05-28-x86_64-unknown-linux-gnu" "--workspace" "--all-targets"
+    Checking zerofrom v0.1.8
+    Checking unicode-normalization v0.1.25
+   Compiling yoke-derive v0.8.2
+    Checking stable_deref_trait v1.2.1
+    Checking winnow v1.0.4
+    Checking untrusted v0.7.1
+    Checking toml_parser v1.1.3+spec-1.1.0
+    Checking yoke v0.8.3
+    Checking rustls-pki-types v1.15.1
+    Checking serde_spanned v1.1.1
+    Checking toml_datetime v1.1.1+spec-1.1.0
+    Checking toml_writer v1.1.2+spec-1.1.0
+   Compiling rustix v1.1.4
+    Checking toml v1.1.4+spec-1.1.0
+   Compiling zerovec-derive v0.11.6
+    Checking bytes v1.12.1
+    Checking log v0.4.34
+    Checking pin-project-lite v0.2.17
+    Checking linux-raw-sys v0.12.1
+    Checking zerovec v0.11.8
+   Compiling displaydoc v0.2.7
+   Compiling thiserror v2.0.20
+    Checking base64 v0.22.1
+    Checking untrusted v0.9.0
+   Compiling rustls v0.23.43
+    Checking giwri-definition v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-definition)
+   Compiling thiserror-impl v2.0.20
+    Checking futures-core v0.3.34
+    Checking subtle v2.6.1
+    Checking typenum v1.20.1
+    Checking socket2 v0.6.5
+    Checking mio v1.2.2
+   Compiling tokio-macros v2.7.2
+   Compiling cfg_aliases v0.2.2
+    Checking fastrand v2.5.0
+    Checking tempfile v3.27.0
+   Compiling nix v0.31.3
+    Checking tokio v1.53.1
+    Checking tinystr v0.8.4
+   Compiling enumflags2_derive v0.7.12
+    Checking openssl-probe v0.2.1
+    Checking litemap v0.8.3
+    Checking smallvec v1.15.2
+    Checking writeable v0.6.4
+    Checking icu_locale_core v2.3.0
+    Checking rustls-native-certs v0.8.4
+    Checking enumflags2 v0.7.12
+    Checking zerotrie v0.2.5
+    Checking potential_utf v0.1.6
+   Compiling icu_properties_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+   Compiling redb v4.1.0
+    Checking utf8_iter v1.0.4
+    Checking icu_collections v2.3.0
+    Checking icu_provider v2.3.1
+    Checking landlock v0.4.7
+    Checking http v1.5.0
+   Compiling fnv v1.0.7
+    Checking percent-encoding v2.3.2
+   Compiling ident_case v1.0.1
+   Compiling strsim v0.11.1
+   Compiling darling_core v0.20.11
+    Checking http-body v1.1.0
+   Compiling futures-macro v0.3.34
+   Compiling httparse v1.10.1
+   Compiling version_check v0.9.5
+    Checking futures-task v0.3.34
+    Checking slab v0.4.12
+    Checking futures-util v0.3.34
+   Compiling generic-array v0.14.7
+    Checking icu_normalizer v2.3.0
+    Checking icu_properties v2.3.0
+   Compiling darling_macro v0.20.11
+    Checking giwri-sandbox v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-sandbox)
+    Checking hybrid-array v0.4.14
+   Compiling zstd-sys v2.0.16+zstd.1.5.7
+    Checking aho-corasick v1.1.5
+    Checking tower-service v0.3.3
+    Checking regex-syntax v0.8.11
+    Checking try-lock v0.2.5
+    Checking want v0.3.1
+    Checking regex-automata v0.4.18
+   Compiling darling v0.20.11
+    Checking idna_adapter v1.2.2
+    Checking giwri-store v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-store)
+    Checking form_urlencoded v1.2.2
+    Checking futures-channel v0.3.34
+    Checking tracing-core v0.1.36
+   Compiling tracing-attributes v0.1.31
+   Compiling autocfg v1.5.1
+   Compiling heck v0.5.0
+    Checking atomic-waker v1.1.2
+    Checking hyper v1.11.1
+   Compiling num-traits v0.2.19
+    Checking tracing v0.1.44
+    Checking idna v1.1.0
+   Compiling derive_builder_core v0.20.2
+    Checking block-buffer v0.12.1
+    Checking crypto-common v0.2.2
+    Checking sync_wrapper v1.0.2
+   Compiling lzma-sys v0.1.20
+    Checking ipnet v2.12.1
+    Checking tower-layer v0.3.3
+    Checking konst_macro_rules v0.2.19
+   Compiling unicode-xid v0.2.6
+   Compiling zstd-safe v7.2.4
+    Checking const-oid v0.10.2
+    Checking digest v0.11.3
+   Compiling const_format_proc_macros v0.2.34
+    Checking konst v0.2.20
+    Checking tower v0.5.3
+    Checking hyper-util v0.1.20
+   Compiling derive_builder_macro v0.20.2
+    Checking url v2.5.8
+   Compiling anyhow v1.0.104
+    Checking futures-sink v0.3.34
+    Checking ryu v1.0.23
+    Checking serde_urlencoded v0.7.1
+    Checking tokio-util v0.7.19
+    Checking tower-http v0.6.11
+    Checking derive_builder v0.20.2
+    Checking const_format v0.2.36
+    Checking sha2 v0.11.0
+    Checking crypto-common v0.1.7
+    Checking block-buffer v0.10.4
+   Compiling strum_macros v0.27.2
+    Checking regex v1.13.1
+    Checking http-body-util v0.1.5
+    Checking xattr v1.6.1
+    Checking filetime v0.2.29
+   Compiling getset v0.1.7
+    Checking zlib-rs v0.6.7
+    Checking rustls-webpki v0.103.15
+    Checking iana-time-zone v0.1.65
+    Checking signature v2.2.0
+    Checking strum v0.27.2
+    Checking libbz2-rs-sys v0.2.5
+    Checking bzip2 v0.6.1
+    Checking oci-spec v0.9.0
+    Checking tokio-rustls v0.26.4
+    Checking hyper-rustls v0.27.9
+    Checking rustls-platform-verifier v0.7.0
+    Checking reqwest v0.13.4
+    Checking jsonwebtoken v10.4.0
+    Checking chrono v0.4.45
+    Checking flate2 v1.1.10
+    Checking tar v0.4.46
+    Checking digest v0.10.7
+    Checking xz2 v0.1.7
+    Checking zstd v0.13.3
+    Checking olpc-cjson v0.1.4
+    Checking http-auth v0.1.10
+    Checking lazy_static v1.5.0
+    Checking hex v0.4.3
+    Checking unicase v2.9.0
+    Checking anstyle v1.0.14
+    Checking cpufeatures v0.2.17
+    Checking sha2 v0.10.9
+    Checking oci-client v0.17.0
+    Checking ocirender v0.2.2
+    Checking powerfmt v0.2.0
+    Checking utf8parse v0.2.2
+    Checking time-core v0.1.9
+    Checking deranged v0.5.8
+    Checking num-conv v0.2.2
+    Checking anstyle-parse v1.0.0
+    Checking anstyle-query v1.1.5
+    Checking colorchoice v1.0.5
+    Checking is_terminal_polyfill v1.70.2
+    Checking anstream v1.0.0
+    Checking time v0.3.55
+    Checking giwri-exec v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-exec)
+    Checking yasna v0.6.0
+    Checking giwri-history v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-history)
+    Checking pem v3.0.6
+    Checking clap_lex v1.1.0
+    Checking rcgen v0.14.9
+    Checking clap_builder v4.6.6
+   Compiling clap_derive v4.6.4
+    Checking predicates-core v1.0.10
+    Checking giwri-lore v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-lore)
+    Checking clap v4.6.6
+    Checking giwri-protocol v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-protocol)
+   Compiling assert_cmd v2.2.2
+    Checking termtree v0.5.1
+    Checking difflib v0.4.0
+    Checking predicates-tree v1.0.13
+    Checking bstr v1.13.1
+    Checking predicates v3.1.4
+    Checking wait-timeout v0.2.1
+    Checking giwri-cli v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-cli)
+    Checking giwri-fault v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-fault)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 50s
  Downloading crates ...
-  Downloaded dirs-sys-next v0.1.2
-  Downloaded dirs-next v2.0.0
-  Downloaded diff v0.1.13
   Downloaded compiletest_rs v0.11.2
+  Downloaded dirs-sys-next v0.1.2
   Downloaded dylint_testing v6.0.4
+  Downloaded dirs-next v2.0.0
   Downloaded num_cpus v1.17.0
-  Downloaded term v0.7.0
+  Downloaded diff v0.1.13
   Downloaded getopts v0.2.24
+  Downloaded rustfix v0.8.7
   Downloaded thiserror v1.0.69
   Downloaded thiserror-impl v1.0.69
-  Downloaded rustfix v0.8.7
+  Downloaded term v0.7.0
   Downloaded tester v0.9.1
   Downloaded unicode-width v0.2.2
    Compiling libc v0.2.189
    Compiling serde_core v1.0.229
    Compiling proc-macro2 v1.0.107
-   Compiling unicode-ident v1.0.24
    Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
    Compiling jobserver v0.1.35
-   Compiling bitflags v2.13.1
    Compiling shlex v2.0.1
    Compiling memchr v2.8.3
-   Compiling cfg-if v1.0.4
    Compiling find-msvc-tools v0.1.11
+   Compiling bitflags v2.13.1
+   Compiling cfg-if v1.0.4
    Compiling cc v1.4.4
    Compiling syn v3.0.4
    Compiling pkg-config v0.3.34
    Compiling vcpkg v0.2.15
-   Compiling libz-sys v1.1.29
    Compiling serde v1.0.229
+   Compiling libz-sys v1.1.29
    Compiling rustix v1.1.4
    Compiling zmij v1.0.23
    Compiling serde_derive v1.0.229
@@ -253,28 +431,28 @@ Caused by:
    Compiling libgit2-sys v0.18.8+1.9.7
    Compiling itoa v1.0.18
    Compiling regex v1.13.1
+   Compiling thiserror v2.0.20
    Compiling camino v1.2.5
    Compiling getrandom v0.4.3
-   Compiling thiserror v2.0.20
    Compiling thiserror-impl v2.0.20
    Compiling serde_spanned v1.1.1
    Compiling winnow v1.0.4
-   Compiling anstyle v1.0.14
    Compiling anyhow v1.0.104
+   Compiling anstyle v1.0.14
    Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling toml_datetime v1.1.1+spec-1.1.0
    Compiling semver v1.0.28
    Compiling cargo-platform v0.3.3
-   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling hashbrown v0.17.1
    Compiling fastrand v2.5.0
    Compiling equivalent v1.0.2
-   Compiling hashbrown v0.17.1
-   Compiling toml_writer v1.1.2+spec-1.1.0
    Compiling indexmap v2.14.1
    Compiling cargo_metadata v0.23.1
-   Compiling once_cell v1.21.4
-   Compiling log v0.4.34
-   Compiling dylint_internal v6.0.4
    Compiling home v0.5.12
+   Compiling dylint_internal v6.0.4
+   Compiling log v0.4.34
+   Compiling once_cell v1.21.4
    Compiling tempfile v3.27.0
    Compiling toml_edit v0.25.13+spec-1.1.0
    Compiling toml v1.1.4+spec-1.1.0
@@ -287,31 +465,31 @@ Caused by:
    Compiling thiserror-impl v1.0.69
    Compiling tar v0.4.46
    Compiling tracing-core v0.1.36
+   Compiling unicode-width v0.2.2
    Compiling utf8parse v0.2.2
    Compiling pin-project-lite v0.2.17
-   Compiling unicode-width v0.2.2
-   Compiling getopts v0.2.24
    Compiling tracing v0.1.44
    Compiling anstyle-parse v1.0.0
+   Compiling getopts v0.2.24
    Compiling term v0.7.0
    Compiling num_cpus v1.17.0
-   Compiling colorchoice v1.0.5
-   Compiling paste v1.0.15
-   Compiling is_terminal_polyfill v1.70.2
    Compiling compiletest_rs v0.11.2
-   Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
-   Compiling jiff-core v0.1.0
    Compiling anstyle-query v1.1.5
+   Compiling jiff-core v0.1.0
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling paste v1.0.15
    Compiling rustversion v1.0.23
+   Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
    Compiling anstream v1.0.0
    Compiling jiff v0.2.35
    Compiling tester v0.9.1
    Compiling rustfix v0.8.7
    Compiling env_filter v2.0.0
    Compiling lazy_static v1.5.0
+   Compiling smallvec v1.15.2
    Compiling diff v0.1.13
    Compiling either v1.18.0
-   Compiling smallvec v1.15.2
    Compiling itertools v0.12.1
    Compiling env_logger v0.11.11
    Compiling arrayvec v0.7.8
@@ -321,7 +499,7 @@ Caused by:
    Compiling dylint_linting v6.0.4
    Compiling dylint_testing v6.0.4
    Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 10s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 16s
      Running unittests src/lib.rs (target/debug/deps/giwri_lints-4c7734b9e847f587)
 
 running 1 test
@@ -337,8 +515,8 @@ Building library `giwri_lints`
    Compiling libz-sys v1.1.29
    Compiling libgit2-sys v0.18.8+1.9.7
    Compiling log v0.4.34
-   Compiling linux-raw-sys v0.12.1
    Compiling cfg-if v1.0.4
+   Compiling linux-raw-sys v0.12.1
    Compiling serde_spanned v1.1.1
    Compiling fastrand v2.5.0
    Compiling dylint_internal v6.0.4
@@ -351,178 +529,37 @@ Building library `giwri_lints`
    Compiling git2 v0.21.0
    Compiling dylint_linting v6.0.4
    Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.84s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 44.33s
 
 running 5 tests
-test [ui] ui/discarded_storage_result.rs ... FAILED
-test [ui] ui/dropped_verification_report.rs ... FAILED
-test [ui] ui/effect_result_swallowed.rs ... FAILED
-test [ui] ui/env_empty_fallback.rs ... FAILED
+test [ui] ui/discarded_storage_result.rs ... ok
+test [ui] ui/dropped_verification_report.rs ... ok
+test [ui] ui/effect_result_swallowed.rs ... ok
+test [ui] ui/env_empty_fallback.rs ... ok
 test [ui] ui/secret_plaintext_carrier.rs ... FAILED
 
 failures:
 
 failures:
-    [ui] ui/discarded_storage_result.rs
-    [ui] ui/dropped_verification_report.rs
-    [ui] ui/effect_result_swallowed.rs
-    [ui] ui/env_empty_fallback.rs
     [ui] ui/secret_plaintext_carrier.rs
 
-test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.62s
 
 test ui ... FAILED
 
 failures:
 
 ---- ui stdout ----
-
-error: auxiliary build of "ui/auxiliary/giwri_store.rs" failed to compile: 
-status: exit status: 101
-command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/auxiliary/giwri_store.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "--out-dir" "/tmp/discarded_storage_result.stage-id.aux" "--emit=metadata" "-Zui-testing" "--crate-type" "dylib" "-L" "/tmp/discarded_storage_result.stage-id.aux"
-stdout:
-------------------------------------------
-
-------------------------------------------
-stderr:
-------------------------------------------
-{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
-
-thread 'rustc' (30510) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-Box<dyn Any>
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
-
-------------------------------------------
-
-
-error: auxiliary build of "ui/auxiliary/giwri_store.rs" failed to compile: 
-status: exit status: 101
-command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/auxiliary/giwri_store.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "--out-dir" "/tmp/dropped_verification_report.stage-id.aux" "--emit=metadata" "-Zui-testing" "--crate-type" "dylib" "-L" "/tmp/dropped_verification_report.stage-id.aux"
-stdout:
-------------------------------------------
-
-------------------------------------------
-stderr:
-------------------------------------------
-{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
-
-thread 'rustc' (30514) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-Box<dyn Any>
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
-
-------------------------------------------
-
-
-error: auxiliary build of "ui/auxiliary/giwri_store.rs" failed to compile: 
-status: exit status: 101
-command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/auxiliary/giwri_store.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "--out-dir" "/tmp/effect_result_swallowed.stage-id.aux" "--emit=metadata" "-Zui-testing" "--crate-type" "dylib" "-L" "/tmp/effect_result_swallowed.stage-id.aux"
-stdout:
-------------------------------------------
-
-------------------------------------------
-stderr:
-------------------------------------------
-{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
-
-thread 'rustc' (30518) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-Box<dyn Any>
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
-
-------------------------------------------
-
-diff of stderr:
-
--error: an absent environment variable silently becomes an empty string
--  --> $DIR/env_empty_fallback.rs:3:14
--   |
--LL |     let _a = std::env::var("GIWRI_FIXTURE").unwrap_or_default();
--   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
--   |
--   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
--   = note: `#[deny(env_empty_fallback)]` on by default
-+error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }
- 
--error: an absent environment variable silently becomes an empty string
--  --> $DIR/env_empty_fallback.rs:6:14
--   |
--LL |     let _b = std::env::var("GIWRI_FIXTURE").unwrap_or(String::new());
--   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
--   |
--   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
- 
--error: an absent environment variable silently becomes an empty string
--  --> $DIR/env_empty_fallback.rs:9:14
--   |
--LL |     let _c = std::env::var("GIWRI_FIXTURE").unwrap_or("".to_string());
--   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
--   |
--   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
--
--error: an absent environment variable silently becomes an empty string
--  --> $DIR/env_empty_fallback.rs:12:14
--   |
--LL |     let _d = std::env::var_os("GIWRI_FIXTURE").unwrap_or_default();
--   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
--   |
--   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
--
--error: an absent environment variable silently becomes an empty string
--  --> $DIR/env_empty_fallback.rs:15:14
--   |
--LL |     let _h = std::env::var("GIWRI_FIXTURE").unwrap_or(Default::default());
--   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
--   |
--   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
--
--error: an absent environment variable silently becomes an empty string
--  --> $DIR/env_empty_fallback.rs:18:14
--   |
--LL |     let _i = std::env::var_os("GIWRI_FIXTURE").unwrap_or(Default::default());
--   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
--   |
--   = help: handle absence explicitly (`.ok()` and match, or a stated non-empty default)
--
--error: aborting due to 6 previous errors
-+thread 'rustc' (30522) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-+Box<dyn Any>
-+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-+error: aborting due to 1 previous error
- 
- 
-
-The actual stderr differed from the expected stderr.
-Actual stderr saved to /tmp/env_empty_fallback.stage-id.stderr
-To update references, rerun the tests and pass the `--bless` flag
-To only update this specific test, also pass `--test-args env_empty_fallback.rs`
-
-error: 1 errors occurred comparing output.
-status: exit status: 101
-command: "/home/runner/.dylint_drivers/nightly-2026-05-28-x86_64-unknown-linux-gnu/dylint-driver" "ui/env_empty_fallback.rs" "-L" "/tmp" "--target=x86_64-unknown-linux-gnu" "--error-format" "json" "-C" "prefer-dynamic" "-o" "/tmp/env_empty_fallback.stage-id" "-A" "unused" "--emit=metadata" "-Zui-testing" "-L" "/tmp/env_empty_fallback.stage-id.aux"
-stdout:
-------------------------------------------
-
-------------------------------------------
-stderr:
-------------------------------------------
-{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
-
-thread 'rustc' (30522) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-Box<dyn Any>
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
-
-------------------------------------------
-
 normalized stderr:
-error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }
+error: a plaintext secret carrier is backed by growable String storage
+  --> $DIR/secret_plaintext_carrier.rs:9:5
+   |
+LL |     struct DeliveredSecret(String);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use a fixed-capacity zeroizing byte carrier; sanctioned exceptions must carry a local allow(secret_plaintext_carrier) justification
+   = note: `#[deny(secret_plaintext_carrier)]` on by default
 
-
-thread 'rustc' (30526) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-Box<dyn Any>
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 error: aborting due to 1 previous error
 
 
@@ -542,17 +579,13 @@ stdout:
 ------------------------------------------
 stderr:
 ------------------------------------------
-{"$message_type":"diagnostic","message":"/home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }","code":null,"level":"error: internal compiler error","spans":[],"children":[],"rendered":"error: internal compiler error: /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13: item_name: no name for DefPath { data: [DisambiguatedDefPathData { data: Use, disambiguator: 0 }], krate: crate0 }\n\n"}
-
-thread 'rustc' (30526) panicked at /home/runner/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/lib/rustlib/rustc-src/rust/compiler/rustc_middle/src/ty/mod.rs:1616:13:
-Box<dyn Any>
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+{"$message_type":"diagnostic","message":"a plaintext secret carrier is backed by growable String storage","code":{"code":"secret_plaintext_carrier","explanation":null},"level":"error","spans":[{"file_name":"ui/secret_plaintext_carrier.rs","byte_start":118,"byte_end":149,"line_start":9,"line_end":9,"column_start":5,"column_end":36,"is_primary":true,"text":[{"text":"    struct DeliveredSecret(String);","highlight_start":5,"highlight_end":36}],"label":null,"suggested_replacement":null,"suggestion_applicability":null,"expansion":null}],"children":[{"message":"use a fixed-capacity zeroizing byte carrier; sanctioned exceptions must carry a local allow(secret_plaintext_carrier) justification","code":null,"level":"help","spans":[],"children":[],"rendered":null},{"message":"`#[deny(secret_plaintext_carrier)]` on by default","code":null,"level":"note","spans":[],"children":[],"rendered":null}],"rendered":"error: a plaintext secret carrier is backed by growable String storage\n  --> ui/secret_plaintext_carrier.rs:9:5\n   |\nLL |     struct DeliveredSecret(String);\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n   |\n   = help: use a fixed-capacity zeroizing byte carrier; sanctioned exceptions must carry a local allow(secret_plaintext_carrier) justification\n   = note: `#[deny(secret_plaintext_carrier)]` on by default\n\n"}
 {"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}
 
 ------------------------------------------
 
 
-thread 'ui' (29376) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/compiletest_rs-0.11.2/src/lib.rs:113:22:
+thread 'ui' (31346) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/compiletest_rs-0.11.2/src/lib.rs:113:22:
 Some tests failed
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -560,6 +593,6 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     ui
 
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.65s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.47s
 
 error: test failed, to rerun pass `--lib`
