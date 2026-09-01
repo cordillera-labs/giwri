@@ -92,6 +92,11 @@ tempfile = "3"
 toml = "1"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["serde", "v7"] }
+# Payload-secret carriers use zeroize's volatile writes and compiler fence so
+# dropping a credential clears the live GIWRI-owned buffer rather than relying
+# on an optimizer-visible ordinary store. Version 1.9 is already present in the
+# locked graph beneath the TLS stack; making it direct adds no new crate.
+zeroize = "1.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
