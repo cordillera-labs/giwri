@@ -15,17 +15,17 @@ jobs:
         with:
           ref: agent/boundary-summons-0.3.0
           fetch-depth: 0
-      - name: Red-green graph rules
+      - name: Repair stale boundary expectations
         run: python3 .github/scripts/boundary_b2_static.py
       - name: Focused gate
         run: |
           cargo +stable fmt --all --check
-          cargo +stable clippy -p giwri-definition --all-targets -- -D warnings
-          cargo +stable test -p giwri-definition --lib
-      - name: Commit static B2 rules
+          cargo +stable clippy -p giwri-exec --all-targets -- -D warnings
+          cargo +stable test -p giwri-exec --lib
+      - name: Commit coverage repair
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add crates/giwri-definition
-          git commit -m "feat: constrain Boundary Summons graph routing"
+          git add crates/giwri-exec/src/input_conflict.rs crates/giwri-exec/src/view_assembly.rs
+          git diff --cached --quiet || git commit -m "test: reconcile Boundary Summons coverage expectations"
           git push origin HEAD:agent/boundary-summons-0.3.0
