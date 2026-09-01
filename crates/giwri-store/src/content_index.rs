@@ -180,8 +180,9 @@ impl ContentDescriptor {
     ///
     /// # Errors
     ///
-    /// Returns an index defect when the stored metadata is malformed,
-    /// forward-versioned, internally inconsistent, or does not match `key`.
+    /// Returns a registry-metadata defect when the stored descriptor is
+    /// malformed, forward-versioned, internally inconsistent, or does not
+    /// match `key`. The content itself remains independently verifiable.
     pub fn decode(key: &str, encoded: &str) -> StoreResult<Self> {
         let value: Value = serde_json::from_str(encoded).map_err(|error| {
             malformed_index(key, format!("descriptor is not JSON: {error}"))
@@ -243,12 +244,9 @@ impl ContentDescriptor {
 
 /// Backend-neutral rebuildable content-index operations.
 pub trait ContentIndex: Send + Sync {
-    /// Installs a descriptor idempotently.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreErrorKind::ContentIndexIdentityConflict`] if the same
-    /// bare id is already associated with a different canonical digest.
+    /// Installs a descriptor idempotently. A same-key/different-digest collision
+    /// is an integrity failure and uses the existing immutable-identity
+    /// conflict class rather than being treated as ambiguity.
     fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()>;
 
     /// Looks up one bare 64-hex key.
@@ -289,7 +287,7 @@ impl ContentIndex for MemoryContentIndex {
         match entries.get(&key) {
             Some(existing) if existing.digest() != descriptor.digest() => Err(StoreError::new(
                 key,
-                StoreErrorKind::ContentIndexIdentityConflict,
+                StoreErrorKind::ObjectIdentityConflict,
             )),
             Some(_) => Ok(()),
             None => {
@@ -314,7 +312,10 @@ impl ContentIndex for MemoryContentIndex {
 }
 
 fn malformed_index(key: &str, reason: impl Into<String>) -> StoreError {
-    StoreError::new(key, StoreErrorKind::MalformedContentIndexEntry(reason.into()))
+    StoreError::new(
+        format!("content-index/{key}"),
+        StoreErrorKind::UnexpectedRegistryEntry(reason.into()),
+    )
 }
 
 /// Lowercase hexadecimal for a digest's raw bytes.
@@ -367,18 +368,13 @@ mod tests {
         index.install(&descriptor).unwrap();
         assert_eq!(index.enumerate().unwrap(), vec![descriptor.clone()]);
 
-        let conflicting = ContentDescriptor {
-            digest: ContentDigest::from_blake3_bytes(DigestDomain::Tree, *descriptor.digest().bytes()),
-            kind: ContentKind::Tree,
-            representation: ContentRepresentation::WholeV1 {
-                object: physical_identity(&ContentDigest::from_blake3_bytes(
-                    DigestDomain::Tree,
-                    *descriptor.digest().bytes(),
-                )),
-            },
-        };
+        let conflicting_digest = ContentDigest::from_blake3_bytes(
+            DigestDomain::Tree,
+            *descriptor.digest().bytes(),
+        );
+        let conflicting = ContentDescriptor::whole(conflicting_digest);
         let error = index.install(&conflicting).unwrap_err();
-        assert_eq!(error.kind(), &StoreErrorKind::ContentIndexIdentityConflict);
+        assert_eq!(error.kind(), &StoreErrorKind::ObjectIdentityConflict);
         assert_eq!(index.lookup(&descriptor.key()).unwrap(), Some(descriptor));
     }
 
@@ -391,6 +387,6 @@ mod tests {
             physical_identity(&digest)
         );
         let error = ContentDescriptor::decode(&key, &malformed).unwrap_err();
-        assert!(matches!(error.kind(), StoreErrorKind::MalformedContentIndexEntry(_)));
+        assert!(matches!(error.kind(), StoreErrorKind::UnexpectedRegistryEntry(_)));
     }
 }
