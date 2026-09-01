@@ -21,8 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
 
-/// The `--json` payload of a `publish` invocation, whichever outcome it
-/// reached.
+/// The `--json` payload of a `publish` invocation, whichever outcome it reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublishPayload {
     pub outcome: String,
@@ -115,15 +114,14 @@ fn sound_keyword(keyword: &str) -> bool {
     keyword == "created"
 }
 
-/// Runs `giwri publish <content-ref> --to <destination>` and returns the
-/// rendered report plus whether it reflects a successful (`created`)
-/// completion.
+/// Runs `giwri publish <content-ref> --to <destination>` and returns the rendered
+/// report plus whether it reflects a successful (`created`) completion.
 ///
 /// # Errors
 ///
-/// Returns [`GiwriError`] when `content_ref` is malformed, cannot be resolved
-/// to verified immutable content, names a kind other than file/tree, or the
-/// Publish attempt fails before reaching any outcome.
+/// Returns [`GiwriError`] when `content_ref` is malformed, cannot be resolved to
+/// verified immutable content, names a kind other than file/tree, or the Publish
+/// attempt fails before reaching any outcome.
 pub fn run(
     json: bool,
     project_root: &Path,
@@ -279,6 +277,16 @@ mod tests {
             error,
             GiwriError::Exec(ref inner) if matches!(inner.kind(), ExecErrorKind::PublishEncoding(_))
         ));
+
+        let storage = PublishFailure::Storage(giwri_store::StoreError::new(
+            "somewhere",
+            giwri_store::StoreErrorKind::MissingContent,
+        ));
+        let error = tree_failure("dest", storage);
+        assert!(matches!(
+            error,
+            GiwriError::Exec(ref inner) if matches!(inner.kind(), ExecErrorKind::PublishStorage(_))
+        ));
     }
 
     #[test]
@@ -298,12 +306,117 @@ mod tests {
     }
 
     #[test]
+    fn publishing_over_an_occupied_tree_destination_reports_a_human_refusal_summary() {
+        let source = TempDir::new().unwrap();
+        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("file.txt"), "hello\n").unwrap();
+        let tree = captured_tree(source.path());
+
+        let destination = TempDir::new().unwrap();
+        fs::write(destination.path().join("file.txt"), "occupied\n").unwrap();
+        let (rendered, sound) =
+            run(false, source.path(), &tree.to_string(), destination.path()).unwrap();
+        assert!(rendered.starts_with("refused: 1 collision(s):"), "{rendered}");
+        assert!(!sound);
+    }
+
+    #[test]
+    fn a_tree_destination_the_engine_cannot_write_beneath_is_partial() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let source = TempDir::new().unwrap();
+        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("file.txt"), "hello\n").unwrap();
+        let tree = captured_tree(source.path());
+
+        let destination = TempDir::new().unwrap();
+        let mut permissions = fs::metadata(destination.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(destination.path(), permissions.clone()).unwrap();
+        let (rendered, sound) =
+            run(false, source.path(), &tree.to_string(), destination.path()).unwrap();
+        permissions.set_mode(0o755);
+        fs::set_permissions(destination.path(), permissions).unwrap();
+        assert!(rendered.starts_with("partial after 0 path(s):"), "{rendered}");
+        assert!(!sound);
+    }
+
+    #[test]
+    fn a_tree_destination_whose_parent_cannot_be_inspected_reports_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let source = TempDir::new().unwrap();
+        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("file.txt"), "hello\n").unwrap();
+        let tree = captured_tree(source.path());
+        let blocked = TempDir::new().unwrap();
+        let mut permissions = fs::metadata(blocked.path()).unwrap().permissions();
+        permissions.set_mode(0o000);
+        fs::set_permissions(blocked.path(), permissions.clone()).unwrap();
+        let unreachable = blocked.path().join("nested").join("out");
+        let error = run(true, source.path(), &tree.to_string(), &unreachable).unwrap_err();
+        permissions.set_mode(0o755);
+        fs::set_permissions(blocked.path(), permissions).unwrap();
+        assert_eq!(crate::error_code::code(&error), "publish_destination_failed");
+    }
+
+    #[test]
+    fn an_unwritable_project_root_reports_storage_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let elsewhere = TempDir::new().unwrap();
+        fs::write(elsewhere.path().join("giwri.toml"), "").unwrap();
+        fs::write(elsewhere.path().join("file.txt"), "hello\n").unwrap();
+        let tree = captured_tree(elsewhere.path());
+        let source = TempDir::new().unwrap();
+        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        let mut permissions = fs::metadata(source.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(source.path(), permissions.clone()).unwrap();
+        let destination = TempDir::new().unwrap();
+        let target = destination.path().join("out");
+        let error = run(true, source.path(), &tree.to_string(), &target).unwrap_err();
+        permissions.set_mode(0o755);
+        fs::set_permissions(source.path(), permissions).unwrap();
+        assert_eq!(crate::error_code::code(&error), "unwritable_engine_substrate");
+    }
+
+    #[test]
+    fn an_unwritable_registry_reports_its_own_storage_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let elsewhere = TempDir::new().unwrap();
+        fs::write(elsewhere.path().join("giwri.toml"), "").unwrap();
+        fs::write(elsewhere.path().join("file.txt"), "hello\n").unwrap();
+        let tree = captured_tree(elsewhere.path());
+        let source = TempDir::new().unwrap();
+        let observation = DurabilityObservation::unobserved();
+        LocalObjectStore::observed_by(source.path(), observation).unwrap();
+        let store_directory = source
+            .path()
+            .join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store");
+        let mut permissions = fs::metadata(&store_directory).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(&store_directory, permissions.clone()).unwrap();
+        let destination = TempDir::new().unwrap();
+        let target = destination.path().join("out");
+        let error = run(true, source.path(), &tree.to_string(), &target).unwrap_err();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&store_directory, permissions).unwrap();
+        assert_eq!(crate::error_code::code(&error), "unwritable_engine_substrate");
+    }
+
+    #[test]
     fn file_publish_accepts_bare_content_id_and_creates_exactly_one_file() {
         let project = TempDir::new().unwrap();
         let digest = preserved_file(project.path(), b"round evidence\n");
         let bare = render_content_id(digest.bytes());
         let destination = project.path().join("round.json");
-
         let (rendered, sound) = run(true, project.path(), &bare, &destination).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(value["payload"]["outcome"], "created");
@@ -313,17 +426,40 @@ mod tests {
     }
 
     #[test]
+    fn file_publish_accepts_canonical_digest() {
+        let project = TempDir::new().unwrap();
+        let digest = preserved_file(project.path(), b"canonical\n");
+        let destination = project.path().join("canonical.txt");
+        let (_, sound) = run(true, project.path(), &digest.to_string(), &destination).unwrap();
+        assert!(sound);
+        assert_eq!(fs::read(&destination).unwrap(), b"canonical\n");
+    }
+
+    #[test]
     fn file_publish_refuses_an_occupied_destination_without_overwrite() {
         let project = TempDir::new().unwrap();
         let digest = preserved_file(project.path(), b"new\n");
         let destination = project.path().join("round.json");
         fs::write(&destination, b"old\n").unwrap();
-
         let (rendered, sound) = run(true, project.path(), &digest.to_string(), &destination).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(value["payload"]["outcome"], "refused_collision");
         assert_eq!(fs::read(&destination).unwrap(), b"old\n");
         assert!(!sound);
+    }
+
+    #[test]
+    fn non_publishable_kind_refuses_before_destination_mutation() {
+        let project = TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(project.path()).unwrap());
+        let digest = content
+            .preserve(DigestDomain::CollectionValue, b"collection")
+            .unwrap()
+            .digest();
+        let destination = project.path().join("must-not-exist");
+        let error = run(true, project.path(), &digest.to_string(), &destination).unwrap_err();
+        assert!(!destination.exists());
+        assert_eq!(crate::error_code::code(&error), "publish_source_failed");
     }
 
     #[test]
