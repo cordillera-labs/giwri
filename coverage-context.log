@@ -1,0 +1,34 @@
+=== secret_resolution.rs 115-130 ===
+   115	    #[cfg(test)]
+   116	    fn buffer_capacity(&self) -> usize {
+   117	        self.0.capacity()
+   118	    }
+   119	}
+   120	
+   121	impl PartialEq for SecretValue {
+   122	    fn eq(&self, other: &Self) -> bool {
+   123	        self.0.as_slice() == other.0.as_slice()
+   124	    }
+   125	}
+   126	
+   127	impl Eq for SecretValue {}
+   128	
+   129	// The marker is an API promise consumed by compile-time tests. The actual Drop
+   130	// implementation is owned by Zeroizing, whose volatile writes and compiler
+=== protocol.rs 350-365 ===
+   350	
+   351	    fn escaped_into(text: &mut String, value: &str) {
+   352	        for character in value.chars() {
+   353	            match character {
+   354	                '\\' => text.push_str("\\\\"),
+   355	                ' ' => text.push_str("\\s"),
+   356	                '\n' => text.push_str("\\n"),
+   357	                '\r' => text.push_str("\\r"),
+   358	                '\t' => text.push_str("\\t"),
+   359	                other => text.push(other),
+   360	            }
+   361	        }
+   362	    }
+   363	
+   364	    spec.validate()?;
+   365	    let mut text = Zeroizing::new(String::new());
