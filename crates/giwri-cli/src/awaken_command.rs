@@ -48,7 +48,10 @@ use giwri_sandbox::{
     HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
     SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,
 };
-use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
+use giwri_store::{
+    ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
+    LocalObjectStore,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -895,22 +898,32 @@ fn run_observed(
         })?;
     let workspace = invocation.path().to_path_buf();
 
-    let content = Arc::new(ContentStore::observed_by(
-        LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                project_root.display().to_string(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        })?,
-        observation.clone(),
-    ));
-    let registry = DurableRecordRegistry::observed_by(project_root, content.clone(), observation)
-        .map_err(|error| {
+    // The rebuildable content index opens first and shares the metadata
+    // file's one exclusive handle with the authoritative registry; attached
+    // to the content store, it learns every value this invocation preserves.
+    let index = Arc::new(DurableContentIndex::create(project_root).map_err(|error| {
         GiwriError::from(ExecError::new(
             project_root.display().to_string(),
             ExecErrorKind::Storage(error.to_string()),
         ))
-    })?;
+    })?);
+    let content = Arc::new(
+        ContentStore::observed_by(
+            LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
+                GiwriError::from(ExecError::new(
+                    project_root.display().to_string(),
+                    ExecErrorKind::Storage(error.to_string()),
+                ))
+            })?,
+            observation.clone(),
+        )
+        .with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
+    );
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
     let cache = MaterializationCache::under(project_root);
     let sandbox = select_sandbox(unsandboxed, &workspace, warnings)?;
     let sandbox_kind = sandbox.kind();

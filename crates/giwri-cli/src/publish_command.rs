@@ -13,8 +13,8 @@ use giwri_exec::{
     MaterializationCache, PublishAttemptOutcome, PublishFailure, publish_safe, publish_safe_file,
 };
 use giwri_store::{
-    ContentKind, ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
-    LocalObjectStore, resolve_content_ref,
+    ContentIndex, ContentKind, ContentStore, DurabilityObservation, DurableContentIndex,
+    DurableRecordRegistry, LocalObjectStore, resolve_content_ref,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -118,31 +118,37 @@ pub fn run(
         })?;
 
     let observation = DurabilityObservation::unobserved();
-    let content = Arc::new(ContentStore::observed_by(
-        LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                project_root.display().to_string(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        })?,
-        observation.clone(),
-    ));
-
     // Both metadata roles share redb's one exclusive handle: the rebuildable
-    // index resolves and repairs first, then the authoritative registry opens
-    // over the same handle rather than the same file.
-    let index = DurableContentIndex::create(project_root).map_err(|error| {
+    // index opens first, learns each Preserve through the content store it is
+    // attached to, resolves and repairs the operator's reference, and then
+    // the authoritative registry opens over the same handle rather than the
+    // same file.
+    let index = Arc::new(DurableContentIndex::create(project_root).map_err(|error| {
         GiwriError::from(ExecError::new(
             project_root.display().to_string(),
             ExecErrorKind::Storage(error.to_string()),
         ))
-    })?;
-    let descriptor = resolve_content_ref(content.as_ref(), &index, reference).map_err(|error| {
-        GiwriError::from(ExecError::new(
-            content_ref,
-            ExecErrorKind::PublishSource(error.to_string()),
-        ))
-    })?;
+    })?);
+    let content = Arc::new(
+        ContentStore::observed_by(
+            LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
+                GiwriError::from(ExecError::new(
+                    project_root.display().to_string(),
+                    ExecErrorKind::Storage(error.to_string()),
+                ))
+            })?,
+            observation.clone(),
+        )
+        .with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
+    );
+
+    let descriptor =
+        resolve_content_ref(content.as_ref(), index.as_ref(), reference).map_err(|error| {
+            GiwriError::from(ExecError::new(
+                content_ref,
+                ExecErrorKind::PublishSource(error.to_string()),
+            ))
+        })?;
 
     // Dispatch is decided before the authoritative registry opens: the two
     // publishable shapes are the only values that survive the decision, and a
@@ -161,8 +167,11 @@ pub fn run(
         }
     };
 
-    let registry =
-        DurableRecordRegistry::observed_by_with_content_index(content.clone(), observation, &index);
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
 
     let rendered_payload = match publishable {
         Publishable::Tree => {
@@ -431,6 +440,34 @@ mod tests {
         assert_eq!(value["payload"]["created"].as_array().unwrap().len(), 1);
         assert_eq!(fs::read(&destination).unwrap(), b"round evidence\n");
         assert!(sound);
+    }
+
+    /// The concise spelling round-trips across surfaces: the bare id the
+    /// `capture` summary prints is exactly what `publish` accepts back.
+    #[test]
+    fn the_bare_id_capture_prints_is_accepted_back_by_publish() {
+        let source = TempDir::new().unwrap();
+        fs::write(
+            source.path().join("giwri.toml"),
+            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        fs::write(source.path().join("file.txt"), "hello\n").unwrap();
+        let rendered = crate::capture_command::run(false, source.path(), &mut Vec::new()).unwrap();
+        let bare = rendered
+            .strip_prefix("captured: ")
+            .expect("the capture summary leads with the bare id")
+            .split(' ')
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_eq!(bare.len(), 64, "{rendered}");
+
+        let destination = TempDir::new().unwrap();
+        let target = destination.path().join("out");
+        let (report, sound) = run(false, source.path(), &bare, &target).unwrap();
+        assert!(sound, "{report}");
+        assert_eq!(fs::read(target.join("file.txt")).unwrap(), b"hello\n");
     }
 
     #[test]
