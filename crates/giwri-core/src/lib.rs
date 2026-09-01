@@ -3,6 +3,7 @@
 mod authority;
 mod content_ref;
 mod digest;
+mod digest_lookup;
 mod error;
 mod identity;
 mod observation;
