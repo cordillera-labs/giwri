@@ -1,0 +1,31 @@
+name: Boundary Summons B2 static
+
+on:
+  push:
+    branches: [agent/boundary-summons-0.3.0]
+
+permissions:
+  contents: write
+
+jobs:
+  static:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: agent/boundary-summons-0.3.0
+          fetch-depth: 0
+      - name: Red-green graph rules
+        run: python3 .github/scripts/boundary_b2_static.py
+      - name: Focused gate
+        run: |
+          cargo +stable fmt --all --check
+          cargo +stable clippy -p giwri-definition --all-targets -- -D warnings
+          cargo +stable test -p giwri-definition --lib
+      - name: Commit static B2 rules
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crates/giwri-definition
+          git commit -m "feat: constrain Boundary Summons graph routing"
+          git push origin HEAD:agent/boundary-summons-0.3.0
