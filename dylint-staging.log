@@ -1,0 +1,136 @@
+Building workspace metadata entry `giwri_lints`
+    Updating git repository `https://github.com/rust-lang/rust-clippy`
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded paste v1.0.15
+  Downloaded dylint_linting v6.0.4
+  Downloaded indexmap v2.14.1
+  Downloaded either v1.18.0
+  Downloaded rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+  Downloaded itertools v0.12.1
+  Downloaded syn v3.0.4
+  Downloaded libgit2-sys v0.18.8+1.9.7
+   Compiling libc v0.2.189
+   Compiling serde_core v1.0.229
+   Compiling jobserver v0.1.35
+   Compiling find-msvc-tools v0.1.11
+   Compiling shlex v2.0.1
+   Compiling proc-macro2 v1.0.107
+   Compiling cc v1.4.4
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling libz-sys v1.1.29
+   Compiling anyhow v1.0.104
+   Compiling syn v3.0.4
+   Compiling libgit2-sys v0.18.8+1.9.7
+   Compiling getrandom v0.4.3
+   Compiling winnow v1.0.4
+   Compiling memchr v2.8.3
+   Compiling rustix v1.1.4
+   Compiling bitflags v2.13.1
+   Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling aho-corasick v1.1.5
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling cfg-if v1.0.4
+   Compiling equivalent v1.0.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling serde v1.0.229
+   Compiling regex-syntax v0.8.11
+   Compiling hashbrown v0.17.1
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling zmij v1.0.23
+   Compiling indexmap v2.14.1
+   Compiling regex-automata v0.4.18
+   Compiling serde_derive v1.0.229
+   Compiling serde_spanned v1.1.1
+   Compiling fastrand v2.5.0
+   Compiling camino v1.2.5
+   Compiling log v0.4.34
+   Compiling serde_json v1.0.151
+   Compiling once_cell v1.21.4
+   Compiling thiserror v2.0.20
+   Compiling dylint_internal v6.0.4
+   Compiling tempfile v3.27.0
+   Compiling toml v1.1.4+spec-1.1.0
+   Compiling regex v1.13.1
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling thiserror-impl v2.0.20
+   Compiling itoa v1.0.18
+   Compiling semver v1.0.28
+   Compiling cargo-platform v0.3.3
+   Compiling rustversion v1.0.23
+   Compiling paste v1.0.15
+   Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+   Compiling git2 v0.21.0
+   Compiling cargo_metadata v0.23.1
+   Compiling dylint_linting v6.0.4
+   Compiling either v1.18.0
+   Compiling smallvec v1.15.2
+   Compiling itertools v0.12.1
+   Compiling arrayvec v0.7.8
+   Compiling clippy_utils v0.1.98 (https://github.com/rust-lang/rust-clippy?rev=9fca3bc9fc2bc83c60bde26d18ed68f11564b228#9fca3bc9)
+   Compiling giwri_lints v0.1.0 (/home/runner/work/giwri/giwri/lints/giwri_lints)
+error: expected one of `)`, `,`, `.`, `?`, or an operator, found `", allow(secret_plaintext_carrier))]`"`
+   --> src/lib.rs:372:155
+    |
+372 | ..._lib = "giwri_lints", allow(secret_plaintext_carrier))]`",
+    |                       -^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |                       |
+    |                       expected one of `)`, `,`, `.`, `?`, or an operator
+    |                       help: missing `,`
+
+error: suffixes on string literals are invalid
+   --> src/lib.rs:372:17
+    |
+372 | ...   "use a fixed-capacity zeroizing byte carrier; a deliberate exception states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", ...
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid suffix `giwri_lints`
+
+error[E0609]: no field `ident` on type `&'tcx rustc_hir::Item<'tcx>`
+   --> src/lib.rs:358:25
+    |
+358 |         let name = item.ident.name.as_str();
+    |                         ^^^^^ unknown field
+    |
+    = note: available fields are: `owner_id`, `kind`, `span`, `vis_span`, `has_delayed_lints`, `eii`
+
+error[E0599]: no method named `sess` found for reference `&LateContext<'tcx>` in the current scope
+   --> src/lib.rs:362:30
+    |
+362 |         let Ok(snippet) = cx.sess().source_map().span_to_snippet(item.span) else {
+    |                              ^^^^ method not found in `&LateContext<'tcx>`
+    |
+    = help: items from traits can only be used if the trait is in scope
+help: the following traits which provide `sess` are implemented but not in scope; perhaps you want to import one of them
+    |
+ 21 + use clippy_utils::source::HasSession;
+    |
+ 21 + use crate::rustc_lint::LintContext;
+    |
+
+error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+   --> src/lib.rs:366:13
+    |
+366 | ...   span_lint_and_help(
+    |       ^^^^^^^^^^^^^^^^^^
+...
+372 | ...       "use a fixed-capacity zeroizing byte carrier; a deliberate exception states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", ...
+    |           ------------------------------------------------------------------------------------------------------------------------------------------ unexpected argument #6
+    |
+note: function defined here
+   --> /home/runner/.cargo/git/checkouts/rust-clippy-780b684d4f709d82/9fca3bc/clippy_utils/src/diagnostics.rs:145:8
+    |
+145 | pub fn span_lint_and_help<T: LintContext>(
+    |        ^^^^^^^^^^^^^^^^^^
+help: remove the extra argument
+    |
+371 -                 None,
+372 -                 "use a fixed-capacity zeroizing byte carrier; a deliberate exception states its justification beside `#[cfg_attr(dylint_lib = "giwri_lints", allow(secret_plaintext_carrier))]`",
+371 +                 None", allow(secret_plaintext_carrier))]`",
+    |
+
+Some errors have detailed explanations: E0061, E0599, E0609.
+For more information about an error, try `rustc --explain E0061`.
+error: could not compile `giwri_lints` (lib) due to 5 previous errors
+Error: Error: command failed: cd "/home/runner/work/giwri/giwri/lints/giwri_lints" && env -u CARGO -u RUSTC -u RUSTFLAGS -u RUSTUP_TOOLCHAIN "cargo" "build" "--release" "--target-dir" "/home/runner/work/giwri/giwri/target/dylint/libraries/nightly-2026-05-28-x86_64-unknown-linux-gnu"
