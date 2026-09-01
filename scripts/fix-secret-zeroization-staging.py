@@ -63,7 +63,14 @@ replace(
 )
 
 # The repository pins a rustc-private API through dylint. Keep the new lint on
-# that API rather than assuming the current stable rustc_hir Item shape.
+# that API rather than assuming the current stable rustc_hir Item shape. Restrict
+# the callback to struct items before asking rustc for an item name: anonymous
+# HIR items such as `use` have no item_name and make the pinned compiler ICE.
+replace(
+    "lints/giwri_lints/src/lib.rs",
+    "use rustc_hir::{Expr, ExprKind, Item, LetStmt, PatKind, Stmt, StmtKind};",
+    "use rustc_hir::{Expr, ExprKind, Item, ItemKind, LetStmt, PatKind, Stmt, StmtKind};",
+)
 replace(
     "lints/giwri_lints/src/lib.rs",
     "use rustc_lint::{LateContext, LateLintPass, LintStore};",
@@ -72,7 +79,10 @@ replace(
 replace(
     "lints/giwri_lints/src/lib.rs",
     "let name = item.ident.name.as_str();",
-    "let name = cx.tcx.item_name(item.owner_id.def_id.to_def_id()).as_str();",
+    '''if !matches!(item.kind, ItemKind::Struct(..)) {
+            return;
+        }
+        let name = cx.tcx.item_name(item.owner_id.def_id.to_def_id()).as_str();''',
 )
 replace(
     "lints/giwri_lints/src/lib.rs",
