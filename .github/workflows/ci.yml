@@ -22,12 +22,12 @@ jobs:
           fetch-depth: 0
       - name: Apply staged B1 reconciliation
         run: |
-          python3 .agent/boundary_repair.py
+          python3 .agent/boundary_repair2.py
           cargo +stable fmt --all
           cargo +stable test -p giwri-definition --all-features
       - name: Persist B1 reconciliation and remove temporary machinery
         run: |
-          git rm .agent/boundary_repair.py .github/workflows/agent-boundary-diagnostic.yml
+          git rm .agent/boundary_repair.py .agent/boundary_repair2.py .github/workflows/agent-boundary-diagnostic.yml
           git show origin/main:.github/workflows/ci.yml > .github/workflows/ci.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -60,9 +60,6 @@ jobs:
           rustup target add aarch64-apple-darwin
           bash ./scripts/portable-check.sh
       - name: Install dylint
-        # Pinned per TOOL-S3 (reviewed versions, matching what is installed
-        # locally). `cargo install` only accepts one --version for a single
-        # crate, so these are two invocations rather than one.
         run: |
           cargo install cargo-dylint --version "=6.0.4" --locked
           cargo install dylint-link --version "=6.0.4" --locked
