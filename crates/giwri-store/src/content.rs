@@ -415,6 +415,13 @@ mod tests {
                 ))
             }
 
+            fn discard(&self, key: &str) -> StoreResult<()> {
+                Err(StoreError::new(
+                    key.to_owned(),
+                    StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
             fn clear(&self) -> StoreResult<()> {
                 Err(StoreError::new(
                     "content-index",
@@ -437,6 +444,7 @@ mod tests {
         // rather than assumption.
         assert!(RefusingIndex.lookup("00").is_err());
         assert!(RefusingIndex.enumerate().is_err());
+        assert!(RefusingIndex.discard("00").is_err());
         assert!(RefusingIndex.clear().is_err());
     }
 

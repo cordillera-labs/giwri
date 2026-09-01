@@ -273,6 +273,18 @@ pub trait ContentIndex: Send + Sync + fmt::Debug {
     /// not decode, or the backend failure that prevented the enumeration.
     fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>>;
 
+    /// Discards one lookup entry so a verified replacement can be installed.
+    ///
+    /// Repair machinery only: resolution calls this after the stored
+    /// descriptor's content failed to load or verify, never to settle a live
+    /// identity conflict between values that both verify.
+    ///
+    /// # Errors
+    ///
+    /// Returns the backend failure that prevented the entry from being
+    /// discarded.
+    fn discard(&self, key: &str) -> StoreResult<()>;
+
     /// Discards all lookup metadata. Canonical content and record authority are
     /// unaffected by construction.
     ///
@@ -325,6 +337,11 @@ impl ContentIndex for MemoryContentIndex {
 
     fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
         Ok(self.entries().values().cloned().collect())
+    }
+
+    fn discard(&self, key: &str) -> StoreResult<()> {
+        self.entries().remove(key);
+        Ok(())
     }
 
     fn clear(&self) -> StoreResult<()> {

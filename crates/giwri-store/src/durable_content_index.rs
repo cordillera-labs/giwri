@@ -144,6 +144,17 @@ impl ContentIndex for DurableContentIndex {
         Ok(descriptors)
     }
 
+    fn discard(&self, key: &str) -> StoreResult<()> {
+        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
+        {
+            let mut table = transaction
+                .open_table(CONTENT_BY_ID)
+                .registry_write(INDEX_LOCATION)?;
+            table.remove(key).registry_write(INDEX_LOCATION)?;
+        }
+        transaction.commit().registry_write(INDEX_LOCATION)
+    }
+
     fn clear(&self) -> StoreResult<()> {
         let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
         transaction

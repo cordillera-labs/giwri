@@ -35,9 +35,17 @@ pub fn resolve_content_ref<P: PhysicalObjectStore>(
     }
 
     let key = reference.bare_hex();
+    let mut stale = false;
     if let Some(descriptor) = index.lookup(&key)? {
-        content.load(&descriptor.digest())?;
-        return Ok(descriptor);
+        // A hit is lookup metadata, never authority. A descriptor whose
+        // content no longer loads degrades to the deterministic-placement
+        // probe below rather than becoming a wrong answer; a value the probe
+        // then proves present under a different canonical digest displaces
+        // the stale entry.
+        if content.load(&descriptor.digest()).is_ok() {
+            return Ok(descriptor);
+        }
+        stale = true;
     }
 
     let mut found = Vec::new();
@@ -53,6 +61,9 @@ pub fn resolve_content_ref<P: PhysicalObjectStore>(
     match found.as_slice() {
         [] => Err(StoreError::new(key, StoreErrorKind::MissingContent)),
         [descriptor] => {
+            if stale {
+                index.discard(&key)?;
+            }
             index.install(descriptor)?;
             Ok(descriptor.clone())
         }
@@ -143,7 +154,7 @@ fn descriptors_from_local_objects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content_index::{MemoryContentIndex, render_hex};
+    use crate::content_index::{ContentDescriptor, MemoryContentIndex, render_hex};
     use crate::durability::{DurabilityObservation, FailPoint, RecordingDurability};
     use crate::{ContentKind, DurableContentIndex};
     use std::sync::Arc;
@@ -197,6 +208,45 @@ mod tests {
         let repaired = resolve_content_ref(&content, index.as_ref(), reference).unwrap();
         assert_eq!(repaired.digest(), digest);
         assert_eq!(index.lookup(&repaired.key()).unwrap(), Some(repaired));
+    }
+
+    #[test]
+    fn a_stale_hit_degrades_to_the_placement_probe_and_is_repaired() {
+        let (_root, content) = project();
+        let preserved = content.preserve(DigestDomain::Tree, b"stale hit").unwrap();
+        let bytes = *preserved.digest().bytes();
+        let index = MemoryContentIndex::new();
+        let stale = ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+            DigestDomain::FileContent,
+            bytes,
+        ));
+        index.install(&stale).unwrap();
+
+        let reference: ContentRef = render_hex(&bytes).parse().unwrap();
+        let resolved = resolve_content_ref(&content, &index, reference).unwrap();
+        assert_eq!(resolved.digest(), preserved.digest());
+        assert_eq!(resolved.kind(), ContentKind::Tree);
+        assert_eq!(index.lookup(&resolved.key()).unwrap(), Some(resolved));
+    }
+
+    #[test]
+    fn a_stale_durable_hit_is_repaired_in_place() {
+        let (root, content) = project();
+        let preserved = content
+            .preserve(DigestDomain::Tree, b"durable stale hit")
+            .unwrap();
+        let bytes = *preserved.digest().bytes();
+        let index = DurableContentIndex::create(root.path()).unwrap();
+        let stale = ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+            DigestDomain::FileContent,
+            bytes,
+        ));
+        index.install(&stale).unwrap();
+
+        let reference: ContentRef = render_hex(&bytes).parse().unwrap();
+        let resolved = resolve_content_ref(&content, &index, reference).unwrap();
+        assert_eq!(resolved.digest(), preserved.digest());
+        assert_eq!(index.lookup(&resolved.key()).unwrap(), Some(resolved));
     }
 
     #[test]
