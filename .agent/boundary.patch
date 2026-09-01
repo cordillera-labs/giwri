@@ -1,0 +1,770 @@
+diff --git a/crates/giwri-cli/src/awaken_command.rs b/crates/giwri-cli/src/awaken_command.rs
+index 84d6b99..44a8e6d 100644
+--- a/crates/giwri-cli/src/awaken_command.rs
++++ b/crates/giwri-cli/src/awaken_command.rs
+@@ -35,13 +35,17 @@
+ use crate::cli_error::GiwriError;
+ use crate::exec_error::{ExecError, ExecErrorKind};
+ use crate::sandbox_warning_report::{shadowed_helper_warning, unconfined_helper_warning};
+-use giwri_core::{ActivationId, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
+-use giwri_definition::{Disposition, Name, SlotKind, ValidatedRitual};
++use giwri_core::{ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind, TreeEntryKind};
++use giwri_definition::{
++    BoundarySummon, Capture, CapturePattern, CaptureSummon, Containment, Disposition, Name,
++    ProjectConfig, PublishSummon, SlotKind, ValidatedRitual, ValueSource, capture_containment,
++};
+ use giwri_exec::{
+     ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
+-    ExecutionFailure, Executor, ImmutableValue, MaterializationCache, MaterializationSource,
+-    PredecessorValue, Resolution, RoutedInput, TerminalDisposition, Traversal, TraversalError,
+-    ViewSpec, record_input_conflict, record_resolved_inputs, resolve_inputs, traverse,
++    CaptureFailure, CaptureOutcome, ExecutionFailure, Executor, ImmutableValue, MaterializationCache,
++    MaterializationSource, PredecessorValue, PublishAttemptOutcome, PublishFailure, Resolution, RoutedInput,
++    TerminalDisposition, Traversal, TraversalError, ViewSpec, capture, publish_file_safe, publish_safe, record_boundary_terminal,
++    record_input_conflict, record_resolved_inputs, resolve_inputs, traverse,
+ };
+ use giwri_protocol::{EventEnvelope, MachineWarning};
+ use giwri_sandbox::{
+@@ -224,6 +228,7 @@ fn disposition_keyword(disposition: Disposition) -> &'static str {
+         Disposition::InputConflicted => "input_conflicted",
+         Disposition::Abandoned => "abandoned",
+         Disposition::Skipped => "skipped",
++        Disposition::PublishAmbiguous => "publish_ambiguous",
+     }
+ }
+ 
+@@ -346,6 +351,14 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), ExecError> {
+     })
+ }
+ 
++#[derive(Debug, Clone)]
++struct BoundaryValue {
++    provenance: RecordId,
++    slot: Name,
++    kind: SlotKind,
++    value: ContentDigest,
++}
++
+ /// Composes the settled dataflow, reuse, and Waking machinery into one
+ /// [`ActivationDecider`] over a validated graph.
+ struct Engine<'engine, 'ev, S: Sandbox> {
+@@ -353,7 +366,12 @@ struct Engine<'engine, 'ev, S: Sandbox> {
+     executor: Executor<'engine, LocalObjectStore, DurableRecordRegistry, S>,
+     continuation: ExecutionContinuationId,
+     resolutions: BTreeMap<Name, ActivationResolution>,
++    boundary_values: BTreeMap<Name, BoundaryValue>,
++    project_root: &'engine Path,
++    project_config: &'engine ProjectConfig,
++    project_capture: CaptureOutcome,
+     content: &'engine ContentStore<LocalObjectStore>,
++    cache: &'engine MaterializationCache,
+     registry: &'engine DurableRecordRegistry,
+     events: Option<&'ev mut dyn Write>,
+     /// The live never-launched reason per Summon, kept for the operator
+@@ -406,12 +424,23 @@ impl<S: Sandbox> Engine<'_, '_, S> {
+         let slot = &reference.slot;
+ 
+         if producer.is_reserved_producer() {
+-            return Err(ExecError::new(
+-                location,
+-                ExecErrorKind::UnsupportedProjectCaptureInput {
+-                    consumer: name.as_str().to_owned(),
+-                },
+-            ));
++            let value = ImmutableValue::tree(self.project_capture.tree())
++                .expect("admission Capture always produces a tree digest");
++            let binding = giwri_definition::EdgeBinding {
++                slot: slot.clone(),
++                source: ValueSource::Capture,
++                target: input.target.clone(),
++                access: input.access,
++            };
++            let supply = PredecessorValue::new(
++                ValueSource::Capture,
++                self.project_capture.record().id(),
++                slot.clone(),
++                value,
++            )
++            .expect("project Capture provenance is a Capture record");
++            return RoutedInput::new(binding, supply)
++                .map_err(|error| map_input_resolution_error(name, &error));
+         }
+         if input.source.is_evidence() {
+             return Err(ExecError::new(
+@@ -429,6 +458,33 @@ impl<S: Sandbox> Engine<'_, '_, S> {
+             .summons
+             .get(producer)
+             .expect("static validation already proved this producer is a declared Summon");
++        if producer_summon.boundary().is_some() {
++            let boundary = self.boundary_values.get(producer).expect(
++                "a resolved boundary Capture records its immutable value before routing successors",
++            );
++            let value = match boundary.kind {
++                SlotKind::Tree => ImmutableValue::tree(boundary.value),
++                SlotKind::File => ImmutableValue::file(boundary.value),
++                SlotKind::Collection => unreachable!("boundary Capture cannot declare collections"),
++            }
++            .expect("boundary Capture value domain matches its declared slot kind");
++            let binding = giwri_definition::EdgeBinding {
++                slot: slot.clone(),
++                source: ValueSource::Capture,
++                target: input.target.clone(),
++                access: input.access,
++            };
++            let supply = PredecessorValue::new(
++                ValueSource::Capture,
++                boundary.provenance,
++                boundary.slot.clone(),
++                value,
++            )
++            .expect("boundary Capture provenance is a Capture record");
++            return RoutedInput::new(binding, supply)
++                .map_err(|error| map_input_resolution_error(name, &error));
++        }
++
+         let slot_kind = producer_summon
+             .slots
+             .get(slot)
+@@ -464,12 +520,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
+ 
+         let binding = giwri_definition::EdgeBinding {
+             slot: slot.clone(),
+-            source: giwri_definition::ValueSource::Resolution,
++            source: ValueSource::Resolution,
+             target: input.target.clone(),
+             access: input.access,
+         };
+         let supply = PredecessorValue::new(
+-            giwri_definition::ValueSource::Resolution,
++            ValueSource::Resolution,
+             resolution.id(),
+             slot.clone(),
+             value,
+@@ -511,6 +567,327 @@ impl<S: Sandbox> Engine<'_, '_, S> {
+         ViewSpec::new(scopes)
+     }
+ 
++    fn boundary_capture_config(&self, request: &CaptureSummon) -> Result<ProjectConfig, String> {
++        if !capture_grant_permits(&self.project_config.capture, &request.source) {
++            return Err(format!(
++                "Capture source '{}' is outside the project [capture] grant",
++                request.source
++            ));
++        }
++        let include = if request.include.is_empty() {
++            vec![request.source.clone()]
++        } else {
++            request
++                .include
++                .iter()
++                .map(|pattern| join_capture_pattern(&request.source, pattern))
++                .collect::<Result<Vec<_>, _>>()?
++        };
++        for selected in &include {
++            if !capture_grant_permits(&self.project_config.capture, selected) {
++                return Err(format!(
++                    "Capture selection '{}' is outside the project [capture] grant",
++                    selected
++                ));
++            }
++        }
++        let mut exclude = self.project_config.capture.exclude.clone();
++        for pattern in &request.exclude {
++            exclude.push(join_capture_pattern(&request.source, pattern)?);
++        }
++        let mut config = self.project_config.clone();
++        config.capture = Capture {
++            include: Some(include),
++            exclude,
++        };
++        Ok(config)
++    }
++
++    fn capture_node(&self, root: ContentDigest, source: &CapturePattern) -> Result<(SlotKind, ContentDigest), String> {
++        let segments: Vec<&str> = source.path().as_str().split('/').collect();
++        let mut tree = root;
++        for (index, segment) in segments.iter().enumerate() {
++            let record = self.content.load_tree(&tree).map_err(|error| error.to_string())?;
++            let entry = record
++                .entries()
++                .iter()
++                .find(|entry| entry.name() == *segment)
++                .ok_or_else(|| format!("captured source '{}' is absent from the observed state", source))?;
++            let last = index + 1 == segments.len();
++            if last {
++                return match entry.kind() {
++                    TreeEntryKind::Directory => Ok((SlotKind::Tree, *entry.child())),
++                    TreeEntryKind::File | TreeEntryKind::ExecutableFile => Ok((SlotKind::File, *entry.child())),
++                    TreeEntryKind::Symlink => Err(format!(
++                        "captured source '{}' is a symlink; boundary Capture slots are file or tree values",
++                        source
++                    )),
++                };
++            }
++            if entry.kind() != TreeEntryKind::Directory {
++                return Err(format!("captured source '{}' crosses a non-directory node", source));
++            }
++            tree = *entry.child();
++        }
++        Err(format!("captured source '{}' has no node", source))
++    }
++
++    fn record_boundary_failure(
++        &mut self,
++        name: &Name,
++        activation: ActivationId,
++        diagnostic: String,
++    ) -> Result<(Disposition, Option<giwri_core::WakingId>), ExecError> {
++        let terminal = TerminalDisposition::new(
++            RecordId::generate(RecordKind::TerminalDisposition),
++            activation,
++            Disposition::ExecutionFailed,
++        );
++        record_boundary_terminal(self.content, self.registry, &terminal).map_err(|error| {
++            ExecError::new(
++                format!("ritual.summon.{name}"),
++                ExecErrorKind::ExecutionAuthorization(error.to_string()),
++            )
++        })?;
++        self.diagnostics.insert(name.clone(), diagnostic);
++        Ok((Disposition::ExecutionFailed, None))
++    }
++
++    fn decide_capture(
++        &mut self,
++        name: &Name,
++        activation: ActivationId,
++        request: &CaptureSummon,
++        summon: &giwri_definition::Summon,
++    ) -> Result<(Disposition, Option<giwri_core::WakingId>), ExecError> {
++        let config = match self.boundary_capture_config(request) {
++            Ok(config) => config,
++            Err(diagnostic) => return self.record_boundary_failure(name, activation, diagnostic),
++        };
++        let outcome = match capture(
++            self.project_root,
++            &config,
++            crate::provenance::invocation_authority(),
++            self.content,
++            self.registry,
++        ) {
++            Ok(outcome) => outcome,
++            Err(CaptureFailure::Observation(error)) => {
++                return self.record_boundary_failure(name, activation, error.to_string());
++            }
++            Err(error) => {
++                return Err(ExecError::new(
++                    format!("ritual.summon.{name}"),
++                    ExecErrorKind::CaptureStorage(error.to_string()),
++                ));
++            }
++        };
++        let (actual_kind, value) = match self.capture_node(outcome.tree(), &request.source) {
++            Ok(found) => found,
++            Err(diagnostic) => {
++                let terminal = TerminalDisposition::new(
++                    RecordId::generate(RecordKind::TerminalDisposition),
++                    activation,
++                    Disposition::ExecutionFailed,
++                )
++                .with_evidence(outcome.record().id());
++                record_boundary_terminal(self.content, self.registry, &terminal).map_err(|error| {
++                    ExecError::new(
++                        format!("ritual.summon.{name}"),
++                        ExecErrorKind::ExecutionAuthorization(error.to_string()),
++                    )
++                })?;
++                self.diagnostics.insert(name.clone(), diagnostic);
++                return Ok((Disposition::ExecutionFailed, None));
++            }
++        };
++        let (slot, declared) = summon
++            .slots
++            .iter()
++            .next()
++            .expect("Capture parsing requires exactly one slot");
++        if actual_kind != declared.kind {
++            return self.record_boundary_failure(
++                name,
++                activation,
++                format!("Capture source has kind {actual_kind}, but slot '{}' declares {}", slot, declared.kind),
++            );
++        }
++        let terminal = TerminalDisposition::new(
++            RecordId::generate(RecordKind::TerminalDisposition),
++            activation,
++            Disposition::Resolved,
++        )
++        .with_evidence(outcome.record().id());
++        record_boundary_terminal(self.content, self.registry, &terminal).map_err(|error| {
++            ExecError::new(
++                format!("ritual.summon.{name}"),
++                ExecErrorKind::ExecutionAuthorization(error.to_string()),
++            )
++        })?;
++        self.boundary_values.insert(
++            name.clone(),
++            BoundaryValue {
++                provenance: outcome.record().id(),
++                slot: slot.clone(),
++                kind: declared.kind,
++                value,
++            },
++        );
++        Ok((Disposition::Resolved, None))
++    }
++
++    fn publish_source(&self, request: &PublishSummon) -> Result<BoundaryValue, String> {
++        let producer = &request.from.producer;
++        let slot = &request.from.slot;
++        if producer.is_reserved_producer() {
++            return Ok(BoundaryValue {
++                provenance: self.project_capture.record().id(),
++                slot: slot.clone(),
++                kind: SlotKind::Tree,
++                value: self.project_capture.tree(),
++            });
++        }
++        let source_summon = self
++            .graph
++            .ritual()
++            .summons
++            .get(producer)
++            .ok_or_else(|| format!("Publish source producer '{producer}' has no executable value"))?;
++        if source_summon.boundary().is_some() {
++            return self
++                .boundary_values
++                .get(producer)
++                .cloned()
++                .ok_or_else(|| format!("boundary source '{producer}' has no resolved value"));
++        }
++        let declared = source_summon
++            .slots
++            .get(slot)
++            .ok_or_else(|| format!("Publish source '{}.{}' is not a declared slot", producer, slot))?;
++        if declared.kind == SlotKind::Collection {
++            return Err(format!("Publish source '{}.{}' is a collection, not a file or tree", producer, slot));
++        }
++        let resolution = self
++            .resolutions
++            .get(producer)
++            .ok_or_else(|| format!("Publish source '{producer}' has no resolved Activation value"))?;
++        let value = resolution
++            .value(slot)
++            .ok_or_else(|| format!("Publish source '{}.{}' has no resolved value", producer, slot))?;
++        Ok(BoundaryValue {
++            provenance: resolution.id(),
++            slot: slot.clone(),
++            kind: declared.kind,
++            value,
++        })
++    }
++
++    fn publish_destination(&self, request: &PublishSummon) -> Result<std::path::PathBuf, String> {
++        let destination = self.project_root.join(request.destination.path().as_str());
++        // Refuse every existing symbolic-link ancestor. The final create-only
++        // operation also refuses links at the destination itself. This keeps
++        // the mutable path spelling from intentionally escaping the project;
++        // the descriptor-relative hardening required to make this race-proof
++        // against a hostile concurrent path swap remains the same bounded
++        // implementation seam documented by boundary-summon-semantics.
++        let mut cursor = self.project_root.to_path_buf();
++        let components: Vec<_> = request.destination.path().as_str().split('/').collect();
++        for component in components.iter().take(components.len().saturating_sub(1)) {
++            cursor.push(component);
++            match std::fs::symlink_metadata(&cursor) {
++                Ok(metadata) if metadata.file_type().is_symlink() => {
++                    return Err(format!("Publish destination crosses symbolic link '{}'", cursor.display()));
++                }
++                Ok(_) => {}
++                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
++                Err(error) => return Err(format!("cannot inspect Publish destination '{}': {error}", cursor.display())),
++            }
++        }
++        Ok(destination)
++    }
++
++    fn decide_publish(
++        &mut self,
++        name: &Name,
++        activation: ActivationId,
++        request: &PublishSummon,
++    ) -> Result<(Disposition, Option<giwri_core::WakingId>), ExecError> {
++        let source = match self.publish_source(request) {
++            Ok(source) => source,
++            Err(diagnostic) => return self.record_boundary_failure(name, activation, diagnostic),
++        };
++        let destination = match self.publish_destination(request) {
++            Ok(destination) => destination,
++            Err(diagnostic) => return self.record_boundary_failure(name, activation, diagnostic),
++        };
++        let authority = crate::provenance::invocation_authority();
++        let outcome = match source.kind {
++            SlotKind::Tree => publish_safe(
++                &source.value,
++                &destination,
++                authority,
++                self.content,
++                self.cache,
++                self.registry,
++            ),
++            SlotKind::File => publish_file_safe(
++                &source.value,
++                &destination,
++                authority,
++                self.content,
++                self.registry,
++            ),
++            SlotKind::Collection => unreachable!("Publish parsing and graph validation reject collection sources"),
++        };
++        let outcome = match outcome {
++            Ok(outcome) => outcome,
++            Err(PublishFailure::Destination(error)) => {
++                return self.record_boundary_failure(name, activation, error.to_string());
++            }
++            Err(PublishFailure::Source(error)) => {
++                return Err(ExecError::new(
++                    format!("ritual.summon.{name}"),
++                    ExecErrorKind::PublishSource(error.to_string()),
++                ));
++            }
++            Err(PublishFailure::Encoding(error)) => {
++                return Err(ExecError::new(
++                    format!("ritual.summon.{name}"),
++                    ExecErrorKind::PublishEncoding(error.to_string()),
++                ));
++            }
++            Err(PublishFailure::Storage(error)) => {
++                return Err(ExecError::new(
++                    format!("ritual.summon.{name}"),
++                    ExecErrorKind::PublishStorage(error.to_string()),
++                ));
++            }
++        };
++        let disposition = match outcome.outcome() {
++            PublishAttemptOutcome::Created { .. } => Disposition::Resolved,
++            PublishAttemptOutcome::RefusedCollision { .. } => Disposition::ExecutionFailed,
++            PublishAttemptOutcome::Partial { .. } => Disposition::PublishAmbiguous,
++        };
++        if disposition != Disposition::Resolved {
++            self.diagnostics
++                .insert(name.clone(), outcome.outcome().to_string());
++        }
++        let terminal = TerminalDisposition::new(
++            RecordId::generate(RecordKind::TerminalDisposition),
++            activation,
++            disposition,
++        )
++        .with_evidence(outcome.record().id());
++        record_boundary_terminal(self.content, self.registry, &terminal).map_err(|error| {
++            ExecError::new(
++                format!("ritual.summon.{name}"),
++                ExecErrorKind::ExecutionAuthorization(error.to_string()),
++            )
++        })?;
++        Ok((disposition, None))
++    }
++
+     /// The disposition this Activation reached, and the Waking it was
+     /// attempted under — absent for an input conflict, which is decided
+     /// before any Waking exists.
+@@ -529,6 +906,13 @@ impl<S: Sandbox> Engine<'_, '_, S> {
+             .get(name)
+             .expect("traverse only ever decides a declared Summon of the same graph");
+ 
++        if let Some(BoundarySummon::Capture(request)) = summon.boundary() {
++            return self.decide_capture(name, activation, request, summon);
++        }
++        if let Some(BoundarySummon::Publish(request)) = summon.boundary() {
++            return self.decide_publish(name, activation, request);
++        }
++
+         let routed = self.routed_inputs(name, summon)?;
+         let resolution = resolve_inputs(self.content, activation, &routed)
+             .map_err(|error| map_input_resolution_error(name, &error))?;
+@@ -618,7 +1002,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
+             write_event(
+                 out,
+                 &EventFact {
+-                    kind: "waking_terminal",
++                    kind: if waking.is_some() { "waking_terminal" } else { "boundary_terminal" },
+                     summon: summon.as_str().to_owned(),
+                     activation,
+                     disposition,
+@@ -646,6 +1030,30 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
+     }
+ }
+ 
++fn capture_grant_permits(grant: &Capture, requested: &CapturePattern) -> bool {
++    let included = match &grant.include {
++        None => true,
++        Some(include) => include.iter().any(|allowed| {
++            matches!(
++                capture_containment(allowed, requested),
++                Some(Containment::Equal | Containment::Contains)
++            )
++        }),
++    };
++    included
++        && !grant.exclude.iter().any(|denied| {
++            matches!(
++                capture_containment(denied, requested),
++                Some(Containment::Equal | Containment::Contains)
++            )
++        })
++}
++
++fn join_capture_pattern(parent: &CapturePattern, child: &CapturePattern) -> Result<CapturePattern, String> {
++    CapturePattern::new(format!("{}/{}", parent.path(), child.path()))
++        .map_err(|error| error.to_string())
++}
++
+ /// Maps a failure to compose one Activation's declared inputs into one
+ /// coherent execution view, or to make the resulting set authoritative — a
+ /// genuine infrastructure fault (a store that cannot answer while a
+@@ -853,6 +1261,9 @@ fn run_observed(
+ ) -> Result<(AwakenPayload, bool), GiwriError> {
+     let secrets = secret_source(secret)?;
+     let loaded = crate::document_loading::load(ritual_path)?;
++    let config_path = project_root.join("giwri.toml");
++    let project_config = crate::document_loading::load_project(&config_path)?;
++    warnings.extend(crate::capture_warning_report::capture_warnings(&project_config));
+ 
+     let mut selected = std::collections::BTreeSet::new();
+     for name in entry {
+@@ -911,6 +1322,26 @@ fn run_observed(
+             ExecErrorKind::Storage(error.to_string()),
+         ))
+     })?;
++    // Admission state is established before any selected entry can become
++    // eligible. Every consumer of `project.capture` in this GraphInstance
++    // therefore sees exactly this one immutable observation, independent of
++    // traversal order or which consumer is visited first.
++    let project_capture = capture(
++        project_root,
++        &project_config,
++        crate::provenance::invocation_authority(),
++        content.as_ref(),
++        &registry,
++    )
++    .map_err(|error| {
++        let kind = match error {
++            CaptureFailure::Observation(error) => ExecErrorKind::CaptureObservation(error.to_string()),
++            CaptureFailure::Encoding(error) => ExecErrorKind::CaptureEncoding(error.to_string()),
++            CaptureFailure::Storage(error) => ExecErrorKind::CaptureStorage(error.to_string()),
++        };
++        GiwriError::from(ExecError::new(project_root.display().to_string(), kind))
++    })?;
++
+     let cache = MaterializationCache::under(project_root);
+     let sandbox = select_sandbox(unsandboxed, &workspace, warnings)?;
+     let sandbox_kind = sandbox.kind();
+@@ -930,7 +1361,12 @@ fn run_observed(
+         executor,
+         continuation: ExecutionContinuationId::generate(),
+         resolutions: BTreeMap::new(),
++        boundary_values: BTreeMap::new(),
++        project_root,
++        project_config: &project_config,
++        project_capture,
+         content: content.as_ref(),
++        cache: &cache,
+         registry: &registry,
+         events: events_out,
+         diagnostics: BTreeMap::new(),
+@@ -1028,7 +1464,7 @@ mod tests {
+     }
+ 
+     const LINEAR: &str = concat!(
+-        "giwri_schema = \"0.2.3\"\n\n",
++        "giwri_schema = \"0.3.0\"\n\n",
+         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+         // Unsandboxed sets the payload's working directory to the view
+         // root but does not remap `/`, so `/dist` here would be the real
+@@ -1046,7 +1482,7 @@ mod tests {
+     );
+ 
+     const TWO_ENTRIES: &str = concat!(
+-        "giwri_schema = \"0.2.3\"\n\n",
++        "giwri_schema = \"0.3.0\"\n\n",
+         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+         "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
+         "[ritual.summon.b]\ncommand = [\"true\"]\n",
+@@ -1107,7 +1543,7 @@ mod tests {
+     /// One Runtime declaring a payload-secret requirement, delivered through
+     /// the companion path variable rather than a plaintext environment merge.
+     const DECLARES_A_SECRET: &str = concat!(
+-        "giwri_schema = \"0.2.3\"\n\n",
++        "giwri_schema = \"0.3.0\"\n\n",
+         "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
+         "[ritual.runtime.agent]\ncapabilities = []\n",
+         "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
+@@ -1385,7 +1821,7 @@ mod tests {
+     fn a_downstream_summon_may_read_a_file_kind_slot() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"produce\"]\n\n",
+             "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
+             "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
+@@ -1414,7 +1850,7 @@ mod tests {
+     fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
+             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+@@ -1460,7 +1896,7 @@ mod tests {
+     fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+             "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
+             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+@@ -1554,7 +1990,7 @@ mod tests {
+ 
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
+             "[ritual.summon.a]\n",
+             "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
+@@ -1771,7 +2207,7 @@ mod tests {
+     fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"broken\"]\n\n",
+             "[ritual.summon.broken]\ncommand = [\"true\"]\n",
+             "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
+@@ -1817,7 +2253,7 @@ mod tests {
+     fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+             "[ritual.summon.build]\ncommand = [\"false\"]\n",
+         );
+@@ -1832,7 +2268,7 @@ mod tests {
+     /// A two-Summon Ritual whose producer fails, so its downstream consumer
+     /// is skipped by the ordinary AND-join.
+     const PRODUCER_FAILS: &str = concat!(
+-        "giwri_schema = \"0.2.3\"\n\n",
++        "giwri_schema = \"0.3.0\"\n\n",
+         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+         "[ritual.summon.build]\ncommand = [\"false\"]\n",
+         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+@@ -2017,7 +2453,7 @@ mod tests {
+     fn an_evidence_from_input_is_a_located_refusal() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+             "[ritual.summon.build]\ncommand = [\"false\"]\n",
+             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+@@ -2038,7 +2474,7 @@ mod tests {
+     fn a_project_capture_input_is_a_located_refusal() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+             "[ritual.summon.build]\ncommand = [\"true\"]\n",
+             "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
+@@ -2055,7 +2491,7 @@ mod tests {
+     fn a_collection_input_is_a_located_refusal() {
+         let project = project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"list\"]\n\n",
+             "[ritual.summon.list]\ncommand = [\"sh\", \"-c\", \"echo '[]' > out/manifest.json\"]\n",
+             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+@@ -2336,7 +2772,7 @@ mod tests {
+     fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
+         let project = project();
+         let document = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
++            "giwri_schema = \"0.3.0\"\n\n[ritual]\n",
+             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+             "name = \"r\"\nentries = [\"build\"]\n\n",
+             "[ritual.summon.build]\n",
+@@ -2420,7 +2856,7 @@ mod tests {
+     fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved() {
+         let project = project();
+         let document = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
++            "giwri_schema = \"0.3.0\"\n\n[ritual]\n",
+             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+             "name = \"r\"\nentries = [\"build\"]\n\n",
+             "[ritual.summon.build]\n",
+@@ -2500,7 +2936,7 @@ mod tests {
+     fn a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved() {
+         let project = project();
+         let document = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n[ritual]\n",
++            "giwri_schema = \"0.3.0\"\n\n[ritual]\n",
+             "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+             "name = \"r\"\nentries = [\"build\"]\n\n",
+             "[ritual.summon.build]\n",
+@@ -2941,12 +3377,12 @@ mod tests {
+         let broad = RoutedInput::new(
+             giwri_definition::EdgeBinding {
+                 slot: giwri_definition::Name::new("out").unwrap(),
+-                source: giwri_definition::ValueSource::Resolution,
++                source: ValueSource::Resolution,
+                 target: giwri_definition::ViewPath::new("/a/").unwrap(),
+                 access: giwri_definition::AccessMode::Read,
+             },
+             PredecessorValue::new(
+-                giwri_definition::ValueSource::Resolution,
++                ValueSource::Resolution,
+                 provenance,
+                 giwri_definition::Name::new("out").unwrap(),
+                 broad_value,
+@@ -2957,12 +3393,12 @@ mod tests {
+         let narrow = RoutedInput::new(
+             giwri_definition::EdgeBinding {
+                 slot: giwri_definition::Name::new("out").unwrap(),
+-                source: giwri_definition::ValueSource::Resolution,
++                source: ValueSource::Resolution,
+                 target: giwri_definition::ViewPath::new("/a/b").unwrap(),
+                 access: giwri_definition::AccessMode::Read,
+             },
+             PredecessorValue::new(
+-                giwri_definition::ValueSource::Resolution,
++                ValueSource::Resolution,
+                 provenance,
+                 giwri_definition::Name::new("out").unwrap(),
+                 narrow_value,
+@@ -3069,7 +3505,7 @@ mod tests {
+         // where the stream refuses — the `skip` path.
+         let project = self::project();
+         let text = concat!(
+-            "giwri_schema = \"0.2.3\"\n\n",
++            "giwri_schema = \"0.3.0\"\n\n",
+             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+             "[ritual.summon.build]\ncommand = [\"false\"]\n",
+             "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
+diff --git a/crates/giwri-cli/src/capture_command.rs b/crates/giwri-cli/src/capture_command.rs
+index a080947..0195cf9 100644
+--- a/crates/giwri-cli/src/capture_command.rs
++++ b/crates/giwri-cli/src/capture_command.rs
+@@ -125,7 +125,7 @@ mod tests {
+         let directory = TempDir::new().unwrap();
+         fs::write(
+             directory.path().join("giwri.toml"),
+-            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
++            "giwri_schema = \"0.3.0\"\n\n[project]\nname = \"p\"\n",
+         )
+         .unwrap();
+         fs::write(         "binding = [{ Cs41
