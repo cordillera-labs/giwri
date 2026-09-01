@@ -1,7 +1,7 @@
 # Plan: boundary Summons — first-class Capture and Publish authoring at the mutable/immutable boundary
 
 **Date:** 2026-08-29
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Implement the accepted boundary-Summon architecture at `giwri_schema = "0.3.0"`: retire the path-shaped `effect` binding; preserve `project.capture` as the GraphInstance-admission Capture; add explicit Capture Summons that only refine the project Capture grant; add safe/create-only Publish Summons as engine-side dataflow sinks with control outcomes; and add the terminal `publish_ambiguous` disposition for uncertain partial publication. Boundary Summons never launch a payload or enter the Waking sandbox.
 **Consumes:** `docs/boundary-summon-semantics.md`, `docs/effect-authority-semantics.md`, `docs/waking-host-filesystem-boundary.md`, `docs/state-transition-and-dataflow-semantics.md`, `docs/portable-tree-and-effect-semantics.md`, the existing `giwri-exec::capture` / `publish_safe` / `CaptureRecord` / `PublishAttempt` machinery, `docs/principal-and-invocation-provenance.md`, and the pre-1.0 compatibility policy.
 **Unblocks:** complete Ritual descriptions of mutable filesystem ingress/egress; a Vigil before publication; later causal Capture observations inside a graph; deletion of legacy `BindingKind::Effect`; and a first-class `publish_ambiguous` outcome without conflating Publish with Waking effects.
