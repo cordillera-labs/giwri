@@ -279,7 +279,7 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     // row. The overlay and project surfaces are untouched, so both versions
     // deliberately stay where they were.
     (
-        "0.3.0",
+        "0.2.3",
         DomainSchemas {
             ritual: SchemaVersion {
                 major: 0,
@@ -802,12 +802,32 @@ mod tests {
                     }
                 ),
                 (
-                    "0.3.0",
+                    "0.2.3",
                     DomainSchemas {
                         ritual: SchemaVersion {
                             major: 0,
                             minor: 2,
                             patch: 3
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
+                (
+                    "0.3.0",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 0
                         },
                         fault_overlay: SchemaVersion {
                             major: 0,
@@ -831,14 +851,15 @@ mod tests {
         // third — the R4 `env` addition — fourth — the R5 `secrets`
         // addition — and fifth — the Milestone 2.2 O1 `source` addition — do
         // the same.
-        assert_eq!(SCHEMA_TABLE.len(), 6);
-        let (first, second, third, fourth, fifth, sixth) = (
+        assert_eq!(SCHEMA_TABLE.len(), 7);
+        let (first, second, third, fourth, fifth, sixth, seventh) = (
             SCHEMA_TABLE[0].1,
             SCHEMA_TABLE[1].1,
             SCHEMA_TABLE[2].1,
             SCHEMA_TABLE[3].1,
             SCHEMA_TABLE[4].1,
             SCHEMA_TABLE[5].1,
+            SCHEMA_TABLE[6].1,
         );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
@@ -881,6 +902,15 @@ mod tests {
             (fifth.fault_overlay, fifth.project),
             (sixth.fault_overlay, sixth.project),
             "and, again, moves neither of the domains it does not touch"
+        );
+        assert_ne!(
+            sixth.ritual, seventh.ritual,
+            "Boundary Summons move only the Ritual surface"
+        );
+        assert_eq!(
+            (sixth.fault_overlay, sixth.project),
+            (seventh.fault_overlay, seventh.project),
+            "and preserve the overlay and project domain versions"
         );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,

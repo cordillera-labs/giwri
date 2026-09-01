@@ -1344,8 +1344,8 @@ mod tests {
         ))
         .err()
         .unwrap();
-        assert_eq!(missing.location(), "ritual.summon.only.command");
-        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
+        assert_eq!(missing.location(), "ritual.summon.only");
+        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingSummonKind);
 
         assert_eq!(
             ritual(concat!(
@@ -1390,7 +1390,7 @@ mod tests {
             kind_of("binding = [{ kind = \"delete\", path = \"/x\" }]\n"),
             DefinitionErrorKind::UnknownValue {
                 value: "delete".to_owned(),
-                expected: "\"read\", \"edit\", \"create\", \"scratch\", \"effect\"",
+                expected: "\"read\", \"edit\", \"create\", \"scratch\"",
             }
         );
         assert_eq!(
@@ -2030,7 +2030,6 @@ mod tests {
     #[test]
     fn the_effective_ambiguous_retry_follows_declared_authority_unless_overridden() {
         let inert = "binding = [{ kind = \"create\", path = \"/dist/\" }]\n";
-        let effect_binding = "binding = [{ kind = \"effect\", path = \"/external/registry\" }]\n";
         let offline = RuntimeDefinition::default();
         let networked = RuntimeDefinition {
             capabilities: vec![Capability::Network],
@@ -2040,15 +2039,11 @@ mod tests {
         };
 
         for (body, runtime, authority, expected) in [
-            // AR-01: private execution is replayable by construction.
             ("", &offline, false, AmbiguousRetry::Safe),
             (inert, &offline, false, AmbiguousRetry::Safe),
             ("timeout = \"5m\"\n", &offline, false, AmbiguousRetry::Safe),
-            // AR-02: any effect-capable authority makes the default unsafe,
-            // whichever of the two declarations supplies it.
-            (effect_binding, &offline, true, AmbiguousRetry::Unsafe),
             ("", &networked, true, AmbiguousRetry::Unsafe),
-            (effect_binding, &networked, true, AmbiguousRetry::Unsafe),
+            (inert, &networked, true, AmbiguousRetry::Unsafe),
         ] {
             let parsed = summon(body).unwrap();
             assert_eq!(
@@ -2061,33 +2056,19 @@ mod tests {
             );
         }
 
-        // AR-03: an explicit `safe` authorizes replay despite declared effects.
-        let overridden_safe =
-            summon(&format!("{effect_binding}ambiguous_retry = \"safe\"\n")).unwrap();
-        assert!(overridden_safe.has_external_effect_authority(&offline));
-        assert_eq!(
-            overridden_safe.effective_ambiguous_retry(&offline),
-            AmbiguousRetry::Safe
-        );
         assert_eq!(
             summon("ambiguous_retry = \"safe\"\n")
                 .unwrap()
                 .effective_ambiguous_retry(&networked),
             AmbiguousRetry::Safe,
-            "the override wins over Runtime-granted authority just as it does over a binding"
+            "an explicit safe override wins over Runtime-granted authority"
         );
-
-        // AR-04: an explicit `unsafe` is not silently reinterpreted merely
-        // because the sandbox would make replay mechanically safe.
         let overridden_unsafe = summon("ambiguous_retry = \"unsafe\"\n").unwrap();
         assert!(!overridden_unsafe.has_external_effect_authority(&offline));
         assert_eq!(
             overridden_unsafe.effective_ambiguous_retry(&offline),
             AmbiguousRetry::Unsafe
         );
-
-        // An explicit declaration equal to the derived value still wins by the
-        // same rule; only the authored record can tell the two apart.
         assert_eq!(
             overridden_unsafe.effective_ambiguous_retry(&networked),
             AmbiguousRetry::Unsafe
@@ -2214,7 +2195,7 @@ mod tests {
 
         assert_eq!(
             kind_of("slots.report = { kind = \"file\" }\n"),
-            DefinitionErrorKind::MissingSlotPath
+            DefinitionErrorKind::MissingCommandSlotPath(name("report"))
         );
         assert_eq!(
             kind_of("slots.report = { path = \"/report.json\" }\n"),
@@ -2245,7 +2226,8 @@ mod tests {
             "policy.contract_failed  = [\"diagnose\"]\n",
             "policy.input_conflicted = [\"reconcile\"]\n",
             "policy.abandoned        = [\"audit\"]\n",
-            "policy.skipped          = [\"audit\"]\n"
+            "policy.skipped          = [\"audit\"]\n",
+            "policy.publish_ambiguous = [\"audit\"]\n"
         ))
         .unwrap()
         .policy
@@ -2262,7 +2244,7 @@ mod tests {
             parsed.successors[&Disposition::ExecutionFailed].is_empty(),
             "an explicitly empty class activates nothing"
         );
-        assert_eq!(parsed.successors.len(), 6);
+        assert_eq!(parsed.successors.len(), 7);
 
         assert_eq!(
             kind_of("policy.retried = [\"x\"]\n"),
@@ -2750,7 +2732,8 @@ mod tests {
             "policy.contract_failed  = []\n",
             "policy.input_conflicted = []\n",
             "policy.abandoned        = []\n",
-            "policy.skipped          = []\n"
+            "policy.skipped          = []\n",
+            "policy.publish_ambiguous = []\n"
         ))
         .unwrap()
         .policy

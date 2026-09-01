@@ -367,11 +367,11 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:bfc39047c8c66e93b0571d2e366601095d7accee6c07358a8647458cd419a4c3"
+            "definition-text:b3:2a6f2eea57d1eaa4db72184967b9ec0b2028935fc67fb12b62e33b81095a02ae"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:e0c39ef14ce9abc89854b918db6ccd1cd63df5b097eb12566d1cca7d93cbb877"
+            "normalized-definition:b3:ba574933dc3f018739bd26226b9190339778f7f4ecf303fb4259693a0cc937a3"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),

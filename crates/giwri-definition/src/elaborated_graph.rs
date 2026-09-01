@@ -460,7 +460,7 @@ mod tests {
         assert!(
             record.contains(concat!(
                 r#""policy":{"abandoned":[],"contract_failed":[],"#,
-                r#""execution_failed":[],"input_conflicted":[],"resolved":[],"skipped":[]}"#
+                r#""execution_failed":[],"input_conflicted":[],"publish_ambiguous":[],"resolved":[],"skipped":[]}"#
             )),
             "an omitted policy is elaborated to its explicit default: {record}"
         );
@@ -555,16 +555,6 @@ mod tests {
             elaborated_graph_digest(&graph(&by_default)),
             elaborated_graph_digest(&graph(&derived)),
             "and selecting that Runtime explicitly is the same elaborated graph"
-        );
-
-        // An effect binding still grants the authority on its own, with the
-        // Runtime contributing nothing.
-        let effect_binding = rendered(&graph(&summon(
-            "binding = [{ kind = \"effect\", path = \"/external/registry\" }]\n",
-        )));
-        assert!(
-            effect_binding.contains(r#""ambiguous_retry":"unsafe""#),
-            "the union takes either declaration: {effect_binding}"
         );
 
         // The authored ceiling reaches the elaborated Summon rather than the

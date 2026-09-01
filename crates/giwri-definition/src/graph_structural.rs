@@ -2162,11 +2162,10 @@ mod tests {
                 "binding = [\n",
                 "  { kind = \"edit\", path = \"/app/src/\" },\n",
                 "  { kind = \"create\", path = \"/app/src/cli/\" },\n",
-                "  { kind = \"effect\", path = \"/app/src/registry\" },\n",
                 "]\n"
             )))
             .is_ok(),
-            "the settled refinement chain composes, and effects address external reality"
+            "the settled private-view refinement chain composes"
         );
     }
 
