@@ -9,9 +9,6 @@ replacement = r'''pub fn encode_request(
     spec: &SandboxSpec,
     stage: SetupStage,
 ) -> Result<Zeroizing<String>, SandboxError> {
-    spec.validate()?;
-    let mut text = Zeroizing::new(String::new());
-
     fn line(text: &mut String, value: &str) {
         text.push_str(value);
         text.push('\n');
@@ -30,6 +27,8 @@ replacement = r'''pub fn encode_request(
         }
     }
 
+    spec.validate()?;
+    let mut text = Zeroizing::new(String::new());
     line(&mut text, &header_line(REQUEST_HEADER));
     line(&mut text, &format!("stage {}", stage.keyword()));
     line(
