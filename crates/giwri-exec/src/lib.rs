@@ -219,6 +219,9 @@ mod slot_observation;
 mod terminal;
 mod view_assembly;
 
+// The Waking lifecycle composes a sandbox, and `giwri-sandbox` provides a
+// mechanism on Linux and a vocabulary everywhere. Gating by target keeps a
+// non-Linux build compiling everything that is not a running process.
 #[cfg(target_os = "linux")]
 mod hermetic_blob_cache;
 #[cfg(target_os = "linux")]
@@ -228,6 +231,10 @@ mod hermetic_resolution;
 #[cfg(target_os = "linux")]
 mod waking;
 
+// The hermetic local registry the OCI provider's tests run against, and the
+// O2 laws measured through it. Both speak one provider ecosystem's protocol
+// deliberately, and both are named in `runtime_realization`'s exemption
+// allowlist for that reason.
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_conformance;
 #[cfg(all(test, target_os = "linux"))]
@@ -239,9 +246,15 @@ mod dataflow_fixture;
 #[cfg(test)]
 mod runtime_fixture;
 
+// The M2.1 least-authority conformance specimen runs real processes through the
+// whole Waking lifecycle, so it lives where the lifecycle does.
 #[cfg(all(test, target_os = "linux"))]
 mod runtime_conformance;
 
+// The M2.2 O6 sequel: the same repair/test/publish separation, over a real
+// provider realization obtained through the hermetic registry fixture. Named
+// alongside the adapter's own interior (`runtime_realization`'s exemption
+// allowlist) rather than after the provider ecosystem it exercises.
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_least_authority_conformance;
 
