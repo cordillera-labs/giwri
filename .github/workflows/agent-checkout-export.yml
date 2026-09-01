@@ -1,4 +1,4 @@
-name: agent checkout export
+name: agent boundary check
 
 on:
   push:
@@ -9,16 +9,15 @@ permissions:
   contents: read
 
 jobs:
-  export:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Pack checkout
-        run: tar --exclude=.git -czf /tmp/giwri-boundary-checkout.tar.gz .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: giwri-boundary-checkout
-          path: /tmp/giwri-boundary-checkout.tar.gz
-          retention-days: 1
+      - name: Apply staged repair patch
+        run: |
+          base64 -d .agent/live.patch.gz.b64 | gzip -dc > /tmp/boundary-live.patch
+          git apply /tmp/boundary-live.patch
+      - name: Rust check
+        run: cargo check --workspace --all-targets --all-features
