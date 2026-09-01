@@ -1,7 +1,7 @@
 # Plan: content index and file-or-tree Publish — bare-hex `ContentRef` lookup and the representation seam
 
 **Date:** 2026-08-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Make the logical-to-physical content mapping explicit in the existing embedded `redb` metadata file as a **rebuildable content index** (bare 64-hex content id → versioned representation descriptor carrying the full self-describing canonical `ContentDigest`, logical kind, and physical representation), and generalize standalone safe Publish from tree-only to **file-or-tree** addressed by a concise `ContentRef`. The index is storage metadata with a crash-recovery rebuild path, never historical authority; Preserve does not wait on it. The descriptor is the seam a later chunked/packed representation plugs into without changing any logical identity. This plan deliberately pre-empts the trigger conditions of two `FUTURE_SCALING_CONCERNS.md` entries because two present needs justify the seam now: bare-hex ergonomics on every operator surface, and a foundation for the large-value chunking the roadmap already commits to.
 **Consumes:** `docs/storage-and-execution-view-semantics.md` §1–§2 (logical `ContentDigest` independent of physical representation; chunking deliberately unfrozen), `docs/record-registry-semantics.md` (one logical CAS; the registry establishes authority and keeps rebuildable secondary indexes), `docs/crash-and-power-loss-durability-contract.md` (Preserve acknowledgement law; recovery inspects durable identities), `docs/boundary-summon-semantics.md` (Publish consumes one immutable file or tree), `FUTURE_SCALING_CONCERNS.md` entries "Local CAS Representation" and "Large Immutable Values", the landed `LocalObjectStore` (`placement`, `get`, `stored_identities`), `ContentStore`, `publish_safe`, and the durable `redb` registry.
 **Unblocks:** `agent-plans/2026-08-29-plan-review-process-plan.md` R2 (finalization retrieves the exact harvested review round by its recorded identity through Publish, with no shell-side digest reimplementation); bare-hex identities in `why`, `--events`, and every operator surface; a versioned representation descriptor that chunked, packed, compressed, or remote physical storage can extend without touching graph identity or Waking provenance.
@@ -87,24 +87,24 @@ Every slice is red-first. The gate is `scripts/architecture-check.sh` and `.test
 - [x] Write failing tests first: index insert on Preserve of a file and of a tree; idempotent re-insert; same-hex/different-digest refused as integrity failure; lookup hit; lookup miss repaired from placement when the object exists; lookup absent when no object exists; a simulated crash between object install and index install leaves the value retrievable by canonical digest and repairable by bare hex; full rebuild from `stored_identities` equals the incrementally built index; `verify` reports a deliberately corrupted index entry as an index defect while the content still verifies; RecordRegistry admission and its indexes are byte-for-byte unaffected (registry conformance suite unchanged).
 - [x] Implement the `giwri.content-by-id` table and descriptor (`descriptor_version`, `digest`, `kind`, `representation = whole-v1`) in the durable registry backend as a separate role with its own API, and the in-memory backend equivalently, so the conformance suites cover both.
 - [x] Thread index installation into Preserve as a post-acknowledgement step; implement miss-repair; extend recovery with rebuild/validate; extend `verify`.
-- [ ] Run the slice gate.
+- [x] Run the slice gate.
 
 ### C2 — `ContentRef` on the CLI
 
 - [ ] Write failing tests first: bare hex and canonical digest both parse to the same reference; malformed hex, wrong length, uppercase, and a canonical digest with an unknown domain are located errors; `why waking`, `why runtime-resolution`, `capture --json`, and `--events` render bare hex by default with the canonical form available under an explicit flag; the examples' READMEs are updated to the bare form. _(deferred: the explicit canonical-rendering flag only — see `DEFERRED.md`. Everything else landed with two recorded decisions: machine payloads stay canonical rather than going bare — `capture --json`'s tree field and the `--events` envelopes keep the self-describing digest while the operator summary lines and `why` value renderings print bare — and the examples' READMEs contain no content-reference spellings, so no README change was needed.)_
 - [x] Implement `ContentRef` parsing and rendering once in `giwri-core`, used by every surface.
-- [ ] Run the slice gate.
+- [x] Run the slice gate.
 
 ### C3 — file-or-tree Publish
 
 - [x] Write failing tests first: `giwri publish <bare-hex-of-a-file> --to <dest>` creates exactly one file with byte equality and mode `0644`; the same by canonical digest; tree Publish unchanged against existing fixtures; collision refusal before mutation for a file destination that exists; `record`/`other` kinds refuse before mutation naming the kind; a file Publish whose destination the pre-flight found absent but whose creation the kernel then refuses (an unwritable parent, or a lost race) records `Partial` with a truthfully empty created list, exactly as a one-node tree attempt would, while an unobstructed file Publish records `Created`; `why` renders a file-source attempt; a `publish_ambiguous` tree outcome is unchanged. _(As implemented, the original "a partial file Publish cannot occur (one node)" wording was wrong: `Partial` is reachable for a single file, and recording it truthfully is the semantics the canonical `PublishAttempt` machinery already carries.)_
 - [x] Generalize `publish_safe` to dispatch on the resolved descriptor's kind; generalize the CLI argument from `tree_digest` to `content_ref`; reconcile `PublishAttempt`/`why` only if they assume a tree.
-- [ ] Run the slice gate.
+- [x] Run the slice gate.
 
 ### C4 — reconciliation and hand-off
 
 - [x] Re-read the §3 documents against landed behaviour; update `FUTURE_SCALING_CONCERNS.md` migration paths to name the descriptor; update the plan-review plan's R2 prerequisite 3 to "landed."
-- [ ] Run the full validation gate; `cargo clean`.
+- [x] Run the full validation gate; `cargo clean`.
 
 ## 5. Non-goals and future boundary
 
