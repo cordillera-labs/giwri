@@ -139,9 +139,16 @@ jobs:
           if panics not in text:
               idx = text.index(marker)
               text = text[:idx] + panics + text[idx:]
-          # SummonSlot.path is optional only for boundary Summons; command-slot test
-          # fixtures must continue to construct the required path explicitly.
           text = text.replace('                        path: view_path(path),\n', '                        path: Some(view_path(path)),\n')
+          path.write_text(text)
+
+          # Command-Summon unit fixtures likewise carry an explicit view path.
+          path = Path('crates/giwri-definition/src/ritual.rs')
+          text = path.read_text()
+          text = text.replace(
+              '                path: ViewPath::new("/report.json").unwrap(),\n',
+              '                path: Some(ViewPath::new("/report.json").unwrap()),\n',
+          )
           path.write_text(text)
           PY
           cargo fmt --all
