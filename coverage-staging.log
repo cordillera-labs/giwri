@@ -1,225 +1,225 @@
 info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by passing --no-cfg-coverage
  Downloading crates ...
-  Downloaded atomic-waker v1.1.2
-  Downloaded block-buffer v0.10.4
-  Downloaded asn1-rs-derive v0.6.0
-  Downloaded futures-core v0.3.34
   Downloaded anstyle-query v1.1.5
-  Downloaded futures-sink v0.3.34
-  Downloaded clap_lex v1.1.0
-  Downloaded konst_macro_rules v0.2.19
-  Downloaded form_urlencoded v1.2.2
+  Downloaded anstream v1.0.0
   Downloaded anstyle v1.0.14
   Downloaded anstyle-parse v1.0.0
-  Downloaded difflib v0.4.0
-  Downloaded yoke-derive v0.8.2
-  Downloaded asn1-rs-impl v0.2.0
-  Downloaded enumflags2_derive v0.7.12
-  Downloaded getset v0.1.7
-  Downloaded heck v0.5.0
-  Downloaded writeable v0.6.4
-  Downloaded xz2 v0.1.7
-  Downloaded yasna v0.6.0
-  Downloaded yoke v0.8.3
-  Downloaded zerotrie v0.2.5
-  Downloaded anstream v1.0.0
   Downloaded arrayvec v0.7.8
-  Downloaded displaydoc v0.2.7
-  Downloaded find-msvc-tools v0.1.11
-  Downloaded libbz2-rs-sys v0.2.5
-  Downloaded litemap v0.8.3
-  Downloaded tower-layer v0.3.3
-  Downloaded assert_cmd v2.2.2
-  Downloaded hex v0.4.3
-  Downloaded hyper-rustls v0.27.9
-  Downloaded mio v1.2.2
-  Downloaded bit-vec v0.9.1
-  Downloaded derive_builder_core v0.20.2
-  Downloaded lzma-sys v0.1.20
-  Downloaded untrusted v0.9.0
-  Downloaded version_check v0.9.5
+  Downloaded clap v4.6.6
+  Downloaded colorchoice v1.0.5
+  Downloaded getrandom v0.2.17
+  Downloaded clap_lex v1.1.0
+  Downloaded cmake v0.1.58
+  Downloaded asn1-rs v0.7.2
   Downloaded bzip2 v0.6.1
   Downloaded cfg_aliases v0.2.2
-  Downloaded log v0.4.34
-  Downloaded zstd-safe v7.2.4
-  Downloaded zeroize_derive v1.5.0
-  Downloaded socket2 v0.6.5
   Downloaded chacha20 v0.10.2
-  Downloaded ipnet v2.12.1
-  Downloaded rand_core v0.10.1
-  Downloaded thiserror-impl v2.0.20
-  Downloaded colorchoice v1.0.5
-  Downloaded darling_macro v0.20.11
-  Downloaded futures-macro v0.3.34
-  Downloaded getrandom v0.4.3
-  Downloaded crypto-common v0.2.2
-  Downloaded untrusted v0.7.1
-  Downloaded ident_case v1.0.1
-  Downloaded idna_adapter v1.2.2
-  Downloaded lru-slab v0.1.2
-  Downloaded smallvec v1.15.2
-  Downloaded zerovec v0.11.8
   Downloaded const-oid v0.10.2
-  Downloaded fnv v1.0.7
-  Downloaded futures-task v0.3.34
-  Downloaded generic-array v0.14.7
-  Downloaded http-auth v0.1.10
-  Downloaded httparse v1.10.1
-  Downloaded jsonwebtoken v10.4.0
-  Downloaded pin-project-lite v0.2.17
-  Downloaded ryu v1.0.23
-  Downloaded tokio-util v0.7.19
-  Downloaded want v0.3.1
-  Downloaded x509-parser v0.18.1
-  Downloaded zerofrom v0.1.8
-  Downloaded base64 v0.22.1
-  Downloaded block-buffer v0.12.1
-  Downloaded cpufeatures v0.2.17
-  Downloaded cpufeatures v0.3.0
-  Downloaded data-encoding v2.11.1
-  Downloaded der-parser v10.0.0
-  Downloaded derive_builder_macro v0.20.2
-  Downloaded enumflags2 v0.7.12
-  Downloaded futures-io v0.3.34
-  Downloaded is_terminal_polyfill v1.70.2
-  Downloaded jobserver v0.1.35
-  Downloaded quinn v0.11.11
-  Downloaded rand v0.10.2
-  Downloaded tower-service v0.3.3
-  Downloaded try-lock v0.2.5
-  Downloaded digest v0.11.3
-  Downloaded http-body-util v0.1.5
-  Downloaded powerfmt v0.2.0
-  Downloaded thiserror v2.0.20
-  Downloaded utf8_iter v1.0.4
-  Downloaded deranged v0.5.8
-  Downloaded digest v0.10.7
-  Downloaded fs_extra v1.3.0
-  Downloaded num-integer v0.1.47
-  Downloaded sha2 v0.11.0
-  Downloaded time-core v0.1.9
-  Downloaded utf8parse v0.2.2
-  Downloaded wait-timeout v0.2.1
-  Downloaded cmake v0.1.58
-  Downloaded const_format_proc_macros v0.2.34
-  Downloaded dunce v1.0.5
-  Downloaded equivalent v1.0.2
-  Downloaded hybrid-array v0.4.14
-  Downloaded landlock v0.4.7
-  Downloaded rustc-hash v2.1.3
-  Downloaded slab v0.4.12
-  Downloaded clap v4.6.6
-  Downloaded clap_derive v4.6.4
-  Downloaded darling_core v0.20.11
-  Downloaded fastrand v2.5.0
-  Downloaded futures-channel v0.3.34
-  Downloaded getrandom v0.2.17
-  Downloaded http-body v1.1.0
-  Downloaded iana-time-zone v0.1.65
-  Downloaded icu_collections v2.3.0
-  Downloaded lazy_static v1.5.0
-  Downloaded openssl-probe v0.2.1
-  Downloaded redb v4.1.0
-  Downloaded rustls v0.23.43
-  Downloaded tower v0.5.3
-  Downloaded unicase v2.9.0
-  Downloaded asn1-rs v0.7.2
-  Downloaded darling v0.20.11
-  Downloaded icu_provider v2.3.1
-  Downloaded konst v0.2.20
-  Downloaded minimal-lexical v0.2.1
-  Downloaded pem v3.0.6
-  Downloaded rand_pcg v0.10.2
-  Downloaded strum v0.27.2
-  Downloaded tinyvec_macros v0.1.1
-  Downloaded toml_writer v1.1.2+spec-1.1.0
-  Downloaded tracing-attributes v0.1.31
-  Downloaded tracing-core v0.1.36
-  Downloaded unicode-xid v0.2.6
-  Downloaded zerofrom-derive v0.1.7
-  Downloaded zlib-rs v0.6.7
   Downloaded const_format v0.2.36
-  Downloaded derive_builder v0.20.2
-  Downloaded icu_locale_core v2.3.0
-  Downloaded icu_normalizer_data v2.3.0
-  Downloaded olpc-cjson v0.1.4
-  Downloaded predicates v3.1.4
-  Downloaded quinn-udp v0.5.15
-  Downloaded signature v2.2.0
-  Downloaded strsim v0.11.1
-  Downloaded synstructure v0.13.2
-  Downloaded termtree v0.5.1
-  Downloaded uuid v1.25.0
+  Downloaded block-buffer v0.12.1
+  Downloaded clap_builder v4.6.6
   Downloaded bytes v1.12.1
   Downloaded cc v1.4.4
-  Downloaded flate2 v1.1.10
-  Downloaded hyper-util v0.1.20
-  Downloaded icu_properties v2.3.0
-  Downloaded indexmap v2.14.0
-  Downloaded num-conv v0.2.2
+  Downloaded chrono v0.4.45
+  Downloaded clap_derive v4.6.4
+  Downloaded cpufeatures v0.2.17
+  Downloaded crypto-common v0.1.7
+  Downloaded crypto-common v0.2.2
+  Downloaded darling_macro v0.20.11
+  Downloaded data-encoding v2.11.1
+  Downloaded der-parser v10.0.0
+  Downloaded derive_builder_core v0.20.2
+  Downloaded displaydoc v0.2.7
+  Downloaded atomic-waker v1.1.2
+  Downloaded base64 v0.22.1
+  Downloaded const_format_proc_macros v0.2.34
+  Downloaded darling_core v0.20.11
+  Downloaded derive_builder_macro v0.20.2
+  Downloaded digest v0.10.7
+  Downloaded heck v0.5.0
+  Downloaded iana-time-zone v0.1.65
+  Downloaded cpufeatures v0.3.0
+  Downloaded find-msvc-tools v0.1.11
+  Downloaded futures-task v0.3.34
+  Downloaded generic-array v0.14.7
+  Downloaded equivalent v1.0.2
+  Downloaded http-body v1.1.0
+  Downloaded httparse v1.10.1
+  Downloaded difflib v0.4.0
+  Downloaded dunce v1.0.5
+  Downloaded enumflags2_derive v0.7.12
+  Downloaded futures-sink v0.3.34
+  Downloaded getset v0.1.7
+  Downloaded asn1-rs-impl v0.2.0
+  Downloaded sync_wrapper v1.0.2
+  Downloaded untrusted v0.7.1
+  Downloaded untrusted v0.9.0
+  Downloaded utf8_iter v1.0.4
+  Downloaded utf8parse v0.2.2
+  Downloaded zerofrom v0.1.8
+  Downloaded asn1-rs-derive v0.6.0
+  Downloaded enumflags2 v0.7.12
+  Downloaded fnv v1.0.7
+  Downloaded form_urlencoded v1.2.2
+  Downloaded fs_extra v1.3.0
+  Downloaded futures-core v0.3.34
+  Downloaded futures-io v0.3.34
+  Downloaded futures-macro v0.3.34
+  Downloaded hex v0.4.3
+  Downloaded ident_case v1.0.1
+  Downloaded idna_adapter v1.2.2
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded jobserver v0.1.35
+  Downloaded lazy_static v1.5.0
+  Downloaded percent-encoding v2.3.2
+  Downloaded pkg-config v0.3.34
+  Downloaded predicates-tree v1.0.13
+  Downloaded rand_core v0.6.4
+  Downloaded rustc-hash v2.1.3
   Downloaded serde_urlencoded v0.7.1
-  Downloaded subtle v2.6.1
-  Downloaded tokio-macros v2.7.2
-  Downloaded typenum v1.20.1
-  Downloaded http v1.5.0
-  Downloaded idna v1.1.0
-  Downloaded num-traits v0.2.19
-  Downloaded once_cell v1.21.4
-  Downloaded rustls-native-certs v0.8.4
+  Downloaded sha2 v0.10.9
   Downloaded shlex v2.0.1
-  Downloaded clap_builder v4.6.6
+  Downloaded signature v2.2.0
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded strsim v0.11.1
+  Downloaded strum v0.27.2
+  Downloaded strum_macros v0.27.2
+  Downloaded subtle v2.6.1
+  Downloaded tinyvec_macros v0.1.1
+  Downloaded tokio-macros v2.7.2
+  Downloaded unicode-xid v0.2.6
+  Downloaded writeable v0.6.4
+  Downloaded yoke-derive v0.8.2
+  Downloaded zerofrom-derive v0.1.7
+  Downloaded assert_cmd v2.2.2
+  Downloaded bit-vec v0.9.1
+  Downloaded block-buffer v0.10.4
+  Downloaded constant_time_eq v0.4.2
+  Downloaded darling v0.20.11
+  Downloaded deranged v0.5.8
+  Downloaded derive_builder v0.20.2
+  Downloaded digest v0.11.3
+  Downloaded fastrand v2.5.0
+  Downloaded futures-channel v0.3.34
+  Downloaded http v1.5.0
+  Downloaded http-body-util v0.1.5
+  Downloaded hybrid-array v0.4.14
+  Downloaded hyper-rustls v0.27.9
+  Downloaded icu_provider v2.3.1
+  Downloaded ipnet v2.12.1
+  Downloaded jsonwebtoken v10.4.0
+  Downloaded libbz2-rs-sys v0.2.5
+  Downloaded oid-registry v0.8.1
+  Downloaded pem v3.0.6
+  Downloaded pin-project-lite v0.2.17
+  Downloaded quinn-udp v0.5.15
+  Downloaded rustls-pki-types v1.15.1
+  Downloaded rustls-platform-verifier v0.7.0
+  Downloaded sha2 v0.11.0
+  Downloaded slab v0.4.12
+  Downloaded smallvec v1.15.2
+  Downloaded tokio-rustls v0.26.4
+  Downloaded url v2.5.8
+  Downloaded uuid v1.25.0
+  Downloaded yoke v0.8.3
+  Downloaded flate2 v1.1.10
+  Downloaded getrandom v0.4.3
+  Downloaded http-auth v0.1.10
+  Downloaded icu_collections v2.3.0
+  Downloaded icu_locale_core v2.3.0
+  Downloaded icu_normalizer_data v2.3.0
+  Downloaded icu_properties v2.3.0
+  Downloaded idna v1.1.0
+  Downloaded konst v0.2.20
+  Downloaded landlock v0.4.7
+  Downloaded once_cell v1.21.4
+  Downloaded openssl-probe v0.2.1
+  Downloaded predicates v3.1.4
+  Downloaded quinn v0.11.11
+  Downloaded socket2 v0.6.5
+  Downloaded tinyvec v1.12.0
+  Downloaded typenum v1.20.1
+  Downloaded unicode-normalization v0.1.25
   Downloaded futures-util v0.3.34
   Downloaded hashbrown v0.17.1
-  Downloaded icu_properties_data v2.3.0
-  Downloaded oci-spec v0.9.0
-  Downloaded ocirender v0.2.2
-  Downloaded pkg-config v0.3.34
-  Downloaded time v0.3.55
-  Downloaded unicode-normalization v0.1.25
   Downloaded hyper v1.11.1
-  Downloaded quinn-proto v0.11.17
-  Downloaded syn v2.0.119
-  Downloaded blake3 v1.8.7
-  Downloaded tower-http v0.6.11
-  Downloaded aws-lc-rs v1.18.0
-  Downloaded ring v0.17.14
-  Downloaded tokio v1.53.1
-  Downloaded chrono v0.4.45
-  Downloaded zstd-sys v2.0.16+zstd.1.5.7
-  Downloaded tracing v0.1.44
-  Downloaded icu_normalizer v2.3.0
-  Downloaded constant_time_eq v0.4.2
-  Downloaded url v2.5.8
-  Downloaded nix v0.31.3
-  Downloaded zerovec-derive v0.11.6
-  Downloaded zeroize v1.9.0
-  Downloaded rand_core v0.6.4
-  Downloaded predicates-tree v1.0.13
-  Downloaded rustls-webpki v0.103.15
-  Downloaded rustls-platform-verifier v0.7.0
-  Downloaded oid-registry v0.8.1
-  Downloaded reqwest v0.13.4
-  Downloaded rusticata-macros v4.1.0
-  Downloaded nom v7.1.3
-  Downloaded percent-encoding v2.3.2
-  Downloaded stable_deref_trait v1.2.1
-  Downloaded tokio-rustls v0.26.4
-  Downloaded time-macros v0.2.32
-  Downloaded num-bigint v0.4.8
-  Downloaded tinyvec v1.12.0
-  Downloaded zstd v0.13.3
+  Downloaded hyper-util v0.1.20
+  Downloaded icu_properties_data v2.3.0
+  Downloaded indexmap v2.14.0
+  Downloaded olpc-cjson v0.1.4
   Downloaded predicates-core v1.0.10
-  Downloaded sync_wrapper v1.0.2
-  Downloaded tempfile v3.27.0
-  Downloaded rustls-pki-types v1.15.1
-  Downloaded sha2 v0.10.9
-  Downloaded tinystr v0.8.4
-  Downloaded potential_utf v0.1.6
+  Downloaded rand_pcg v0.10.2
+  Downloaded zerovec-derive v0.11.6
+  Downloaded zstd v0.13.3
+  Downloaded aws-lc-rs v1.18.0
+  Downloaded blake3 v1.8.7
+  Downloaded konst_macro_rules v0.2.19
+  Downloaded quinn-proto v0.11.17
   Downloaded rcgen v0.14.9
-  Downloaded strum_macros v0.27.2
-  Downloaded aws-lc-sys v0.44.0
+  Downloaded syn v2.0.119
+  Downloaded zeroize_derive v1.5.0
+  Downloaded zerotrie v0.2.5
+  Downloaded zerovec v0.11.8
+  Downloaded litemap v0.8.3
+  Downloaded lru-slab v0.1.2
+  Downloaded num-conv v0.2.2
+  Downloaded powerfmt v0.2.0
+  Downloaded rusticata-macros v4.1.0
+  Downloaded tower-service v0.3.3
+  Downloaded try-lock v0.2.5
+  Downloaded num-integer v0.1.47
+  Downloaded potential_utf v0.1.6
+  Downloaded synstructure v0.13.2
+  Downloaded termtree v0.5.1
+  Downloaded time-core v0.1.9
+  Downloaded tower-layer v0.3.3
+  Downloaded minimal-lexical v0.2.1
+  Downloaded rand_core v0.10.1
+  Downloaded thiserror v2.0.20
+  Downloaded thiserror-impl v2.0.20
+  Downloaded time-macros v0.2.32
+  Downloaded toml_writer v1.1.2+spec-1.1.0
+  Downloaded version_check v0.9.5
+  Downloaded wait-timeout v0.2.1
+  Downloaded want v0.3.1
+  Downloaded zeroize v1.9.0
+  Downloaded zstd-safe v7.2.4
+  Downloaded log v0.4.34
+  Downloaded num-traits v0.2.19
+  Downloaded ocirender v0.2.2
+  Downloaded rustls-native-certs v0.8.4
+  Downloaded tempfile v3.27.0
+  Downloaded rand v0.10.2
+  Downloaded tinystr v0.8.4
+  Downloaded num-bigint v0.4.8
+  Downloaded unicase v2.9.0
+  Downloaded mio v1.2.2
+  Downloaded nom v7.1.3
+  Downloaded oci-spec v0.9.0
+  Downloaded ryu v1.0.23
+  Downloaded zlib-rs v0.6.7
+  Downloaded icu_normalizer v2.3.0
+  Downloaded tokio-util v0.7.19
+  Downloaded x509-parser v0.18.1
+  Downloaded xz2 v0.1.7
+  Downloaded tracing-attributes v0.1.31
+  Downloaded yasna v0.6.0
+  Downloaded time v0.3.55
+  Downloaded nix v0.31.3
+  Downloaded tracing-core v0.1.36
+  Downloaded rustls-webpki v0.103.15
+  Downloaded tokio v1.53.1
+  Downloaded redb v4.1.0
+  Downloaded lzma-sys v0.1.20
+  Downloaded reqwest v0.13.4
+  Downloaded tower v0.5.3
+  Downloaded tower-http v0.6.11
   Downloaded oci-client v0.17.0
-  Downloaded crypto-common v0.1.7
+  Downloaded rustls v0.23.43
+  Downloaded tracing v0.1.44
+  Downloaded zstd-sys v2.0.16+zstd.1.5.7
+  Downloaded ring v0.17.14
+  Downloaded aws-lc-sys v0.44.0
    Compiling proc-macro2 v1.0.107
    Compiling quote v1.0.47
    Compiling unicode-ident v1.0.24
@@ -245,28 +245,28 @@ info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by pass
    Compiling yoke-derive v0.8.2
    Compiling zerofrom v0.1.8
    Compiling cmake v0.1.58
-   Compiling stable_deref_trait v1.2.1
+   Compiling cpufeatures v0.3.0
    Compiling fs_extra v1.3.0
    Compiling dunce v1.0.5
-   Compiling cpufeatures v0.3.0
+   Compiling stable_deref_trait v1.2.1
    Compiling aws-lc-sys v0.44.0
    Compiling yoke v0.8.3
    Compiling zeroize_derive v1.5.0
    Compiling zeroize v1.9.0
    Compiling blake3 v1.8.7
    Compiling zerovec-derive v0.11.6
-   Compiling bytes v1.12.1
-   Compiling pin-project-lite v0.2.17
    Compiling once_cell v1.21.4
+   Compiling pin-project-lite v0.2.17
+   Compiling bytes v1.12.1
    Compiling zerovec v0.11.8
    Compiling displaydoc v0.2.7
    Compiling bitflags v2.13.1
-   Compiling arrayvec v0.7.8
    Compiling aws-lc-rs v1.18.0
+   Compiling arrayvec v0.7.8
    Compiling constant_time_eq v0.4.2
    Compiling uuid v1.25.0
-   Compiling typenum v1.20.1
    Compiling futures-core v0.3.34
+   Compiling typenum v1.20.1
    Compiling tinyvec_macros v0.1.1
    Compiling tinyvec v1.12.0
    Compiling socket2 v0.6.5
@@ -278,43 +278,43 @@ info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by pass
    Compiling giwri-core v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-core)
    Compiling tinystr v0.8.4
    Compiling rustls-pki-types v1.15.1
-   Compiling strsim v0.11.1
    Compiling litemap v0.8.3
-   Compiling winnow v1.0.4
+   Compiling strsim v0.11.1
    Compiling writeable v0.6.4
    Compiling smallvec v1.15.2
-   Compiling icu_locale_core v2.3.0
+   Compiling winnow v1.0.4
    Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling icu_locale_core v2.3.0
    Compiling zerotrie v0.2.5
    Compiling potential_utf v0.1.6
-   Compiling serde_spanned v1.1.1
    Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling serde_spanned v1.1.1
+   Compiling log v0.4.34
    Compiling icu_normalizer_data v2.3.0
+   Compiling rustix v1.1.4
+   Compiling toml_writer v1.1.2+spec-1.1.0
    Compiling utf8_iter v1.0.4
    Compiling icu_properties_data v2.3.0
-   Compiling toml_writer v1.1.2+spec-1.1.0
-   Compiling rustix v1.1.4
-   Compiling log v0.4.34
-   Compiling toml v1.1.4+spec-1.1.0
    Compiling icu_collections v2.3.0
+   Compiling toml v1.1.4+spec-1.1.0
    Compiling icu_provider v2.3.1
    Compiling http v1.5.0
-   Compiling percent-encoding v2.3.2
-   Compiling linux-raw-sys v0.12.1
-   Compiling fnv v1.0.7
-   Compiling ident_case v1.0.1
-   Compiling base64 v0.22.1
-   Compiling rustls v0.23.43
-   Compiling redb v4.1.0
    Compiling untrusted v0.9.0
+   Compiling ident_case v1.0.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling redb v4.1.0
+   Compiling percent-encoding v2.3.2
+   Compiling fnv v1.0.7
+   Compiling rustls v0.23.43
+   Compiling base64 v0.22.1
    Compiling darling_core v0.20.11
    Compiling http-body v1.1.0
    Compiling futures-macro v0.3.34
-   Compiling subtle v2.6.1
-   Compiling version_check v0.9.5
    Compiling thiserror v2.0.20
    Compiling httparse v1.10.1
    Compiling slab v0.4.12
+   Compiling version_check v0.9.5
+   Compiling subtle v2.6.1
    Compiling futures-task v0.3.34
    Compiling futures-util v0.3.34
    Compiling generic-array v0.14.7
@@ -337,17 +337,18 @@ info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by pass
    Compiling futures-channel v0.3.34
    Compiling tracing-core v0.1.36
    Compiling tracing-attributes v0.1.31
-   Compiling fastrand v2.5.0
-   Compiling heck v0.5.0
-   Compiling autocfg v1.5.1
-   Compiling atomic-waker v1.1.2
    Compiling openssl-probe v0.2.1
+   Compiling fastrand v2.5.0
    Compiling cfg_aliases v0.2.2
-   Compiling nix v0.31.3
-   Compiling rustls-native-certs v0.8.4
+   Compiling autocfg v1.5.1
+   Compiling rustls-webpki v0.103.15
+   Compiling atomic-waker v1.1.2
+   Compiling heck v0.5.0
    Compiling hyper v1.11.1
    Compiling num-traits v0.2.19
+   Compiling nix v0.31.3
    Compiling tempfile v3.27.0
+   Compiling rustls-native-certs v0.8.4
    Compiling tracing v0.1.44
    Compiling idna v1.1.0
    Compiling derive_builder_core v0.20.2
@@ -357,37 +358,36 @@ info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by pass
    Compiling sync_wrapper v1.0.2
    Compiling lzma-sys v0.1.20
    Compiling enumflags2_derive v0.7.12
-   Compiling rustls-webpki v0.103.15
-   Compiling unicode-xid v0.2.6
-   Compiling ipnet v2.12.1
-   Compiling const-oid v0.10.2
    Compiling konst_macro_rules v0.2.19
-   Compiling zstd-safe v7.2.4
    Compiling tower-layer v0.3.3
+   Compiling unicode-xid v0.2.6
+   Compiling const-oid v0.10.2
+   Compiling ipnet v2.12.1
+   Compiling zstd-safe v7.2.4
+   Compiling hyper-util v0.1.20
+   Compiling digest v0.11.3
+   Compiling const_format_proc_macros v0.2.34
    Compiling tower v0.5.3
    Compiling konst v0.2.20
-   Compiling digest v0.11.3
-   Compiling hyper-util v0.1.20
-   Compiling tokio-rustls v0.26.4
-   Compiling const_format_proc_macros v0.2.34
    Compiling enumflags2 v0.7.12
    Compiling derive_builder_macro v0.20.2
    Compiling url v2.5.8
+   Compiling tokio-rustls v0.26.4
    Compiling anyhow v1.0.104
+   Compiling futures-sink v0.3.34
    Compiling anstyle v1.0.14
    Compiling ryu v1.0.23
-   Compiling futures-sink v0.3.34
-   Compiling tokio-util v0.7.19
    Compiling serde_urlencoded v0.7.1
+   Compiling tokio-util v0.7.19
+   Compiling hyper-rustls v0.27.9
    Compiling tower-http v0.6.11
    Compiling derive_builder v0.20.2
    Compiling landlock v0.4.7
    Compiling const_format v0.2.36
-   Compiling hyper-rustls v0.27.9
-   Compiling rustls-platform-verifier v0.7.0
    Compiling sha2 v0.11.0
-   Compiling crypto-common v0.1.7
    Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling rustls-platform-verifier v0.7.0
    Compiling strum_macros v0.27.2
    Compiling regex v1.13.1
    Compiling http-body-util v0.1.5
@@ -395,49 +395,49 @@ info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by pass
    Compiling filetime v0.2.29
    Compiling getset v0.1.7
    Compiling libbz2-rs-sys v0.2.5
-   Compiling iana-time-zone v0.1.65
-   Compiling signature v2.2.0
-   Compiling zlib-rs v0.6.7
-   Compiling utf8parse v0.2.2
    Compiling strum v0.27.2
-   Compiling oci-spec v0.9.0
-   Compiling flate2 v1.1.10
+   Compiling zlib-rs v0.6.7
+   Compiling signature v2.2.0
+   Compiling iana-time-zone v0.1.65
+   Compiling utf8parse v0.2.2
    Compiling anstyle-parse v1.0.0
+   Compiling chrono v0.4.45
    Compiling jsonwebtoken v10.4.0
    Compiling bzip2 v0.6.1
-   Compiling chrono v0.4.45
+   Compiling oci-spec v0.9.0
+   Compiling flate2 v1.1.10
+   Compiling xz2 v0.1.7
    Compiling tar v0.4.46
    Compiling reqwest v0.13.4
-   Compiling xz2 v0.1.7
    Compiling digest v0.10.7
    Compiling zstd v0.13.3
    Compiling olpc-cjson v0.1.4
    Compiling http-auth v0.1.10
-   Compiling anstyle-query v1.1.5
-   Compiling deranged v0.5.8
-   Compiling lazy_static v1.5.0
-   Compiling cpufeatures v0.2.17
    Compiling num-conv v0.2.2
+   Compiling predicates-core v1.0.10
+   Compiling deranged v0.5.8
    Compiling colorchoice v1.0.5
-   Compiling unicase v2.9.0
+   Compiling powerfmt v0.2.0
+   Compiling anstyle-query v1.1.5
+   Compiling lazy_static v1.5.0
    Compiling is_terminal_polyfill v1.70.2
    Compiling time-core v0.1.9
    Compiling hex v0.4.3
-   Compiling predicates-core v1.0.10
-   Compiling powerfmt v0.2.0
-   Compiling time v0.3.55
-   Compiling oci-client v0.17.0
-   Compiling anstream v1.0.0
+   Compiling unicase v2.9.0
+   Compiling cpufeatures v0.2.17
    Compiling sha2 v0.10.9
+   Compiling oci-client v0.17.0
+   Compiling time v0.3.55
+   Compiling anstream v1.0.0
    Compiling ocirender v0.2.2
    Compiling giwri-sandbox v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-sandbox)
    Compiling giwri-history v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-history)
-   Compiling assert_cmd v2.2.2
    Compiling clap_lex v1.1.0
-   Compiling difflib v0.4.0
+   Compiling assert_cmd v2.2.2
    Compiling termtree v0.5.1
-   Compiling predicates-tree v1.0.13
+   Compiling difflib v0.4.0
    Compiling predicates v3.1.4
+   Compiling predicates-tree v1.0.13
    Compiling clap_builder v4.6.6
    Compiling yasna v0.6.0
    Compiling clap_derive v4.6.4
@@ -450,1671 +450,23 @@ info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by pass
    Compiling giwri-exec v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-exec)
    Compiling giwri-protocol v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-protocol)
    Compiling giwri-cli v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-cli)
-   Compiling giwri-fault v0.1.0 (/home/runner/work/giwri/giwri/crates/giwri-fault)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 51s
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_cli-7d7d07b2521189bb)
+error[E0505]: cannot move out of `plaintext` because it is borrowed
+    --> crates/giwri-exec/src/secret_resolution.rs:1805:44
+     |
+1714 |         let scan = |what: &str, bytes: &[u8]| {
+     |                    -------------------------- borrow of `plaintext` occurs here
+...
+1717 |                 !rendered.contains(&plaintext),
+     |                                     --------- borrow occurs due to use in closure
+...
+1805 |         assert_eq!(value, SecretValue::new(plaintext));
+     |                                            ^^^^^^^^^ move out of `plaintext` occurs here
+...
+1815 |             scan("a Debug rendering", rendered.as_bytes());
+     |             ---- borrow later used here
 
-running 271 tests
-test awaken_command::tests::a_broken_document_fails_before_any_execution ... ok
-test awaken_command::tests::a_bootstrap_runtime_resolution_failure_is_reported_distinctly ... ok
-test awaken_command::tests::a_collection_input_is_a_located_refusal ... ok
-test awaken_command::tests::a_declared_secret_resolves_through_the_secret_flag ... ok
-test awaken_command::tests::a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error ... ok
-test awaken_command::tests::a_downstream_consumer_of_a_failed_producer_is_skipped_not_attempted ... ok
-test awaken_command::tests::a_downstream_summon_may_read_a_file_kind_slot ... ok
-test awaken_command::tests::a_failing_command_is_reported_as_a_terminal_disposition_not_an_error ... ok
-test awaken_command::tests::a_helper_the_host_confines_is_selected_without_a_trust_warning ... ok
-test awaken_command::tests::a_failed_event_stream_write_fails_the_command ... ok
-test awaken_command::tests::a_malformed_secret_selection_is_a_located_refusal ... ok
-test awaken_command::tests::a_project_capture_input_is_a_located_refusal ... ok
-test awaken_command::tests::a_project_root_the_engine_cannot_write_beneath_reports_a_storage_error ... ok
-test awaken_command::tests::a_registry_the_engine_cannot_create_reports_its_own_storage_error ... ok
-test awaken_command::tests::a_shadowed_development_helper_appends_a_warning_before_probing ... ok
-test awaken_command::tests::a_sink_that_refuses_the_first_event_fails_the_invocation ... ok
-test awaken_command::tests::a_linear_ritual_resolves_every_summon_unsandboxed ... ok
-test awaken_command::tests::a_sink_that_refuses_the_skip_event_fails_the_invocation ... ok
-test awaken_command::tests::a_skip_with_no_event_sink_completes_without_a_stream ... ok
-test awaken_command::tests::a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved ... ok
-test awaken_command::tests::a_workspace_root_the_engine_cannot_create_beneath_reports_a_storage_error ... ok
-test awaken_command::tests::an_absent_helper_is_unavailability_with_no_trust_verdict ... ok
-test awaken_command::tests::an_authorization_failure_stops_the_waking_before_it_ever_runs ... ok
-test awaken_command::tests::a_sole_declared_entry_is_reported_even_when_none_was_selected ... ok
-test awaken_command::tests::an_edit_binding_with_no_base_fails_staging_rather_than_execution ... ok
-test awaken_command::tests::an_invalid_entry_name_is_a_located_error ... ok
-test awaken_command::tests::an_evidence_from_input_is_a_located_refusal ... ok
-test awaken_command::tests::an_unconfigured_declared_secret_never_launches ... ok
-test awaken_command::tests::an_unconfinable_helper_is_refused_when_packaged_and_warned_otherwise ... ok
-test awaken_command::tests::an_invocation_removes_its_workspace_whichever_way_it_ends ... ok
-test awaken_command::tests::an_underscore_bearing_variable_name_is_accepted_by_selection_parsing ... ok
-test awaken_command::tests::an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved ... ok
-test awaken_command::tests::an_unobserved_terminal_group_is_distinguished_from_an_authorization_failure ... ok
-test awaken_command::tests::an_unrecordable_resolved_input_set_stops_the_activation_before_authorization ... ok
-test awaken_command::tests::an_unresolvable_helper_is_refused_and_located_where_the_fault_is ... ok
-test awaken_command::tests::any_sandbox_delegates_kind_and_launch_to_the_selected_implementation ... ok
-test awaken_command::tests::an_unreadable_slot_after_a_real_process_is_reported_as_unobserved ... ok
-test awaken_command::tests::duplicate_entry_flags_are_reported_once_in_canonical_order ... ok
-test awaken_command::tests::contradicting_inputs_at_one_target_are_input_conflicted_not_an_error ... ok
-test awaken_command::tests::every_disposition_keyword_is_stable ... ok
-test awaken_command::tests::input_resolution_and_conflict_infrastructure_failures_map_to_stable_codes ... ok
-test awaken_command::tests::only_the_flag_selects_an_unsandboxed_run ... ok
-test awaken_command::tests::events_are_emitted_only_after_their_records_finalize ... ok
-test awaken_command::tests::resolve_inputs_itself_fails_when_a_broader_overlapping_tree_is_unavailable ... ok
-test awaken_command::tests::select_real_sandbox_chooses_by_availability_alone ... ok
-test awaken_command::tests::resolve_inputs_failing_inside_a_real_run_is_a_located_infrastructure_error ... ok
-test awaken_command::tests::the_attempt_and_execution_failure_surface_this_crate_never_calls_directly_still_works ... ok
-test awaken_command::tests::the_default_path_refuses_whether_the_helper_cannot_be_named_or_cannot_be_run ... ok
-test awaken_command::tests::traversal_errors_the_engine_itself_cannot_reach_still_map_to_stable_codes ... ok
-test awaken_command::tests::several_entries_require_explicit_selection ... ok
-test awaken_command::tests::without_unsandboxed_a_run_is_either_isolated_or_refused ... ok
-test capture_command::tests::a_capture_reports_a_human_summary ... ok
-test capture_command::tests::a_malformed_project_configuration_is_a_located_error ... ok
-test capture_command::tests::a_missing_project_configuration_is_a_located_error ... ok
-test capture_command::tests::a_narrowing_warning_is_collected_even_when_the_capture_itself_fails ... ok
-test capture_command::tests::a_project_root_the_engine_cannot_write_beneath_reports_a_storage_error ... ok
-test capture_command::tests::a_registry_the_engine_cannot_create_reports_its_own_storage_error ... ok
-test capture_command::tests::a_capture_reports_a_machine_envelope ... ok
-test capture_command::tests::every_capture_failure_kind_maps_to_a_stable_exec_error_kind ... ok
-test capture_command::tests::an_unreadable_project_entry_is_a_located_capture_observation_error ... ok
-test capture_warning_report::tests::an_effective_capture_reports_no_warnings ... ok
-test capture_warning_report::tests::each_useless_narrowing_becomes_a_coded_located_machine_warning ... ok
-test cli::tests::an_unknown_command_is_a_parse_error ... ok
-test cli::tests::awaken_json_and_events_both_parse_at_the_clap_level ... ok
-test cli::tests::awaken_parses_a_path_repeated_entries_and_the_unsandboxed_flag ... ok
-test cli::tests::awaken_parses_repeated_secret_selections ... ok
-test cli::tests::capture_parses_with_no_further_arguments ... ok
-test cli::tests::every_why_question_narrows_to_the_half_that_answers_it ... ok
-test cli::tests::init_parses_with_no_arguments_of_its_own ... ok
-test cli::tests::inspect_parses_a_flagged_file_and_a_project ... ok
-test cli::tests::json_may_follow_the_subcommand_because_it_is_a_global_flag ... ok
-test cli::tests::publish_parses_a_tree_digest_and_a_destination ... ok
-test cli::tests::ritual_import_requires_a_name_with_new_root ... ok
-test cli::tests::ritual_migrate_names_no_document ... ok
-test cli::tests::ritual_parses_every_action_shape ... ok
-test cli::tests::ritual_track_requires_a_name ... ok
-test cli::tests::the_about_text_names_both_halves_of_the_surface ... ok
-test cli::tests::validate_parses_a_positional_file_and_the_json_flag ... ok
-test cli::tests::why_parses_every_question_shape ... ok
-test capture_command::tests::two_captures_of_the_same_state_agree_on_the_tree ... ok
-test cli_error::tests::cli_errors_render_their_location_and_kind ... ok
-test cli_error::tests::every_cli_error_kind_has_a_stable_message ... ok
-test cli_error::tests::giwri_errors_delegate_location_and_display_to_every_layer ... ok
-test cli::tests::why_parses_every_recorded_history_question_without_a_document ... ok
-test document_loading::tests::a_lore_rejection_is_its_own_layer ... ok
-test document_loading::tests::a_graph_error_surfaces_as_a_graph_error ... ok
-test document_loading::tests::a_missing_file_is_a_located_cli_error ... ok
-test document_loading::tests::a_syntax_error_surfaces_as_a_definition_error ... ok
-test document_loading::tests::a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual ... ok
-test document_loading::tests::an_exec_rejection_is_its_own_layer ... ok
-test document_loading::tests::a_valid_document_loads_every_derived_fact ... ok
-test document_loading::tests::an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error ... ok
-test document_loading::tests::an_unrepresentable_domain_surfaces_as_a_normalization_error ... ok
-test document_loading::tests::an_unsatisfiable_routing_error_surfaces_through_the_cli_loader ... ok
-test document_loading::tests::file_args_resolve_exactly_one_source ... ok
-test error_code::tests::every_capture_warning_kind_has_a_stable_code ... ok
-test error_code::tests::every_cli_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_definition_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_entry_selection_and_dataflow_exec_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_execution_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_gather_shape_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_graph_shape_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_history_facade_kind_has_a_stable_code ... ok
-test error_code::tests::every_normalization_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_project_binding_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_recorded_history_question_exec_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_reference_resolution_graph_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_runtime_source_error_kind_has_a_stable_code ... ok
-test error_code::tests::every_secret_requirement_error_kind_has_a_stable_code ... ok
-test exec_error::tests::every_exec_error_kind_has_a_stable_message ... ok
-test exec_error::tests::every_recorded_history_exec_error_kind_has_a_stable_message ... ok
-test exec_error::tests::exec_errors_render_their_location_and_kind ... ok
-test exec_error::tests::no_operator_facing_string_recommends_the_deprecated_flag ... ok
-test exec_error::tests::the_sandbox_refusal_advice_no_longer_recommends_the_deprecated_flag ... ok
-test document_loading::tests::every_shipped_example_loads_at_the_current_schema ... ok
-test execute::tests::a_broken_document_fails_inspect_and_every_why_question ... ok
-test execute::tests::a_failed_validate_reports_a_machine_error_envelope_on_stdout_under_json ... ok
-test execute::tests::a_capture_warning_stays_visible_when_the_command_it_preceded_fails ... ok
-test execute::tests::a_failed_validate_reports_the_located_error_on_stderr ... ok
-test execute::tests::a_failure_with_no_warnings_carries_no_warnings_array ... ok
-test execute::tests::a_non_utf8_argument_is_a_located_usage_error_on_stderr ... ok
-test execute::tests::a_file_argument_usage_error_stays_a_stderr_diagnostic_under_json ... ok
-test execute::tests::a_shadowed_sandbox_helper_warns_on_stderr_and_rides_the_json_warnings_array ... ok
-test execute::tests::a_project_flag_is_validated_before_the_command_runs ... ok
-test execute::tests::a_useless_capture_narrowing_warns_on_stderr_and_still_succeeds ... ok
-test execute::tests::a_useless_capture_narrowing_rides_the_json_envelopes_warnings_array ... ok
-test execute::tests::a_valid_project_flag_lets_the_command_run ... ok
-test execute::tests::an_unknown_subcommand_is_a_usage_error_on_stderr ... ok
-test execute::tests::awaken_refuses_a_project_configuration_that_will_not_load ... ok
-test execute::tests::awaken_refuses_json_and_events_together_as_a_usage_error ... ok
-test execute::tests::an_effective_capture_narrowing_adds_no_warning_in_either_mode ... ok
-test execute::tests::awaken_reports_a_located_error_for_an_unreadable_document ... ok
-test execute::tests::awaken_reports_a_human_summary_and_exits_success ... ok
-test execute::tests::awaken_reports_a_machine_error_envelope_and_exits_failure_when_a_summon_does_not_resolve ... ok
-test execute::tests::awaken_streams_ndjson_events_and_ends_with_the_terminal_envelope ... ok
-test execute::tests::awaken_seeds_capture_warnings_from_the_project_root_configuration ... ok
-test execute::tests::awaken_without_capture_narrowing_runs_with_no_warnings ... ok
-test execute::tests::capture_reports_a_machine_error_envelope_when_the_project_is_not_initialized ... ok
-test execute::tests::capture_reports_a_human_summary_and_exits_success ... ok
-test execute::tests::capture_with_a_malformed_configuration_is_a_located_error_envelope ... ok
-test execute::tests::convert_argv_locates_the_first_non_utf8_argument_by_index ... ok
-test execute::tests::capture_surfaces_a_useless_narrowing_in_both_modes ... ok
-test execute::tests::init_writes_a_starter_and_reports_it_and_refuses_a_second_time ... ok
-test execute::tests::help_is_printed_to_stdout_and_exits_success ... ok
-test execute::tests::naming_the_document_both_ways_or_no_way_is_an_exit_2_usage_error ... ok
-test execute::tests::project_commands_refuse_an_uninitialized_explicit_root ... ok
-test execute::tests::publish_exits_failure_on_a_malformed_tree_digest ... ok
-test execute::tests::inspect_reports_a_table_and_a_machine_envelope ... ok
-test execute::tests::publish_exits_failure_when_the_destination_collides_without_erroring ... ok
-Static analysis of GIWRI Ritual documents, and the durable history of their definitions.
-
-Usage: giwri_cli-7d7d07b2521189bb [OPTIONS] <COMMAND>
-
-Commands:
-  init      Establish this directory as a project root: write a starter `giwri.toml` whose commented sections document the configuration surface in place. Never overwrites an existing configuration. Every project-state command requires an initialized root; within one, the engine substrate and definition history come into being on their own first use
-  validate  Parse and graph-validate a Ritual root document
-  inspect   Report the static plan, derived edges, and wiring of a Ritual root document
-  why       Explain why a fact holds: a static fact about a Ritual root document, or a recorded execution fact of the project's durable history
-  ritual    Tracked-Ritual definition history: registration, status, revision creation, and auditing the store that keeps it. Unstable, like the rest of this CLI surface
-  awaken    Parse, validate, and execute a Ritual root document's declared entries against the project's engine substrate
-  capture   Preserve the mutable project root's current state as one immutable, durably recorded observation
-  publish   Apply an already-preserved immutable tree to an external mutable filesystem in safe, create-only mode
-  help      Print this message or the help of the given subcommand(s)
-
-Options:
-      --json               Emit a machine-readable `MachineEnvelope`/`MachineErrorEnvelope` on stdout instead of a human-readable report
-      --project <PROJECT>  For `validate`/`inspect` and the static `why` questions: the tracked `giwri.toml` project configuration file, parsed and validated when given (V1 static analysis of a Ritual document does not otherwise depend on it). For `ritual`, `awaken`, `capture`, `publish`, and the recorded-history `why` questions: the initialized project root the engine substrate is rooted under. Given, it must itself be initialized (`giwri init`); omitted, the nearest initialized ancestor of the working directory is used — this flag names a different kind of thing for those. For `init`: the directory to establish, the working directory by default
-  -h, --help               Print help (see more with '--help')
-  -V, --version            Print version
-test execute::tests::run_delegates_to_execute_against_the_real_process_arguments_and_streams ... ok
-test execute::tests::publish_reports_a_human_summary_and_exits_success_when_created ... ok
-test execute::tests::valid_utf8_os_args_run_normally_through_run_os ... ok
-test execute::tests::validate_reports_a_human_summary_on_success ... ok
-test execute::tests::validate_reports_a_machine_envelope_under_json ... ok
-test execute::tests::why_edge_reports_a_located_error_for_an_unknown_name ... ok
-test execute::tests::why_edge_summon_and_skipped_if_all_report_successfully ... ok
-test execute::tests::why_over_recorded_facts_answers_through_the_command_surface ... ok
-test execute::tests::why_over_recorded_execution_facts_reports_through_the_ordinary_envelopes ... ok
-test identity_payload::tests::identity_payload_renders_present_and_absent_digests ... ok
-test init_command::tests::a_dangling_configuration_symlink_is_refused_without_following_it ... ok
-test init_command::tests::a_missing_project_root_is_a_located_refusal ... ok
-test init_command::tests::a_nameless_root_still_names_its_project ... ok
-test init_command::tests::a_newline_bearing_name_is_escaped ... ok
-test execute::tests::why_summon_and_skipped_if_report_located_errors_for_unknown_names ... ok
-test init_command::tests::a_quote_bearing_directory_name_escapes_into_valid_toml ... ok
-test init_command::tests::an_unwritable_root_is_a_located_refusal ... ok
-test init_command::tests::every_control_escape_form_round_trips ... ok
-test init_command::tests::init_refuses_to_reinitialize ... ok
-test init_command::tests::init_still_refuses_a_plain_existing_configuration ... ok
-test init_command::tests::init_writes_the_starter_and_reports_it ... ok
-test init_command::tests::the_commented_capture_options_uncomment_into_a_valid_configuration ... ok
-test init_command::tests::the_json_payload_names_the_project_and_the_file ... ok
-test init_command::tests::the_starter_configuration_parses_at_the_current_schema ... ok
-test inspect_command::tests::a_minimal_ritual_renders_with_no_wiring_section_and_no_optional_digests ... ok
-test inspect_command::tests::the_entry_and_template_markers_render_on_the_rows_that_carry_them ... ok
-test inspect_command::tests::the_rendered_table_names_every_summon_edge_and_digest ... ok
-test project_resolution::tests::a_nested_project_shadows_its_enclosing_one ... ok
-test inspect_command::tests::the_worked_examples_payload_lists_every_domain ... ok
-test project_resolution::tests::an_explicit_missing_root_is_the_existing_refusal ... ok
-test project_resolution::tests::an_explicit_initialized_root_resolves_to_itself_absolutely ... ok
-test project_resolution::tests::an_explicit_uninitialized_root_is_a_located_refusal_naming_init ... ok
-test provenance::tests::the_recorded_authority_is_an_unknown_direct_cli_invocation ... ok
-test project_resolution::tests::the_walk_finds_the_nearest_initialized_ancestor ... ok
-test publish_command::tests::a_destination_whose_parent_cannot_be_inspected_reports_a_publish_failure ... ok
-test publish_command::tests::a_malformed_tree_digest_is_a_located_error ... ok
-test publish_command::tests::a_destination_the_engine_cannot_write_beneath_is_reported_as_a_partial_attempt ... ok
-test publish_command::tests::a_project_root_the_engine_cannot_write_beneath_reports_a_storage_error ... ok
-test publish_command::tests::every_publish_failure_kind_maps_to_a_stable_exec_error_kind ... ok
-test publish_command::tests::a_registry_the_engine_cannot_create_reports_its_own_storage_error ... ok
-test publish_command::tests::publishing_into_an_empty_destination_creates_every_path ... ok
-test publish_command::tests::publishing_over_an_occupied_destination_refuses_the_collision ... ok
-test publish_command::tests::publishing_over_an_occupied_destination_reports_a_human_refusal_summary ... ok
-test ritual_command::tests::a_binding_naming_a_history_this_project_does_not_hold_is_refused ... ok
-test ritual_command::tests::a_document_outside_the_project_has_no_portable_path_to_track_it_under ... ok
-test ritual_command::tests::a_malformed_project_configuration_is_reported_as_the_definition_error_it_is ... ok
-test ritual_command::tests::a_path_spelled_with_a_parent_component_resolves_before_it_is_tracked ... ok
-test ritual_command::tests::a_binding_without_a_continuation_can_still_preserve_but_not_record ... ok
-test ritual_command::tests::a_ritual_with_every_optional_domain_reports_every_identity ... ok
-test ritual_command::tests::a_snapshot_preserves_an_unresolved_revision_without_selecting_it ... ok
-test ritual_command::tests::a_snapshot_with_nothing_known_about_its_provenance_still_renders ... ok
-test ritual_command::tests::a_stale_expectation_records_the_revision_and_refuses_only_the_selection ... ok
-test ritual_command::tests::a_tracked_lifecycle_exercises_clean_textual_and_semantic_divergence ... ok
-test ritual_command::tests::an_expectation_that_names_nothing_this_bloodline_selected_is_refused ... ok
-test ritual_command::tests::an_accepted_stale_expectation_leaves_the_bloodline_with_rival_scions ... ok
-test ritual_command::tests::an_import_that_establishes_a_new_root_still_checks_the_name_it_was_given ... ok
-test ritual_command::tests::an_unbound_path_reports_content_correspondence_rather_than_failing ... ok
-test ritual_command::tests::arguments_that_cannot_be_resolved_are_refused_before_the_substrate_is_touched ... ok
-test ritual_command::tests::commands_that_need_a_project_refuse_one_that_is_not_there ... ok
-test ritual_command::tests::an_import_reports_correspondence_or_establishes_a_new_history ... ok
-test ritual_command::tests::every_report_state_the_facade_can_return_renders ... ok
-test ritual_command::tests::every_report_payload_round_trips_and_renders ... ok
-test ritual_command::tests::migrate_reports_an_absent_retired_layout_rather_than_assuming_one ... ok
-test ritual_command::tests::omitting_the_project_root_means_the_nearest_initialized_ancestor ... ok
-test ritual_command::tests::migrate_records_an_equivalent_history_from_a_retired_layout ... ok
-test ritual_command::tests::recording_and_snapshotting_require_a_declared_binding ... ok
-test ritual_command::tests::the_project_root_itself_has_no_portable_tracked_path ... ok
-test ritual_command::tests::tracking_and_recording_refuse_a_ritual_whose_graph_is_invalid ... ok
-test ritual_command::tests::recording_identical_content_must_be_deliberate ... ok
-test ritual_command::tests::tracking_establishes_a_history_and_reports_the_binding_to_declare ... ok
-test sandbox_warning_report::tests::a_shadowed_helper_becomes_a_coded_located_machine_warning ... ok
-test validate_command::tests::a_minimal_ritual_reports_zero_edges ... ok
-test validate_command::tests::the_worked_examples_payload_reports_every_derived_count ... ok
-test why_command::tests::a_declared_entry_witnesses_itself ... ok
-test why_command::tests::a_downstream_summon_witnesses_a_chain_from_an_entry ... ok
-test why_command::tests::a_template_answer_renders_its_structural_activation_rather_than_a_predecessor_row ... ok
-test ritual_command::tests::verify_reports_what_it_found_and_its_verdict_is_the_exit_code ... ok
-test why_command::tests::a_template_is_answered_by_the_expansion_site_that_activates_it ... ok
-test why_command::tests::a_template_witnesses_a_chain_through_expansion_wiring ... ok
-test why_command::tests::an_after_only_edge_with_an_explicit_empty_policy_cites_only_the_after_declaration ... ok
-test why_command::tests::a_value_edge_cites_its_input_entry ... ok
-test why_command::tests::an_after_only_edge_with_no_declared_policy_also_cites_the_settled_default ... ok
-test why_command::tests::an_entry_with_no_predecessors_has_an_empty_skipped_if_answer ... ok
-test why_command::tests::an_evidence_edge_names_its_evidence_source ... ok
-test why_command::tests::an_order_only_edge_cites_its_policy_successor ... ok
-test why_command::tests::edge_answers_render_their_order_only_marker_and_reasons ... ok
-test why_command::tests::skipped_if_answers_render_every_predecessor_and_the_no_predecessor_case ... ok
-test why_command::tests::skipped_if_reports_every_predecessors_disposition_routing ... ok
-test why_command::tests::summon_answers_render_entry_witness_and_template_status ... ok
-test why_command::tests::unknown_edge_endpoints_are_located_errors ... ok
-test why_command::tests::unknown_summon_names_are_located_errors ... ok
-test why_execution_command::tests::a_contract_failure_renders_every_declared_slot_satisfied_or_not ... ok
-test why_execution_command::tests::a_multi_attempt_activation_reports_every_attempt_with_its_ordinal ... ok
-test why_execution_command::tests::a_resolved_activation_reports_its_row_its_attempts_and_its_resolution ... ok
-test why_execution_command::tests::a_resolved_waking_renders_its_summon_envelope_inputs_and_terminal_facts ... ok
-test why_execution_command::tests::a_resolved_runtime_resolution_with_a_strong_identity_renders_it ... ok
-test why_execution_command::tests::a_runtime_resolution_question_locates_malformed_unknown_and_wrong_family_identities ... ok
-test why_execution_command::tests::a_runtime_resolution_failure_answers_distinctly_with_no_waking ... ok
-test why_execution_command::tests::a_waking_explanation_never_describes_a_later_publication ... ok
-test why_execution_command::tests::a_waking_joined_against_a_failed_runtime_resolution_result_still_renders_truthfully ... ok
-test why_execution_command::tests::a_waking_renders_the_runtime_it_actually_used_and_the_weak_warning ... ok
-test why_execution_command::tests::a_waking_reports_its_secret_requirements_without_values ... ok
-test why_execution_command::tests::an_attempt_that_never_reported_is_rendered_as_potentially_executed ... ok
-test why_execution_command::tests::an_engine_substrate_that_cannot_be_opened_is_a_located_error ... ok
-test why_execution_command::tests::an_entry_waking_renders_a_recorded_set_that_routes_no_value ... ok
-test why_execution_command::tests::an_identity_of_the_other_family_is_a_distinct_located_error ... ok
-test why_execution_command::tests::an_input_conflicted_activation_renders_its_whole_deterministic_witness ... ok
-test why_execution_command::tests::an_unconfigured_secret_renders_as_never_launched ... ok
-test why_execution_command::tests::an_undecodable_runtime_resolution_result_is_a_located_error ... ok
-test why_execution_command::tests::an_unreadable_identity_is_a_located_error_for_every_question ... ok
-test why_execution_command::tests::an_unrecorded_identity_is_a_located_error_naming_the_family_asked_about ... ok
-test why_execution_command::tests::an_unsafe_ambiguous_attempt_reports_a_blocked_replay ... ok
-test why_execution_command::tests::asking_for_a_conflict_an_activation_never_had_names_the_row_it_is_on ... ok
-test why_execution_command::tests::each_oci_refusal_code_renders_a_useful_explanation ... ok
-test why_execution_command::tests::every_question_answers_through_the_command_surface_in_both_modes ... ok
-test why_execution_command::tests::every_recorded_question_locates_its_own_rejections ... ok
-test why_execution_command::tests::history_that_verifies_no_longer_answers_no_question_at_all ... ok
-test why_execution_command::tests::oci_realization_provenance_renders_with_the_real_field_names_and_no_credential_text ... ok
-test why_execution_command::tests::recorded_history_that_cannot_be_read_is_a_located_error ... ok
-test why_execution_command::tests::the_weak_warning_is_present_only_for_the_unsandboxed_realization ... ok
-test why_execution_command::tests::a_timeout_renders_its_registered_detail_code ... ok
-test why_execution_command::tests::two_wakings_render_different_oci_digests_for_one_mutable_authored_source ... ok
-
-test result: ok. 271 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.69s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_core-5b7df160c8f97bd4)
-
-running 65 tests
-test authority::tests::authority_classes_are_explicit_and_serializable ... ok
-test authority::tests::authority_target_class_agrees_with_the_engine_private_root ... ok
-test authority::tests::engine_private_paths_are_not_delegable ... ok
-test authority::tests::reserved_namespaces_have_stable_machine_names ... ok
-test authority::tests::workflow_bindings_refuse_engine_reserved_paths ... ok
-test authority::tests::workflow_bindings_reject_every_reserved_namespace ... ok
-test digest::tests::digest_errors_are_precise ... ok
-test digest::tests::digests_serialize_as_rendered_strings ... ok
-test digest::tests::equal_bytes_in_different_domains_never_collide ... ok
-test digest::tests::equal_canonical_content_converges_in_one_domain ... ok
-test digest::tests::parsing_rejects_each_malformation_precisely ... ok
-test digest::tests::every_domain_renders_its_stable_name_and_context ... ok
-test digest::tests::rendering_and_parsing_round_trip ... ok
-test digest::tests::verification_distinguishes_convergence_from_integrity_failure ... ok
-test error::tests::binding_errors_are_stable_and_coded ... ok
-test error::tests::error_codes_have_stable_machine_names ... ok
-test identity::tests::deserialization_rejects_noncanonical_ids ... ok
-test identity::tests::id_errors_are_precise ... ok
-test identity::tests::typed_ids_reserve_distinct_namespaces_and_serialize_transparently ... ok
-test observation::tests::copied_observations_retain_identity_exactly ... ok
-test observation::tests::every_reserved_observation_namespace_generates_version_7 ... ok
-test observation::tests::independent_generation_never_collides ... ok
-test observation::tests::observation_id_errors_are_precise ... ok
-test observation::tests::observation_ids_serialize_as_canonical_uuid_strings ... ok
-test observation::tests::parsing_rejects_malformed_and_wrong_version_identities ... ok
-test path::tests::deserialization_cannot_bypass_path_validation ... ok
-test path::tests::logical_paths_are_relative_portable_and_canonical ... ok
-test path::tests::path_error_messages_are_stable ... ok
-test principal::tests::authority_context_keeps_every_provenance_dimension_independent ... ok
-test observation::tests::generated_identities_are_time_prefix_sortable ... ok
-test principal::tests::configured_and_selected_profiles_are_asserted_unless_authenticated ... ok
-test principal::tests::invocation_causes_keep_direct_and_workflow_context_distinct ... ok
-test principal::tests::operation_messages_are_immutable_explanatory_text ... ok
-test principal::tests::principal_kinds_have_stable_keywords_and_exclude_transport ... ok
-test principal::tests::principal_references_carry_optional_scoped_identity_and_label ... ok
-test principal::tests::principal_selection_precedence_is_total_over_its_candidates ... ok
-test principal::tests::selection_sources_and_assurance_have_stable_keywords ... ok
-test record::tests::record_identities_pair_kind_and_uuid_in_one_canonical_form ... ok
-test record::tests::every_reserved_observation_identity_has_a_registry_standing ... ok
-test record::tests::record_identities_require_version_7_uuids ... ok
-test record::tests::record_identity_errors_are_precise ... ok
-test record::tests::record_identity_parsing_rejects_malformed_input ... ok
-test record::tests::unknown_record_keywords_are_rejected ... ok
-test record::tests::record_kinds_are_a_closed_set_with_stable_keywords ... ok
-test time::tests::clock_quality_variants_have_stable_keywords ... ok
-test time::tests::durations_persist_elapsed_milliseconds_only ... ok
-test time::tests::timestamps_carry_no_ordering_authority ... ok
-test time::tests::timestamps_record_wall_clock_milliseconds_and_self_reported_quality ... ok
-test time::tests::wall_clock_readings_convert_on_both_sides_of_the_epoch ... ok
-test tree::tests::a_child_digest_must_belong_to_its_kinds_domain ... ok
-test tree::tests::a_forged_cyclic_closure_fails_closed_instead_of_looping ... ok
-test tree::tests::a_name_needing_json_escapes_escapes_minimally ... ok
-test tree::tests::a_path_deeper_than_the_ceiling_fails_closed ... ok
-test tree::tests::a_symlink_child_digests_its_raw_target_bytes ... ok
-test tree::tests::entry_kinds_render_their_frozen_keywords ... ok
-test tree::tests::entry_names_must_be_able_to_name_a_filesystem_entry ... ok
-test tree::tests::entry_order_is_bytewise_not_utf16_or_naive ... ok
-test tree::tests::reordered_and_duplicated_entries_are_rejected_rather_than_normalized ... ok
-test tree::tests::resolve_walks_subtrees_by_digest_without_copying_them ... ok
-test tree::tests::the_digest_changes_when_any_name_kind_or_child_changes ... ok
-test tree::tests::the_empty_tree_is_a_valid_record_with_a_pinned_identity ... ok
-test tree::tests::the_nested_tree_carries_its_subtree_digest_verbatim ... ok
-test tree::tests::the_small_tree_encodes_to_exactly_these_bytes ... ok
-test tree::tests::tree_error_messages_are_stable_and_coded ... ok
-test time::tests::duration_measurement_survives_wall_clock_adjustment ... ok
-
-test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_definition-744c4f19e7ad36df)
-
-running 250 tests
-test authored_duration::tests::a_multibyte_suffix_is_an_unknown_unit_rather_than_a_panic ... ok
-test authored_duration::tests::an_authored_duration_is_a_positive_count_of_one_unit ... ok
-test authored_duration::tests::equal_seconds_written_in_different_units_stay_distinct ... ok
-test authored_duration::tests::every_duration_rejection_has_a_stable_message ... ok
-test authored_duration::tests::every_unit_round_trips_its_authored_suffix_and_its_seconds ... ok
-test authored_duration::tests::every_way_of_not_being_a_duration_is_named_individually ... ok
-test authored_duration::tests::rendering_reproduces_the_accepted_text_exactly ... ok
-test authority_envelope::tests::a_reading_no_jcs_number_represents_is_refused_rather_than_rounded ... ok
-test authority_envelope::tests::every_vocabulary_variant_has_a_spelling ... ok
-test authority_envelope::tests::absent_dimensions_are_missing_members_rather_than_empty_ones ... ok
-test authority_envelope::tests::the_narrow_envelope_is_pinned_to_exactly_these_bytes ... ok
-test authority_envelope::tests::the_envelope_is_a_function_of_the_context_alone ... ok
-test canonical_json::parse_tests::a_malformed_document_renders_what_was_wrong ... ok
-test canonical_json::parse_tests::a_parsed_value_answers_whether_it_is_a_boolean ... ok
-test canonical_json::parse_tests::a_parsed_value_answers_whether_it_is_an_array_or_an_object ... ok
-test canonical_json::parse_tests::a_saturating_integer_clamps_into_the_range_jcs_represents_exactly ... ok
-test canonical_json::parse_tests::a_repeated_member_name_is_refused_rather_than_resolved ... ok
-test canonical_json::parse_tests::an_integer_too_large_for_a_double_is_refused_rather_than_rounded ... ok
-test canonical_json::parse_tests::bytes_that_are_not_json_at_all_are_refused_with_what_the_scanner_said ... ok
-test canonical_json::parse_tests::every_json_value_kind_reads_into_its_canonical_form ... ok
-test canonical_json::parse_tests::only_one_document_is_read_and_trailing_content_is_refused ... ok
-test canonical_json::parse_tests::the_visitor_states_what_it_accepts ... ok
-test canonical_json::tests::array_element_order_is_never_changed ... ok
-test canonical_json::tests::construction_refuses_every_value_the_rfc_cannot_encode ... ok
-test canonical_json::tests::integral_answers_only_within_the_exact_integer_range ... ok
-test canonical_json::tests::nested_and_empty_structures_encode_without_whitespace ... ok
-test canonical_json::tests::object_of_distinct_members_refuses_a_duplicate_name - should panic ... ok
-test canonical_json::tests::strings_escape_exactly_the_characters_the_rfc_names ... ok
-test canonical_json::tests::number_serialization_covers_every_notation_boundary ... ok
-test canonical_json::tests::the_integer_fast_path_answers_what_the_exact_expansion_would ... ok
-test canonical_json::tests::the_rfc_8785_sorting_vector_orders_by_utf16_code_units ... ok
-test canonical_json::tests::the_rfc_8785_worked_example_produces_the_published_bytes ... ok
-test document::tests::a_schema_version_is_three_decimal_components_and_nothing_else ... ok
-test document::tests::authoring_style_does_not_change_the_parsed_structure ... ok
-test document::tests::document_syntax_errors_are_reported_as_toml_errors ... ok
-test document::tests::duplicate_constructs_are_rejected_by_the_keyed_table_form ... ok
-test canonical_json::tests::the_rfc_8785_appendix_b_number_samples_serialize_exactly ... ok
-test document::tests::every_schema_version_rejection_has_a_stable_message ... ok
-test document::tests::optional_domains_are_absent_rather_than_defaulted ... ok
-test document::tests::the_accepted_version_is_the_one_constant_rather_than_any_row_of_the_table ... ok
-test document::tests::the_ritual_domain_is_required_and_the_others_must_be_tables ... ok
-test document::tests::the_schema_table_pins_what_each_authored_version_selects ... ok
-test document::tests::the_schema_version_is_required_typed_and_pinned ... ok
-test document::tests::the_worked_example_declares_its_authority_on_named_runtimes ... ok
-test document::tests::parsed_documents_are_plain_comparable_values ... ok
-test document::tests::the_worked_example_maps_expansions_gathers_and_the_other_domains ... ok
-test document::tests::the_worked_example_parses_into_three_separate_domains ... ok
-test document::tests::unknown_top_level_keys_are_rejected ... ok
-test document_identity::tests::a_fault_overlay_with_no_canonical_form_refuses_to_produce_an_identity ... ok
-test document_identity::tests::a_metadata_only_edit_leaves_the_ritual_identity_untouched ... ok
-test document_identity::tests::a_ritual_edit_leaves_the_metadata_identity_untouched ... ok
-test document_identity::tests::authoring_style_changes_the_snapshot_but_not_the_normalized_identity ... ok
-test document_identity::tests::an_absent_domain_has_no_identity_and_a_faulted_one_is_separate ... ok
-test document_identity::tests::identities_are_plain_comparable_values ... ok
-test document_identity::tests::text_that_is_not_a_document_and_a_domain_with_no_canonical_form_have_no_identity ... ok
-test document_identity::tests::the_worked_example_pins_the_canonical_record_layout ... ok
-test document_normalization::tests::a_fault_overlay_records_its_version_seed_derivation_and_sorted_rules ... ok
-test document_normalization::tests::a_fully_declared_summon_records_every_authored_key ... ok
-test document_normalization::tests::a_minimal_ritual_records_the_schema_and_nothing_undeclared ... ok
-test document_normalization::tests::a_ritual_declaring_neither_env_nor_secrets_records_no_member_for_either ... ok
-test document_identity::tests::computing_an_identity_yields_the_parse_it_was_taken_over ... ok
-test document_normalization::tests::an_unmoved_domain_records_its_own_version_across_an_authored_bump ... ok
-test document_normalization::tests::metadata_is_preserved_faithfully_under_its_own_member ... ok
-test document_normalization::tests::an_explicit_default_is_recorded_and_an_omitted_field_is_absent ... ok
-test document_normalization::tests::metadata_values_without_a_canonical_json_form_are_refused_and_located ... ok
-test document_normalization::tests::runtime_env_is_a_keyed_map_absent_when_omitted ... ok
-test document_normalization::tests::runtime_secret_requirements_record_reference_and_delivery_as_a_set ... ok
-test elaborated_graph::tests::a_minimal_ritual_records_resolved_defaults_rather_than_absence ... ok
-test document_normalization::tests::set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not ... ok
-test elaborated_graph::tests::a_wired_pair_elaborates_its_edge_with_no_kind_discriminator ... ok
-test elaborated_graph::tests::an_explicit_default_and_an_omitted_field_elaborate_identically ... ok
-test elaborated_graph::tests::an_order_only_edge_elaborates_with_an_empty_binding_list ... ok
-test elaborated_graph::tests::authoring_style_never_reaches_the_elaborated_identity ... ok
-test elaborated_graph::tests::edge_bindings_are_a_canonical_set_independent_of_authored_order ... ok
-test elaborated_graph::tests::ambiguous_retry_elaborates_to_its_effective_value_however_it_was_reached ... ok
-test elaborated_graph::tests::every_summon_resolves_to_exactly_one_declared_runtime ... ok
-test elaborated_graph::tests::two_spellings_of_one_node_elaborate_identically_and_normalize_apart ... ok
-test error::tests::errors_render_their_location_and_kind ... ok
-test error::tests::every_construct_rule_error_kind_has_a_stable_message ... ok
-test error::tests::every_project_binding_error_kind_has_a_stable_message ... ok
-test error::tests::every_secret_requirement_error_kind_has_a_stable_message ... ok
-test error::tests::every_shape_error_kind_has_a_stable_message ... ok
-test fault_overlay::tests::a_rule_targets_the_wakings_of_a_declared_summon ... ok
-test fault_overlay::tests::a_summon_carries_at_most_one_fault_rule ... ok
-test elaborated_graph::tests::the_worked_example_records_expansion_and_gather_wiring ... ok
-test fault_overlay::tests::an_overlay_without_rules_is_a_declared_but_inert_overlay ... ok
-test fault_overlay::tests::an_overlay_carries_its_seed_derivation_and_rules ... ok
-test fault_overlay::tests::overlay_seeds_are_required_and_the_table_is_closed ... ok
-test fault_overlay::tests::overlay_keys_are_typed_and_located ... ok
-test fault_overlay::tests::rules_are_typed_targeted_and_probabilistic ... ok
-test graph::structural::tests::a_dependency_cycle_is_a_chant_circle_with_a_witness_path ... ok
-test graph::structural::tests::a_derived_edges_producer_is_a_summon_or_a_gather ... ok
-test graph::structural::tests::a_failure_successor_binds_the_triggering_wakings_evidence ... ok
-test graph::structural::tests::a_fresh_namespace_may_not_host_an_edit_that_needs_inherited_content ... ok
-test graph::structural::tests::a_gather_may_not_stand_where_a_summon_routes_activation ... ok
-test graph::structural::tests::a_gather_names_its_expansion_and_a_slot_of_that_expansions_template ... ok
-test graph::structural::tests::a_root_that_declares_no_entry_role_is_never_silently_accepted ... ok
-test graph::structural::tests::a_scope_holds_its_declared_descendants_whichever_way_it_is_spelled ... ok
-test graph::structural::tests::a_template_is_activated_by_expansion_membership_only ... ok
-test graph::structural::tests::a_template_may_not_also_be_a_declared_entry ... ok
-test graph::structural::tests::a_template_may_not_be_routed_into_by_any_derived_edge ... ok
-test graph::structural::tests::a_wired_pair_derives_one_value_edge_and_the_default_policy ... ok
-test graph::structural::tests::activation_routing_may_only_name_declared_summons ... ok
-test graph::structural::tests::an_entry_may_not_wait_on_a_predecessor ... ok
-test graph::structural::tests::an_expansion_maps_a_declared_summon_over_a_declared_collection ... ok
-test graph::structural::tests::an_expansion_site_is_wiring_rather_than_a_value_producer ... ok
-test graph::structural::tests::an_explicit_policy_is_deduplicated_and_absent_classes_activate_nothing ... ok
-test graph::structural::tests::an_input_target_names_one_node_however_it_is_spelled ... ok
-test graph::structural::tests::duplicate_inputs_are_rejected_but_distinct_sources_may_assert_one_node ... ok
-test graph::structural::tests::equal_scopes_compose_only_when_the_algebra_defines_a_join ... ok
-test graph::structural::tests::every_input_reference_must_resolve_to_a_declared_slot ... ok
-test graph::structural::tests::every_summon_must_be_reachable_from_a_declared_entry ... ok
-test graph::structural::tests::expansion_wiring_participates_in_cycle_detection ... ok
-test graph::structural::tests::one_relation_carries_every_slot_authored_between_a_pair ... ok
-test graph::structural::tests::one_summon_may_not_declare_the_same_input_entry_twice ... ok
-test graph::structural::tests::one_template_may_be_mapped_by_two_expansion_sites ... ok
-test graph::structural::tests::only_summons_retain_the_evidence_an_evidence_input_binds ... ok
-test graph::structural::tests::overlapping_input_targets_are_runtime_coherence_assertions ... ok
-test graph::structural::tests::the_broader_scope_is_the_ancestor_whichever_side_declares_it_first ... ok
-test graph::structural::tests::the_mapped_item_binding_composes_into_the_template_view ... ok
-test graph::structural::tests::the_reserved_project_producer_exposes_only_its_captured_state ... ok
-test graph::structural::tests::the_worked_example_of_the_surface_document_validates ... ok
-test graph::tests::an_input_edge_must_be_activatable ... ok
-test graph::tests::evidence_inputs_are_failure_recovery_only ... ok
-test graph::tests::gather_and_project_inputs_do_not_use_summon_disposition_routing ... ok
-test graph::tests::resolution_inputs_are_only_available_on_resolved ... ok
-test graph_error::tests::errors_render_their_location_and_kind ... ok
-test graph_error::tests::every_graph_shape_failure_has_a_stable_message ... ok
-test graph_error::tests::every_unresolvable_reference_has_a_stable_message ... ok
-test name::tests::name_error_messages_are_stable ... ok
-test name::tests::names_reject_every_non_canonical_shape ... ok
-test name::tests::names_render_and_recognize_the_reserved_producer ... ok
-test name::tests::slot_reference_errors_name_the_failing_side ... ok
-test name::tests::slot_references_split_into_two_validated_names ... ok
-test path_overlap::tests::a_recursive_directory_contains_every_descendant_scope ... ok
-test path_overlap::tests::an_unslashed_scope_contains_its_descendants_exactly_as_a_slashed_one_does ... ok
-test path_overlap::tests::capture_entries_are_related_by_the_same_containment_as_view_paths ... ok
-test path_overlap::tests::disjoint_scopes_do_not_overlap ... ok
-test path_overlap::tests::equal_read_and_edit_scopes_join_to_one_editable_scope ... ok
-test path_overlap::tests::only_an_edit_inside_a_fresh_namespace_is_an_incoherent_refinement ... ok
-test path_overlap::tests::the_same_node_is_equal_whichever_way_it_is_spelled ... ok
-test project::tests::a_binding_may_name_a_grimoire_without_naming_a_default_bloodline ... ok
-test project::tests::a_binding_path_must_be_portable ... ok
-test project::tests::a_binding_reference_must_be_a_record_identity_at_all ... ok
-test project::tests::a_binding_reference_must_name_a_record_of_the_family_its_key_declares ... ok
-test project::tests::a_binding_refuses_a_key_it_does_not_define ... ok
-test project::tests::a_binding_requires_the_path_and_the_grimoire_it_consumes ... ok
-test project::tests::a_project_binds_a_tracked_document_to_the_identities_that_carry_its_authority ... ok
-test project::tests::a_project_may_bind_several_rituals ... ok
-test project::tests::a_project_that_consumes_no_grimoire_declares_no_binding ... ok
-test project::tests::an_effective_narrowing_is_never_warned_about ... ok
-test project::tests::an_exclude_disjoint_from_every_include_is_warned_about_at_its_own_index ... ok
-test project::tests::an_exclude_over_an_intentionally_empty_capture_is_warned_about ... ok
-test project::tests::an_exclude_that_refines_one_include_and_empties_another_is_never_itself_warned_about ... ok
-test project::tests::an_include_some_exclude_empties_is_warned_about_at_its_own_index ... ok
-test project::tests::capture_entries_must_be_portable_relative_scopes ... ok
-test project::tests::omission_and_explicit_empty_capture_are_distinct ... ok
-test project::tests::one_document_is_bound_at_most_once ... ok
-test project::tests::the_binding_table_must_be_a_table_of_tables ... ok
-test project::tests::the_configuration_surface_is_closed_and_located ... ok
-test project::tests::the_documented_project_configuration_parses ... ok
-test project::tests::the_engine_reserved_directories_are_not_configurable ... ok
-test project::tests::the_project_label_must_be_a_string ... ok
-test reader::tests::duplicate_keyed_tables_are_rejected_by_the_toml_parser ... ok
-test reader::tests::entries_expose_every_key_with_its_location ... ok
-test reader::tests::missing_required_keys_are_located_at_the_key ... ok
-test reader::tests::readers_claim_keys_and_reject_the_rest ... ok
-test reader::tests::syntax_errors_are_located_at_the_document ... ok
-test reader::tests::typed_accessors_locate_their_domain_rejections ... ok
-test reader::tests::typed_accessors_read_and_reject_their_domains ... ok
-test reader::tests::value_readers_report_the_type_they_found ... ok
-test ritual::tests::a_crafted_environment_name_cannot_shadow_the_companion_variable ... ok
-test ritual::tests::a_file_delivered_secret_claims_its_companion_path_variable ... ok
-test ritual::tests::a_gather_names_engine_produced_population_slots ... ok
-test ritual::tests::a_malformed_oci_reference_is_a_located_rejection ... ok
-test ritual::tests::a_ritual_declares_named_runtimes_that_summons_select_by_name ... ok
-test ritual::tests::a_runtime_declares_an_oci_source ... ok
-test ritual::tests::a_runtime_declares_secret_requirements_by_reference_and_delivery_adapter ... ok
-test ritual::tests::a_runtime_with_no_source_declares_none ... ok
-test ritual::tests::a_secret_requirement_names_one_credential_and_exactly_one_destination ... ok
-test ritual::tests::a_summon_declaring_only_a_command_takes_every_settled_default ... ok
-test ritual::tests::a_summon_slot_requires_its_observation_adapter ... ok
-test ritual::tests::ambiguous_retry_is_a_closed_pair_and_omission_is_not_declaration ... ok
-test ritual::tests::an_authored_environment_name_is_a_portable_name ... ok
-test ritual::tests::an_expansion_site_declares_its_template_collection_key_and_item ... ok
-test ritual::tests::an_explicit_never_reuse_is_preserved_rather_than_collapsed ... ok
-test ritual::tests::an_input_entry_declares_exactly_one_source_class ... ok
-test ritual::tests::closed_vocabularies_reject_unknown_spellings ... ok
-test ritual::tests::closed_vocabularies_render_their_authored_spelling ... ok
-test ritual::tests::each_keyed_construct_table_must_be_a_table ... ok
-test ritual::tests::entries_are_required_named_and_non_empty ... ok
-test ritual::tests::every_binding_kind_and_scope_is_accepted ... ok
-test ritual::tests::every_capability_is_classified_by_whether_it_can_reach_external_reality ... ok
-test ritual::tests::expansion_sites_reject_missing_and_unknown_keys ... ok
-test ritual::tests::expansion_sites_validate_every_declared_key ... ok
-test ritual::tests::gather_slots_are_constrained_to_the_v0_0_1_population_shape ... ok
-test ritual::tests::gathers_validate_every_declared_key ... ok
-test ritual::tests::input_and_slot_entries_are_validated_key_by_key ... ok
-test ritual::tests::no_construct_may_claim_the_reserved_project_producer ... ok
-test ritual::tests::ordering_only_predecessors_are_declared_by_the_consumer ... ok
-test ritual::tests::output_policy_maps_the_closed_disposition_vocabulary ... ok
-test ritual::tests::summon_keys_are_typed_and_located ... ok
-test ritual::tests::the_capability_vocabulary_is_closed_at_exactly_network ... ok
-test ritual::tests::the_command_is_a_required_non_empty_argv_of_strings ... ok
-test ritual::tests::the_disposition_vocabulary_is_closed_and_fully_enumerated ... ok
-test ritual::tests::the_effective_ambiguous_retry_follows_declared_authority_unless_overridden ... ok
-test ritual::tests::the_ritual_domain_rejects_unknown_and_mistyped_keys ... ok
-test ritual::tests::the_source_table_admits_only_the_oci_tag ... ok
-test ritual::tests::the_three_construct_kinds_share_one_producer_namespace ... ok
-test ritual::tests::timeout_stays_on_the_summon_and_capabilities_may_not_be_declared_there ... ok
-test ritual::tests::unknown_summon_keys_are_rejected ... ok
-test runtime_identity::tests::a_summon_the_graph_does_not_declare_has_no_effective_runtime ... ok
-test runtime_identity::tests::authored_ordering_and_repetition_do_not_reach_the_identity ... ok
-test runtime_identity::tests::env_key_ordering_does_not_reach_the_identity ... ok
-test runtime_identity::tests::materially_different_runtime_definitions_have_different_identities ... ok
-test runtime_identity::tests::runtime_definitions_differing_only_in_env_have_different_identities ... ok
-test runtime_identity::tests::runtime_definitions_differing_only_in_secret_requirements_have_different_identities ... ok
-test runtime_identity::tests::runtime_definitions_differing_only_in_source_have_different_identities ... ok
-test runtime_identity::tests::the_effective_runtime_carries_the_pinned_name_definition_and_identity ... ok
-test runtime_identity::tests::the_identity_is_rooted_in_the_pinned_definition_not_the_authored_name ... ok
-test runtime_identity::tests::the_identity_layout_is_pinned_against_a_silent_field_addition ... ok
-test runtime_source::tests::a_bare_repository_has_no_tag_or_digest_and_is_mutable ... ok
-test runtime_source::tests::a_digest_qualified_repository_is_immutable_with_or_without_a_tag ... ok
-test runtime_source::tests::a_malformed_digest_is_rejected ... ok
-test runtime_source::tests::a_reference_longer_than_a_registry_accepts_is_refused_at_its_boundary ... ok
-test runtime_source::tests::a_registry_port_is_not_mistaken_for_a_tag_separator ... ok
-test runtime_source::tests::a_tagged_repository_is_mutable ... ok
-test runtime_source::tests::an_empty_or_malformed_repository_component_is_rejected ... ok
-test runtime_source::tests::an_empty_or_malformed_tag_is_rejected ... ok
-test runtime_source::tests::an_empty_reference_is_rejected ... ok
-test runtime_source::tests::every_accepted_reference_prints_back_to_what_it_parsed_from ... ok
-test runtime_source::tests::every_reference_error_has_a_stable_message ... ok
-test runtime_source::tests::oci_runtime_source_wraps_its_reference ... ok
-test scope::tests::capture_pattern_error_messages_are_stable ... ok
-test scope::tests::capture_patterns_are_relative_nodes_written_either_way ... ok
-test scope::tests::capture_patterns_reject_empty_absolute_and_engine_reserved_entries ... ok
-test scope::tests::the_named_root_is_the_parsed_root ... ok
-test scope::tests::view_path_error_messages_are_stable ... ok
-test scope::tests::view_paths_keep_the_authored_spelling_and_canonicalize_the_node ... ok
-test scope::tests::view_paths_reject_non_portable_shapes ... ok
-test secret_requirement::tests::a_companion_path_variable_is_derived_from_the_reference_and_is_not_injective ... ok
-test secret_requirement::tests::a_delivery_states_its_adapter_and_target_and_carries_no_value ... ok
-test secret_requirement::tests::a_secret_file_name_names_one_component_or_is_refused ... ok
-test secret_requirement::tests::an_environment_variable_name_is_portable_or_refused ... ok
-test static_plan::tests::a_wired_pair_plans_producer_before_consumer ... ok
-test static_plan::tests::plans_are_plain_comparable_values ... ok
-test static_plan::tests::the_plan_is_independent_of_authored_declaration_order ... ok
-test static_plan::tests::the_worked_examples_plan_is_exact ... ok
-test worked_example::tests::the_constant_is_the_documented_block_byte_for_byte ... ok
-test graph::structural::tests::a_deep_chain_is_validated_without_a_stack_proportional_to_its_depth ... ok
-
-test result: ok. 250 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_exec-c12fd4219d92a9fd)
-
-running 417 tests
-test activation::tests::an_undeclared_runtime_leaves_a_recorded_effective_ceiling_rather_than_none ... ok
-test activation::tests::a_plan_derives_its_envelope_from_the_pinned_summon ... ok
-test activation::tests::attempt_coordinates_record_the_relationship_rather_than_a_budget ... ok
-test activation::tests::each_attempt_mints_its_own_durable_identity ... ok
-test activation::tests::reuse_planning_is_reached_and_always_misses ... ok
-test ambiguous::tests::an_explicit_declaration_is_what_the_decision_carries ... ok
-test ambiguous::tests::safe_fences_the_ambiguous_attempt_and_names_it_from_the_successor ... ok
-test ambiguous::tests::unsafe_blocks_automatic_replay_and_says_why ... ok
-test bootstrap_runtime::tests::a_bootstrap_realization_is_always_weak ... ok
-test ambiguous::tests::the_successor_follows_the_recorded_attempt_ordinal ... ok
-test bootstrap_runtime::tests::ambient_host_states_the_compiled_platform_truthfully ... ok
-test bootstrap_runtime::tests::repeated_resolution_is_safe_and_observations_may_differ ... ok
-test capture::tests::a_capture_body_is_pinned_to_exactly_these_bytes ... ok
-test capture::tests::a_standalone_capture_preserves_its_content_and_records_one_observation ... ok
-test capture::tests::a_storage_failure_carries_the_stores_own_error ... ok
-test capture::tests::a_useless_narrowing_is_a_warning_on_a_capture_that_succeeded ... ok
-test capture::tests::an_interrupted_capture_leaves_residue_rather_than_unsupported_authority ... ok
-test capture::tests::an_unencodable_reading_is_refused_rather_than_recorded_as_something_else ... ok
-test capture::tests::an_unobservable_entry_stops_the_capture_before_anything_is_recorded ... ok
-test capture::tests::two_captures_of_one_content_share_a_tree_and_stay_distinct_observations ... ok
-test capture_walk::tests::a_directory_traversed_to_reach_an_include_appears_only_if_something_does ... ok
-test capture_walk::tests::a_leaf_traversed_toward_an_include_beneath_it_contributes_nothing ... ok
-test capture_walk::tests::a_link_out_of_the_root_is_captured_as_bytes_rather_than_followed ... ok
-test capture_walk::tests::a_root_that_is_not_a_directory_is_an_ordinary_read_refusal ... ok
-test capture_walk::tests::a_storage_failure_carries_the_stores_own_error ... ok
-test capture_walk::tests::a_useless_narrowing_captures_and_warns_rather_than_failing ... ok
-test capture_walk::tests::an_entry_that_cannot_be_observed_is_refused_rather_than_dropped ... ok
-test capture_walk::tests::an_interrupted_walk_preserves_no_tree_naming_absent_content ... ok
-test capture_walk::tests::leaf_kinds_record_the_execute_bit_and_the_unresolved_link_target ... ok
-test capture_walk::tests::the_engine_reserved_directories_are_never_captured_and_never_configurable ... ok
-test capture_walk::tests::the_four_authored_boundaries_each_select_what_they_say ... ok
-test capture_walk::tests::two_walks_of_one_tree_and_two_roots_of_one_content_all_agree ... ok
-test exec_records::tests::a_cleanup_outcome_is_recorded_whatever_it_was ... ok
-test exec_records::tests::a_group_referencing_unpreserved_content_never_finalizes ... ok
-test capture::tests::git_provenance_rides_beside_content_identity_without_becoming_it ... ok
-test exec_records::tests::a_group_whose_records_disagree_is_refused_and_preserves_nothing ... ok
-test exec_records::tests::a_harvest_that_cannot_be_performed_is_infrastructure_rather_than_an_outcome ... ok
-test exec_records::tests::a_malformed_secret_delivery_member_is_refused ... ok
-test exec_records::tests::a_recorded_candidate_that_names_nothing_this_build_admits_is_refused ... ok
-test exec_records::tests::a_recorded_environment_provenance_this_build_cannot_read_is_refused ... ok
-test exec_records::tests::a_recorded_waking_reads_back_as_the_attempt_it_authorized ... ok
-test exec_records::tests::a_resolution_referencing_unpreserved_content_never_finalizes ... ok
-test exec_records::tests::a_waking_admitted_under_a_foreign_identity_authorizes_nothing ... ok
-test exec_records::tests::a_terminal_group_records_the_attempt_and_the_activations_fate_together ... ok
-test exec_records::tests::a_waking_body_names_the_runtime_result_it_used_without_changing_its_identity ... ok
-test exec_records::tests::a_waking_body_carries_the_facts_that_identify_the_physical_attempt ... ok
-test exec_records::tests::a_waking_body_that_does_not_state_a_waking_is_refused ... ok
-test exec_records::tests::a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery ... ok
-test exec_records::tests::a_waking_result_carries_the_terminal_fact_of_one_attempt ... ok
-test exec_records::tests::a_waking_whose_authorization_is_interrupted_never_becomes_authoritative ... ok
-test exec_records::tests::an_entry_that_cannot_be_read_while_harvesting_is_reported_rather_than_skipped ... ok
-test exec_records::tests::an_activation_resolution_exposes_only_the_slots_that_were_satisfied ... ok
-test exec_records::tests::an_interrupted_terminal_group_leaves_neither_record_authoritative ... ok
-test exec_records::tests::an_undecodable_waking_record_stops_terminal_authorization ... ok
-test exec_records::tests::an_unrepresentable_duration_saturates_rather_than_refusing_to_be_recorded ... ok
-test exec_records::tests::read_content_is_never_harvested_however_much_of_it_a_view_holds ... ok
-test exec_records::tests::every_kind_of_difference_is_harvested_against_the_state_it_started_from ... ok
-test exec_records::tests::record_terminal_refuses_a_terminal_without_a_matching_authorized_waking ... ok
-test exec_records::tests::recorded_cleanup_reads_back_every_outcome_and_refuses_an_unrecorded_one ... ok
-test exec_records::tests::recording_a_waking_admits_exactly_that_one_identity ... ok
-test exec_records::tests::retention_decides_which_outcomes_keep_their_eligible_state ... ok
-test exec_records::tests::the_envelope_states_the_view_and_never_where_it_lives ... ok
-test exec_records::tests::scratch_never_enters_the_candidate_set_even_under_maximal_retention ... ok
-test exec_records::tests::the_terminal_families_read_back_which_attempt_and_which_activation ... ok
-test execution_view::tests::a_boundary_removes_a_subtree_from_the_walk_entirely ... ok
-test execution_view::tests::a_leaf_scope_observes_its_own_node_and_a_deleted_one_observes_nothing ... ok
-test execution_view::tests::a_refused_engine_root_resolution_propagates ... ok
-test execution_view::tests::a_resolved_scope_reports_what_it_governs ... ok
-test execution_view::tests::a_symlink_that_cannot_be_resolved_at_all_is_refused ... ok
-test execution_view::tests::a_view_path_maps_onto_a_host_path_beneath_the_root ... ok
-test execution_view::tests::an_ordinary_view_aliases_nothing ... ok
-test execution_view::tests::an_unnameable_entry_is_refused_rather_than_reported_as_observed ... ok
-test execution_view::tests::an_unreadable_scope_is_a_refusal ... ok
-test execution_view::tests::an_unresolvable_present_entry_is_refused_rather_than_assumed_harmless ... ok
-test execution_view::tests::discarding_a_view_removes_it_even_through_read_only_bits ... ok
-test execution_view::tests::observation_reports_every_entry_kind_it_can_see ... ok
-test execution_view::tests::specificity_orders_ancestors_before_descendants ... ok
-test execution_view::tests::symlinks_and_hardlinks_into_engine_storage_are_reported ... ok
-test git_provenance::tests::an_absurd_count_saturates_rather_than_refusing_to_encode ... ok
-test git_provenance::tests::a_recorded_repository_is_observed_down_to_its_exact_bytes ... ok
-test git_provenance::tests::every_ordinary_repository_state_is_observed_rather_than_refused ... ok
-test git_provenance::tests::the_status_summary_counts_each_moved_entry_once ... ok
-test git_provenance::tests::every_way_of_having_no_git_observes_nothing_rather_than_failing ... ok
-test harvest::tests::a_file_valued_scope_reports_its_own_node_as_the_candidate ... ok
-test harvest::tests::a_root_scope_names_its_entries_without_a_doubled_separator ... ok
-test harvest::tests::additions_modifications_and_deletions_are_all_observed ... ok
-test harvest::tests::a_nested_read_subpath_is_not_observed_as_a_product ... ok
-test harvest::tests::an_entry_with_no_view_path_is_refused_rather_than_renamed ... ok
-test harvest::tests::an_unwalkable_scope_is_a_located_refusal ... ok
-test harvest::tests::an_untouched_view_yields_no_candidates ... ok
-test hermetic_blob_cache::tests::a_cache_root_that_does_not_exist_yet_opens_and_holds_nothing ... ok
-test harvest::tests::scratch_contributes_nothing_however_much_is_written_to_it ... ok
-test hermetic_blob_cache::tests::a_cache_that_cannot_be_swept_still_opens ... ok
-test hermetic_blob_cache::tests::a_digest_is_one_path_component_and_a_partial_names_its_writer ... ok
-test hermetic_blob_cache::tests::a_corrupted_entry_is_caught_removed_and_refetchable ... ok
-test hermetic_blob_cache::tests::a_directory_standing_at_a_blob_name_is_never_read_as_convergence ... ok
-test hermetic_blob_cache::tests::a_name_already_holding_foreign_bytes_is_never_read_as_convergence ... ok
-test hermetic_blob_cache::tests::a_name_already_holding_the_same_bytes_converges ... ok
-test hermetic_blob_cache::tests::a_second_materialization_of_one_manifest_converges_rather_than_failing ... ok
-test hermetic_blob_cache::tests::a_root_filesystem_is_published_by_rename_and_then_available ... ok
-test hermetic_blob_cache::tests::a_stored_blob_is_published_under_its_digest_and_found_again ... ok
-test hermetic_blob_cache::tests::a_second_store_of_one_blob_converges_and_leaves_no_residue ... ok
-test hermetic_blob_cache::tests::an_empty_directory_is_not_a_materialized_root_filesystem ... ok
-test hermetic_blob_cache::tests::a_symlink_wearing_a_root_filesystem_name_is_not_materialized ... ok
-test hermetic_blob_cache::tests::an_unreadable_entry_is_simply_not_held ... ok
-test hermetic_blob_cache::tests::an_unwritable_cache_refuses_to_store_stage_or_publish ... ok
-test hermetic_blob_cache::tests::concurrent_acquisitions_of_one_blob_in_one_process_converge ... ok
-test hermetic_blob_cache::tests::content_that_disagrees_with_its_name_is_never_published ... ok
-test hermetic_blob_cache::tests::concurrent_materializations_of_one_manifest_in_one_process_converge ... ok
-test hermetic_blob_cache::tests::opening_a_cache_sweeps_the_residue_of_dead_transfers_only ... ok
-test hermetic_blob_cache::tests::staging_never_hands_out_one_name_twice ... ok
-test hermetic_conformance::a_cache_that_cannot_be_written_refuses_rather_than_realizing ... ok
-test hermetic_conformance::a_mutable_tag_may_resolve_differently_and_both_results_are_retained ... ok
-test hermetic_conformance::a_provider_failure_records_a_failed_result_and_no_waking ... ok
-test hermetic_conformance::a_mutable_tag_resolves_to_an_exact_immutable_realization ... ok
-test hermetic_conformance::a_registry_that_never_answered_is_distinguished_from_one_that_refused ... ok
-test hermetic_conformance::a_response_this_provider_cannot_realize_is_refused ... ok
-test hermetic_conformance::a_root_filesystem_that_cannot_be_written_refuses_at_materialization ... ok
-test hermetic_conformance::an_image_declaring_a_mismatched_platform_is_refused ... ok
-test hermetic_conformance::an_already_materialized_root_filesystem_is_not_merged_again ... ok
-test hermetic_conformance::an_index_and_a_manifest_source_record_one_identity_and_two_sources ... ok
-test hermetic_conformance::an_immutable_digest_source_cannot_drift ... ok
-test hermetic_conformance::entrypoint_cmd_volumes_workingdir_and_user_are_never_adopted ... ok
-test hermetic_conformance::content_that_cannot_be_obtained_or_does_not_verify_is_refused ... ok
-test hermetic_conformance::malformed_image_env_entries_are_skipped_and_recorded_as_a_count_only ... ok
-test hermetic_conformance::image_env_becomes_the_provider_default_and_authored_env_wins_a_collision ... ok
-test hermetic_conformance::not_one_registry_request_precedes_the_durable_resolution ... ok
-test hermetic_conformance::no_credential_text_reaches_any_durable_record ... ok
-test hermetic_least_authority_conformance::each_runtimes_sandbox_spec_carries_only_its_own_secrets_and_network_authority ... ok
-test hermetic_least_authority_conformance::registry_credentials_configured_for_resolution_never_reach_any_surface ... ok
-test hermetic_least_authority_conformance::the_oci_adapter_reads_no_ambient_host_credential_location ... ok
-test hermetic_least_authority_conformance::the_scanner_panics_rather_than_silently_skip_an_unreadable_source - should panic ... ok
-test hermetic_least_authority_conformance::the_scanner_reports_a_usage_it_actually_finds ... ok
-test hermetic_provider::tests::a_relatively_named_cache_root_becomes_absolute_before_it_can_be_projected ... ok
-test hermetic_conformance::the_provider_neutral_seam_carries_an_oci_realization ... ok
-test hermetic_provider::tests::a_runtime_with_no_source_selects_the_bootstrap_provider ... ok
-test hermetic_provider::tests::any_provider_detail_becomes_a_statable_fact ... ok
-test hermetic_provider::tests::a_runtime_with_an_oci_source_selects_the_oci_provider ... ok
-test hermetic_provider::tests::image_environment_is_preserved_exactly_for_execution ... ok
-test hermetic_provider::tests::availability_is_total_across_mismatched_branches ... ok
-test hermetic_registry_fixture::tests::a_fixture_layer_is_a_real_tar_archive ... ok
-test hermetic_registry_fixture::tests::the_fixture_serves_the_distribution_endpoints_it_promises ... ok
-test hermetic_resolution::tests::a_digest_this_provider_cannot_address_is_refused ... ok
-test hermetic_resolution::tests::a_matching_platform_is_honoured ... ok
-test hermetic_resolution::tests::a_mismatched_platform_is_refused ... ok
-test hermetic_resolution::tests::a_mutable_reference_admits_any_resolution ... ok
-test hermetic_resolution::tests::a_silent_registry_is_distinguished_but_absence_and_denial_are_not ... ok
-test hermetic_resolution::tests::an_authored_digest_is_honoured_at_whichever_level_it_pinned ... ok
-test hermetic_resolution::tests::an_immutable_reference_that_resolved_to_something_else_is_refused ... ok
-test hermetic_resolution::tests::malformed_entries_are_skipped_and_counted_not_guessed_at ... ok
-test hermetic_resolution::tests::no_config_or_no_env_contributes_nothing ... ok
-test hermetic_resolution::tests::only_the_first_equals_sign_splits_name_from_value ... ok
-test hermetic_resolution::tests::well_formed_env_entries_become_ordered_pairs ... ok
-test input_conflict::tests::a_conflict_and_its_disposition_finalize_together_or_not_at_all ... ok
-test input_conflict::tests::a_conflict_fact_body_is_pinned_to_exactly_these_bytes ... ok
-test input_conflict::tests::a_group_that_would_not_be_one_truthful_fact_is_refused_before_anything_is_preserved ... ok
-test input_conflict::tests::a_recorded_conflict_fact_reads_back_whole_witness_and_all ... ok
-test input_conflict::tests::a_terminal_disposition_states_one_activations_fate_and_nothing_else ... ok
-test input_conflict::tests::a_witness_carries_every_field_the_freeze_requires ... ok
-test input_conflict::tests::a_witness_is_byte_identical_across_independent_runs ... ok
-test input_conflict::tests::a_witness_that_is_not_an_array_of_pairs_is_refused ... ok
-test input_conflict::tests::every_terminal_disposition_reads_back_as_the_fate_it_recorded ... ok
-test input_conflict::tests::the_conflict_group_reads_back_the_activation_it_terminalized ... ok
-test input_resolution::tests::a_binding_only_accepts_the_value_it_declares ... ok
-test input_resolution::tests::a_recorded_input_reads_back_whole_and_refuses_a_misattributed_provenance ... ok
-test input_resolution::tests::a_resolved_input_set_body_is_pinned_to_exactly_these_bytes ... ok
-test input_resolution::tests::a_retry_executes_against_the_recorded_set_not_a_fresh_resolution ... ok
-test input_resolution::tests::a_store_that_cannot_answer_is_a_fault_rather_than_a_contradiction ... ok
-test input_resolution::tests::a_value_must_arrive_through_the_source_class_that_can_supply_it ... ok
-test input_resolution::tests::a_witness_carries_every_contradicting_pair ... ok
-test input_resolution::tests::an_activation_with_no_declared_inputs_resolves_to_an_empty_set ... ok
-test input_resolution::tests::coherent_projections_become_one_resolved_input_set ... ok
-test input_resolution::tests::contradictory_projections_never_produce_a_resolved_input_set ... ok
-test instance_recovery::tests::a_conflict_disposition_without_its_evidence_fails_closed ... ok
-test instance_recovery::tests::a_partially_visible_atomic_group_fails_closed ... ok
-test hermetic_provider::tests::the_oci_adapter_refuses_a_runtime_that_declares_no_source ... ok
-test instance_recovery::tests::a_real_unreadable_harvest_candidate_is_unobserved_not_invented ... ok
-test instance_recovery::tests::a_record_body_that_no_longer_verifies_fails_closed ... ok
-test instance_recovery::tests::a_record_body_that_will_not_decode_fails_closed ... ok
-test instance_recovery::tests::a_record_body_the_store_cannot_provide_fails_closed ... ok
-test instance_recovery::tests::a_recovered_waking_still_names_the_realization_it_ran_under ... ok
-test instance_recovery::tests::a_result_that_leaves_the_activation_unresolved_is_a_terminal_attempt_observed ... ok
-test instance_recovery::tests::a_storage_failure_is_reported_rather_than_classified ... ok
-test instance_recovery::tests::a_staging_failure_through_this_instantiation_produces_no_waking ... ok
-test instance_recovery::tests::a_terminal_disposition_without_a_resolution_has_no_semantic_value ... ok
-test instance_recovery::tests::a_terminal_fact_without_its_waking_fails_closed ... ok
-test instance_recovery::tests::a_waking_admitted_under_a_foreign_identity_fails_closed ... ok
-test instance_recovery::tests::a_waking_with_no_result_is_ambiguous_rather_than_failed ... ok
-test instance_recovery::tests::an_acknowledged_value_that_disappeared_fails_closed ... ok
-test instance_recovery::tests::an_activation_resolution_is_resolved_for_downstream_dataflow ... ok
-test instance_recovery::tests::an_activation_with_no_waking_and_no_disposition_has_authorized_no_attempt ... ok
-test instance_recovery::tests::an_input_conflicted_activation_survives_resume_without_becoming_retryable ... ok
-test instance_recovery::tests::ar_01_a_private_ambiguous_attempt_defaults_to_safe_and_may_be_replayed ... ok
-test instance_recovery::tests::ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay ... ok
-test instance_recovery::tests::ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects ... ok
-test instance_recovery::tests::ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded ... ok
-test instance_recovery::tests::ar_05_a_known_result_bypasses_the_ambiguous_policy_entirely ... ok
-test instance_recovery::tests::ar_06_a_missing_result_is_never_converted_into_a_known_failure ... ok
-test instance_recovery::tests::concurrent_resumes_of_one_frontier_create_sibling_continuations ... ok
-test instance_recovery::tests::one_record_identity_with_two_body_digests_fails_closed ... ok
-test instance_recovery::tests::provider_ambiguity_is_recovered_separately_from_waking_ambiguity ... ok
-test instance_recovery::tests::the_effective_policy_is_the_recorded_one_and_not_a_recomputed_one ... ok
-test instance_recovery::tests::truthful_partial_completion_is_preserved_rather_than_rolled_back ... ok
-test materialization_cache::tests::a_placed_file_is_an_ordinary_private_copy_and_never_a_link ... ok
-test materialization_cache::tests::a_refused_cache_read_is_located_at_the_entry ... ok
-test materialization_cache::tests::a_refused_expanded_directory_creation_is_located_at_that_directory ... ok
-test materialization_cache::tests::a_refused_expansion_is_an_unwritable_cache_rejection ... ok
-test materialization_cache::tests::a_refused_rename_is_located_at_the_entry ... ok
-test materialization_cache::tests::a_refused_staging_write_is_located_at_the_staging_path ... ok
-test materialization_cache::tests::a_refused_transfer_is_located_at_the_destination ... ok
-test materialization_cache::tests::an_expanded_value_is_reused_and_survives_a_second_placement ... ok
-test materialization_cache::tests::an_unretrievable_value_is_an_unavailable_content_rejection ... ok
-test materialization_cache::tests::both_transfer_mechanisms_place_identical_bytes_and_modes ... ok
-test materialization_cache::tests::cache_error_kinds_render_stable_messages ... ok
-test materialization_cache::tests::content_reads_through_the_cache ... ok
-test materialization_cache::tests::discarding_the_cache_loses_nothing_and_is_idempotent ... ok
-test materialization_cache::tests::the_cache_lives_beneath_the_one_reserved_engine_location ... ok
-test process_environment::tests::a_file_delivered_secret_is_named_to_the_payload_by_a_companion_variable ... ok
-test process_environment::tests::a_scope_companion_variable_is_named_from_the_authored_view_path ... ok
-test process_environment::tests::a_told_scope_path_is_recorded_as_engine_supplied ... ok
-test process_environment::tests::authored_environment_wins_over_a_conflicting_provider_default ... ok
-test process_environment::tests::composition_is_order_independent ... ok
-test process_environment::tests::distinct_variables_from_both_sources_are_all_effective_with_their_own_provenance ... ok
-test process_environment::tests::every_environment_source_round_trips_its_recorded_keyword ... ok
-test process_environment::tests::no_sources_is_the_empty_environment ... ok
-test process_environment::tests::the_effective_environment_is_debuggable_and_comparable ... ok
-test process_environment::tests::the_invocation_selection_reads_exactly_the_named_variable ... ok
-test projection::tests::a_broad_tree_and_a_narrow_value_compose_when_the_tree_already_holds_it ... ok
-test projection::tests::a_broad_tree_and_a_narrow_value_contradict_in_four_distinguishable_ways ... ok
-test projection::tests::a_projection_reports_exactly_what_it_was_declared_with ... ok
-test projection::tests::a_recorded_value_whose_content_contradicts_its_kind_is_refused ... ok
-test projection::tests::a_value_may_only_name_content_its_kind_can_reference ... ok
-test projection::tests::an_unavailable_subtree_fails_closed_rather_than_reading_as_absence ... ok
-test projection::tests::disjoint_targets_coexist_without_being_compared_at_all ... ok
-test projection::tests::every_recorded_keyword_is_stable ... ok
-test projection::tests::every_recorded_witness_keyword_names_what_wrote_it ... ok
-test projection::tests::separate_activations_hold_different_trees_at_one_target ... ok
-test projection::tests::the_same_value_at_the_same_target_is_trivially_coherent ... ok
-test projection::tests::two_trees_with_disjoint_internal_changes_still_never_union ... ok
-test publish::tests::a_collision_refuses_the_attempt_without_mutating_the_destination ... ok
-test publish::tests::a_publish_attempt_body_is_pinned_to_exactly_these_bytes ... ok
-test publish::tests::a_refusal_after_the_first_creation_is_a_truthful_partial ... ok
-test publish::tests::a_relative_destination_names_only_real_directories ... ok
-test publish::tests::a_safe_publish_creates_the_whole_tree_with_fidelity_and_no_aliases ... ok
-test publish::tests::a_storage_failure_carries_the_stores_own_error ... ok
-test publish::tests::an_existing_directory_is_coexistence_rather_than_a_collision ... ok
-test publish::tests::an_interrupted_publish_leaves_residue_rather_than_unsupported_authority ... ok
-test publish::tests::an_unencodable_reading_is_refused_rather_than_recorded_as_something_else ... ok
-test publish::tests::an_uninspectable_destination_refuses_rather_than_writing_blind ... ok
-test publish::tests::an_uninspectable_planned_path_refuses_the_whole_attempt ... ok
-test publish::tests::an_unproducible_source_refuses_before_the_destination_is_touched ... ok
-test publish::tests::an_unproducible_value_refuses_its_own_creation ... ok
-test publish::tests::exclusive_creation_refuses_an_occupant_the_pre_flight_cleared ... ok
-test publish::tests::one_source_publishes_to_several_destinations_as_distinct_attempts ... ok
-test publish::tests::only_an_invoked_publish_creates_a_publish_attempt ... ok
-test publish::tests::something_that_is_neither_file_nor_directory_is_a_collision ... ok
-test record_encoding::tests::a_body_carries_the_schema_marker_and_sorts_its_members ... ok
-test record_encoding::tests::a_member_is_its_name_and_its_value ... ok
-test record_encoding::tests::every_clock_quality_is_recorded_as_the_executor_reported_it ... ok
-test record_encoding::tests::the_reader_names_the_member_it_could_not_read ... ok
-test record_encoding::tests::the_reader_opens_what_the_frame_wrote ... ok
-test runtime_conformance::a_failed_repair_never_reaches_the_publishing_runtime ... ok
-test runtime_conformance::a_resumed_activation_names_a_later_result_for_the_same_pinned_definition ... ok
-test runtime_conformance::a_sandboxed_launch_would_carry_the_same_separation_into_its_private_facility ... ok
-test runtime_conformance::distinct_strong_realizations_of_one_definition_survive_a_restart ... ok
-test runtime_conformance::each_payload_receives_only_the_credentials_its_own_runtime_declares ... ok
-test runtime_conformance::each_summon_resolves_to_the_exact_runtime_definition_its_author_selected ... ok
-test runtime_conformance::each_waking_records_the_resolution_result_it_actually_used ... ok
-test runtime_conformance::no_credential_becomes_a_graph_value ... ok
-test runtime_conformance::the_runtime_provenance_chain_survives_a_restart ... ok
-test runtime_fixture::provider_and_live_environment_text_compare_symmetrically ... ok
-test runtime_realization::tests::a_provider_may_state_only_bounded_printable_text ... ok
-test runtime_realization::tests::a_weak_identity_never_establishes_that_two_realizations_are_one ... ok
-test runtime_realization::tests::executor_local_paths_never_reach_the_durable_facts ... ok
-test runtime_realization::tests::live_environment_contributions_preserve_exact_values ... ok
-test runtime_realization::tests::one_boundary_is_satisfied_by_two_physically_unlike_realizations ... ok
-test runtime_realization::tests::provider_ecosystem_vocabulary_stays_out_of_the_generic_executor ... ok
-test runtime_realization::tests::provider_facts_carry_exactly_what_a_provider_stated ... ok
-test runtime_resolution::tests::a_body_that_does_not_decode_is_refused_by_the_member_it_failed_on ... ok
-test runtime_resolution::tests::a_failed_result_body_carries_the_refusal_and_no_realization ... ok
-test runtime_resolution::tests::a_failed_result_is_durable_and_creates_no_waking ... ok
-test runtime_resolution::tests::a_lost_realization_is_re_resolved_from_the_pinned_definition ... ok
-test runtime_resolution::tests::a_realization_is_reused_only_under_the_definition_it_was_obtained_for ... ok
-test runtime_resolution::tests::a_resolution_body_names_the_pinned_definition_and_its_authority ... ok
-test runtime_resolution::tests::a_resolution_without_a_result_is_provider_ambiguity_and_nothing_else ... ok
-test runtime_resolution::tests::a_resolved_result_body_states_the_realization_at_its_honest_strength ... ok
-test runtime_resolution::tests::a_result_without_its_resolution_is_refused_rather_than_explained ... ok
-test runtime_resolution::tests::a_successful_operation_records_both_facts_and_holds_the_realization ... ok
-test runtime_resolution::tests::an_immutable_source_that_cannot_be_reproduced_fails_truthfully ... ok
-test runtime_resolution::tests::an_interrupted_resolution_admission_never_reaches_the_provider ... ok
-test runtime_resolution::tests::an_undecodable_body_stops_recovery ... ok
-test runtime_resolution::tests::an_unrelated_admission_grants_no_provider_authority - should panic ... ok
-test runtime_resolution::tests::many_wakings_reuse_one_locally_available_result ... ok
-test runtime_resolution::tests::provider_stated_facts_are_read_back_only_as_what_may_be_stated ... ok
-test runtime_resolution::tests::provider_work_cannot_begin_before_the_resolution_is_durable ... ok
-test runtime_resolution::tests::provider_work_whose_result_cannot_be_preserved_leaves_provider_ambiguity ... ok
-test runtime_resolution::tests::the_admission_that_finalized_is_what_grants_the_authority ... ok
-test runtime_resolution::tests::the_same_result_recorded_twice_converges_to_one_result ... ok
-test runtime_resolution::tests::two_distinct_results_for_one_resolution_are_contradictory_history ... ok
-test scheduler::tests::a_chain_is_walked_in_dependency_order_one_activation_at_a_time ... ok
-test scheduler::tests::a_consumer_is_skipped_when_any_one_incoming_dependency_is_not_activated ... ok
-test scheduler::tests::a_declared_policy_routes_each_disposition_to_its_own_successors ... ok
-test scheduler::tests::a_failed_decision_or_skip_stops_the_traversal_rather_than_becoming_a_disposition ... ok
-test scheduler::tests::a_failure_under_the_default_policy_skips_everything_downstream ... ok
-test scheduler::tests::a_gather_is_a_producer_this_traversal_cannot_route_through ... ok
-test scheduler::tests::a_wide_fan_out_is_many_sequential_visits_rather_than_a_special_case ... ok
-test scheduler::tests::an_expansion_template_is_not_visited ... ok
-test scheduler::tests::edges_that_admit_no_order_are_refused_rather_than_looped_over ... ok
-test scheduler::tests::entry_selection_decides_which_roots_activate_and_the_rest_propagate_as_skips ... ok
-test scheduler::tests::only_a_failed_decision_carries_an_underlying_cause ... ok
-test secret_placement::tests::a_lawfully_placed_secret_file_is_invisible_to_the_alias_walk_and_to_harvest ... ok
-test secret_placement::tests::a_placement_inside_or_over_any_forbidden_region_is_refused ... ok
-test secret_placement::tests::a_refused_directory_is_removed_before_the_refusal_returns ... ok
-test secret_placement::tests::a_refused_removal_is_recorded_as_a_failed_cleanup ... ok
-test secret_placement::tests::an_unavailable_filesystem_is_not_a_refused_placement ... ok
-test secret_placement::tests::discarding_the_directory_removes_it_and_reports_the_outcome ... ok
-test secret_placement::tests::the_default_placement_is_the_host_temporary_directory ... ok
-test secret_placement::tests::the_directory_is_owner_only_and_each_secret_file_is_owner_read_write ... ok
-test secret_placement::tests::the_sandbox_facility_lies_outside_every_declared_scope_or_is_refused ... ok
-test secret_resolution::tests::a_file_delivery_without_a_placement_is_refused_rather_than_placed_anywhere ... ok
-test secret_resolution::tests::a_file_name_with_no_in_sandbox_path_is_refused_by_name_alone ... ok
-test secret_resolution::tests::a_refused_ephemeral_file_is_reported_against_its_requirement ... ok
-test secret_resolution::tests::a_resolution_needing_no_ephemeral_directory_cannot_fail_to_deliver ... ok
-test secret_resolution::tests::a_sandboxed_delivery_writes_nothing_and_needs_no_removal_step ... ok
-test secret_resolution::tests::an_unrelated_admission_grants_no_secret_authority - should panic ... ok
-test secret_resolution::tests::an_unresolvable_requirement_stops_the_resolution ... ok
-test secret_resolution::tests::both_adapters_deliver_to_their_own_destinations ... ok
-test secret_resolution::tests::every_declared_requirement_reaches_a_destination_of_its_own ... ok
-test secret_resolution::tests::no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it ... ok
-test secret_resolution::tests::only_a_declared_requirement_is_ever_resolved ... ok
-test secret_resolution::tests::recorded_secret_delivery_reads_back_the_encoded_shape_without_a_value ... ok
-test secret_resolution::tests::secret_authority_names_the_durable_waking_that_authorized_it ... ok
-test secret_resolution::tests::the_constant_empty_source_is_configured_for_nothing ... ok
-test secret_resolution::tests::the_invocation_source_reads_one_explicitly_selected_variable_and_never_searches ... ok
-test secret_resolution::tests::the_provenance_states_names_delivery_source_and_cleanup_and_nothing_else ... ok
-test slot_observation::tests::a_collection_slot_resolves_to_the_canonical_array_rather_than_its_bytes ... ok
-test slot_observation::tests::a_collection_that_is_not_one_json_array_is_an_adapter_refusal ... ok
-test slot_observation::tests::a_declared_path_of_another_kind_is_a_mismatch_rather_than_a_value ... ok
-test slot_observation::tests::a_declared_path_that_is_not_there_is_missing_for_every_kind ... ok
-test slot_observation::tests::a_file_slot_resolves_to_the_canonical_value_of_its_bytes ... ok
-test slot_observation::tests::a_storage_failure_while_preserving_a_slot_value_is_infrastructure ... ok
-test slot_observation::tests::a_summon_declaring_no_slots_observes_nothing_rather_than_failing ... ok
-test slot_observation::tests::a_tree_slot_resolves_to_the_canonical_merkle_value_of_its_directory ... ok
-test slot_observation::tests::an_unreadable_declared_path_is_infrastructure_rather_than_a_contract_outcome ... ok
-test slot_observation::tests::every_observation_renders_as_a_member_keyed_by_its_slot_name ... ok
-test slot_observation::tests::one_slots_failure_leaves_every_other_slots_candidate_intact ... ok
-test terminal::tests::a_failed_attempt_settles_the_activation_only_when_no_other_is_authorized ... ok
-test terminal::tests::a_zero_exit_is_success_only_when_every_declared_slot_is_satisfied ... ok
-test terminal::tests::each_slot_failure_reaches_its_own_contract_failure_code ... ok
-test terminal::tests::every_physical_failure_class_reaches_its_registered_code ... ok
-test terminal::tests::every_registered_code_is_reachable_only_through_its_own_shape ... ok
-test terminal::tests::the_attempt_outcome_keeps_what_the_sandbox_actually_said ... ok
-test terminal::tests::the_detail_code_registry_is_the_frozen_table ... ok
-test terminal::tests::the_detail_envelope_is_the_frozen_two_member_shape ... ok
-test view_assembly::tests::a_create_scope_begins_fresh_over_inherited_content ... ok
-test view_assembly::tests::a_create_scope_replaces_inherited_leaves ... ok
-test view_assembly::tests::a_file_valued_scope_materializes_one_file_with_its_recorded_execute_bit ... ok
-test view_assembly::tests::a_fresh_scope_handed_a_value_is_a_declaration_failure ... ok
-test view_assembly::tests::a_narrow_edit_is_writable_while_the_broader_read_is_not ... ok
-test view_assembly::tests::a_partially_materializable_tree_leaves_nothing_behind ... ok
-test view_assembly::tests::a_refused_view_write_is_an_infrastructure_failure ... ok
-test view_assembly::tests::a_specification_reports_what_it_declares ... ok
-test view_assembly::tests::a_view_that_would_alias_engine_storage_is_refused ... ok
-test view_assembly::tests::an_assembled_view_never_aliases_engine_private_storage ... ok
-test view_assembly::tests::an_equal_scope_read_and_edit_compose_to_one_writable_scope ... ok
-test view_assembly::tests::an_incoherent_refinement_is_rejected_however_the_scopes_are_spelled ... ok
-test view_assembly::tests::an_inheriting_scope_without_a_resolved_value_is_a_declaration_failure ... ok
-test view_assembly::tests::an_occupied_root_is_refused_rather_than_merged_into ... ok
-test view_assembly::tests::an_unretrievable_input_is_an_infrastructure_failure_leaving_no_view ... ok
-test view_assembly::tests::assembly_error_kinds_render_stable_messages ... ok
-test view_assembly::tests::cloning_and_copying_assemble_indistinguishable_views ... ok
-test view_assembly::tests::contradictory_equal_scopes_are_rejected_however_they_are_spelled ... ok
-test view_assembly::tests::declaration_order_does_not_change_the_refinement_diagnosis ... ok
-test view_assembly::tests::every_settled_refinement_assembles ... ok
-test view_assembly::tests::scratch_is_absent_from_the_harvest_structure_entirely ... ok
-test view_assembly::tests::symlinks_materialize_verbatim_and_are_never_followed ... ok
-test view_assembly::tests::the_equal_scope_join_does_not_depend_on_declaration_order ... ok
-test view_assembly::tests::the_view_root_can_itself_be_a_scope ... ok
-test waking::tests::a_cleanup_that_cannot_complete_is_recorded_rather_than_swallowed ... ok
-test waking::tests::a_delivered_secret_reaches_the_payload_and_its_removal_is_recorded ... ok
-test waking::tests::a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own ... ok
-test waking::tests::a_known_secret_failure_follows_ordinary_retry_policy_even_under_unsafe ... ok
-test waking::tests::a_real_unreadable_harvest_candidate_after_a_real_process_is_unobserved_not_invented ... ok
-test waking::tests::a_real_unreadable_slot_after_a_real_process_is_unobserved_not_invented ... ok
-test waking::tests::a_realizations_own_environment_contribution_composes_beneath_the_authored_one ... ok
-test waking::tests::a_retryable_failure_records_alone_and_leaves_the_activation_unresolved ... ok
-test waking::tests::a_runtime_declaring_a_provider_source_routes_away_from_the_host_and_yields_zero_wakings ... ok
-test waking::tests::a_sandboxed_attempt_delivers_its_secrets_through_the_private_facility ... ok
-test waking::tests::a_secret_that_resolves_and_cannot_be_delivered_is_the_same_known_non_launch ... ok
-test waking::tests::a_specification_projects_exactly_the_userspace_its_realization_states ... ok
-test waking::tests::a_two_summon_graph_executes_through_the_scheduler_into_verifiable_records ... ok
-test waking::tests::a_view_that_cannot_be_staged_produces_no_waking_and_no_process ... ok
-test waking::tests::a_waking_records_the_envelope_the_policy_the_isolation_and_the_executor ... ok
-test waking::tests::a_waking_that_cannot_be_made_authoritative_is_distinguished_from_a_runtime_failure ... ok
-test waking::tests::a_waking_the_engine_cannot_observe_is_left_ambiguous_rather_than_failed ... ok
-test waking::tests::a_zero_exit_with_an_unsatisfied_slot_is_not_a_resolved_activation ... ok
-test waking::tests::an_ephemeral_file_the_filesystem_refuses_never_launches_and_is_still_removed ... ok
-test waking::tests::an_ephemeral_placement_the_law_refuses_never_launches_the_payload ... ok
-test waking::tests::an_execution_failure_stops_the_traversal_rather_than_becoming_a_disposition ... ok
-test waking::tests::an_observation_failure_renders_and_carries_what_prevented_it ... ok
-test waking::tests::an_unresolvable_secret_is_a_known_never_launched_result_with_no_invented_evidence ... ok
-test waking::tests::an_unsandboxed_waking_resolves_a_fresh_weak_bootstrap_runtime_before_authorization ... ok
-test waking::tests::colliding_scope_anchors_are_a_known_non_launch_naming_both_paths ... ok
-test waking::tests::every_attempt_names_the_runtime_resolution_result_it_actually_used ... ok
-test instance_recovery::tests::every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor ... ok
-test waking::tests::no_user_process_is_started_when_the_waking_cannot_be_made_authoritative ... ok
-test waking::tests::private_execution_state_is_removed_and_the_outcome_recorded ... ok
-test waking::tests::retention_decides_whether_a_failed_attempt_keeps_its_eligible_state ... ok
-test waking::tests::sandboxed_scope_anchors_are_the_view_paths_themselves ... ok
-test waking::tests::the_effective_environment_reaches_the_payload_and_nothing_ambient_does ... ok
-test waking::tests::the_full_ordering_runs_provider_then_waking_then_secret_then_launch ... ok
-test waking::tests::the_sandbox_root_follows_the_kind_of_isolation_that_will_be_applied ... ok
-test waking::tests::the_specification_grants_each_scope_the_authority_its_binding_kind_carries ... ok
-test waking::tests::the_specification_is_told_the_selected_runtimes_authored_environment ... ok
-test waking::tests::the_waking_finalizes_before_the_launch_and_the_result_finalizes_after_it ... ok
-test waking::tests::two_wakings_of_one_instance_may_name_different_strong_realization_results ... ok
-test waking::tests::every_terminal_class_is_reached_through_a_real_process ... ok
-
-test result: ok. 417 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.24s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_fault-e0637680d9b055d0)
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_history-e07b9f7d802eaa86)
-
-running 92 tests
-test advance::tests::a_body_that_is_not_one_canonical_advance_fails_closed ... ok
-test advance::tests::a_first_selection_body_is_pinned_to_exactly_these_bytes ... ok
-test advance::tests::an_observed_frontier_is_persisted_as_a_canonical_set ... ok
-test advance::tests::an_ordinary_advance_body_is_pinned_to_exactly_these_bytes ... ok
-test advance::tests::the_record_carries_no_redundant_grimoire_and_no_kind_discriminator ... ok
-test bloodline::tests::a_bloodline_body_is_pinned_to_exactly_these_bytes ... ok
-test bloodline::tests::a_body_that_is_not_one_canonical_bloodline_fails_closed ... ok
-test bloodline::tests::the_record_carries_no_selection_state ... ok
-test derivation::tests::a_body_that_is_not_one_canonical_derivation_fails_closed ... ok
-test derivation::tests::a_derivation_body_is_pinned_to_exactly_these_bytes ... ok
-test derivation::tests::the_record_carries_no_relation_discriminator ... ok
-test grimoire::tests::a_grimoire_body_is_pinned_to_exactly_these_bytes ... ok
-test grimoire::tests::a_body_that_is_not_one_canonical_grimoire_fails_closed ... ok
-test grimoire::tests::an_absent_label_has_no_member_at_all ... ok
-test grimoire::tests::the_record_carries_no_root_pointer_and_no_project ... ok
-test history_error::tests::a_rejection_names_the_record_member_that_failed ... ok
-test history_error::tests::each_rejection_renders_the_detail_it_carries ... ok
-test history_query::tests::a_bloodline_with_no_selection_is_unselected_rather_than_broken ... ok
-test history_query::tests::a_grimoire_with_no_root_reports_none_rather_than_guessing_one ... ok
-test history_query::tests::a_lookup_name_is_validated_before_it_can_enter_error_data ... ok
-test history_query::tests::a_reticulate_untethered_component_terminates_and_stays_untethered ... ok
-test history_query::tests::a_revision_never_descends_from_itself_or_from_an_unrelated_sibling ... ok
-test history_error::tests::every_rejection_has_its_own_machine_code_and_a_sentence_that_explains_it ... ok
-test history_query::tests::a_same_name_bloodline_after_convergence_is_ambiguous_rather_than_resolved ... ok
-test history_query::tests::effective_parents_compose_every_tether_by_set_union ... ok
-test history_query::tests::reticulate_ancestry_is_walked_once_and_a_scion_names_one_claimant ... ok
-test history_query::tests::rival_advances_are_reported_as_claimants_rather_than_collapsed ... ok
-test history_query::tests::rival_advances_onto_one_revision_resolve_to_that_revision ... ok
-test history_query::tests::the_whole_model_example_derives_exactly_the_states_the_sketch_documents ... ok
-test history_validation::tests::a_body_the_decoder_refuses_is_a_verification_finding_not_a_clean_report ... ok
-test history_validation::tests::a_body_the_substrate_cannot_provide_is_reported_once_by_the_substrate ... ok
-test history_validation::tests::a_fork_crosses_a_grimoire_boundary_into_an_affirmative_root ... ok
-test history_validation::tests::a_decode_fault_reports_the_records_that_did_decode ... ok
-test history_validation::tests::a_fork_travels_the_same_preserve_admit_read_verify_path ... ok
-test history_validation::tests::a_grimoire_has_exactly_one_affirmative_root ... ok
-test history_validation::tests::a_grimoire_and_its_initial_root_finalize_together_or_not_at_all ... ok
-test history_validation::tests::a_record_that_cannot_be_encoded_is_not_preserved ... ok
-test history_validation::tests::a_refused_observation_is_never_preserved_or_admitted ... ok
-test history_validation::tests::a_record_body_is_decoded_under_the_identity_that_was_admitted ... ok
-test history_validation::tests::a_rootless_or_foreign_pair_is_refused_before_anything_is_preserved ... ok
-test history_validation::tests::a_tether_resolves_only_an_unresolved_subject ... ok
-test history_validation::tests::advancement_is_ancestry_monotonic_relative_to_its_observed_frontier ... ok
-test history_validation::tests::an_admission_digested_in_the_wrong_domain_is_refused_on_read_and_verify ... ok
-test history_validation::tests::an_empty_history_knows_nothing_and_says_so ... ok
-test history_validation::tests::an_observation_whose_storage_failed_never_reaches_the_history ... ok
-test history_validation::tests::assembly_defers_referents_rather_than_requiring_dependency_order ... ok
-test history_validation::tests::direct_authoring_refuses_what_convergence_must_still_represent ... ok
-test history_validation::tests::composed_tether_ancestry_stays_acyclic ... ok
-test history_validation::tests::one_identity_converges_with_its_own_body_and_refuses_another ... ok
-test history_validation::tests::every_record_names_a_referent_this_history_holds ... ok
-test history_validation::tests::revision_parentage_is_strictly_intra_grimoire ... ok
-test history_validation::tests::selection_authority_is_checked_against_the_bloodlines_own_grimoire ... ok
-test history_validation::tests::tether_parentage_is_strictly_intra_grimoire ... ok
-test history_validation::tests::porcelain_partial_completion_is_a_valid_state_rather_than_corruption ... ok
-test history_validation::tests::verification_accumulates_every_independent_semantic_fault ... ok
-test record_body::tests::a_digest_from_another_identity_domain_is_refused ... ok
-test record_body::tests::a_history_name_refuses_everything_that_would_need_another_escape ... ok
-test history_validation::tests::verification_reports_the_same_semantic_fault_a_read_would ... ok
-test record_body::tests::a_member_of_the_wrong_shape_names_both_shapes ... ok
-test record_body::tests::a_missing_member_names_itself ... ok
-test record_body::tests::a_persisted_set_is_recognized_by_one_check ... ok
-test record_body::tests::a_reading_the_layout_cannot_number_is_refused_before_anything_is_written ... ok
-test record_body::tests::a_repeated_member_is_rejected_while_reading ... ok
-test record_body::tests::a_schema_version_is_read_through_the_surfaces_own_spelling ... ok
-test record_body::tests::a_typed_identity_refuses_another_family_and_orders_by_its_uuid ... ok
-test record_body::tests::a_written_body_reads_back_member_for_member ... ok
-test record_body::tests::an_authority_envelope_survives_a_round_trip_in_both_its_shapes ... ok
-test record_body::tests::an_identity_member_is_read_through_one_rule ... ok
-test record_body::tests::an_unclaimed_member_is_rejected_when_the_object_closes ... ok
-test record_body::tests::an_unknown_keyword_is_refused_rather_than_guessed ... ok
-test record_body::tests::authorship_and_source_evidence_stay_separate_optional_dimensions ... ok
-test record_body::tests::canonical_bytes_sort_members_and_carry_the_layout_marker ... ok
-test record_body::tests::every_keyword_table_matches_the_core_types_own_spelling ... ok
-test record_body::tests::every_malformed_shape_is_reported_with_its_reason ... ok
-test record_body::tests::every_malformed_authority_envelope_is_refused_at_the_member_that_failed ... ok
-test record_body::tests::member_order_is_utf16_code_unit_order_not_byte_order ... ok
-test record_body::tests::members_out_of_canonical_order_are_rejected_while_reading ... ok
-test record_body::tests::record_bytes_must_be_utf8 ... ok
-test record_body::tests::structurally_valid_but_empty_shapes_still_read ... ok
-test record_body::tests::the_layout_marker_is_checked_before_any_member_is_read ... ok
-test record_body::tests::the_four_escapes_a_body_can_carry_survive_a_round_trip ... ok
-test record_body::tests::the_narrow_authority_envelope_omits_its_absent_dimensions ... ok
-test ritual_revision::tests::a_digest_from_the_wrong_identity_domain_is_refused_in_every_position ... ok
-test ritual_revision::tests::a_body_that_is_not_one_canonical_revision_fails_closed ... ok
-test ritual_revision::tests::a_root_revision_body_is_pinned_to_exactly_these_bytes ... ok
-test ritual_revision::tests::an_unresolved_revision_carries_no_parent_member_at_all ... ok
-test ritual_revision::tests::every_optional_dimension_survives_a_round_trip_together ... ok
-test ritual_revision::tests::parentage_is_persisted_as_a_canonical_set ... ok
-test tether::tests::a_tether_asserts_a_canonical_non_empty_parent_set ... ok
-test tether::tests::a_body_that_is_not_one_canonical_tether_fails_closed ... ok
-test tether::tests::the_record_carries_nothing_about_selection ... ok
-test tether::tests::a_tether_body_is_pinned_to_exactly_these_bytes ... ok
-
-test result: ok. 92 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_lore-31248c3abeabdc93)
-
-running 75 tests
-test divergence::tests::a_comment_only_edit_is_textual_divergence_alone ... ok
-test divergence::tests::a_changed_workflow_names_the_ritual_domain ... ok
-test divergence::tests::a_status_carries_a_binding_a_selection_state_or_content_correspondence ... ok
-test divergence::tests::every_domain_renders_its_stable_word ... ok
-test divergence::tests::appearing_and_disappearing_optional_domains_are_semantic_divergence ... ok
-test divergence::tests::identical_bytes_are_clean ... ok
-test legacy_import::tests::a_definition_that_is_absent_or_no_longer_itself_stops_the_import ... ok
-test legacy_import::tests::a_corrupt_retired_layout_admits_nothing ... ok
-test legacy_import::tests::a_retired_binding_word_outside_the_closed_vocabulary_is_refused ... ok
-test legacy_import::tests::a_populated_retired_layout_imports_to_an_equivalent_history ... ok
-test legacy_import::tests::a_retired_directory_that_cannot_be_listed_stops_the_import ... ok
-test legacy_import::tests::a_retired_digest_must_belong_to_the_domain_its_member_names ... ok
-test legacy_import::tests::a_retired_identity_must_be_an_observation_identity ... ok
-test legacy_import::tests::a_retired_origin_that_is_not_recordable_text_is_refused ... ok
-test legacy_import::tests::a_retired_parent_array_that_names_one_revision_twice_is_refused ... ok
-test legacy_import::tests::a_retired_record_member_must_be_present_and_of_the_shape_its_kind_spells ... ok
-test legacy_import::tests::a_retired_record_name_that_is_not_an_observation_identity_is_refused ... ok
-test legacy_import::tests::a_retired_record_names_the_layout_that_wrote_it ... ok
-test legacy_import::tests::a_retired_record_that_cannot_be_read_stops_the_import ... ok
-test legacy_import::tests::a_retired_record_whose_identity_disagrees_with_its_key_is_refused ... ok
-test legacy_import::tests::a_retired_schema_version_and_note_must_still_be_recordable ... ok
-test legacy_import::tests::a_retired_reconciliation_revision_carries_two_parents_and_every_domain ... ok
-test legacy_import::tests::an_absent_retired_layout_is_reported_rather_than_assumed ... ok
-test legacy_import::tests::an_unbound_revision_naming_parents_has_no_faithful_expression ... ok
-test legacy_import::tests::every_malformed_retired_record_is_reported_with_its_reason ... ok
-test legacy_import::tests::ancestry_ordering_places_parents_before_children_and_never_drops_a_revision ... ok
-test legacy_import::tests::importing_one_retired_layout_twice_reconverges_rather_than_duplicating ... ok
-test legacy_import::tests::the_import_summary_is_a_plain_comparable_value ... ok
-test legacy_import::tests::the_retired_layout_admits_no_entry_it_never_defined ... ok
-test legacy_import::tests::the_import_never_writes_the_retired_layout ... ok
-test lore_error::tests::a_wrapped_rejection_keeps_the_taxonomy_that_owns_it ... ok
-test lore_error::tests::an_expectation_against_a_bloodline_that_selects_nothing_still_reads ... ok
-test lore_error::tests::errors_render_their_location_beside_their_kind ... ok
-test lore_error::tests::every_facade_kind_has_a_stable_message ... ok
-test lore_error::tests::every_retired_layout_kind_has_a_stable_message ... ok
-test lore_store::tests::a_binding_must_name_identities_this_history_actually_holds ... ok
-test legacy_import::tests::two_replicas_importing_one_retired_layout_converge ... ok
-test lore_store::tests::a_binding_naming_one_grimoire_and_another_continuation_is_incoherent ... ok
-test lore_store::tests::a_binding_reference_must_name_the_record_family_it_stands_for ... ok
-test lore_store::tests::a_definition_that_cannot_be_preserved_records_nothing ... ok
-test lore_store::tests::a_bloodline_that_has_selected_nothing_has_no_scion_to_build_on ... ok
-test lore_store::tests::a_document_with_no_identity_cannot_be_reported_on_or_recorded ... ok
-test lore_store::tests::a_preservation_only_import_reports_correspondence_without_recording ... ok
-test lore_store::tests::a_preserved_definition_that_is_not_text_has_no_identity_to_check ... ok
-test lore_store::tests::a_raw_edit_is_preserved_as_an_unresolved_revision_without_moving_a_scion ... ok
-test lore_store::tests::a_project_may_track_any_number_of_rituals ... ok
-test lore_store::tests::a_record_normalized_under_another_surface_version_is_not_vouched_for ... ok
-test lore_store::tests::a_record_interrupted_after_the_revision_keeps_the_revision ... ok
-test lore_store::tests::a_registration_reports_what_it_established ... ok
-test lore_store::tests::a_record_whose_revision_could_not_be_recorded_selects_nothing ... ok
-test lore_store::tests::a_scion_this_history_does_not_hold_is_named_exactly ... ok
-test lore_store::tests::a_substrate_must_be_initialized_before_it_can_be_opened ... ok
-test lore_store::tests::a_stale_expectation_preserves_the_revision_and_refuses_only_the_advance ... ok
-test lore_store::tests::a_track_interrupted_after_the_atomic_pair_reports_what_it_established ... ok
-test lore_store::tests::an_accepted_stale_expectation_creates_rival_scion_claimants ... ok
-test lore_store::tests::an_expectation_naming_the_current_scion_advances_ordinarily ... ok
-test lore_store::tests::an_identical_record_must_be_deliberate ... ok
-test lore_store::tests::an_expectation_this_bloodline_never_selected_records_nothing ... ok
-test lore_store::tests::an_import_may_establish_a_grimoire_with_a_maintained_continuation ... ok
-test lore_store::tests::an_ordinary_record_against_a_divergent_bloodline_is_refused ... ok
-test lore_store::tests::an_unknown_definition_is_preserved_as_an_apocryphal_root_continued_by_nothing ... ok
-test lore_store::tests::an_unbound_document_reports_exact_content_correspondence_without_origin ... ok
-test lore_store::tests::every_stage_of_a_composed_track_leaves_a_truthful_state ... ok
-test lore_store::tests::exact_content_correspondence_reports_every_matching_revision ... ok
-test lore_store::tests::recording_creates_an_authoring_observation_and_advances_the_bloodline ... ok
-test lore_store::tests::exact_content_does_not_supply_provenance_to_a_new_root ... ok
-test lore_store::tests::records_reconverge_by_identity_and_refuse_a_divergent_body ... ok
-test lore_store::tests::ritual_revision_ancestry_never_crosses_a_grimoire_boundary ... ok
-test lore_store::tests::the_engine_state_directory_is_the_reserved_subtree ... ok
-test lore_store::tests::the_public_surface_compares_clones_and_renders ... ok
-test lore_store::tests::status_reports_two_level_divergence_against_the_scion ... ok
-test lore_store::tests::tracking_establishes_a_grimoire_its_root_and_a_continuation ... ok
-test lore_store::tests::verifying_a_sound_history_counts_exactly_what_it_holds ... ok
-test lore_store::tests::verifying_detects_a_definition_that_is_no_longer_itself ... ok
-test lore_store::tests::verifying_detects_a_forged_derived_identity_claim ... ok
-
-test result: ok. 75 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_protocol-fdc5aeab192a0462)
-
-running 6 tests
-test tests::envelope_warnings_are_carried_beside_the_payload_and_omitted_when_empty ... ok
-test tests::envelope_has_a_fixed_protocol_version_and_stable_shape ... ok
-test tests::error_envelope_has_a_fixed_protocol_version_and_stable_shape ... ok
-test tests::error_envelope_warnings_survive_the_failure_and_are_omitted_when_empty ... ok
-test tests::event_envelope_has_a_fixed_protocol_version_and_a_kind_tag ... ok
-test tests::event_envelope_warnings_are_carried_and_omitted_when_empty ... ok
-
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_sandbox-24e9b8e96d11da76)
-
-running 129 tests
-test availability::tests::a_missing_helper_is_unavailability_carried_through_unchanged ... ok
-test availability::tests::a_denied_user_namespace_classifies_from_the_step_that_failed ... ok
-test availability::tests::a_probe_prepares_the_root_it_was_given_rather_than_requiring_one ... ok
-test availability::tests::a_probe_that_ends_any_other_way_is_refused_rather_than_read_as_success ... ok
-test availability::tests::an_implementation_with_no_image_attributes_nothing ... ok
-test availability::tests::a_sandbox_that_completes_its_setup_is_available ... ok
-test availability::tests::every_other_setup_locus_classifies_to_the_facility_it_names ... ok
-test availability::tests::probing_the_development_implementation_refuses ... ok
-test availability::tests::every_diagnosis_names_the_helper_that_was_probed ... ok
-test boundary::tests::a_direct_outcome_is_the_run_outcome_with_the_ceiling_restored ... ok
-test boundary::tests::an_unwaitable_sandbox_is_unavailability_rather_than_a_terminal_fact ... ok
-test boundary::tests::each_terminal_outcome_renders_the_fact_it_carries ... ok
-test boundary::tests::every_kind_round_trips_and_says_whether_the_kernel_enforced_it ... ok
-test failure::tests::a_busy_image_is_not_a_missing_one ... ok
-test failure::tests::an_unavailability_reports_what_was_observed_beside_what_it_means ... ok
-test failure::tests::each_error_says_which_side_of_the_authorization_boundary_it_falls_on ... ok
-test failure::tests::each_step_classifies_to_the_host_facility_it_names ... ok
-test failure::tests::every_reason_carries_distinct_guidance_and_a_distinct_spelling ... ok
-test failure::tests::every_stage_and_step_round_trips_its_wire_spelling ... ok
-test failure::tests::steps_are_attributed_to_the_stage_that_can_perform_them ... ok
-test failure::tests::the_mount_guidance_names_a_missing_mount_point_before_an_outer_container ... ok
-test installation::tests::a_bad_override_is_refused_rather_than_falling_through_to_an_installed_helper ... ok
-test installation::tests::a_helper_that_cannot_be_inspected_is_untrusted ... ok
-test installation::tests::a_real_user_owned_helper_is_untrusted ... ok
-test availability::tests::the_cached_answer_is_established_exactly_once ... ok
-test installation::tests::a_stated_environment_value_becomes_the_override_and_an_unset_one_does_not ... ok
-test installation::tests::a_stated_override_that_exists_wins_over_every_later_layer ... ok
-test installation::tests::a_stated_override_never_reports_a_shadow ... ok
-test installation::tests::an_override_naming_a_directory_is_absent_rather_than_resolved ... ok
-test installation::tests::every_origin_states_its_spelling_and_whether_a_profile_can_attach ... ok
-test installation::tests::helper_trust_is_decided_from_the_file_attributes ... ok
-test installation::tests::nothing_installed_anywhere_names_every_path_that_was_probed ... ok
-test installation::tests::the_build_layout_covers_both_of_cargos_output_directories ... ok
-test installation::tests::the_development_layout_never_reports_a_shadow ... ok
-test installation::tests::the_packaged_helper_is_preferred_over_the_build_layout ... ok
-test installation::tests::the_build_layout_is_searched_in_order_when_nothing_is_packaged ... ok
-test installation::tests::the_packaged_helper_shadows_nothing_when_no_development_helper_exists ... ok
-test installation::tests::the_process_search_looks_at_the_packaged_path_and_this_binarys_layout ... ok
-test linux_namespaces::tests::a_confined_sandbox_accepts_a_root_owned_untouchable_file ... ok
-test linux_namespaces::tests::a_confined_sandbox_refuses_a_helper_the_host_will_not_confine ... ok
-test linux_namespaces::tests::a_confined_sandbox_refuses_an_absent_helper_as_missing_not_untrusted ... ok
-test linux_namespaces::tests::a_helper_killed_during_setup_never_produced_a_waking ... ok
-test linux_namespaces::tests::a_helper_killed_after_the_payload_started_reports_the_signal ... ok
-test linux_namespaces::tests::a_helper_that_hangs_in_setup_is_ended_and_never_produced_a_waking ... ok
-test linux_namespaces::tests::a_helper_that_never_reports_after_the_payload_started_is_a_timeout ... ok
-test linux_namespaces::tests::a_helper_that_says_nothing_readable_is_unavailability_rather_than_a_guess ... ok
-test linux_namespaces::tests::a_missing_helper_is_diagnosed_as_unavailability_before_anything_runs ... ok
-test linux_namespaces::tests::a_report_is_believed_whatever_status_the_helper_itself_exited_with ... ok
-test linux_namespaces::tests::a_root_that_cannot_be_created_never_reaches_the_helper ... ok
-test linux_namespaces::tests::a_payload_that_could_not_be_started_is_not_a_setup_failure ... ok
-test linux_namespaces::tests::a_root_that_does_not_exist_yet_is_prepared_before_the_helper_is_spawned ... ok
-test linux_namespaces::tests::a_specification_that_cannot_be_realized_never_reaches_the_helper ... ok
-test linux_namespaces::tests::a_setup_failure_keeps_its_stage_and_step_across_the_boundary ... ok
-test linux_namespaces::tests::the_sandbox_states_its_kind_and_where_its_helper_lives ... ok
-test protocol::tests::a_foreign_revision_or_build_is_refused_before_any_field_is_read ... ok
-test protocol::tests::a_malformed_secret_field_is_refused_without_quoting_it ... ok
-test protocol::tests::a_marker_with_no_report_after_it_is_still_not_a_report ... ok
-test protocol::tests::a_message_that_is_not_this_protocol_is_refused_at_the_header ... ok
-test protocol::tests::a_payload_started_marker_round_trips_and_a_report_may_follow_it ... ok
-test protocol::tests::a_report_detail_survives_whitespace_intact ... ok
-test protocol::tests::a_report_this_build_cannot_read_is_refused_rather_than_guessed_at ... ok
-test protocol::tests::a_secret_file_with_no_facility_decodes_and_is_then_refused ... ok
-test linux_namespaces::tests::each_reported_outcome_becomes_the_terminal_fact_it_names ... ok
-test protocol::tests::a_secret_line_of_the_wrong_arity_is_refused_without_quoting_it ... ok
-test protocol::tests::a_specification_that_cannot_be_realized_is_never_encoded ... ok
-test protocol::tests::an_argument_may_be_empty_and_still_round_trip ... ok
-test protocol::tests::an_ephemeral_secret_delivery_survives_the_round_trip_exactly ... ok
-test protocol::tests::blank_lines_are_ignored_in_both_directions ... ok
-test protocol::tests::an_unreadable_field_names_the_line_that_could_not_be_read ... ok
-test protocol::tests::every_output_routing_round_trips ... ok
-test protocol::tests::every_report_variant_round_trips_and_carries_its_terminal_fact ... ok
-test protocol::tests::every_request_field_survives_the_round_trip_exactly ... ok
-test protocol::tests::every_required_field_is_required ... ok
-test protocol::tests::the_no_payload_form_round_trips ... ok
-test protocol::tests::only_the_escapes_this_protocol_emits_are_accepted ... ok
-test runtime_projection::tests::a_declared_scope_does_not_remove_the_userspace_it_will_be_bound_over ... ok
-test runtime_projection::tests::a_projection_beneath_a_whole_tree_projected_directory_is_refused ... ok
-test runtime_projection::tests::a_projection_that_names_its_own_target_is_projected_there_unexpanded ... ok
-test runtime_projection::tests::a_realization_that_cannot_be_read_names_the_path_and_the_reason ... ok
-test runtime_projection::tests::a_realization_that_projects_nothing_produces_nothing ... ok
-test runtime_projection::tests::a_scope_beneath_a_whole_tree_projected_directory_is_refused_where_the_tree_is_read ... ok
-test runtime_projection::tests::a_special_file_at_the_top_level_is_refused_rather_than_projected_as_a_file ... ok
-test runtime_projection::tests::a_special_file_nested_inside_a_projected_directory_is_refused ... ok
-test runtime_projection::tests::a_subtree_that_cannot_be_listed_fails_the_whole_projection ... ok
-test runtime_projection::tests::an_entry_that_cannot_be_inspected_fails_the_whole_projection ... ok
-test runtime_projection::tests::a_whole_tree_projects_as_its_top_level_entries_and_never_over_a_facility ... ok
-test runtime_projection::tests::an_unrepresentable_entry_fails_the_whole_projection ... ok
-test runtime_projection::tests::the_secret_facilitys_own_top_level_name_is_reserved_only_when_one_is_delivered ... ok
-test spec::tests::a_ceiling_that_cannot_be_enforced_is_refused ... ok
-test spec::tests::a_delivered_secret_is_carried_without_ever_being_rendered ... ok
-test spec::tests::a_duplicated_scope_is_refused ... ok
-test spec::tests::a_grant_carries_where_a_scope_is_seen_and_where_it_lives ... ok
-test spec::tests::a_granted_scope_keeps_its_authority_and_its_host_path ... ok
-test spec::tests::a_root_that_cannot_be_created_is_refused_rather_than_left_to_the_mount ... ok
-test spec::tests::a_root_that_does_not_exist_yet_is_prepared_before_it_is_mounted_over ... ok
-test spec::tests::a_runtime_projection_that_cannot_be_carried_out_is_refused_before_anything_is_launched ... ok
-test spec::tests::a_scope_at_the_root_is_refused_rather_than_stacked ... ok
-test spec::tests::a_scope_beneath_projected_userspace_is_refused_and_a_scope_over_it_is_not ... ok
-test spec::tests::a_spec_carries_the_runtime_userspace_it_projects_and_the_facilities_it_supplies ... ok
-test spec::tests::an_environment_or_argument_that_cannot_be_told_is_refused ... ok
-test spec::tests::a_spec_reports_every_authorization_it_carries ... ok
-test spec::tests::an_ephemeral_secret_delivery_that_would_break_the_placement_law_is_refused ... ok
-test spec::tests::every_ceiling_round_trips_its_wire_spelling ... ok
-test spec::tests::every_path_crossing_the_boundary_must_be_absolute_and_nameable ... ok
-test spec::tests::network_authority_follows_the_closed_capability_vocabulary ... ok
-test spec::tests::output_routing_renders_its_destination ... ok
-test spec::tests::projections_that_overlap_or_alias_one_another_are_refused ... ok
-test spec::tests::the_whole_tree_form_is_not_an_ancestor_of_every_other_projection ... ok
-test spec::tests::writability_follows_the_binding_algebra ... ok
-test supervision::tests::a_ceiling_preserves_whatever_was_captured_before_it ... ok
-test supervision::tests::a_child_that_cannot_be_started_is_a_refusal_rather_than_a_running_sandbox ... ok
-test supervision::tests::a_child_that_never_reads_its_request_is_not_reported_as_unstartable ... ok
-test supervision::tests::a_ceiling_kills_the_whole_process_group_including_what_it_forked_away ... ok
-test supervision::tests::a_child_whose_stream_was_never_piped_captures_nothing ... ok
-test supervision::tests::a_persistently_busy_executable_is_reported_as_busy ... ok
-test supervision::tests::a_signalled_child_is_distinguished_from_one_that_chose_its_status ... ok
-test supervision::tests::a_transiently_busy_executable_is_waited_out_rather_than_refused ... ok
-test supervision::tests::an_exit_status_is_reported_with_whatever_was_captured ... ok
-test supervision::tests::writing_a_request_to_a_child_with_no_piped_input_is_reported ... ok
-test supervision::tests::a_child_that_starts_but_never_reads_is_bounded_by_its_ceiling ... ok
-test unsandboxed::tests::a_delivered_secret_reaches_the_payload_beside_the_composed_environment ... ok
-test unsandboxed::tests::a_payload_image_that_is_not_there_is_reported_as_such ... ok
-test unsandboxed::tests::a_payload_runs_with_exactly_the_environment_it_was_told ... ok
-test unsandboxed::tests::a_runtime_realization_is_refused_rather_than_run_against_the_hosts_own_userspace ... ok
-test unsandboxed::tests::a_specification_it_cannot_carry_out_is_refused_rather_than_approximated ... ok
-test unsandboxed::tests::an_exit_status_and_a_signal_stay_distinct ... ok
-test unsandboxed::tests::declared_scopes_and_network_denial_are_accepted_but_not_enforced ... ok
-test unsandboxed::tests::the_development_implementation_never_claims_kernel_enforcement ... ok
-test unsandboxed::tests::a_ceiling_collapses_everything_the_payload_started ... ok
-
-test result: ok. 129 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.42s
-
-     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/giwri_store-d082bd2eb0cc23d5)
-
-running 144 tests
-test assumed_durable::tests::the_wrapper_adds_exactly_the_durability_claim ... ok
-test assumed_durable::tests::every_operation_is_forwarded_to_the_wrapped_adapter ... ok
-test conformance::tests::a_dead_writer_is_reported_rather_than_counted_as_a_success ... ok
-test conformance::tests::a_suite_that_leaves_nothing_unexercised_says_nothing_about_it ... ok
-test conformance::tests::a_sound_adapter_passes_the_cases_it_claims_and_skips_the_rest ... ok
-test conformance::tests::an_adapter_that_forgets_what_it_acknowledged_fails_the_durability_case ... ok
-test conformance::tests::an_adapter_that_claims_what_it_does_not_do_fails_every_case_it_broke ... ok
-test conformance::tests::the_report_says_which_properties_no_case_exercises ... ok
-test content::tests::a_converging_preserve_acknowledges_only_after_the_barrier ... ok
-test content::tests::a_storage_failure_beneath_the_content_store_reaches_the_caller ... ok
-test conformance::tests::an_adapter_that_refuses_an_operation_fails_rather_than_passes_quietly ... ok
-test content::tests::an_adapter_that_does_not_claim_durability_cannot_mint_a_preserved_proof ... ok
-test content::tests::a_value_preserved_in_any_domain_loads_back_exactly ... ok
-test content::tests::an_identity_nothing_was_preserved_under_is_missing_content ... ok
-test content::tests::an_interruption_after_the_barrier_leaves_a_value_that_was_already_durable ... ok
-test content::tests::bytes_that_do_not_verify_are_an_integrity_failure_not_a_substitution ... ok
-test content::tests::equal_bytes_in_different_domains_never_share_a_physical_object ... ok
-test content::tests::one_preserve_crosses_every_durability_boundary_in_order ... ok
-test content::tests::physical_names_are_a_shallow_tree_that_carries_no_meaning ... ok
-test content::tests::preserving_the_same_value_twice_converges_on_one_identity ... ok
-test crash_conformance::tests::a_case_that_recovers_the_wrong_state_is_reported_as_a_failure ... ok
-test content::tests::an_interruption_at_any_boundary_leaves_a_state_that_is_never_half_an_object ... ok
-test crash_conformance::tests::an_observer_counting_arrivals_stops_only_at_the_one_it_was_given ... ok
-test crash_conformance::tests::a_project_that_cannot_be_opened_reports_the_case_as_failed ... ok
-test crash_conformance::tests::an_open_project_reaches_both_layers_and_survives_being_reopened ... ok
-test crash_conformance::tests::every_named_boundary_leaves_a_state_the_contract_permits ... ok
-test crash_conformance::tests::the_matrix_notices_when_a_recovered_state_is_an_integrity_failure ... ok
-test durability::tests::a_recording_observer_survives_a_poisoned_recording ... ok
-test durability::tests::an_aborting_observer_stops_the_operation_where_it_said_it_would ... ok
-test crash_conformance::tests::the_matrix_covers_every_boundary_the_contract_names ... ok
-test durability::tests::an_unobserved_registry_proceeds_through_every_boundary ... ok
-test durability::tests::an_unobserved_store_proceeds_through_every_boundary ... ok
-test durability::tests::an_observer_aborting_at_a_registry_boundary_stops_only_there ... ok
-test durability::tests::boundaries_are_ordered_and_named ... ok
-test durability::tests::one_recorder_reads_both_layers_separately_and_in_one_order ... ok
-test durability::tests::registry_boundaries_are_ordered_and_named ... ok
-test durability::tests::barriers_report_the_place_they_could_not_make_durable ... ok
-test durable_registry::tests::a_content_store_that_cannot_answer_stops_the_finalization ... ok
-test durable_registry::tests::a_conflict_that_only_becomes_visible_later_still_stops_finalization ... ok
-test durable_registry::tests::a_digest_the_encoding_does_not_define_stops_the_walk_too ... ok
-test durable_registry::tests::a_finalized_admission_survives_the_process_that_made_it ... ok
-test durable_registry::tests::a_group_reaches_the_mid_transaction_boundary_once_per_admission ... ok
-test durable_registry::tests::a_registry_that_cannot_be_opened_is_a_located_rejection ... ok
-test durable_registry::tests::a_table_that_cannot_be_opened_is_a_fault_rather_than_an_empty_history ... ok
-test durable_registry::tests::a_transaction_referencing_an_unpreserved_body_never_finalizes ... ok
-test durable_registry::tests::an_empty_registry_answers_without_inventing_tables ... ok
-test durable_registry::tests::a_two_record_group_is_whole_or_absent_across_abandonment_and_recovery ... ok
-test durable_registry::tests::an_index_naming_an_admission_that_is_not_there_is_a_located_rejection ... ok
-test durable_registry::tests::an_index_that_was_never_written_leaves_discovery_empty_rather_than_broken ... ok
-test durable_registry::tests::enumeration_refuses_to_claim_completeness_it_does_not_have ... ok
-test durable_registry::tests::one_transaction_crosses_every_registry_boundary_in_order ... ok
-test durable_registry::tests::re_admitting_one_identity_to_another_body_never_overwrites ... ok
-test durable_registry::tests::the_adapter_claims_what_the_transaction_sequence_earns ... ok
-test durable_registry::tests::an_interruption_at_any_boundary_leaves_the_group_whole_or_absent ... ok
-test durable_registry::tests::the_kind_index_is_rebuildable_and_is_never_the_authority ... ok
-test durable_registry::tests::the_registry_lands_beneath_the_engine_private_root ... ok
-test local_objects::tests::a_converging_writer_completes_the_barrier_the_installing_writer_never_reached ... ok
-test local_objects::tests::a_converging_writer_that_finds_a_conflict_never_reaches_the_barrier ... ok
-test local_objects::tests::a_layout_component_that_is_not_a_directory_is_a_located_rejection ... ok
-test local_objects::tests::a_layout_that_cannot_be_created_is_a_located_rejection ... ok
-test local_objects::tests::a_name_the_filesystem_will_not_accept_is_a_located_rejection ... ok
-test local_objects::tests::a_path_that_cannot_be_read_is_a_located_rejection ... ok
-test local_objects::tests::a_stored_object_reports_its_size_and_can_be_removed ... ok
-test local_objects::tests::an_absent_object_is_absent_rather_than_a_failure ... ok
-test local_objects::tests::an_entry_the_directory_stream_refuses_stops_the_walk ... ok
-test local_objects::tests::an_identity_with_one_segment_lands_directly_in_the_object_root ... ok
-test local_objects::tests::an_interrupted_insertion_leaves_reclaimable_residue_and_no_object ... ok
-test local_objects::tests::bytes_that_cannot_be_staged_stop_the_insertion_before_anything_is_named ... ok
-test local_objects::tests::enumeration_refuses_entries_that_are_neither_object_nor_directory ... ok
-test local_objects::tests::enumeration_refuses_to_claim_completeness_it_does_not_have ... ok
-test local_objects::tests::enumeration_reports_every_object_in_identity_order ... ok
-test local_objects::tests::identical_bytes_converge_and_different_bytes_are_refused ... ok
-test local_objects::tests::identities_that_could_escape_the_store_never_reach_the_filesystem ... ok
-test local_objects::tests::objects_land_beneath_the_engine_private_root_in_the_layout_the_identity_names ... ok
-test local_objects::tests::the_adapter_claims_what_the_insertion_sequence_earns ... ok
-test local_objects::tests::the_barrier_chain_covers_exactly_what_an_insertion_can_create ... ok
-test durable_registry::tests::the_durable_registry_conforms_to_everything_it_claims ... ok
-test memory_objects::tests::a_conflict_is_located_at_the_identity_that_is_already_taken ... ok
-test memory_objects::tests::a_poisoned_store_still_serves_the_objects_it_holds ... ok
-test memory_objects::tests::an_empty_store_holds_and_reports_nothing ... ok
-test memory_objects::tests::stored_identities_enumerate_everything_in_identity_order ... ok
-test memory_objects::tests::the_adapter_claims_only_what_memory_can_promise ... ok
-test memory_objects::tests::the_in_memory_adapter_conforms_to_everything_it_claims ... ok
-test memory_registry::tests::a_poisoned_registry_still_serves_the_history_it_holds ... ok
-test memory_registry::tests::a_transaction_stopped_at_a_boundary_admits_nothing ... ok
-test memory_registry::tests::an_abandoned_transaction_leaves_no_trace_of_itself ... ok
-test memory_registry::tests::an_empty_registry_holds_and_reports_nothing ... ok
-test memory_registry::tests::the_adapter_claims_only_what_memory_can_promise ... ok
-test memory_registry::tests::the_in_memory_registry_conforms_to_everything_it_claims ... ok
-test memory_registry::tests::the_kind_index_is_rebuildable_and_is_never_the_authority ... ok
-test object_store::tests::a_claim_answers_for_every_property_it_did_and_did_not_make ... ok
-test object_store::tests::also_claiming_adds_one_property_and_keeps_the_rest ... ok
-test object_store::tests::an_adapter_that_claims_nothing_says_so ... ok
-test object_store::tests::every_property_has_a_stable_name_and_its_own_bit ... ok
-test object_store::tests::outcomes_and_statistics_report_what_the_backend_did ... ok
-test record_registry::tests::a_claim_answers_for_every_property_it_did_and_did_not_make ... ok
-test record_registry::tests::a_finalization_names_everything_it_made_authoritative ... ok
-test record_registry::tests::an_adapter_that_claims_nothing_says_so ... ok
-test record_registry::tests::an_admission_carries_the_identity_and_the_bytes_that_encode_it ... ok
-test record_registry::tests::every_registry_property_has_a_stable_name_and_its_own_bit ... ok
-test record_registry::tests::identical_bodies_never_merge_two_independently_created_observations ... ok
-test recovery::tests::a_group_none_of_which_is_visible_is_residue_rather_than_a_failure ... ok
-test recovery::tests::a_partially_visible_atomic_group_fails_closed ... ok
-test recovery::tests::a_promise_carries_exactly_what_it_was_told ... ok
-test recovery::tests::a_recorded_history_verifies_and_reports_what_the_walk_covered ... ok
-test recovery::tests::a_registry_that_cannot_answer_during_classification_reaches_the_caller ... ok
-test recovery::tests::a_truthful_partial_leaves_the_earlier_observation_authoritative ... ok
-test recovery::tests::an_acknowledged_admission_that_disappeared_fails_closed ... ok
-test recovery::tests::an_acknowledged_identity_naming_a_different_body_fails_closed ... ok
-test recovery::tests::an_acknowledged_value_that_no_longer_verifies_fails_closed ... ok
-test recovery::tests::an_admission_whose_body_does_not_verify_fails_closed ... ok
-test recovery::tests::an_admission_whose_body_the_store_cannot_provide_fails_closed ... ok
-test recovery::tests::an_authority_that_cannot_be_enumerated_stops_the_walk_too ... ok
-test local_objects::tests::the_filesystem_adapter_conforms_to_everything_it_claims ... ok
-test recovery::tests::content_that_no_admission_names_is_valid_unreachable_residue ... ok
-test recovery::tests::every_recovered_state_and_failure_renders_and_says_whether_it_is_valid ... ok
-test recovery::tests::storage_that_cannot_answer_leaves_the_recovered_state_unknown ... ok
-test recovery::tests::an_enumeration_that_could_not_complete_is_itself_a_failure ... ok
-test recovery::tests::the_refusing_adapters_answer_every_operation_the_way_they_claim ... ok
-test recovery::tests::the_walk_continues_past_one_fault_and_reports_every_other ... ok
-test registry_conformance::tests::a_dead_writer_is_reported_rather_than_counted_as_a_success ... ok
-test recovery::tests::the_landed_adapters_both_answer_the_enumeration_the_walk_needs ... ok
-test registry_conformance::tests::a_suite_that_leaves_nothing_unexercised_says_nothing_about_it ... ok
-test registry_conformance::tests::a_sound_adapter_passes_the_cases_it_claims_and_skips_the_rest ... ok
-test registry_conformance::tests::an_adapter_that_forgets_what_it_finalized_fails_the_durability_case ... ok
-test registry_conformance::tests::an_adapter_that_claims_what_it_does_not_do_fails_every_case_it_broke ... ok
-test registry_conformance::tests::the_report_says_which_properties_no_case_exercises ... ok
-test store_error::tests::errors_render_their_location_beside_their_kind ... ok
-test store_error::tests::every_storage_invariant_has_a_stable_machine_code ... ok
-test store_error::tests::every_storage_invariant_has_a_stable_message ... ok
-test store_error::tests::operating_system_failures_become_located_rejections ... ok
-test store_error::tests::registry_backend_failures_become_located_rejections ... ok
-test tree_store::tests::a_child_domain_violation_surviving_to_storage_is_still_rejected ... ok
-test tree_store::tests::a_deep_tree_round_trips_and_shares_unchanged_subtrees ... ok
-test registry_conformance::tests::an_adapter_that_refuses_an_operation_fails_rather_than_passes_quietly ... ok
-test tree_store::tests::bytes_that_do_not_decode_are_rejected_with_a_located_error ... ok
-test tree_store::tests::every_malformed_syntax_shape_is_a_located_rejection ... ok
-test tree_store::tests::bytes_that_decode_but_violate_tree_invariants_are_rejected ... ok
-test tree_store::tests::loading_a_tree_nothing_was_preserved_under_is_the_ordinary_missing_content_error ... ok
-test tree_store::tests::non_canonical_but_semantically_valid_bytes_are_rejected ... ok
-test tree_store::tests::preserving_a_tree_without_proof_for_every_child_is_rejected ... ok
-test tree_store::tests::resolve_path_distinguishes_absence_from_an_unavailable_interior_subtree ... ok
-test tree_store::tests::resolve_path_walks_directories_and_never_follows_a_symlink ... ok
-test tree_store::tests::resolve_path_surfaces_the_depth_guard_for_an_oversized_path ... ok
-
-test result: ok. 144 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
-
-Filename                                                   Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-giwri-cli/src/awaken_command.rs                               2852                 8    99.72%         129                 0   100.00%        1816                 0   100.00%           0                 0         -
-giwri-cli/src/capture_command.rs                               385                 0   100.00%          20                 0   100.00%         193                 0   100.00%           0                 0         -
-giwri-cli/src/capture_warning_report.rs                         43                 0   100.00%           6                 0   100.00%          40                 0   100.00%           0                 0         -
-giwri-cli/src/cli.rs                                           376                 0   100.00%          22                 0   100.00%         265                 0   100.00%           0                 0         -
-giwri-cli/src/cli_error.rs                                     285                 0   100.00%          21                 0   100.00%         242                 0   100.00%           0                 0         -
-giwri-cli/src/document_loading.rs                              312                 0   100.00%          19                 0   100.00%         184                 0   100.00%           0                 0         -
-giwri-cli/src/error_code.rs                                    576                 0   100.00%          24                 0   100.00%         911                 0   100.00%           0                 0         -
-giwri-cli/src/exec_error.rs                                    260                 0   100.00%          10                 0   100.00%         318                 0   100.00%           0                 0         -
-giwri-cli/src/execute.rs                                      2002                 0   100.00%          76                 0   100.00%        1107                 0   100.00%           0                 0         -
-giwri-cli/src/identity_payload.rs                               50                 0   100.00%           4                 0   100.00%          29                 0   100.00%           0                 0         -
-giwri-cli/src/init_command.rs                                  379                 0   100.00%          24                 0   100.00%         186                 0   100.00%           0                 0         -
-giwri-cli/src/inspect_command.rs                               383                 0   100.00%          22                 0   100.00%         270                 0   100.00%           0                 0         -
-giwri-cli/src/project_resolution.rs                            156                 0   100.00%          10                 0   100.00%          74                 0   100.00%           0                 0         -
-giwri-cli/src/provenance.rs                                     19                 0   100.00%           2                 0   100.00%          16                 0   100.00%           0                 0         -
-giwri-cli/src/publish_command.rs                               555                 3    99.46%          23                 0   100.00%         258                 0   100.00%           0                 0         -
-giwri-cli/src/ritual_command.rs                               2025                25    98.77%         110                 0   100.00%        1258                 0   100.00%           0                 0         -
-giwri-cli/src/sandbox_warning_report.rs                         33                 0   100.00%           3                 0   100.00%          28                 0   100.00%           0                 0         -
-giwri-cli/src/validate_command.rs                               67                 0   100.00%           5                 0   100.00%          41                 0   100.00%           0                 0         -
-giwri-cli/src/why_command.rs                                   840                 0   100.00%          48                 0   100.00%         482                 0   100.00%           0                 0         -
-giwri-cli/src/why_execution_command.rs                        3883                11    99.72%         149                 0   100.00%        2226                 0   100.00%           0                 0         -
-giwri-core/src/authority.rs                                    207                 0   100.00%          14                 0   100.00%         122                 0   100.00%           0                 0         -
-giwri-core/src/digest.rs                                       443                 0   100.00%          30                 0   100.00%         309                 0   100.00%           0                 0         -
-giwri-core/src/error.rs                                         54                 0   100.00%           4                 0   100.00%          46                 0   100.00%           0                 0         -
-giwri-core/src/identity.rs                                     151                 0   100.00%          10                 0   100.00%          92                 0   100.00%           0                 0         -
-giwri-core/src/observation.rs                                  222                 0   100.00%          19                 0   100.00%         129                 0   100.00%           0                 0         -
-giwri-core/src/path.rs                                         185                 0   100.00%          10                 0   100.00%         115                 0   100.00%           0                 0         -
-giwri-core/src/principal.rs                                    575                 0   100.00%          45                 0   100.00%         384                 0   100.00%           0                 0         -
-giwri-core/src/record.rs                                       362                 0   100.00%          26                 0   100.00%         274                 0   100.00%           0                 0         -
-giwri-core/src/time.rs                                         234                 0   100.00%          20                 0   100.00%         134                 0   100.00%           0                 0         -
-giwri-core/src/tree.rs                                         817                 0   100.00%          48                 0   100.00%         513                 0   100.00%           0                 0         -
-giwri-definition/src/authored_duration.rs                      315                 0   100.00%          24                 0   100.00%         223                 0   100.00%           0                 0         -
-giwri-definition/src/authority_envelope.rs                     308                 0   100.00%          15                 0   100.00%         193                 0   100.00%           0                 0         -
-giwri-definition/src/canonical_json.rs                        1017                 1    99.90%          74                 0   100.00%         680                 0   100.00%           0                 0         -
-giwri-definition/src/document.rs                               695                 0   100.00%          28                 0   100.00%         393                 0   100.00%           0                 0         -
-giwri-definition/src/document_identity.rs                      289                 0   100.00%          19                 0   100.00%         171                 0   100.00%           0                 0         -
-giwri-definition/src/document_normalization.rs                 924                 1    99.89%          58                 0   100.00%         584                 0   100.00%           0                 0         -
-giwri-definition/src/elaborated_graph.rs                       555                 0   100.00%          28                 0   100.00%         346                 0   100.00%           0                 0         -
-giwri-definition/src/error.rs                                  231                 0   100.00%          10                 0   100.00%         311                 0   100.00%           0                 0         -
-giwri-definition/src/fault_overlay.rs                          251                 0   100.00%          13                 0   100.00%         190                 0   100.00%           0                 0         -
-giwri-definition/src/graph.rs                                  224                 0   100.00%          21                 0   100.00%         192                 0   100.00%           0                 0         -
-giwri-definition/src/graph_error.rs                            221                 0   100.00%          11                 0   100.00%         293                 0   100.00%           0                 0         -
-giwri-definition/src/graph_structural.rs                      1745                 0   100.00%         108                 0   100.00%        1366                 0   100.00%           0                 0         -
-giwri-definition/src/name.rs                                   198                 0   100.00%          16                 0   100.00%         118                 0   100.00%           0                 0         -
-giwri-definition/src/path_overlap.rs                           164                 0   100.00%          15                 0   100.00%          98                 0   100.00%           0                 0         -
-giwri-definition/src/project.rs                                829                 4    99.52%          51                 0   100.00%         517                 0   100.00%           0                 0         -
-giwri-definition/src/reader.rs                                 488                 1    99.80%          52                 0   100.00%         346                 0   100.00%           0                 0         -
-giwri-definition/src/ritual.rs                                2100                16    99.24%         119                 0   100.00%        1497                 0   100.00%           0                 0         -
-giwri-definition/src/runtime_identity.rs                       394                 0   100.00%          19                 0   100.00%         228                 0   100.00%           0                 0         -
-giwri-definition/src/runtime_source.rs                         438                 3    99.32%          32                 0   100.00%         254                 0   100.00%           0                 0         -
-giwri-definition/src/scope.rs                                  303                 0   100.00%          21                 0   100.00%         182                 0   100.00%           0                 0         -
-giwri-definition/src/secret_requirement.rs                     254                 1    99.61%          17                 0   100.00%         179                 0   100.00%           0                 0         -
-giwri-definition/src/static_plan.rs                            207                 0   100.00%          12                 0   100.00%         101                 0   100.00%           0                 0         -
-giwri-definition/src/worked_example.rs                           5                 0   100.00%           1                 0   100.00%           4                 0   100.00%           0                 0         -
-giwri-exec/src/activation.rs                                   323                 0   100.00%          39                 0   100.00%         229                 0   100.00%           0                 0         -
-giwri-exec/src/ambiguous.rs                                    320                 0   100.00%          23                 0   100.00%         187                 0   100.00%           0                 0         -
-giwri-exec/src/bootstrap_runtime.rs                            218                 0   100.00%          19                 0   100.00%         145                 0   100.00%           0                 0         -
-giwri-exec/src/capture.rs                                      821                 3    99.63%          41                 0   100.00%         436                 0   100.00%           0                 0         -
-giwri-exec/src/capture_walk.rs                                1228                 9    99.27%          41                 0   100.00%         602                 0   100.00%           0                 0         -
-giwri-exec/src/dataflow_fixture.rs                             187                 0   100.00%          19                 0   100.00%         129                 0   100.00%           0                 0         -
-giwri-exec/src/exec_records.rs                                3675                68    98.15%         198                 0   100.00%        2139                 1    99.95%           0                 0         -
-giwri-exec/src/execution_view.rs                               971                15    98.46%          51                 0   100.00%         482                 0   100.00%           0                 0         -
-giwri-exec/src/git_provenance.rs                               397                 2    99.50%          25                 0   100.00%         236                 0   100.00%           0                 0         -
-giwri-exec/src/harvest.rs                                      573                 2    99.65%          28                 0   100.00%         291                 0   100.00%           0                 0         -
-giwri-exec/src/hermetic_blob_cache.rs                         1154                 2    99.83%          57                 0   100.00%         499                 0   100.00%           0                 0         -
-giwri-exec/src/hermetic_conformance.rs                        1335                 1    99.93%          36                 0   100.00%         691                 0   100.00%           0                 0         -
-giwri-exec/src/hermetic_least_authority_conformance.rs         484                 0   100.00%          26                 0   100.00%         325                 0   100.00%           0                 0         -
-giwri-exec/src/hermetic_provider.rs                            589                 3    99.49%          49                 0   100.00%         398                 0   100.00%           0                 0         -
-giwri-exec/src/hermetic_registry_fixture.rs                    565                 1    99.82%          36                 0   100.00%         329                 0   100.00%           0                 0         -
-giwri-exec/src/hermetic_resolution.rs                          490                 5    98.98%          41                 0   100.00%         321                 0   100.00%           0                 0         -
-giwri-exec/src/input_conflict.rs                               916                26    97.16%          53                 0   100.00%         499                 0   100.00%           0                 0         -
-giwri-exec/src/input_resolution.rs                             866                18    97.92%          46                 0   100.00%         512                 0   100.00%           0                 0         -
-giwri-exec/src/instance_recovery.rs                           1853                 9    99.51%         118                 0   100.00%        1111                 0   100.00%           0                 0         -
-giwri-exec/src/materialization_cache.rs                        779                 9    98.84%          33                 0   100.00%         399                 0   100.00%           0                 0         -
-giwri-exec/src/process_environment.rs                          351                 0   100.00%          32                 0   100.00%         252                 0   100.00%           0                 0         -
-giwri-exec/src/projection.rs                                  1021                10    99.02%          50                 0   100.00%         514                 0   100.00%           0                 0         -
-giwri-exec/src/publish.rs                                     2032                10    99.51%          92                 0   100.00%        1093                 0   100.00%           0                 0         -
-giwri-exec/src/record_encoding.rs                              512                 8    98.44%          44                 0   100.00%         302                 0   100.00%           0                 0         -
-giwri-exec/src/runtime_conformance.rs                         1139                 1    99.91%          58                 0   100.00%         726                 0   100.00%           0                 0         -
-giwri-exec/src/runtime_fixture.rs                              183                 0   100.00%          29                 0   100.00%         141                 0   100.00%           0                 0         -
-giwri-exec/src/runtime_realization.rs                          867                 0   100.00%          71                 0   100.00%         498                 0   100.00%           0                 0         -
-giwri-exec/src/runtime_resolution.rs                          1989                25    98.74%          99                 0   100.00%        1289                 0   100.00%           0                 0         -
-giwri-exec/src/scheduler.rs                                    692                 3    99.57%          42                 0   100.00%         419                 0   100.00%           0                 0         -
-giwri-exec/src/secret_placement.rs                             605                 3    99.50%          38                 0   100.00%         319                 0   100.00%           0                 0         -
-giwri-exec/src/secret_resolution.rs                           1692                15    99.11%         103                 1    99.03%         957                 3    99.69%           0                 0         -
-giwri-exec/src/slot_observation.rs                             850                 6    99.29%          52                 0   100.00%         490                 0   100.00%           0                 0         -
-giwri-exec/src/terminal.rs                                     782                 0   100.00%          61                 0   100.00%         647                 0   100.00%           0                 0         -
-giwri-exec/src/view_assembly.rs                               1843                23    98.75%          73                 0   100.00%        1000                 0   100.00%           0                 0         -
-giwri-exec/src/waking.rs                                      3804                 9    99.76%         159                 0   100.00%        2426                 0   100.00%           0                 0         -
-giwri-history/src/advance.rs                                   304                 5    98.36%          19                 0   100.00%         223                 0   100.00%           0                 0         -
-giwri-history/src/bloodline.rs                                 183                 5    97.27%          11                 0   100.00%         105                 0   100.00%           0                 0         -
-giwri-history/src/derivation.rs                                178                 4    97.75%          11                 0   100.00%         108                 0   100.00%           0                 0         -
-giwri-history/src/grimoire.rs                                  194                 3    98.45%          10                 0   100.00%         106                 0   100.00%           0                 0         -
-giwri-history/src/history_error.rs                             291                 0   100.00%          11                 0   100.00%         198                 0   100.00%           0                 0         -
-giwri-history/src/history_fixture.rs                           233                 0   100.00%          26                 0   100.00%         166                 0   100.00%           0                 0         -
-giwri-history/src/history_query.rs                             837                 0   100.00%          33                 0   100.00%         366                 0   100.00%           0                 0         -
-giwri-history/src/history_validation.rs                       2525                35    98.61%          98                 0   100.00%        1270                 0   100.00%           0                 0         -
-giwri-history/src/record_body.rs                              1975                28    98.58%         111                 0   100.00%        1150                 0   100.00%           0                 0         -
-giwri-history/src/ritual_revision.rs                           726                16    97.80%          36                 0   100.00%         502                 0   100.00%           0                 0         -
-giwri-history/src/tether.rs                                    215                 5    97.67%          12                 0   100.00%         126                 0   100.00%           0                 0         -
-giwri-lore/src/divergence.rs                                   236                 1    99.58%          17                 0   100.00%         162                 0   100.00%           0                 0         -
-giwri-lore/src/history_probe.rs                                128                 0   100.00%          13                 0   100.00%          95                 0   100.00%           0                 0         -
-giwri-lore/src/legacy_import.rs                               2272                30    98.68%         109                 0   100.00%        1252                 0   100.00%           0                 0         -
-giwri-lore/src/lore_error.rs                                   255                 0   100.00%          17                 0   100.00%         220                 0   100.00%           0                 0         -
-giwri-lore/src/lore_store.rs                                  2326                20    99.14%         105                 0   100.00%        1563                 0   100.00%           0                 0         -
-giwri-protocol/src/lib.rs                                      155                 0   100.00%          14                 0   100.00%         141                 0   100.00%           0                 0         -
-giwri-sandbox/src/availability.rs                              307                 0   100.00%          18                 0   100.00%         198                 0   100.00%           0                 0         -
-giwri-sandbox/src/boundary.rs                                  175                 1    99.43%          18                 0   100.00%         151                 0   100.00%           0                 0         -
-giwri-sandbox/src/failure.rs                                   424                 0   100.00%          31                 0   100.00%         331                 0   100.00%           0                 0         -
-giwri-sandbox/src/installation.rs                              782                 4    99.49%          48                 0   100.00%         470                 0   100.00%           0                 0         -
-giwri-sandbox/src/linux_namespaces.rs                          568                 2    99.65%          31                 0   100.00%         339                 0   100.00%           0                 0         -
-giwri-sandbox/src/protocol.rs                                 1475                17    98.85%          67                 0   100.00%         866                 1    99.88%           0                 0         -
-giwri-sandbox/src/runtime_projection.rs                        777                 3    99.61%          38                 0   100.00%         456                 0   100.00%           0                 0         -
-giwri-sandbox/src/spec.rs                                     1501                 0   100.00%         109                 0   100.00%         909                 0   100.00%           0                 0         -
-giwri-sandbox/src/supervision.rs                               458                 8    98.25%          25                 0   100.00%         283                 0   100.00%           0                 0         -
-giwri-sandbox/src/unsandboxed.rs                               421                 2    99.52%          18                 0   100.00%         212                 0   100.00%           0                 0         -
-giwri-store/src/assumed_durable.rs                             145                 0   100.00%          13                 0   100.00%          73                 0   100.00%           0                 0         -
-giwri-store/src/conformance.rs                                 693                 5    99.28%          56                 0   100.00%         472                 0   100.00%           0                 0         -
-giwri-store/src/content.rs                                     631                 1    99.84%          34                 0   100.00%         330                 0   100.00%           0                 0         -
-giwri-store/src/crash_conformance.rs                          1122                47    95.81%          50                 0   100.00%         589                 0   100.00%           0                 0         -
-giwri-store/src/durability.rs                                  499                 0   100.00%          41                 0   100.00%         319                 0   100.00%           0                 0         -
-giwri-store/src/durable_registry.rs                           1371                28    97.96%          51                 0   100.00%         693                 0   100.00%           0                 0         -
-giwri-store/src/local_objects.rs                              1166                 8    99.31%          47                 0   100.00%         543                 0   100.00%           0                 0         -
-giwri-store/src/memory_objects.rs                              244                 0   100.00%          21                 0   100.00%         126                 0   100.00%           0                 0         -
-giwri-store/src/memory_registry.rs                             492                 2    99.59%          29                 0   100.00%         256                 0   100.00%           0                 0         -
-giwri-store/src/object_store.rs                                223                 3    98.65%          18                 0   100.00%         155                 0   100.00%           0                 0         -
-giwri-store/src/record_registry.rs                             333                 6    98.20%          27                 0   100.00%         226                 0   100.00%           0                 0         -
-giwri-store/src/recovery.rs                                   1131                 4    99.65%          65                 0   100.00%         626                 0   100.00%           0                 0         -
-giwri-store/src/registry_conformance.rs                       1061                27    97.46%          75                 0   100.00%         685                 0   100.00%           0                 0         -
-giwri-store/src/store_error.rs                                 296                 0   100.00%          17                 0   100.00%         301                 0   100.00%           0                 0         -
-giwri-store/src/tree_store.rs                                  903                 5    99.45%          36                 0   100.00%         464                 0   100.00%           0                 0         -
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-TOTAL                                                        97223               685    99.30%        5335                 1    99.98%       59387                 5    99.99%           0                 0         -
-Uncovered Lines:
-/home/runner/work/giwri/giwri/crates/giwri-exec/src/secret_resolution.rs: 122-124
-/home/runner/work/giwri/giwri/crates/giwri-sandbox/src/protocol.rs: 357
+For more information about this error, try `rustc --explain E0505`.
+error: process didn't exit successfully: `/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name giwri_exec --edition=2024 crates/giwri-exec/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --forbid=unsafe_code --deny=unexpected_cfgs '--deny=clippy::pedantic' '--deny=clippy::all' --check-cfg 'cfg(dylint_lib, values(any()))' --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=c9b07e3a7c3fdbdd -C extra-filename=-c12fd4219d92a9fd --out-dir /home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps -C incremental=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/incremental -L dependency=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps --extern giwri_core=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libgiwri_core-34aa109a23cea423.rlib --extern giwri_definition=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libgiwri_definition-f60dd20d2904028f.rlib --extern giwri_sandbox=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libgiwri_sandbox-9fd1c7f17912483e.rlib --extern giwri_store=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libgiwri_store-85d16c14a94a8f0f.rlib --extern oci_client=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/liboci_client-f6e7ad1afaddf87d.rlib --extern ocirender=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libocirender-97435f5cff5af907.rlib --extern serde_json=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libserde_json-fc16d63ac0082fb4.rlib --extern sha2=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libsha2-cdd5cc0798588355.rlib --extern tar=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libtar-c736bc4f303da0eb.rlib --extern tempfile=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libtempfile-c751b29aef6ce860.rlib --extern tokio=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libtokio-b643c51370f6e859.rlib --extern zeroize=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/deps/libzeroize-2e5cf0fbd4b4583f.rlib -L native=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/build/blake3-6574aabb9e3d8742/out -L native=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/build/blake3-6574aabb9e3d8742/out -L native=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/build/aws-lc-sys-b92bf31b48e000a6/out -L native=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/build/lzma-sys-e90f66dde80518f2/out -L native=/home/runner/work/giwri/giwri/target/llvm-cov-target/debug/build/zstd-sys-623c5ab164be0edd/out -C instrument-coverage --cfg=coverage` (exit status: 1)
+error: could not compile `giwri-exec` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: process didn't exit successfully: `/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo test --manifest-path /home/runner/work/giwri/giwri/Cargo.toml --target-dir /home/runner/work/giwri/giwri/target/llvm-cov-target --workspace --all-features --lib` (exit status: 101)
