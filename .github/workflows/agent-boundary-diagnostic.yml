@@ -13,8 +13,10 @@ jobs:
         shell: bash
         run: |
           echo '=== boundary syntax/tests ==='
-          rg -n 'CaptureSummon|PublishSummon|BoundarySummon|capture =|publish =|publish_ambiguous' crates/giwri-definition/src || true
+          grep -RInE 'CaptureSummon|PublishSummon|BoundarySummon|capture =|publish =|publish_ambiguous' crates/giwri-definition/src || true
           echo '=== stale effect references ==='
-          rg -n 'kind = \\"effect\\"|effect binding|effect_binding|BindingKind::Effect|Origin::External' crates docs examples || true
+          grep -RInE 'kind = \\"effect\\"|effect binding|effect_binding|BindingKind::Effect|Origin::External' crates docs examples || true
           echo '=== boundary exec ==='
-          rg -n 'boundary|PublishAttempt|CaptureRecord|publish_ambiguous' crates/giwri-exec crates/giwri-cli crates/giwri-history | head -n 500 || true
+          grep -RInE 'boundary|PublishAttempt|CaptureRecord|publish_ambiguous' crates/giwri-exec crates/giwri-cli crates/giwri-history | head -n 500 || true
+          echo '=== awaken architecture ==='
+          grep -nE '^fn |^pub fn |struct .*Runner|GraphInstance|Activation' crates/giwri-cli/src/awaken_command.rs | head -n 300 || true
