@@ -9,7 +9,9 @@
 //! > If required paths collide, the operation fails without mutating
 //! > conflicting state.
 //!
-//! [`publish_safe`] is that operation, and it is the whole of this module.
+//! [`publish_safe`] is that operation over one immutable tree, and
+//! [`publish_safe_file`] is the same operation over one immutable file-content
+//! value; together they are the whole of this module.
 //! `--merge` (§13.2) and `--force` (§13.3) are the two modes that displace
 //! existing destination state, and displacement is exactly the machinery §15
 //! surrounds with preservation-first obligations. Neither is implemented here,
@@ -489,8 +491,8 @@ impl PublishAttempt {
             .expect("an attempt identity is already a version 7 UUID")
     }
 
-    /// The immutable tree this attempt published. Unchanged by the attempt,
-    /// whatever became of the destination.
+    /// The immutable content — one file or one tree — this attempt published.
+    /// Unchanged by the attempt, whatever became of the destination.
     #[must_use]
     pub const fn source(&self) -> ContentDigest {
         self.source
@@ -581,6 +583,16 @@ pub enum PublishFailure {
     /// unavailable value as an infrastructure failure, never as content that
     /// happens to be absent.
     Source(StoreError),
+    /// The source names preserved content of a kind this operation does not
+    /// publish. Refused before any destination path is even inspected, and it
+    /// names the kind that was found beside the kind that was needed — the
+    /// content exists, so calling it missing would be untrue.
+    SourceKind {
+        /// The canonical identity that was offered.
+        source: ContentDigest,
+        /// The identity domain this operation publishes.
+        needed: DigestDomain,
+    },
     /// The destination could not be inspected, so no honest pre-flight answer
     /// exists and the attempt refuses rather than writing blind.
     Destination(Refusal),
@@ -596,6 +608,11 @@ impl fmt::Display for PublishFailure {
             Self::Destination(refusal) => refusal.fmt(f),
             Self::Encoding(error) => error.fmt(f),
             Self::Source(error) | Self::Storage(error) => error.fmt(f),
+            Self::SourceKind { source, needed } => write!(
+                f,
+                "{source} names {} content and this Publish applies {needed} content",
+                source.domain()
+            ),
         }
     }
 }
@@ -604,7 +621,7 @@ impl std::error::Error for PublishFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Source(error) | Self::Storage(error) => Some(error),
-            Self::Destination(_) => None,
+            Self::Destination(_) | Self::SourceKind { .. } => None,
             Self::Encoding(error) => Some(error),
         }
     }
@@ -719,16 +736,131 @@ where
         authority,
     };
 
-    // Preserve the body before the identity that names it can be admitted. The
-    // outcome is already known and already applied, so what an interruption
-    // between these two leaves is unreferenced content in the store — never an
-    // authoritative attempt whose body cannot be read.
+    record_attempt(record, content, registry)
+}
+
+/// Preserves and admits one completed attempt, whichever source shape it
+/// published. This is the one place an attempt becomes durable and
+/// authoritative, so a change to the envelope reaches file and tree Publish
+/// together.
+///
+/// The body is preserved before the identity that names it can be admitted.
+/// The outcome is already known and already applied, so what an interruption
+/// between these two leaves is unreferenced content in the store — never an
+/// authoritative attempt whose body cannot be read.
+fn record_attempt<P, R>(
+    record: PublishAttempt,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<PublishOutcome, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
     let preserved = content.preserve(PublishAttempt::DOMAIN, &record.to_canonical_bytes()?)?;
     let mut transaction = registry.begin()?;
     transaction.admit(record.id(), preserved)?;
     let finalized = transaction.finalize()?;
 
     Ok(PublishOutcome { record, finalized })
+}
+
+/// Publishes one immutable `file-content` value to exactly `destination` in
+/// create-only safe mode, recording the same `PublishAttempt` family through
+/// the same outcome vocabulary as tree Publish.
+///
+/// A bare file carries no tree intent metadata and therefore has one portable
+/// publication shape: exactly one ordinary file at mode `0644` — an executable
+/// single file is published from the tree that records its bit. Parents are
+/// not synthesized either: unlike a tree, a file source contains no directory
+/// structure to publish, so the destination's existing parent must be a
+/// directory.
+///
+/// An occupied destination is a recorded refusal, not a failure, and the
+/// collision names what actually stood there — a directory, a symlink, or
+/// whatever else [`NodeState`] observed. A creation the pre-flight cleared but
+/// the kernel then refused records [`PublishAttemptOutcome::Partial`], exactly
+/// as a one-node tree attempt would.
+///
+/// # Errors
+///
+/// Returns [`PublishFailure::SourceKind`] when `source` is not file content —
+/// refused before any destination path is inspected, naming the kind — and
+/// otherwise the same failures as [`publish_safe`].
+pub fn publish_safe_file<P, R>(
+    source: ContentDigest,
+    destination: &Path,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<PublishOutcome, PublishFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if source.domain() != DigestDomain::FileContent {
+        return Err(PublishFailure::SourceKind {
+            source,
+            needed: DigestDomain::FileContent,
+        });
+    }
+    let bytes = content.load(&source).map_err(PublishFailure::Source)?;
+
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty());
+    if let Some(parent) = parent {
+        let metadata = fs::metadata(parent).map_err(|error| {
+            PublishFailure::Destination(Refusal {
+                path: parent.to_path_buf(),
+                message: error.to_string(),
+            })
+        })?;
+        if !metadata.is_dir() {
+            return Err(PublishFailure::Destination(Refusal {
+                path: parent.to_path_buf(),
+                message: "destination parent is not a directory".to_owned(),
+            }));
+        }
+    }
+
+    // Observed first, so the recorded pre-state describes what the attempt
+    // found rather than what it went on to create.
+    let pre_state = NodeState::observe(destination)
+        .refused_at(destination)
+        .map_err(PublishFailure::Destination)?;
+
+    let outcome = if pre_state == NodeState::Absent {
+        let mut created = Vec::new();
+        match place_file_bytes(&bytes, false, destination, &mut created) {
+            Ok(()) => PublishAttemptOutcome::Created { created },
+            Err(refusal) => PublishAttemptOutcome::Partial { created, refusal },
+        }
+    } else {
+        PublishAttemptOutcome::RefusedCollision {
+            collisions: vec![Collision {
+                path: destination.to_path_buf(),
+                found: pre_state,
+                needed: NodeState::File,
+            }],
+        }
+    };
+
+    record_attempt(
+        PublishAttempt {
+            attempt: PublishAttemptId::generate(),
+            source,
+            destination: DestinationEvidence {
+                root: destination.to_path_buf(),
+                pre_state,
+            },
+            mode: PublicationMode::Safe,
+            outcome,
+            authority,
+        },
+        content,
+        registry,
+    )
 }
 
 /// Expands `digest` into planned creations beneath `prefix`, parents before
@@ -941,13 +1073,24 @@ fn create_file<P: PhysicalObjectStore>(
     created: &mut Vec<PathBuf>,
 ) -> Result<(), Refusal> {
     let bytes = cache.content(content, digest).refused_at(host)?;
+    place_file_bytes(&bytes, executable, host, created)
+}
+
+/// The byte-level half of file creation, shared with bare-file Publish: the
+/// exclusive `create_new` open, the write, and the explicit mode.
+fn place_file_bytes(
+    bytes: &[u8],
+    executable: bool,
+    host: &Path,
+    created: &mut Vec<PathBuf>,
+) -> Result<(), Refusal> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(host)
         .refused_at(host)?;
     created.push(host.to_path_buf());
-    file.write_all(&bytes).refused_at(host)?;
+    file.write_all(bytes).refused_at(host)?;
     let mode = if executable {
         PUBLISHED_EXECUTABLE_MODE
     } else {
@@ -1084,6 +1227,210 @@ mod tests {
                 collect(root, &path, found);
             }
         }
+    }
+
+    #[test]
+    fn one_file_is_published_byte_exact_at_mode_0644_and_recorded() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = store
+            .preserve(DigestDomain::FileContent, b"review round\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let destination = workspace.path().join("published.json");
+
+        let published =
+            publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
+
+        assert_eq!(published.record().source(), source);
+        assert_eq!(
+            published.record().destination().pre_state(),
+            NodeState::Absent
+        );
+        assert_eq!(fs::read(&destination).unwrap(), b"review round\n");
+        assert_eq!(
+            fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        assert_eq!(published.outcome().keyword(), "created");
+        assert_eq!(
+            published.outcome().created(),
+            std::slice::from_ref(&destination)
+        );
+        assert_eq!(published.finalized().len(), 1);
+    }
+
+    #[test]
+    fn an_occupied_file_destination_refuses_before_mutation() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = store
+            .preserve(DigestDomain::FileContent, b"new\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let destination = workspace.path().join("published.txt");
+        fs::write(&destination, b"old\n").unwrap();
+
+        let published =
+            publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
+
+        assert_eq!(fs::read(&destination).unwrap(), b"old\n");
+        assert_eq!(published.outcome().keyword(), "refused_collision");
+        assert!(published.outcome().created().is_empty());
+        let [collision] = published.outcome().collisions() else {
+            panic!("exactly one collision names the occupied destination");
+        };
+        assert_eq!(collision.found(), NodeState::File);
+        assert_eq!(collision.needed(), NodeState::File);
+        assert_eq!(
+            published.record().destination().pre_state(),
+            NodeState::File
+        );
+    }
+
+    /// The destination's pre-state and the collision's occupant are the same
+    /// observation tree Publish records, so a directory in the way is recorded
+    /// as a directory rather than flattened to "file".
+    #[test]
+    fn a_directory_at_the_file_destination_is_recorded_as_a_directory() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = store
+            .preserve(DigestDomain::FileContent, b"bytes\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let destination = workspace.path().join("occupied");
+        fs::create_dir(&destination).unwrap();
+
+        let published =
+            publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
+
+        let [collision] = published.outcome().collisions() else {
+            panic!("exactly one collision names the occupied destination");
+        };
+        assert_eq!(collision.found(), NodeState::Directory);
+        assert_eq!(collision.needed(), NodeState::File);
+        assert_eq!(
+            published.record().destination().pre_state(),
+            NodeState::Directory
+        );
+        let body = String::from_utf8(published.record().to_canonical_bytes().unwrap()).unwrap();
+        assert!(body.contains("\"found\":\"directory\""), "{body}");
+        assert!(body.contains("\"pre_state\":\"directory\""), "{body}");
+    }
+
+    #[test]
+    fn a_symlink_at_the_file_destination_is_recorded_as_a_symlink() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = store
+            .preserve(DigestDomain::FileContent, b"bytes\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let destination = workspace.path().join("occupied");
+        std::os::unix::fs::symlink("nowhere/at/all", &destination).unwrap();
+
+        let published =
+            publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
+
+        let [collision] = published.outcome().collisions() else {
+            panic!("exactly one collision names the occupied destination");
+        };
+        assert_eq!(collision.found(), NodeState::Symlink);
+        assert_eq!(
+            published.record().destination().pre_state(),
+            NodeState::Symlink
+        );
+        let body = String::from_utf8(published.record().to_canonical_bytes().unwrap()).unwrap();
+        assert!(body.contains("\"found\":\"symlink\""), "{body}");
+    }
+
+    /// The content exists — it is merely not a file — so the refusal names the
+    /// kind instead of pretending the value is missing, and it lands before
+    /// any destination path is inspected.
+    #[test]
+    fn a_non_file_source_is_refused_naming_the_kind_before_any_mutation() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let tree = ContentDigest::compute(DigestDomain::Tree, b"a tree, not a file");
+        let destination = workspace.path().join("out");
+
+        let error =
+            publish_safe_file(tree, &destination, authority(), &store, &registry).unwrap_err();
+
+        assert_eq!(failure(&error), "source_kind");
+        let rendered = error.to_string();
+        assert!(rendered.contains("tree"), "{rendered}");
+        assert!(rendered.contains("file-content"), "{rendered}");
+        assert!(!destination.exists());
+    }
+
+    /// The pre-flight can still observe an unwritable parent's child, so the
+    /// exclusive creation is what gets refused — the same partial shape the
+    /// tree suite drives, one node earlier, with nothing created.
+    #[test]
+    fn an_unwritable_parent_stops_a_file_attempt_at_a_recorded_partial() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = store
+            .preserve(DigestDomain::FileContent, b"bytes\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let destination = workspace.path().join("out");
+        let mut permissions = fs::metadata(workspace.path()).unwrap().permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(workspace.path(), permissions.clone()).unwrap();
+
+        let published =
+            publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
+
+        permissions.set_mode(0o755);
+        fs::set_permissions(workspace.path(), permissions).unwrap();
+        assert_eq!(published.outcome().keyword(), "partial");
+        assert!(published.outcome().created().is_empty());
+        assert_eq!(
+            published.outcome().refusal().unwrap().path(),
+            destination.as_path()
+        );
+        assert!(!destination.exists());
+        assert_eq!(published.finalized().len(), 1);
+    }
+
+    /// Parents are not synthesized for a bare file: a file source contains no
+    /// directory structure to publish, so a missing or non-directory parent is
+    /// a failure with no attempt record and no external effect.
+    #[test]
+    fn a_missing_or_non_directory_parent_is_a_destination_failure() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = store
+            .preserve(DigestDomain::FileContent, b"bytes\n")
+            .expect("the fixture value preserves")
+            .digest();
+
+        let missing = workspace.path().join("absent").join("out");
+        let error =
+            publish_safe_file(source, &missing, authority(), &store, &registry).unwrap_err();
+        assert!(matches!(error, PublishFailure::Destination(_)));
+        assert!(!workspace.path().join("absent").exists());
+
+        let blocker = workspace.path().join("blocker");
+        fs::write(&blocker, b"a file where the parent must be\n").unwrap();
+        let beneath = blocker.join("out");
+        let error =
+            publish_safe_file(source, &beneath, authority(), &store, &registry).unwrap_err();
+        let PublishFailure::Destination(refusal) = error else {
+            panic!("a non-directory parent is a destination failure");
+        };
+        assert_eq!(refusal.path(), blocker.as_path());
+        assert!(refusal.message().contains("not a directory"));
     }
 
     /// The happy path, and most of the fidelity contract with it: every entry
@@ -1814,11 +2161,12 @@ mod tests {
         );
     }
 
-    /// Which of the four ways an attempt can fail to reach an outcome this is,
+    /// Which of the five ways an attempt can fail to reach an outcome this is,
     /// as one comparable value so a mismatch says what actually happened.
     fn failure(error: &PublishFailure) -> &'static str {
         match error {
             PublishFailure::Source(_) => "source",
+            PublishFailure::SourceKind { .. } => "source_kind",
             PublishFailure::Destination(_) => "destination",
             PublishFailure::Encoding(_) => "encoding",
             PublishFailure::Storage(_) => "storage",

@@ -10,8 +10,7 @@ use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
 use giwri_core::ContentRef;
 use giwri_exec::{
-    FilePublishAttemptOutcome, FilePublishFailure, MaterializationCache, PublishAttemptOutcome,
-    PublishFailure, publish_safe, publish_safe_file,
+    MaterializationCache, PublishAttemptOutcome, PublishFailure, publish_safe, publish_safe_file,
 };
 use giwri_store::{
     ContentKind, ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
@@ -30,7 +29,7 @@ pub struct PublishPayload {
     pub refusal: Option<String>,
 }
 
-fn tree_payload(outcome: &PublishAttemptOutcome) -> PublishPayload {
+fn attempt_payload(outcome: &PublishAttemptOutcome) -> PublishPayload {
     PublishPayload {
         outcome: outcome.keyword().to_owned(),
         created: outcome
@@ -44,23 +43,6 @@ fn tree_payload(outcome: &PublishAttemptOutcome) -> PublishPayload {
             .map(ToString::to_string)
             .collect(),
         refusal: outcome.refusal().map(ToString::to_string),
-    }
-}
-
-fn file_payload(outcome: &FilePublishAttemptOutcome) -> PublishPayload {
-    PublishPayload {
-        outcome: outcome.keyword().to_owned(),
-        created: outcome
-            .created()
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect(),
-        collisions: outcome
-            .collisions()
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect(),
-        refusal: outcome.refusal().map(ToOwned::to_owned),
     }
 }
 
@@ -88,24 +70,13 @@ fn indented(lines: &[String]) -> String {
         .join("\n")
 }
 
-fn tree_failure(location: &str, error: PublishFailure) -> GiwriError {
+fn publish_failure(location: &str, error: PublishFailure) -> GiwriError {
     let kind = match error {
         PublishFailure::Source(error) => ExecErrorKind::PublishSource(error.to_string()),
+        PublishFailure::SourceKind { .. } => ExecErrorKind::PublishSource(error.to_string()),
         PublishFailure::Destination(error) => ExecErrorKind::PublishDestination(error.to_string()),
         PublishFailure::Encoding(error) => ExecErrorKind::PublishEncoding(error.to_string()),
         PublishFailure::Storage(error) => ExecErrorKind::PublishStorage(error.to_string()),
-    };
-    GiwriError::from(ExecError::new(location.to_owned(), kind))
-}
-
-fn file_failure(location: &str, error: FilePublishFailure) -> GiwriError {
-    let kind = match error {
-        FilePublishFailure::Source(error) => ExecErrorKind::PublishSource(error.to_string()),
-        FilePublishFailure::Destination { path, message } => {
-            ExecErrorKind::PublishDestination(format!("{}: {message}", path.display()))
-        }
-        FilePublishFailure::Encoding(error) => ExecErrorKind::PublishEncoding(error.to_string()),
-        FilePublishFailure::Storage(error) => ExecErrorKind::PublishStorage(error.to_string()),
     };
     GiwriError::from(ExecError::new(location.to_owned(), kind))
 }
@@ -188,19 +159,19 @@ pub fn run(
                 &cache,
                 &registry,
             )
-            .map_err(|error| tree_failure(&destination.display().to_string(), error))?;
-            tree_payload(outcome.outcome())
+            .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
+            attempt_payload(outcome.outcome())
         }
         ContentKind::File => {
             let outcome = publish_safe_file(
                 descriptor.digest(),
                 destination,
-                &invocation_authority(),
+                invocation_authority(),
                 content.as_ref(),
                 &registry,
             )
-            .map_err(|error| file_failure(&destination.display().to_string(), error))?;
-            file_payload(outcome.outcome())
+            .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
+            attempt_payload(outcome.outcome())
         }
         ContentKind::Record | ContentKind::Other => unreachable!("filtered before registry open"),
     };
@@ -259,7 +230,7 @@ mod tests {
             "somewhere",
             giwri_store::StoreErrorKind::MissingContent,
         ));
-        let error = tree_failure("dest", source);
+        let error = publish_failure("dest", source);
         assert!(matches!(
             error,
             GiwriError::Exec(ref inner) if matches!(inner.kind(), ExecErrorKind::PublishSource(_))
@@ -268,7 +239,7 @@ mod tests {
         let encoding = PublishFailure::Encoding(
             giwri_definition::AuthorityEnvelopeError::UnencodableTimestamp(i64::MAX),
         );
-        let error = tree_failure("dest", encoding);
+        let error = publish_failure("dest", encoding);
         assert!(matches!(
             error,
             GiwriError::Exec(ref inner) if matches!(inner.kind(), ExecErrorKind::PublishEncoding(_))
@@ -278,7 +249,7 @@ mod tests {
             "somewhere",
             giwri_store::StoreErrorKind::MissingContent,
         ));
-        let error = tree_failure("dest", storage);
+        let error = publish_failure("dest", storage);
         assert!(matches!(
             error,
             GiwriError::Exec(ref inner) if matches!(inner.kind(), ExecErrorKind::PublishStorage(_))
