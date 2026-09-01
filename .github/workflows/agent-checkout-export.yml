@@ -15,14 +15,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Extract prepared patch for diagnosis
+      - name: Diagnose prepared patch
+        shell: bash
         run: |
-          if [ -f .agent/boundary.patch ]; then
-            exit 0
-          fi
-          gzip -dc .agent/boundary.patch.gz > .agent/boundary.patch
+          set +e
+          : > .agent/boundary-patch-diagnostic.txt
+          file .agent/boundary.patch.gz >> .agent/boundary-patch-diagnostic.txt 2>&1
+          gzip -t .agent/boundary.patch.gz >> .agent/boundary-patch-diagnostic.txt 2>&1
+          echo "gzip_test_exit=$?" >> .agent/boundary-patch-diagnostic.txt
+          gzip -dc .agent/boundary.patch.gz > .agent/boundary.patch 2>> .agent/boundary-patch-diagnostic.txt
+          echo "gzip_decode_exit=$?" >> .agent/boundary-patch-diagnostic.txt
+          wc -c .agent/boundary.patch.gz .agent/boundary.patch >> .agent/boundary-patch-diagnostic.txt 2>&1
+          head -n 20 .agent/boundary.patch >> .agent/boundary-patch-diagnostic.txt 2>&1
           git config user.name 'GIWRI boundary agent'
           git config user.email '79180900+AlexSCFraser@users.noreply.github.com'
-          git add .agent/boundary.patch
-          git commit -m 'chore: expose boundary patch for diagnosis'
+          git add .agent/boundary.patch .agent/boundary-patch-diagnostic.txt
+          git commit -m 'chore: diagnose boundary patch payload' || true
+          git pull --rebase origin agent/boundary-summons-0.3.0
           git push origin HEAD:agent/boundary-summons-0.3.0
