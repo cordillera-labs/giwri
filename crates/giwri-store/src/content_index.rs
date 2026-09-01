@@ -1,0 +1,396 @@
+//! Rebuildable lookup metadata from concise content ids to canonical content.
+//!
+//! The content index is deliberately not authority. Its key is the 64 lowercase
+//! hexadecimal digest bytes used by [`giwri_core::ContentRef`]; its value keeps
+//! the full canonical [`ContentDigest`], a coarse logical kind used for
+//! dispatch, and a versioned physical-representation descriptor. Losing this
+//! structure loses lookup speed only: canonical digests and immutable objects
+//! remain sufficient to reconstruct it.
+
+use crate::content::physical_identity;
+use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
+use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Mutex, MutexGuard};
+
+/// Current encoding version of one index descriptor.
+pub const CONTENT_DESCRIPTOR_VERSION: u64 = 1;
+
+/// Coarse logical shape used by operator-side dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ContentKind {
+    File,
+    Tree,
+    Record,
+    Other,
+}
+
+impl ContentKind {
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Tree => "tree",
+            Self::Record => "record",
+            Self::Other => "other",
+        }
+    }
+
+    #[must_use]
+    pub const fn for_domain(domain: DigestDomain) -> Self {
+        match domain {
+            DigestDomain::FileContent => Self::File,
+            DigestDomain::Tree => Self::Tree,
+            DigestDomain::HistoryGrimoire
+            | DigestDomain::HistoryRitualRevision
+            | DigestDomain::HistoryTetherResolution
+            | DigestDomain::HistoryBloodline
+            | DigestDomain::HistoryBloodlineAdvance
+            | DigestDomain::HistoryGrimoireDerivation
+            | DigestDomain::ResolvedInputSet
+            | DigestDomain::InputConflict
+            | DigestDomain::RuntimeResolution
+            | DigestDomain::RuntimeResolutionResult
+            | DigestDomain::Waking
+            | DigestDomain::WakingResult
+            | DigestDomain::ActivationResolution
+            | DigestDomain::TerminalDisposition
+            | DigestDomain::Capture
+            | DigestDomain::PublishAttempt => Self::Record,
+            DigestDomain::DefinitionText
+            | DigestDomain::NormalizedDefinition
+            | DigestDomain::NormalizedFaultOverlay
+            | DigestDomain::NormalizedRunMetadata
+            | DigestDomain::ElaboratedGraph
+            | DigestDomain::RuntimeDefinition
+            | DigestDomain::EffectiveConfiguration
+            | DigestDomain::CollectionValue
+            | DigestDomain::GatherPopulation => Self::Other,
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "file" => Some(Self::File),
+            "tree" => Some(Self::Tree),
+            "record" => Some(Self::Record),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ContentKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
+/// The physical representation currently used for one logical value.
+///
+/// V1 deliberately has one member. A future chunked representation extends
+/// this enum rather than changing `ContentDigest` or the index key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentRepresentation {
+    WholeV1 { object: StorageObjectId },
+}
+
+impl ContentRepresentation {
+    #[must_use]
+    pub const fn keyword(&self) -> &'static str {
+        match self {
+            Self::WholeV1 { .. } => "whole-v1",
+        }
+    }
+
+    #[must_use]
+    pub const fn object(&self) -> &StorageObjectId {
+        match self {
+            Self::WholeV1 { object } => object,
+        }
+    }
+}
+
+/// One rebuildable content-index value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentDescriptor {
+    digest: ContentDigest,
+    kind: ContentKind,
+    representation: ContentRepresentation,
+}
+
+impl ContentDescriptor {
+    /// Descriptor for today's whole-object physical representation.
+    #[must_use]
+    pub fn whole(digest: ContentDigest) -> Self {
+        Self {
+            digest,
+            kind: ContentKind::for_domain(digest.domain()),
+            representation: ContentRepresentation::WholeV1 {
+                object: physical_identity(&digest),
+            },
+        }
+    }
+
+    #[must_use]
+    pub const fn descriptor_version(&self) -> u64 {
+        CONTENT_DESCRIPTOR_VERSION
+    }
+
+    #[must_use]
+    pub const fn digest(&self) -> ContentDigest {
+        self.digest
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> ContentKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub const fn representation(&self) -> &ContentRepresentation {
+        &self.representation
+    }
+
+    /// The concise 64-hex lookup key.
+    #[must_use]
+    pub fn key(&self) -> String {
+        render_hex(self.digest.bytes())
+    }
+
+    /// Metadata encoding stored in the rebuildable index table.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        json!({
+            "descriptor_version": CONTENT_DESCRIPTOR_VERSION,
+            "digest": self.digest.to_string(),
+            "kind": self.kind.keyword(),
+            "representation": {
+                "whole-v1": {
+                    "object": self.representation.object().as_str(),
+                }
+            }
+        })
+        .to_string()
+    }
+
+    /// Decodes and validates one stored descriptor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an index defect when the stored metadata is malformed,
+    /// forward-versioned, internally inconsistent, or does not match `key`.
+    pub fn decode(key: &str, encoded: &str) -> StoreResult<Self> {
+        let value: Value = serde_json::from_str(encoded).map_err(|error| {
+            malformed_index(key, format!("descriptor is not JSON: {error}"))
+        })?;
+        let object = value
+            .as_object()
+            .ok_or_else(|| malformed_index(key, "descriptor is not an object"))?;
+        if object.get("descriptor_version").and_then(Value::as_u64)
+            != Some(CONTENT_DESCRIPTOR_VERSION)
+        {
+            return Err(malformed_index(key, "unsupported descriptor_version"));
+        }
+        let digest_text = object
+            .get("digest")
+            .and_then(Value::as_str)
+            .ok_or_else(|| malformed_index(key, "missing digest"))?;
+        let digest: ContentDigest = digest_text
+            .parse()
+            .map_err(|_| malformed_index(key, "digest is not canonical"))?;
+        if render_hex(digest.bytes()) != key {
+            return Err(malformed_index(key, "digest bytes do not match the lookup key"));
+        }
+        let kind_text = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| malformed_index(key, "missing kind"))?;
+        let kind = ContentKind::parse(kind_text)
+            .ok_or_else(|| malformed_index(key, "unknown kind"))?;
+        if kind != ContentKind::for_domain(digest.domain()) {
+            return Err(malformed_index(key, "kind disagrees with digest domain"));
+        }
+        let physical = object
+            .get("representation")
+            .and_then(Value::as_object)
+            .and_then(|value| value.get("whole-v1"))
+            .and_then(Value::as_object)
+            .and_then(|value| value.get("object"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| malformed_index(key, "missing whole-v1 object"))?;
+        let stored_object: StorageObjectId = physical
+            .parse()
+            .map_err(|_| malformed_index(key, "whole-v1 object is not a storage identity"))?;
+        let expected = physical_identity(&digest);
+        if stored_object != expected {
+            return Err(malformed_index(
+                key,
+                "whole-v1 object disagrees with deterministic placement",
+            ));
+        }
+        Ok(Self {
+            digest,
+            kind,
+            representation: ContentRepresentation::WholeV1 {
+                object: stored_object,
+            },
+        })
+    }
+}
+
+/// Backend-neutral rebuildable content-index operations.
+pub trait ContentIndex: Send + Sync {
+    /// Installs a descriptor idempotently.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreErrorKind::ContentIndexIdentityConflict`] if the same
+    /// bare id is already associated with a different canonical digest.
+    fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()>;
+
+    /// Looks up one bare 64-hex key.
+    fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>>;
+
+    /// Enumerates every descriptor in key order.
+    fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>>;
+
+    /// Discards all lookup metadata. Canonical content and record authority are
+    /// unaffected by construction.
+    fn clear(&self) -> StoreResult<()>;
+}
+
+/// In-memory implementation used to prove the role is independent of redb.
+#[derive(Debug, Default)]
+pub struct MemoryContentIndex {
+    entries: Mutex<BTreeMap<String, ContentDescriptor>>,
+}
+
+impl MemoryContentIndex {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn entries(&self) -> MutexGuard<'_, BTreeMap<String, ContentDescriptor>> {
+        match self.entries.lock() {
+            Ok(entries) => entries,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+}
+
+impl ContentIndex for MemoryContentIndex {
+    fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
+        let key = descriptor.key();
+        let mut entries = self.entries();
+        match entries.get(&key) {
+            Some(existing) if existing.digest() != descriptor.digest() => Err(StoreError::new(
+                key,
+                StoreErrorKind::ContentIndexIdentityConflict,
+            )),
+            Some(_) => Ok(()),
+            None => {
+                entries.insert(key, descriptor.clone());
+                Ok(())
+            }
+        }
+    }
+
+    fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>> {
+        Ok(self.entries().get(key).cloned())
+    }
+
+    fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
+        Ok(self.entries().values().cloned().collect())
+    }
+
+    fn clear(&self) -> StoreResult<()> {
+        self.entries().clear();
+        Ok(())
+    }
+}
+
+fn malformed_index(key: &str, reason: impl Into<String>) -> StoreError {
+    StoreError::new(key, StoreErrorKind::MalformedContentIndexEntry(reason.into()))
+}
+
+/// Lowercase hexadecimal for a digest's raw bytes.
+#[must_use]
+pub fn render_hex(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut rendered = String::with_capacity(64);
+    for byte in bytes {
+        rendered.push(HEX[usize::from(byte >> 4)] as char);
+        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
+    }
+    rendered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descriptor_round_trips_and_keeps_the_logical_and_physical_layers_distinct() {
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"hello");
+        let descriptor = ContentDescriptor::whole(digest);
+        let encoded = descriptor.encode();
+        let decoded = ContentDescriptor::decode(&descriptor.key(), &encoded).unwrap();
+
+        assert_eq!(decoded, descriptor);
+        assert_eq!(descriptor.descriptor_version(), 1);
+        assert_eq!(descriptor.kind(), ContentKind::File);
+        assert_eq!(descriptor.representation().keyword(), "whole-v1");
+        assert_eq!(descriptor.representation().object(), &physical_identity(&digest));
+        assert_eq!(descriptor.key().len(), 64);
+    }
+
+    #[test]
+    fn domain_implies_the_dispatch_kind() {
+        assert_eq!(ContentKind::for_domain(DigestDomain::FileContent), ContentKind::File);
+        assert_eq!(ContentKind::for_domain(DigestDomain::Tree), ContentKind::Tree);
+        assert_eq!(ContentKind::for_domain(DigestDomain::Waking), ContentKind::Record);
+        assert_eq!(ContentKind::for_domain(DigestDomain::CollectionValue), ContentKind::Other);
+    }
+
+    #[test]
+    fn in_memory_insertion_is_idempotent_and_a_hash_collision_is_not_ambiguity() {
+        let index = MemoryContentIndex::new();
+        let descriptor = ContentDescriptor::whole(ContentDigest::compute(
+            DigestDomain::FileContent,
+            b"same descriptor",
+        ));
+        index.install(&descriptor).unwrap();
+        index.install(&descriptor).unwrap();
+        assert_eq!(index.enumerate().unwrap(), vec![descriptor.clone()]);
+
+        let conflicting = ContentDescriptor {
+            digest: ContentDigest::from_blake3_bytes(DigestDomain::Tree, *descriptor.digest().bytes()),
+            kind: ContentKind::Tree,
+            representation: ContentRepresentation::WholeV1 {
+                object: physical_identity(&ContentDigest::from_blake3_bytes(
+                    DigestDomain::Tree,
+                    *descriptor.digest().bytes(),
+                )),
+            },
+        };
+        let error = index.install(&conflicting).unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::ContentIndexIdentityConflict);
+        assert_eq!(index.lookup(&descriptor.key()).unwrap(), Some(descriptor));
+    }
+
+    #[test]
+    fn malformed_metadata_is_reported_as_an_index_defect() {
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"tree");
+        let key = render_hex(digest.bytes());
+        let malformed = format!(
+            "{{\"descriptor_version\":1,\"digest\":\"{digest}\",\"kind\":\"file\",\"representation\":{{\"whole-v1\":{{\"object\":\"{}\"}}}}}}",
+            physical_identity(&digest)
+        );
+        let error = ContentDescriptor::decode(&key, &malformed).unwrap_err();
+        assert!(matches!(error.kind(), StoreErrorKind::MalformedContentIndexEntry(_)));
+    }
+}
