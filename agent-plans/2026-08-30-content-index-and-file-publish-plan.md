@@ -92,7 +92,7 @@ Every slice is red-first. The gate is `scripts/architecture-check.sh` and `.test
 ### C2 — `ContentRef` on the CLI
 
 - [ ] Write failing tests first: bare hex and canonical digest both parse to the same reference; malformed hex, wrong length, uppercase, and a canonical digest with an unknown domain are located errors; `why waking`, `why runtime-resolution`, `capture --json`, and `--events` render bare hex by default with the canonical form available under an explicit flag; the examples' READMEs are updated to the bare form.
-- [ ] Implement `ContentRef` parsing and rendering once in `giwri-core`, used by every surface.
+- [x] Implement `ContentRef` parsing and rendering once in `giwri-core`, used by every surface.
 - [ ] Run the slice gate.
 
 ### C3 — file-or-tree Publish
