@@ -252,7 +252,13 @@ and platform binary from the network at check time with no integrity record.
 This is an explicit, justified exemption from the supply-chain section above: the
 npm graph carries no analogue of `cargo deny`, the graph is tiny (jscpd plus one
 platform binary), and **the lockfile is the integrity boundary**. Revisit it if
-that graph grows. Node is a host requirement named by
+that graph grows — and it is expected to: a future GIWRI website will likely be
+a SvelteKit application, the corpbook stack. When real node tooling arrives,
+adopt pnpm and a workspace at that point (its strict layout and shared store
+earn their keep on a real dependency tree, and one package manager should own
+the whole graph), fold this check's dependency into it, and give the grown graph
+a supply-chain gate analogous to `cargo deny` rather than extending this
+exemption. Node is a host requirement named by
 `scripts/bootstrap-dev.sh` and by the check's own preflight, rather than
 something CI discovers is missing.
 
