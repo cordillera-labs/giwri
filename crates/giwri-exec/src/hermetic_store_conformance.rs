@@ -917,7 +917,18 @@ fn a_member_stated_twice_is_projected_once() {
     let member = nix.store().join("bbb-lib");
     std::fs::create_dir_all(&member).expect("a closure member");
     nix.realizing_exactly(&format!("{}\n", output.display()));
-    nix.stating_closure(&output, &[member.clone(), member.clone(), output.clone()]);
+    nix.stating_closure(
+        &output,
+        // Adjacent and separated repetitions both, so what is projected is the
+        // first mention of each member rather than whatever the last comparison
+        // happened to reach.
+        &[
+            member.clone(),
+            member.clone(),
+            output.clone(),
+            member.clone(),
+        ],
+    );
     let graph = graph();
     let provider = provider(&nix);
 
