@@ -33,7 +33,7 @@ use crate::hermetic_store_tooling::{
     HostNix, NixInvocation, NixOrigin, NixSearch, NixTool, NixTooling,
 };
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
-use crate::runtime_fixture::name;
+use crate::runtime_fixture::{name, provider_default, spec_delivering, spec_for};
 use crate::runtime_realization::{
     ProviderRefusal, RealizationFacts, RealizationIdentity, RealizationStrength, RuntimeProvider,
     RuntimeRealization, UserspaceProjection,
@@ -53,9 +53,7 @@ use giwri_core::{
     RecordId, RecordKind,
 };
 use giwri_definition::{Name, ValidatedRitual, effective_runtime};
-use giwri_sandbox::{
-    NetworkAuthority, SandboxSpec, SecretDelivery as SandboxSecretDelivery, Writability,
-};
+use giwri_sandbox::{NetworkAuthority, SecretDelivery as SandboxSecretDelivery, Writability};
 use giwri_store::{
     AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
     RecordRegistry, RecordTransaction,
@@ -1200,80 +1198,6 @@ fn provider_acquisition_network_is_independent_of_the_payloads_network_authority
         specs[1].runtime(),
         "and both received the same realization, acquired the same way"
     );
-}
-
-/// The provider-default contribution one realization states, as the map
-/// `crate::waking`'s own private composition builds from it.
-fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
-    realization
-        .environment()
-        .iter()
-        .map(|contribution| {
-            (
-                contribution.name().as_str().to_owned(),
-                contribution.value().as_str().to_owned(),
-            )
-        })
-        .collect()
-}
-
-/// The exact specification a Waking of `summon_name` would run under, over
-/// `realization`, delivering nothing.
-fn spec_for(
-    graph: &ValidatedRitual,
-    summon_name: &Name,
-    root: &Path,
-    realization: &dyn RuntimeRealization,
-    environment: &EffectiveEnvironment,
-) -> SandboxSpec {
-    spec_delivering(
-        graph,
-        summon_name,
-        root,
-        realization,
-        environment,
-        SandboxSecretDelivery::none(),
-    )
-}
-
-/// The same specification, delivering `secrets`.
-///
-/// Composed from the production functions the executor itself calls, in the
-/// order it calls them, rather than from a restatement of them: this is
-/// `crate::waking::sandbox_spec` over `crate::waking::runtime_projections`,
-/// reached directly because the fixture Nix cannot be routed to through
-/// `select_provider`.
-fn spec_delivering(
-    graph: &ValidatedRitual,
-    summon_name: &Name,
-    root: &Path,
-    realization: &dyn RuntimeRealization,
-    environment: &EffectiveEnvironment,
-    secrets: SandboxSecretDelivery,
-) -> SandboxSpec {
-    let summon = graph
-        .ritual()
-        .summons
-        .get(summon_name)
-        .expect("the summon is declared");
-    let runtime = effective_runtime(graph, summon_name).expect("declared Summon");
-    let plan = ActivationPlan::of_summon(
-        ActivationId::generate(),
-        ExecutionContinuationId::generate(),
-        summon_name.clone(),
-        summon,
-        runtime.definition(),
-        RecordId::generate(RecordKind::ResolvedInputSet),
-        ViewSpec::new(Vec::new()),
-    );
-    sandbox_spec(
-        &ExecutionView::new(root.to_path_buf(), Vec::new(), Vec::new()),
-        &plan,
-        root.join("sandbox"),
-        runtime_projections(realization),
-        environment,
-        secrets,
-    )
 }
 
 /// The engine-private vault, holding the one credential the `agent` Runtime

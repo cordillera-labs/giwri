@@ -257,6 +257,13 @@ mod hermetic_store_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_store_fixture;
 
+// The M2.3 N5 proof: one generic driver, both real adapters, and the laws that
+// keep the two ecosystems apart. It names both deliberately, for the same
+// reason `hermetic_provider` does, and is named in `runtime_realization`'s
+// exemption allowlist accordingly.
+#[cfg(all(test, target_os = "linux"))]
+mod provider_neutrality_conformance;
+
 #[cfg(test)]
 mod dataflow_fixture;
 

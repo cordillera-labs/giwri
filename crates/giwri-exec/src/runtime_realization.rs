@@ -1132,7 +1132,7 @@ mod tests {
     /// rescue it. `hermetic_provider.rs` is the one module that legitimately
     /// speaks both, because selecting among providers by name is exactly what
     /// it does, so it states both and must keep both.
-    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 10] = [
+    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 11] = [
         ("hermetic_blob_cache.rs", &["oci"]),
         ("hermetic_conformance.rs", &["oci"]),
         ("hermetic_least_authority_conformance.rs", &["oci"]),
@@ -1143,6 +1143,7 @@ mod tests {
         ("hermetic_store_fixture.rs", &["nix"]),
         ("hermetic_store_resolution.rs", &["nix"]),
         ("hermetic_store_tooling.rs", &["nix"]),
+        ("provider_neutrality_conformance.rs", &["oci", "nix"]),
     ];
 
     /// The vocabulary this crate is held to.
