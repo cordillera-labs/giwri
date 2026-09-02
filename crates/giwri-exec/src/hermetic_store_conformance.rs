@@ -18,6 +18,8 @@
 //! Those are Nix's properties. What is measured here is that GIWRI asks for
 //! them correctly and records truthfully what it is told.
 
+use crate::activation::ActivationPlan;
+use crate::execution_view::{ExecutionView, HarvestRoot, ResolvedScope};
 use crate::hermetic_provider::tests::{authority, nix_sourced_graph};
 use crate::hermetic_provider::{
     NixRuntimeProvider, SelectedProvider, SelectedRealization, select_provider,
@@ -30,18 +32,26 @@ use crate::hermetic_store_resolution::{
 use crate::hermetic_store_tooling::{
     HostNix, NixInvocation, NixOrigin, NixSearch, NixTool, NixTooling,
 };
+use crate::process_environment::EffectiveEnvironment;
 use crate::runtime_fixture::name;
 use crate::runtime_realization::{
     ProviderRefusal, RealizationFacts, RealizationIdentity, RealizationStrength, RuntimeProvider,
-    RuntimeRealization,
+    RuntimeRealization, UserspaceProjection,
 };
 use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperationState, ResolutionRequest, RuntimeAcquisition,
     provider_operations, record_runtime_resolution, resolve_runtime,
 };
-use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp};
+use crate::view_assembly::ViewSpec;
+use crate::waking::{runtime_projections, sandbox_spec};
+use giwri_core::{
+    ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
+    RecordId, RecordKind,
+};
 use giwri_definition::{ValidatedRitual, effective_runtime};
+use giwri_sandbox::{SecretDelivery as SandboxSecretDelivery, Writability};
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -211,9 +221,16 @@ fn an_exact_output_and_stated_closure_are_recorded_before_any_waking() {
     assert_eq!(realization.closure().len(), 12);
     assert!(realization.closure().contains(&output));
 
-    // Settled decision 2: projection is N3's, and this slice states that as an
-    // absence rather than an invented tree.
-    assert!(realization.userspace().is_empty());
+    // Settled decision 2: every one of those members is projected, at its own
+    // native store path, and nothing else is.
+    assert_eq!(
+        realization
+            .userspace()
+            .iter()
+            .map(UserspaceProjection::target)
+            .collect::<Vec<_>>(),
+        realization.closure().iter().collect::<Vec<_>>()
+    );
     assert!(realization.environment().is_empty());
 
     // And the durable side: one resolved operation, which authorizes a Waking.
@@ -727,9 +744,222 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
         realization.identity().strength(),
         RealizationStrength::Strong
     );
-    assert!(realization.userspace().is_empty());
+    assert_eq!(
+        realization.userspace().len(),
+        2,
+        "the seam carries a Nix realization's closure projections, not one rootfs"
+    );
     assert!(realization.environment().is_empty());
     assert!(!realization.platform().is_empty());
     assert!(!realization.provenance().is_empty());
     assert!(output.is_dir());
+}
+
+/// N3's projection law at the seam this crate owns: settled decision 2 says a
+/// Nix realization's userspace is *its closure, member by member, at the exact
+/// absolute paths Nix named* — never one bind of the store.
+///
+/// The two halves are separable and both matter. Each member appears once, at
+/// its own native path, so a payload's loader finds `/nix/store/…/lib/ld.so`
+/// where every binary in that closure was built to look for it. And the store
+/// directory itself is never a target, so nothing unrelated that happens to
+/// live on this executor's store rides in beside the closure.
+#[test]
+fn every_closure_member_projects_read_only_at_its_own_native_store_path() {
+    let nix = Arc::new(ScriptedNix::start());
+    let output = nix.realizing("aaa-env", 3);
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+
+    let projected: Vec<&std::path::Path> = realization
+        .userspace()
+        .iter()
+        .map(UserspaceProjection::target)
+        .collect();
+    assert_eq!(
+        projected,
+        realization.closure().iter().collect::<Vec<_>>(),
+        "the projection is the stated closure, in Nix's own order, with nothing added or dropped"
+    );
+    assert!(
+        projected.contains(&output.as_path()),
+        "the realized output is a member of its own closure and is projected like any other"
+    );
+    for projection in realization.userspace() {
+        assert_eq!(
+            projection.source(),
+            projection.target(),
+            "a store path is projected where it already is, never relocated"
+        );
+        assert_eq!(
+            projection.target().parent(),
+            Some(nix.store()),
+            "every projected member is a store path, and none is the store"
+        );
+    }
+    assert!(
+        !projected.contains(&nix.store()),
+        "a whole-store bind would carry every unrelated package on this host into the Waking"
+    );
+}
+
+/// The projection carries the closure and nothing about *where* an executor
+/// keeps it into anything durable: the same realization that now projects four
+/// paths still records their count and never their names.
+#[test]
+fn projecting_the_closure_adds_nothing_to_what_a_result_records() {
+    let nix = Arc::new(ScriptedNix::start());
+    let output = nix.realizing("aaa-env", 3);
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+    let facts = recorded(&RealizationFacts::of(&realization));
+
+    assert_eq!(realization.userspace().len(), 4);
+    assert!(
+        facts.contains(r#"Name("closure-count"): ProviderText("4")"#),
+        "{facts}"
+    );
+    for projection in realization.userspace() {
+        let named = projection.target().display().to_string();
+        assert!(
+            named == output.display().to_string() || !facts.contains(&named),
+            "{named} reached a durable record merely because it is projected"
+        );
+    }
+}
+
+/// A closure Nix stated twice is projected once. Nix's own requisites query
+/// does not repeat a path, so this is not a shape being accommodated: it is
+/// the one misreading that would otherwise surface as a sandbox refusing to
+/// launch — `SandboxSpec::validate` refuses a target projected twice — long
+/// after the provider operation that produced it was recorded as a success.
+#[test]
+fn a_member_stated_twice_is_projected_once() {
+    let nix = Arc::new(ScriptedNix::start());
+    let output = nix.store().join("aaa-env");
+    std::fs::create_dir_all(output.join("bin")).expect("a realized executable environment");
+    let member = nix.store().join("bbb-lib");
+    std::fs::create_dir_all(&member).expect("a closure member");
+    nix.realizing_exactly(&format!("{}\n", output.display()));
+    nix.stating_closure(&output, &[member.clone(), member.clone(), output.clone()]);
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+
+    assert_eq!(
+        realization
+            .userspace()
+            .iter()
+            .map(UserspaceProjection::target)
+            .collect::<Vec<_>>(),
+        [member.as_path(), output.as_path()],
+        "one projection per distinct member, in the order Nix first named it"
+    );
+}
+
+/// §8's last two acceptance clauses, at the seam this crate owns: ordinary
+/// workflow writable state is unchanged by a store-shaped realization, and
+/// none of the Runtime's projections is harvestable.
+///
+/// The second is structural rather than filtered, and that is the claim worth
+/// pinning. Harvest walks [`ExecutionView::harvest_roots`], which exist only
+/// for persistence-eligible *scopes*; a Runtime projection is not a scope, has
+/// no `HarvestRoot`, and there is no rule anywhere that removes store paths
+/// from a harvest — because none is reachable to begin with. So a Waking over
+/// a twelve-member closure retains exactly what a Waking over no realization
+/// at all would: what it wrote into its own declared view.
+#[test]
+fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_untouched() {
+    // Beneath `/var/tmp` rather than `/tmp`: a real store is `/nix/store` and
+    // sits beneath no GIWRI facility, and a fixture store that did would be
+    // refused for a reason this test is not about.
+    let nix = Arc::new(ScriptedNix::stored_beneath(std::path::Path::new(
+        "/var/tmp",
+    )));
+    nix.realizing("aaa-env", 11);
+    let graph = graph();
+    let provider = provider(&nix);
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+
+    let held = tempfile::tempdir().expect("a temporary view");
+    let out = ResolvedScope::new(
+        giwri_definition::ViewPath::new("/out").expect("an authored view path"),
+        giwri_definition::BindingKind::Create,
+        held.path().join("out"),
+    );
+    let view = ExecutionView::new(
+        held.path().to_path_buf(),
+        vec![out.clone()],
+        vec![HarvestRoot::new(out, Vec::new(), BTreeMap::new())],
+    );
+    let summon_name = name("only");
+    let summon = graph
+        .ritual()
+        .summons
+        .get(&summon_name)
+        .expect("the summon is declared");
+    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let plan = ActivationPlan::of_summon(
+        ActivationId::generate(),
+        ExecutionContinuationId::generate(),
+        summon_name,
+        summon,
+        runtime.definition(),
+        RecordId::generate(RecordKind::ResolvedInputSet),
+        ViewSpec::new(Vec::new()),
+    );
+
+    let spec = sandbox_spec(
+        &view,
+        &plan,
+        held.path().join("sandbox"),
+        runtime_projections(&realization),
+        &EffectiveEnvironment::compose(&BTreeMap::new(), &runtime.definition().env),
+        SandboxSecretDelivery::none(),
+    );
+    spec.validate()
+        .expect("a closure of sibling store paths is a specification a sandbox will build");
+
+    assert_eq!(
+        spec.runtime().len(),
+        12,
+        "every closure member reaches the specification"
+    );
+    let projected: Vec<String> = spec
+        .runtime()
+        .iter()
+        .map(|projection| projection.target().display().to_string())
+        .collect();
+
+    // The workflow's own writable state, unchanged: one scope, the one the
+    // view declared, with the authority its binding kind carries.
+    assert_eq!(spec.scopes().len(), 1);
+    assert_eq!(spec.scopes()[0].view_path().as_node(), "/out");
+    assert_eq!(spec.scopes()[0].writability(), Writability::Writable);
+    assert!(
+        !projected.contains(&"/out".to_owned()),
+        "no projection covers the declared view"
+    );
+
+    // And the harvestable surface: the declared scope, and not one store path.
+    assert_eq!(view.harvest_roots().len(), 1);
+    for root in view.harvest_roots() {
+        assert!(
+            !projected.contains(&root.scope().view_path().as_node().to_owned()),
+            "a Runtime projection became harvestable state"
+        );
+    }
 }

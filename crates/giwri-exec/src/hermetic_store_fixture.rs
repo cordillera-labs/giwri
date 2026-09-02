@@ -77,8 +77,26 @@ impl ScriptedNix {
     /// A fixture whose store is a fresh temporary directory, stating the
     /// system and version the measured host stated.
     pub(crate) fn start() -> Self {
+        Self::stored_beneath(&std::env::temp_dir())
+    }
+
+    /// The same fixture, with its store beneath `ground`.
+    ///
+    /// [`Self::start`] puts the store in the system temporary directory, which
+    /// is where a temporary directory belongs and is right for every test that
+    /// only asks what GIWRI said to Nix and what it made of the answer. A test
+    /// that composes a *sandbox specification* cannot use it: `/tmp` is a
+    /// facility GIWRI creates itself, and a projection beneath a facility is
+    /// refused before anything is launched — correctly, and for a reason that
+    /// has nothing to do with what such a test measures. A real Nix store is
+    /// `/nix/store`, which sits beneath no facility, so those tests state a
+    /// ground that also does not.
+    pub(crate) fn stored_beneath(ground: &Path) -> Self {
         Self {
-            store: tempfile::tempdir().expect("a temporary store"),
+            store: tempfile::Builder::new()
+                .prefix("giwri-nix-store")
+                .tempdir_in(ground)
+                .expect("a temporary store"),
             script: Mutex::new(Script {
                 states_closure: true,
                 states_system: true,
@@ -96,12 +114,19 @@ impl ScriptedNix {
     /// The next realization yields an executable environment named `name`
     /// whose runtime closure has `members` further members, and hands back the
     /// output path it will print.
+    ///
+    /// Every member is created in the store, not merely named. N3 projects the
+    /// closure member by member, and a member that exists only in a string
+    /// would let a projection test pass over paths no sandbox could ever bind.
     pub(crate) fn realizing(&self, name: &str, members: usize) -> PathBuf {
         let output = self.store().join(name);
         std::fs::create_dir_all(output.join("bin")).expect("a realized executable environment");
         let mut closure: Vec<PathBuf> = (0..members)
             .map(|member| self.store().join(format!("{name}-dependency-{member}")))
             .collect();
+        for member in &closure {
+            std::fs::create_dir_all(member).expect("a closure member in the store");
+        }
         closure.push(output.clone());
 
         let mut script = self.locked();
@@ -111,6 +136,17 @@ impl ScriptedNix {
             .push(Realization::Prints(format!("{}\n", output.display())));
         drop(script);
         output
+    }
+
+    /// Nix states exactly `members` as the runtime closure of `output`.
+    ///
+    /// The shape [`Self::realizing`] scripts is the ordinary one; this is for
+    /// the answers that are not ordinary — an order GIWRI must not reorder, or
+    /// a path named more than once.
+    pub(crate) fn stating_closure(&self, output: &Path, members: &[PathBuf]) {
+        self.locked()
+            .closures
+            .insert(output.to_path_buf(), members.to_vec());
     }
 
     /// The next realization prints exactly `printed`.
