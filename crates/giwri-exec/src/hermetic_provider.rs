@@ -413,9 +413,21 @@ impl NixRealization {
             // engine-owned skeleton so the members' paths resolve, and grants
             // no write authority over it.
             userspace: projected(&realized.closure),
-            // N4's work, for the same reason: a `PATH` into a userspace
-            // nothing has projected yet is not a contribution, it is a claim.
-            environment: Vec::new(),
+            // N4, and the whole of what this provider contributes to a
+            // payload's environment: `PATH` into the realized output's own
+            // `bin`. N0's V1 source restriction is what makes that statable
+            // rather than a guess — a Nix Runtime source names an *executable
+            // environment*, so `bin` is Nix's own answer to where this
+            // realization's executables are. Every dependency stays at the
+            // native store path its neighbours were built to find it at and is
+            // reached by the loader, never by a search path GIWRI assembled;
+            // manufacturing an FHS tree, or naming any other member here,
+            // would be the guessing §9 forbids. It composes *beneath* the
+            // Runtime's authored `env`, so an author who states `PATH` wins.
+            environment: vec![EnvironmentContribution::new(
+                "PATH",
+                realized.output.join("bin").display().to_string(),
+            )],
             // Settled decision 3: Nix's own statement, verbatim. Not `uname`,
             // not a target triple this engine assembled, and never absent —
             // a realization whose platform nothing states is one nothing can
@@ -837,10 +849,19 @@ pub(crate) mod tests {
         provider: &V,
         graph: &'g ValidatedRitual,
     ) -> ProviderAuthority<'g> {
+        authority_for(provider, graph, &fixture_name("only"))
+    }
+
+    /// The same authority, for a graph declaring more than one Summon.
+    pub(crate) fn authority_for<'g, V: RuntimeProvider>(
+        provider: &V,
+        graph: &'g ValidatedRitual,
+        summon: &Name,
+    ) -> ProviderAuthority<'g> {
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
         let request = ResolutionRequest::new(
-            effective_runtime(graph, &fixture_name("only")).expect("declared Summon"),
+            effective_runtime(graph, summon).expect("declared Summon"),
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
         );

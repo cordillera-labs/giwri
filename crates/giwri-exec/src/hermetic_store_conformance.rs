@@ -20,7 +20,7 @@
 
 use crate::activation::ActivationPlan;
 use crate::execution_view::{ExecutionView, HarvestRoot, ResolvedScope};
-use crate::hermetic_provider::tests::{authority, nix_sourced_graph};
+use crate::hermetic_provider::tests::{authority, authority_for, nix_sourced_graph};
 use crate::hermetic_provider::{
     NixRuntimeProvider, SelectedProvider, SelectedRealization, select_provider,
 };
@@ -32,7 +32,7 @@ use crate::hermetic_store_resolution::{
 use crate::hermetic_store_tooling::{
     HostNix, NixInvocation, NixOrigin, NixSearch, NixTool, NixTooling,
 };
-use crate::process_environment::EffectiveEnvironment;
+use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 use crate::runtime_fixture::name;
 use crate::runtime_realization::{
     ProviderRefusal, RealizationFacts, RealizationIdentity, RealizationStrength, RuntimeProvider,
@@ -42,17 +42,26 @@ use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperationState, ResolutionRequest, RuntimeAcquisition,
     provider_operations, record_runtime_resolution, resolve_runtime,
 };
+use crate::secret_resolution::{
+    SecretAuthority, SecretSource, SecretUnresolved, SecretValue, deliver_secrets_into_sandbox,
+    resolve_runtime_secrets,
+};
 use crate::view_assembly::ViewSpec;
 use crate::waking::{runtime_projections, sandbox_spec};
 use giwri_core::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     RecordId, RecordKind,
 };
-use giwri_definition::{ValidatedRitual, effective_runtime};
-use giwri_sandbox::{SecretDelivery as SandboxSecretDelivery, Writability};
-use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+use giwri_definition::{Name, ValidatedRitual, effective_runtime};
+use giwri_sandbox::{
+    NetworkAuthority, SandboxSpec, SecretDelivery as SandboxSecretDelivery, Writability,
+};
+use giwri_store::{
+    AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
+    RecordRegistry, RecordTransaction,
+};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The authored installable every test here declares. It is carried, never
@@ -231,7 +240,11 @@ fn an_exact_output_and_stated_closure_are_recorded_before_any_waking() {
             .collect::<Vec<_>>(),
         realization.closure().iter().collect::<Vec<_>>()
     );
-    assert!(realization.environment().is_empty());
+    assert_eq!(
+        realization.environment().len(),
+        1,
+        "and the environment it states is N4's one contribution, `PATH`"
+    );
 
     // And the durable side: one resolved operation, which authorizes a Waking.
     let operations = provider_operations(&content, &records).expect("recorded history reads");
@@ -749,7 +762,11 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
         2,
         "the seam carries a Nix realization's closure projections, not one rootfs"
     );
-    assert!(realization.environment().is_empty());
+    assert_eq!(
+        realization.environment().len(),
+        1,
+        "and one non-secret environment contribution, in the provider-neutral vocabulary"
+    );
     assert!(!realization.platform().is_empty());
     assert!(!realization.provenance().is_empty());
     assert!(output.is_dir());
@@ -962,4 +979,452 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
             "a Runtime projection became harvestable state"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// N4 — environment composition, network, and secrets over a store-shaped
+// realization
+// ---------------------------------------------------------------------------
+
+/// The two Runtimes N4's least-authority half separates, both Nix-sourced and
+/// both realized from the same installable: what differs between them is the
+/// authority they carry, which is the whole of what is being measured.
+fn separated_graph() -> ValidatedRitual {
+    crate::hermetic_provider::tests::graph(&format!(
+        "giwri_schema = \"0.2.4\"\n\
+         [ritual]\nname = \"nix-authority\"\ndefault-runtime = \"offline\"\n\
+         entries = [\"agent\", \"offline\"]\n\
+         [ritual.runtime.agent]\n\
+         source = {{ nix = \"{INSTALLABLE}\" }}\ncapabilities = [\"network\"]\n\
+         env = {{ SPECIMEN_RUNTIME = \"agent\" }}\n\
+         secrets = [{{ ref = \"model-service\", env = \"MODEL_API_KEY\" }}]\n\
+         [ritual.runtime.offline]\n\
+         source = {{ nix = \"{INSTALLABLE}\" }}\ncapabilities = []\n\
+         env = {{ SPECIMEN_RUNTIME = \"offline\" }}\n\
+         [ritual.summon.agent]\nruntime = \"agent\"\ncommand = [\"tool\"]\n\
+         [ritual.summon.offline]\nruntime = \"offline\"\ncommand = [\"tool\"]\n"
+    ))
+}
+
+/// §9, for a store-shaped realization: the provider states `PATH` into the
+/// realized output's own `bin`, and states nothing else at all.
+///
+/// This is the environment half of the N0 restriction that made the Nix
+/// contract tractable. A Nix Runtime source names an *executable environment*,
+/// so its `bin` is Nix's own answer to "where are this realization's
+/// executables" — which is why GIWRI can state it without manufacturing an FHS
+/// tree or guessing where any dependency put its libraries. Every other
+/// closure member stays exactly where Nix named it and is reached by the
+/// loader, not by an engine-supplied search path.
+///
+/// The composition itself is M2.1's and unchanged: an authored entry wins a
+/// name collision, and the composed key set is closed to what the two sources
+/// named.
+#[test]
+fn the_realized_outputs_bin_is_the_whole_provider_environment_and_authored_env_wins() {
+    let nix = Arc::new(ScriptedNix::start());
+    let output = nix.realizing("aaa-env", 2);
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+
+    let executables = output.join("bin").display().to_string();
+    let contributed: Vec<(&str, &str)> = realization
+        .environment()
+        .iter()
+        .map(|contribution| (contribution.name().as_str(), contribution.value().as_str()))
+        .collect();
+    assert_eq!(
+        contributed,
+        [("PATH", executables.as_str())],
+        "the realized output's own bin, and not one variable more"
+    );
+
+    // Beneath an authored contract, exactly as an image's `Env` composes.
+    let default = provider_default(&realization);
+    let alone = EffectiveEnvironment::compose(&default, &BTreeMap::new());
+    assert_eq!(alone.as_process_environment()["PATH"], executables);
+    assert_eq!(
+        alone.source_of("PATH"),
+        Some(EnvironmentVariableSource::ProviderDefault)
+    );
+
+    let authored = BTreeMap::from([
+        ("PATH".to_owned(), "/authored/bin".to_owned()),
+        ("GREETING".to_owned(), "hi".to_owned()),
+    ]);
+    let composed = EffectiveEnvironment::compose(&default, &authored);
+    assert_eq!(
+        composed.as_process_environment(),
+        BTreeMap::from([
+            ("PATH".to_owned(), "/authored/bin".to_owned()),
+            ("GREETING".to_owned(), "hi".to_owned()),
+        ]),
+        "an authored entry wins, and the key set is closed to the two sources"
+    );
+    assert_eq!(
+        composed.source_of("PATH"),
+        Some(EnvironmentVariableSource::Authored)
+    );
+
+    // And the contribution is live execution data, not provider provenance:
+    // `RealizationFacts::of` cannot reach it, so no durable record carries a
+    // path inside the realized output.
+    assert!(
+        !recorded(&RealizationFacts::of(&realization)).contains(&executables),
+        "the environment contribution reached a durable record"
+    );
+}
+
+/// No ambient engine environment crosses into a Nix-backed payload.
+///
+/// The payload's process environment is exactly the provider's contribution
+/// composed with the Runtime's authored `env`, and the sandbox specification
+/// carries that map and nothing else — not this process's own variables, and
+/// not the two the adapter passes to *Nix* so a subprocess can read the
+/// invoking account's configuration and trust store. Those are engine-side
+/// provider-acquisition state; a payload that received them would be
+/// inheriting the engine's own credentials-adjacent environment through the
+/// provider it was realized by.
+#[test]
+fn no_ambient_engine_environment_reaches_a_nix_backed_payload() {
+    // Read, never set — `std::env::set_var` is `unsafe` and this workspace
+    // forbids `unsafe` outright. That this process really carries the variable
+    // is what makes its absence below exclusion rather than absence.
+    assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
+
+    let nix = Arc::new(ScriptedNix::stored_beneath(std::path::Path::new(
+        "/var/tmp",
+    )));
+    let output = nix.realizing("aaa-env", 1);
+    let graph = separated_graph();
+    let provider = provider(&nix);
+    let summon_name = name("agent");
+    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let realization = provider
+        .realize(&authority_for(&provider, &graph, &summon_name))
+        .expect("the installable realizes");
+
+    let environment =
+        EffectiveEnvironment::compose(&provider_default(&realization), &runtime.definition().env);
+    let held = tempfile::tempdir().expect("a temporary view");
+    let spec = spec_for(
+        &graph,
+        &summon_name,
+        held.path(),
+        &realization,
+        &environment,
+    );
+
+    assert_eq!(
+        spec.environment(),
+        &BTreeMap::from([
+            ("PATH".to_owned(), output.join("bin").display().to_string()),
+            ("SPECIMEN_RUNTIME".to_owned(), "agent".to_owned()),
+        ]),
+        "the payload is told the composed environment, entire"
+    );
+    for ambient in ["CARGO_PKG_NAME", "HOME", "NIX_SSL_CERT_FILE", "PWD", "USER"] {
+        assert!(
+            !spec.environment().contains_key(ambient),
+            "{ambient} crossed from the engine into the payload"
+        );
+    }
+}
+
+/// §12's last clause: the network the provider used to *acquire* a realization
+/// is engine authority, and grants a payload nothing.
+///
+/// Nix substitution reaches a binary cache, and it does so at
+/// `RuntimeResolution` time in engine context — before any Waking exists to
+/// have authority at all. So the two facts this measures are separable and
+/// both hold: a Runtime that declares no `network` still realizes, over a
+/// provider operation that really did run the substituting command; and the
+/// specification its payload would run under is `Denied` regardless. The
+/// command surface itself is the evidence that the payload's declaration
+/// changes nothing about acquisition — the invocations are identical, argument
+/// for argument, under both authorities.
+#[test]
+fn provider_acquisition_network_is_independent_of_the_payloads_network_authority() {
+    let nix = Arc::new(ScriptedNix::stored_beneath(std::path::Path::new(
+        "/var/tmp",
+    )));
+    nix.realizing("aaa-env", 1);
+    let graph = separated_graph();
+    let provider = provider(&nix);
+    let held = tempfile::tempdir().expect("a temporary view");
+
+    let mut specs = Vec::new();
+    let mut surfaces = Vec::new();
+    for summon_name in [name("offline"), name("agent")] {
+        let before = nix.invoked();
+        let realization = provider
+            .realize(&authority_for(&provider, &graph, &summon_name))
+            .expect("a Runtime with no network authority still realizes");
+        let asked: Vec<String> = nix
+            .invocations()
+            .split_off(before)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(
+            asked.iter().any(|invocation| invocation.contains("build")),
+            "the substituting command really ran: {asked:?}"
+        );
+        let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+        let environment = EffectiveEnvironment::compose(
+            &provider_default(&realization),
+            &runtime.definition().env,
+        );
+        specs.push(spec_for(
+            &graph,
+            &summon_name,
+            &held.path().join(summon_name.as_str()),
+            &realization,
+            &environment,
+        ));
+        surfaces.push(asked);
+    }
+
+    assert_eq!(
+        surfaces[0], surfaces[1],
+        "the provider asked Nix for exactly the same thing under both payload authorities"
+    );
+    assert_eq!(specs[0].network(), NetworkAuthority::Denied);
+    assert_eq!(specs[1].network(), NetworkAuthority::Granted);
+    assert_eq!(
+        specs[0].runtime(),
+        specs[1].runtime(),
+        "and both received the same realization, acquired the same way"
+    );
+}
+
+/// The provider-default contribution one realization states, as the map
+/// `crate::waking`'s own private composition builds from it.
+fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
+    realization
+        .environment()
+        .iter()
+        .map(|contribution| {
+            (
+                contribution.name().as_str().to_owned(),
+                contribution.value().as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The exact specification a Waking of `summon_name` would run under, over
+/// `realization`, delivering nothing.
+fn spec_for(
+    graph: &ValidatedRitual,
+    summon_name: &Name,
+    root: &Path,
+    realization: &dyn RuntimeRealization,
+    environment: &EffectiveEnvironment,
+) -> SandboxSpec {
+    spec_delivering(
+        graph,
+        summon_name,
+        root,
+        realization,
+        environment,
+        SandboxSecretDelivery::none(),
+    )
+}
+
+/// The same specification, delivering `secrets`.
+///
+/// Composed from the production functions the executor itself calls, in the
+/// order it calls them, rather than from a restatement of them: this is
+/// `crate::waking::sandbox_spec` over `crate::waking::runtime_projections`,
+/// reached directly because the fixture Nix cannot be routed to through
+/// `select_provider`.
+fn spec_delivering(
+    graph: &ValidatedRitual,
+    summon_name: &Name,
+    root: &Path,
+    realization: &dyn RuntimeRealization,
+    environment: &EffectiveEnvironment,
+    secrets: SandboxSecretDelivery,
+) -> SandboxSpec {
+    let summon = graph
+        .ritual()
+        .summons
+        .get(summon_name)
+        .expect("the summon is declared");
+    let runtime = effective_runtime(graph, summon_name).expect("declared Summon");
+    let plan = ActivationPlan::of_summon(
+        ActivationId::generate(),
+        ExecutionContinuationId::generate(),
+        summon_name.clone(),
+        summon,
+        runtime.definition(),
+        RecordId::generate(RecordKind::ResolvedInputSet),
+        ViewSpec::new(Vec::new()),
+    );
+    sandbox_spec(
+        &ExecutionView::new(root.to_path_buf(), Vec::new(), Vec::new()),
+        &plan,
+        root.join("sandbox"),
+        runtime_projections(realization),
+        environment,
+        secrets,
+    )
+}
+
+/// The engine-private vault, holding the one credential the `agent` Runtime
+/// declares.
+#[derive(Debug)]
+struct Vault {
+    held: BTreeMap<Name, String>,
+}
+
+impl SecretSource for Vault {
+    fn class(&self) -> &'static str {
+        "specimen-nix-vault"
+    }
+
+    fn resolve(
+        &self,
+        authority: &SecretAuthority,
+        reference: &Name,
+    ) -> Result<SecretValue, SecretUnresolved> {
+        let _ = authority.waking();
+        self.held
+            .get(reference)
+            .map_or(Err(SecretUnresolved::Unconfigured), |held| {
+                Ok(SecretValue::new(held.clone()))
+            })
+    }
+}
+
+/// §8.4, over a store-shaped realization: a delivered secret reaches the
+/// payload and nothing else at all.
+///
+/// The Nix-shaped path has one durable surface OCI's does not — provider
+/// provenance stating an installable, a tool version, and a closure size — and
+/// this measures that a credential is absent from it exactly as it is absent
+/// from the resolution and result records themselves. What a payload receives
+/// is unchanged: the value is in the delivery, never in the composed non-secret
+/// environment that a Waking body retains the provenance of.
+#[test]
+fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realization() {
+    const CREDENTIAL: &str = "specimen-MODELMARKER-b16f00d";
+
+    let nix = Arc::new(ScriptedNix::stored_beneath(std::path::Path::new(
+        "/var/tmp",
+    )));
+    nix.realizing("aaa-env", 2);
+    let graph = separated_graph();
+    let provider = provider(&nix);
+    let engine = tempfile::tempdir().expect("a temporary engine root");
+    let content = ContentStore::new(
+        LocalObjectStore::create(&engine.path().join("content")).expect("a writable engine root"),
+    );
+    let records = MemoryRecordRegistry::new();
+    let summon_name = name("agent");
+    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+
+    let obtained = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        ),
+        ClockQuality::Synchronized,
+    )
+    .expect("the installable realizes");
+
+    let waking_id = RecordId::generate(RecordKind::Waking);
+    let preserved = content
+        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
+        .expect("an available store");
+    let mut transaction = records.begin().expect("an open registry");
+    transaction
+        .admit(waking_id, preserved)
+        .expect("a fresh identity");
+    let admitted = transaction.finalize().expect("the admission is durable");
+    let vault = Vault {
+        held: BTreeMap::from([(name("model-service"), CREDENTIAL.to_owned())]),
+    };
+    let delivered = deliver_secrets_into_sandbox(
+        resolve_runtime_secrets(
+            &SecretAuthority::granted(&admitted, waking_id),
+            runtime,
+            &vault,
+        )
+        .expect("the vault answers the one reference this Runtime declares"),
+    )
+    .expect("an environment-delivered secret needs no path at all");
+
+    let environment = EffectiveEnvironment::compose(
+        &provider_default(obtained.realization()),
+        &runtime.definition().env,
+    );
+    let spec = spec_delivering(
+        &graph,
+        &summon_name,
+        &engine.path().join("waking"),
+        obtained.realization(),
+        &environment,
+        delivered.delivery().clone(),
+    );
+
+    // The payload receives it, once, through the delivery.
+    assert_eq!(
+        spec.secrets()
+            .environment()
+            .get("MODEL_API_KEY")
+            .expect("the declared secret is delivered")
+            .expose_for_delivery(),
+        CREDENTIAL
+    );
+
+    // And nowhere else: not in the realization's own provenance, not in what a
+    // result records about it, not in the composed non-secret environment or
+    // the provenance a Waking body retains of it, and not in one durable byte
+    // this specimen wrote.
+    let realization = obtained.realization();
+    for surface in [
+        format!("{:?}", realization.provenance()),
+        format!("{:?}", realization.platform()),
+        recorded(&RealizationFacts::of(realization)),
+        format!("{:?}", spec.environment()),
+        format!("{:?}", environment.provenance()),
+        format!("{:?}", delivered.paths()),
+    ] {
+        assert!(
+            !surface.contains(CREDENTIAL),
+            "a secret value reached an ordinary surface: {surface}"
+        );
+    }
+    let mut unread = vec![engine.path().join("content")];
+    let mut scanned = 0_usize;
+    while let Some(directory) = unread.pop() {
+        for entry in std::fs::read_dir(&directory).expect("a readable directory") {
+            let path = entry.expect("a readable entry").path();
+            if path.is_dir() {
+                unread.push(path);
+            } else {
+                let held = std::fs::read(&path).expect("a readable file");
+                assert!(
+                    !String::from_utf8_lossy(&held).contains(CREDENTIAL),
+                    "a secret value reached the durable file {}",
+                    path.display()
+                );
+                scanned += 1;
+            }
+        }
+    }
+    assert!(
+        scanned > 0,
+        "the scan read nothing, so its silence proves nothing"
+    );
 }
