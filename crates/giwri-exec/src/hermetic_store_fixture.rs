@@ -1,0 +1,251 @@
+//! A Nix that answers from a script, so the adapter's own contract can be
+//! measured on a host with no Nix.
+//!
+//! # Why this shape, and not a fake `nix` on `PATH`
+//!
+//! The OCI adapter's tests run the real client against
+//! [`crate::hermetic_registry_fixture`] — a real registry, over a real socket
+//! — because the thing worth measuring there is GIWRI speaking a wire
+//! protocol. The Nix adapter's composed tooling is two processes, and the
+//! thing worth measuring is what GIWRI *says to* them and what it makes of
+//! what they say back: the frozen command surface, the parsing, the refusal
+//! vocabulary, the ordering against durable authority, and the recovery
+//! classification. A fake `nix` earlier on `PATH` would measure none of that
+//! and would quietly establish the one habit this adapter must not have —
+//! resolving its tooling through the ambient environment.
+//!
+//! So the substitution is at the process boundary
+//! ([`crate::hermetic_store_tooling::NixTooling`]) and nowhere higher. Every
+//! argument vector under test is the one
+//! [`crate::hermetic_store_resolution`] built, verbatim, and this fixture
+//! records each one so a test can assert on it. The real transport — locating
+//! the tools, spawning them, reading their status — is measured separately, in
+//! `hermetic_store_tooling`'s own tests, against real executables.
+//!
+//! What this cannot measure is Nix itself: evaluation, substitution, building,
+//! and the store. Those were measured by hand on the first Nix host and are
+//! recorded in `agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md`,
+//! "Measured evidence"; the answers scripted here are the shapes that
+//! measurement observed.
+
+use crate::hermetic_store_tooling::{
+    NixAnswer, NixInvocation, NixStatus, NixTool, NixTooling, NixUnavailable,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// What the system string of the measured host was.
+pub(crate) const FIXTURE_SYSTEM: &str = "x86_64-linux";
+
+/// What `nix --version` said on the measured host.
+pub(crate) const FIXTURE_VERSION: &str = "nix (Nix) 2.35.2";
+
+/// One scripted realization.
+#[derive(Debug, Clone)]
+enum Realization {
+    /// `nix build` prints this, verbatim.
+    Prints(String),
+    /// `nix build` exits non-zero, saying this.
+    Fails(String),
+    /// `nix build` is terminated by a signal.
+    Interrupted,
+}
+
+#[derive(Debug, Default)]
+struct Script {
+    queued: Vec<Realization>,
+    /// The last realization, replayed when nothing further is queued. N0
+    /// measured exactly this convergence: an ordinary replay of the identical
+    /// locked installable yields the identical output path.
+    last: Option<Realization>,
+    closures: BTreeMap<PathBuf, Vec<PathBuf>>,
+    invocations: Vec<NixInvocation>,
+    states_closure: bool,
+    states_system: bool,
+    runs: bool,
+}
+
+/// A Nix installation that exists only as a script and a temporary store.
+#[derive(Debug)]
+pub(crate) struct ScriptedNix {
+    store: tempfile::TempDir,
+    script: Mutex<Script>,
+}
+
+impl ScriptedNix {
+    /// A fixture whose store is a fresh temporary directory, stating the
+    /// system and version the measured host stated.
+    pub(crate) fn start() -> Self {
+        Self {
+            store: tempfile::tempdir().expect("a temporary store"),
+            script: Mutex::new(Script {
+                states_closure: true,
+                states_system: true,
+                runs: true,
+                ..Script::default()
+            }),
+        }
+    }
+
+    /// The store this fixture's Nix realizes into.
+    pub(crate) fn store(&self) -> &Path {
+        self.store.path()
+    }
+
+    /// The next realization yields an executable environment named `name`
+    /// whose runtime closure has `members` further members, and hands back the
+    /// output path it will print.
+    pub(crate) fn realizing(&self, name: &str, members: usize) -> PathBuf {
+        let output = self.store().join(name);
+        std::fs::create_dir_all(output.join("bin")).expect("a realized executable environment");
+        let mut closure: Vec<PathBuf> = (0..members)
+            .map(|member| self.store().join(format!("{name}-dependency-{member}")))
+            .collect();
+        closure.push(output.clone());
+
+        let mut script = self.locked();
+        script.closures.insert(output.clone(), closure);
+        script
+            .queued
+            .push(Realization::Prints(format!("{}\n", output.display())));
+        drop(script);
+        output
+    }
+
+    /// The next realization prints exactly `printed`.
+    pub(crate) fn realizing_exactly(&self, printed: &str) {
+        self.queue(Realization::Prints(printed.to_owned()));
+    }
+
+    /// The next realization fails, with `said` as the last thing Nix says.
+    pub(crate) fn failing(&self, said: &str) {
+        self.queue(Realization::Fails(said.to_owned()));
+    }
+
+    /// The next realization is terminated by a signal, mid-work.
+    pub(crate) fn interrupted(&self) {
+        self.queue(Realization::Interrupted);
+    }
+
+    /// The located tooling stops running at all — the executable is there and
+    /// the process will not start. Unavailability, never an answer.
+    pub(crate) fn breaking(&self) {
+        self.locked().runs = false;
+    }
+
+    /// Nix stops answering the closure query.
+    pub(crate) fn withholding_closure(&self) {
+        self.locked().states_closure = false;
+    }
+
+    /// Nix stops stating its own platform.
+    pub(crate) fn withholding_system(&self) {
+        self.locked().states_system = false;
+    }
+
+    /// Every invocation this fixture has been asked for, in order.
+    pub(crate) fn invocations(&self) -> Vec<NixInvocation> {
+        self.locked().invocations.clone()
+    }
+
+    /// How many invocations it has been asked for.
+    pub(crate) fn invoked(&self) -> usize {
+        self.locked().invocations.len()
+    }
+
+    fn queue(&self, realization: Realization) {
+        self.locked().queued.push(realization);
+    }
+
+    fn locked(&self) -> std::sync::MutexGuard<'_, Script> {
+        self.script.lock().expect("the fixture script")
+    }
+}
+
+impl NixTooling for ScriptedNix {
+    fn origin(&self) -> Result<&'static str, NixUnavailable> {
+        Ok("stated")
+    }
+
+    fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
+        let mut script = self.locked();
+        script.invocations.push(invocation.clone());
+        if !script.runs {
+            return Err(NixUnavailable::new("the tool would not run"));
+        }
+        let arguments: Vec<&str> = invocation.arguments().iter().map(String::as_str).collect();
+        match (invocation.tool(), arguments.as_slice()) {
+            (NixTool::Nix, ["build", ..]) => {
+                let realization = if script.queued.is_empty() {
+                    script.last.clone()
+                } else {
+                    Some(script.queued.remove(0))
+                };
+                let realization = realization.unwrap_or(Realization::Fails(
+                    "error: the fixture was asked to realize nothing".to_owned(),
+                ));
+                script.last = Some(realization.clone());
+                Ok(match realization {
+                    Realization::Prints(printed) => {
+                        NixAnswer::new(NixStatus::Succeeded, printed, "")
+                    }
+                    Realization::Fails(said) => NixAnswer::new(NixStatus::Failed(1), "", said),
+                    Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, "", ""),
+                })
+            }
+            (NixTool::NixStore, ["--query", "--requisites", queried]) => {
+                if !script.states_closure {
+                    return Ok(NixAnswer::new(
+                        NixStatus::Failed(1),
+                        "",
+                        format!("error: path '{queried}' is not valid"),
+                    ));
+                }
+                let queried = PathBuf::from(queried);
+                let stated = match script.closures.get(&queried) {
+                    Some(stated) => stated.clone(),
+                    // An output this fixture was not told the closure of is
+                    // its own whole closure, which is what Nix answers for a
+                    // realization that depends on nothing.
+                    None => vec![queried],
+                };
+                Ok(NixAnswer::new(
+                    NixStatus::Succeeded,
+                    stated.iter().fold(String::new(), |mut said, member| {
+                        said.push_str(&member.display().to_string());
+                        said.push('\n');
+                        said
+                    }),
+                    "",
+                ))
+            }
+            (NixTool::Nix, ["config", "show", "system"]) => Ok(if script.states_system {
+                NixAnswer::new(NixStatus::Succeeded, format!("{FIXTURE_SYSTEM}\n"), "")
+            } else {
+                NixAnswer::new(NixStatus::Failed(1), "", "error: could not find setting")
+            }),
+            (NixTool::Nix, ["--version"]) => Ok(NixAnswer::new(
+                NixStatus::Succeeded,
+                format!("{FIXTURE_VERSION}\n"),
+                "",
+            )),
+            _ => Err(NixUnavailable::new(format!(
+                "the fixture was asked for `{invocation}`, which is not part of the V1 command \
+                 surface"
+            ))),
+        }
+    }
+}
+
+/// A shared fixture is the tooling too, so a test can keep hold of the script
+/// while the provider owns its seam.
+impl NixTooling for std::sync::Arc<ScriptedNix> {
+    fn origin(&self) -> Result<&'static str, NixUnavailable> {
+        self.as_ref().origin()
+    }
+
+    fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
+        self.as_ref().invoke(invocation)
+    }
+}
