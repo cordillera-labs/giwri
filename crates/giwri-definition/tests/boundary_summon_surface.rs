@@ -1,4 +1,6 @@
-use giwri_definition::{BoundarySummon, DefinitionErrorKind, Name, RitualDocument, SlotKind};
+use giwri_definition::{
+    BoundarySummon, CapturePattern, DefinitionErrorKind, Name, RitualDocument, SlotKind,
+};
 
 fn document(summon_body: &str) -> String {
     format!(
@@ -98,7 +100,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
         capture
             .include
             .iter()
-            .map(|pattern| pattern.to_authored())
+            .map(CapturePattern::to_authored)
             .collect::<Vec<_>>(),
         ["reports/", "raw.json"]
     );
@@ -106,7 +108,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
         capture
             .exclude
             .iter()
-            .map(|pattern| pattern.to_authored())
+            .map(CapturePattern::to_authored)
             .collect::<Vec<_>>(),
         ["reports/tmp/"]
     );
