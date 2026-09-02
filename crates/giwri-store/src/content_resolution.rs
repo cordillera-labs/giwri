@@ -464,6 +464,13 @@ mod tests {
         let reference: ContentRef = render_hex(&bytes).parse().unwrap();
         let resolved = resolve_content_ref(&content, &index, reference).unwrap();
         assert_eq!(resolved.digest(), preserved.digest());
+
+        // The stub's read delegations, exercised directly: reads answer from
+        // the inner memory index, so the swallowed refusals above can only
+        // have come from the write surfaces.
+        assert_eq!(index.enumerate().unwrap().len(), 1);
+        index.clear().unwrap();
+        assert!(index.enumerate().unwrap().is_empty());
     }
 
     #[test]

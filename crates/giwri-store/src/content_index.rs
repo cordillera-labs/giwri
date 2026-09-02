@@ -481,6 +481,13 @@ mod tests {
 
         // A discard the backend refuses is swallowed the same way.
         RefusingWrites.discard_best_effort(&descriptor.key());
+
+        // The stub's inert read surfaces, exercised directly: everything
+        // except its writes answers without effect, so the swallowed
+        // refusals above can only have come from install and discard.
+        assert_eq!(RefusingWrites.lookup("00").unwrap(), None);
+        assert!(RefusingWrites.enumerate().unwrap().is_empty());
+        RefusingWrites.clear().unwrap();
     }
 
     #[test]

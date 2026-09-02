@@ -1708,13 +1708,9 @@ mod tests {
             .content
             .parse()
             .expect("the machine payload keeps the canonical self-describing digest");
-        assert!(
-            result.candidates[0]
-                .statement
-                .contains(&giwri_core::render_bare_hex(reported_digest.bytes())),
-            "the human statement keeps the bare content id: {}",
-            result.candidates[0].statement
-        );
+        let statement = &result.candidates[0].statement;
+        let bare = giwri_core::render_bare_hex(reported_digest.bytes());
+        assert!(statement.contains(&bare), "{statement}");
         assert_eq!(result.cleanup.outcome, "removed");
         assert_eq!(result.cleanup.detail, None);
         assert!(answer.ambiguity.is_none());
