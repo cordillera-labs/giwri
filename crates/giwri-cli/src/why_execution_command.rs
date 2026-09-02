@@ -3086,7 +3086,10 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` exited 1",
                     ),
                 ],
@@ -3098,7 +3101,10 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` was terminated by a signal and \
                          decided nothing",
                     ),
@@ -3111,7 +3117,10 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` was still running after 3600 seconds \
                          and was ended, so it decided nothing",
                     ),
@@ -3230,7 +3239,10 @@ mod tests {
                 (
                     provider_name("detail"),
                     provider_text(
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` exited 1",
                     ),
                 ),

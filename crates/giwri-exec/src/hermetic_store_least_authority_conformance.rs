@@ -249,9 +249,14 @@ fn spec_of<P: PhysicalObjectStore, R: RecordRegistry>(
     )
 }
 
-/// A provider composing `nix`, over the store that fixture realizes into.
+/// A provider composing `nix`, over the store that fixture realizes into,
+/// holding its roots in the fixture's own engine-private storage.
 fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
-    NixRuntimeProvider::composing(Box::new(Arc::clone(nix)), nix.store().to_path_buf())
+    NixRuntimeProvider::composing(
+        Box::new(Arc::clone(nix)),
+        nix.store().to_path_buf(),
+        nix.roots().to_path_buf(),
+    )
 }
 
 fn workspace() -> tempfile::TempDir {
@@ -432,6 +437,7 @@ impl AuthenticatedHost {
                 ),
             ),
             store.path().to_path_buf(),
+            engine.path().join("held-roots"),
         );
         Self {
             engine,
@@ -661,6 +667,7 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     let provider = NixRuntimeProvider::composing(
         Box::new(HostNix::searching(NixSearch::new(Some(nix), Vec::new()))),
         engine.path().join("store"),
+        engine.path().join("held-roots"),
     );
     let graph = separated_graph();
     let summon_name = name("agent");
@@ -702,7 +709,8 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     // scanned below.
     let refused = format!("{failure:?}");
     assert!(
-        refused.contains("nix build --no-link --print-out-paths --no-write-lock-file -- ")
+        refused.contains("nix build --out-link ")
+            && refused.contains(" --print-out-paths --no-write-lock-file -- ")
             && refused.contains(INSTALLABLE)
             && refused.contains("exited 1"),
         "a refusal states the invocation GIWRI built and the status it read: {refused}"

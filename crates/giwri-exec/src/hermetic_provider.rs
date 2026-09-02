@@ -515,6 +515,14 @@ impl RuntimeRealization for NixRealization {
     }
 }
 
+/// Where this adapter's engine-held garbage-collection roots live, beneath the
+/// engine-private provider storage `select_provider` is given.
+///
+/// Named beside the OCI adapter's `blobs`/`roots` rather than inside them: the
+/// two providers share a parent directory and nothing else, and what is kept
+/// here is a link into a store this engine does not own.
+const HELD_ROOTS: &str = "nix-held-roots";
+
 /// The Nix Runtime provider: an authored installable in, an exact realized
 /// output and its stated closure out, or a refusal that explains itself.
 ///
@@ -522,6 +530,14 @@ impl RuntimeRealization for NixRealization {
 /// content-addressed, and a second GIWRI-owned copy of it would duplicate the
 /// store, change physical identity, and give GIWRI ownership of package-store
 /// mechanics it deliberately does not own (M2.3 §3).
+///
+/// What it does own is one link per realization. A store path no root names is
+/// one the host's next collection may delete, so every realization is built
+/// with `--out-link` into [`Self::roots`] and stays rooted for as long as the
+/// durable result that explains it — see
+/// `crate::hermetic_store_resolution`'s "what holds the realization still"
+/// section. That is a *root*, not a cache: nothing is copied, nothing is
+/// looked up here, and the answer to reuse remains the store's.
 #[derive(Debug)]
 pub(crate) struct NixRuntimeProvider {
     provider: Name,
@@ -530,28 +546,36 @@ pub(crate) struct NixRuntimeProvider {
     /// ordinary installation, and injectable so the realization contract can
     /// be measured on a host that has no Nix at all.
     store: PathBuf,
+    /// Engine-private storage for this adapter's held roots. Never the
+    /// author's checkout, which is what `--no-link` was originally chosen to
+    /// keep clean, and never inside the store.
+    roots: PathBuf,
 }
 
 impl NixRuntimeProvider {
-    /// The provider composing the Nix this host has installed.
-    pub(crate) fn of_this_host() -> Self {
+    /// The provider composing the Nix this host has installed, holding its
+    /// roots beneath the engine-private provider storage at `provider_root`.
+    pub(crate) fn under(provider_root: &Path) -> Self {
         Self::composing(
             Box::new(HostNix::of_this_process()),
             PathBuf::from(NIX_STORE_DIRECTORY),
+            provider_root.join(HELD_ROOTS),
         )
     }
 
-    /// The provider composing `tooling` over the store at `store`.
+    /// The provider composing `tooling` over the store at `store`, holding its
+    /// roots at `roots`.
     ///
     /// The seam is the process boundary and nothing higher: every argument
     /// vector is still the one `crate::hermetic_store_resolution` builds, so a
     /// test substituting the transport still measures GIWRI's own command
     /// surface rather than a mock's opinion of it.
-    pub(crate) fn composing(tooling: Box<dyn NixTooling>, store: PathBuf) -> Self {
+    pub(crate) fn composing(tooling: Box<dyn NixTooling>, store: PathBuf, roots: PathBuf) -> Self {
         Self {
             provider: canonical("nix"),
             tooling,
             store,
+            roots,
         }
     }
 }
@@ -585,18 +609,28 @@ impl RuntimeProvider for NixRuntimeProvider {
             }
         };
 
-        realize_environment(self.tooling.as_ref(), &self.store, source.installable())
-            .map(|realized| NixRealization::of(&source, realized))
-            .map_err(|unrealized| {
-                refusal(
-                    "nix",
-                    unrealized.code(),
-                    &[
-                        ("source", source.installable().to_owned()),
-                        ("detail", unrealized.detail().to_owned()),
-                    ],
-                )
-            })
+        // The held root is keyed by the durable operation that authorized this
+        // realization, so a replay of the same operation rewrites one link
+        // while a second authoritative operation gets its own — never
+        // displacing a root some earlier result still stands on.
+        realize_environment(
+            self.tooling.as_ref(),
+            &self.store,
+            &self.roots,
+            &authority.resolution().to_string(),
+            source.installable(),
+        )
+        .map(|realized| NixRealization::of(&source, realized))
+        .map_err(|unrealized| {
+            refusal(
+                "nix",
+                unrealized.code(),
+                &[
+                    ("source", source.installable().to_owned()),
+                    ("detail", unrealized.detail().to_owned()),
+                ],
+            )
+        })
     }
 
     fn available(&self, realization: &Self::Realization) -> bool {
@@ -803,7 +837,7 @@ pub(crate) fn select_provider(
         Some(RuntimeSource::Oci(_)) => {
             SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.to_path_buf()))
         }
-        Some(RuntimeSource::Nix(_)) => SelectedProvider::Nix(NixRuntimeProvider::of_this_host()),
+        Some(RuntimeSource::Nix(_)) => SelectedProvider::Nix(NixRuntimeProvider::under(cache_root)),
     }
 }
 
@@ -963,7 +997,8 @@ pub(crate) mod tests {
     #[test]
     fn the_nix_adapter_refuses_a_runtime_that_declares_no_nix_source() {
         let graph = sourced_graph("example.test/base:v1");
-        let provider = NixRuntimeProvider::of_this_host();
+        let root = tempfile::tempdir().expect("a temporary engine root");
+        let provider = NixRuntimeProvider::under(root.path());
 
         let refusal = provider
             .realize(&authority(&provider, &graph))

@@ -39,7 +39,10 @@ done
 
 printf 'nix-version=%s\n' "$(nix --version | tr '\n\r\t' '   ')"
 
-# --no-link leaves no result symlink/GC root under the workflow checkout.
+# --no-link leaves no result symlink under the checkout this probe runs from.
+# The adapter itself uses --out-link into engine-private storage, so a recorded
+# realization keeps a garbage-collection root; this probe records nothing and
+# has nothing to root, so it stays link-free.
 # --no-write-lock-file means provider resolution cannot rewrite authored state.
 # We deliberately do not pass --impure or any expression/file mode.
 mapfile -t outputs < <(

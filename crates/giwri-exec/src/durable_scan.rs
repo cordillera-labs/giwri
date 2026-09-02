@@ -51,6 +51,20 @@ mod tests {
     use super::scan_durable_tree;
     use std::sync::Mutex;
 
+    /// What every file beneath a root was named and what it held, in the order
+    /// the walk happened to read them.
+    type Read = Mutex<Vec<(String, Vec<u8>)>>;
+
+    /// One scan, shared by the test that expects it to be given something and
+    /// the test that expects it never to be reached at all.
+    fn recording(read: &Read) -> impl Fn(&str, &[u8]) {
+        move |named: &str, held: &[u8]| {
+            read.lock()
+                .expect("the record")
+                .push((named.to_owned(), held.to_vec()));
+        }
+    }
+
     /// Every file is reached, however deep, and each is handed its own bytes.
     #[test]
     fn every_file_beneath_the_root_is_read_whole() {
@@ -60,12 +74,8 @@ mod tests {
         std::fs::create_dir_all(&deep).expect("a writable tree");
         std::fs::write(deep.join("deep"), b"two").expect("a writable tree");
 
-        let read = Mutex::new(Vec::new());
-        scan_durable_tree(root.path(), &|named: &str, held: &[u8]| {
-            read.lock()
-                .expect("the record")
-                .push((named.to_owned(), held.to_vec()));
-        });
+        let read = Read::new(Vec::new());
+        scan_durable_tree(root.path(), &recording(&read));
 
         let mut seen = read.into_inner().expect("the record");
         seen.sort();
@@ -83,6 +93,7 @@ mod tests {
     #[should_panic(expected = "proves nothing")]
     fn a_tree_that_held_nothing_refuses_to_report_clean() {
         let root = tempfile::tempdir().expect("a temporary tree");
-        scan_durable_tree(root.path(), &|_: &str, _: &[u8]| {});
+        let read = Read::new(Vec::new());
+        scan_durable_tree(root.path(), &recording(&read));
     }
 }

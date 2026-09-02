@@ -15,7 +15,7 @@
 //! surface, and [`realize`] composes exactly it:
 //!
 //! ```text
-//! nix build --no-link --print-out-paths --no-write-lock-file -- <installable>
+//! nix build --out-link <engine-held root> --print-out-paths --no-write-lock-file -- <installable>
 //! nix-store --query --requisites <realized output>
 //! nix config show system
 //! nix --version
@@ -25,6 +25,39 @@
 //! closure is — GIWRI never traverses references, never parses a NAR, and
 //! never recomputes the store graph. The last two are provenance, asked only
 //! once a realization exists, so a host with no Nix pays for nothing.
+//!
+//! # What holds the realization still while GIWRI records it
+//!
+//! N0 froze the first command with `--no-link`, on the reading that a
+//! workflow checkout must not acquire a `result` symlink as a side effect of
+//! running. That half is right and is kept. What it also forfeited was the
+//! *garbage-collection root* that link is, and Nix's store is not a place a
+//! realization simply stays: `nix-collect-garbage`, or a host with
+//! `nix.gc.automatic`, deletes any store path no root names. Between this
+//! module's four invocations, and again between the last of them and N3's
+//! projection, an unrooted realization is collectable — so a collection in
+//! that window turns a successful build into a [`CLOSURE_UNSTATED`] refusal,
+//! or hands the sandbox a closure member that no longer exists.
+//!
+//! So the link is not forfeited; it is moved somewhere it belongs. Every
+//! realization is built with `--out-link` into engine-private storage, at a
+//! path the caller keys by the durable operation that authorized it, and the
+//! author's checkout still acquires nothing. Nix registers that link as an
+//! indirect root — measured on a single-user 2.35.2 installation on
+//! 2026-09-02: `nix-store --gc --print-roots` named the engine-held link, a
+//! matching entry appeared under `/nix/var/nix/gcroots/auto`, re-realizing the
+//! same installable to the same link left exactly one root rather than
+//! accumulating them, and deleting the link made the output rootless again.
+//! A root names a closure, not a path, so rooting the output roots every
+//! member N3 goes on to project.
+//!
+//! The root is never released in V1. A recorded realization outlives the
+//! Waking that used it, `docs/boundary-summon-semantics.md`'s preservation
+//! stance is that GIWRI does not quietly discard what its history explains,
+//! and deciding *when* an engine-held root may be dropped is the same question
+//! as when a durable result may be reclaimed — retention, Interment, and
+//! Cremation, none of which V1 answers. `DEFERRED.md` records it as that
+//! question rather than as an omission here.
 //!
 //! GIWRI supplies every option itself, and the authored installable arrives as
 //! one argument after `--`. Nothing here ever passes `--impure`, `--expr`,
@@ -154,6 +187,15 @@ pub(crate) const PROVENANCE_UNSTATED: &str = "nix_provenance_unstated";
 /// The declared Runtime named no source for this provider to realize.
 pub(crate) const SOURCELESS: &str = "nix_source_absent";
 
+/// GIWRI could not establish the engine-held garbage-collection root a
+/// realization is built into.
+///
+/// Refused *before* Nix is asked for anything: a realization built with
+/// nowhere to be rooted is one the store may collect while the engine is
+/// still recording it, and building it anyway would trade a stated refusal
+/// for an unexplained later disappearance.
+pub(crate) const UNROOTED: &str = "nix_realization_unrooted";
+
 /// Where an ordinary Nix installation keeps realized outputs.
 ///
 /// Nix states its system and its version but has no setting that states this
@@ -202,8 +244,14 @@ pub(crate) struct RealizedEnvironment {
 pub(crate) fn realize(
     tooling: &dyn NixTooling,
     store: &Path,
+    roots: &Path,
+    held_as: &str,
     installable: &str,
 ) -> Result<RealizedEnvironment, Unrealized> {
+    // The engine-held root comes first: nothing is built until there is
+    // somewhere for what it builds to be rooted.
+    let root = held(roots, held_as)?;
+
     // Located once, and every command below is asked of this one
     // installation: the origin recorded is the origin of the Nix that
     // answered, not of whichever one a second search would have found.
@@ -213,7 +261,7 @@ pub(crate) fn realize(
     let nix = located.as_ref();
     let origin = nix.origin();
 
-    let built = ask(nix, &build(installable), UNREALIZED)?;
+    let built = ask(nix, &build(&root, installable), UNREALIZED)?;
     let output = sole_output(&built.0)?;
     accept(store, &output)?;
 
@@ -232,14 +280,40 @@ pub(crate) fn realize(
     })
 }
 
+/// Where this realization's engine-held root goes, established before Nix is
+/// asked to build into it.
+///
+/// `held_as` is the caller's key for one realization — the durable operation
+/// that authorized it — so a second authoritative realization gets its own
+/// root rather than displacing an earlier one whose result still stands, and
+/// a replay of the same one writes the same link again.
+fn held(roots: &Path, held_as: &str) -> Result<PathBuf, Unrealized> {
+    std::fs::create_dir_all(roots).map_err(|error| {
+        Unrealized::new(
+            UNROOTED,
+            format!(
+                "{} is not a place this engine can hold a garbage-collection root: {error}",
+                roots.display()
+            ),
+        )
+    })?;
+    Ok(roots.join(held_as))
+}
+
 /// The realization invocation: every option GIWRI's own, the authored
 /// installable one argument after `--`.
-fn build(installable: &str) -> NixInvocation {
+///
+/// `--out-link` rather than `--no-link`, and `root` is engine-private
+/// storage rather than the author's checkout: the link is the garbage-
+/// collection root that keeps what was just realized — and its whole closure —
+/// from being collected out from under the records being written about it.
+fn build(root: &Path, installable: &str) -> NixInvocation {
     NixInvocation::of(
         NixTool::Nix,
         &[
             "build",
-            "--no-link",
+            "--out-link",
+            &root.display().to_string(),
             "--print-out-paths",
             "--no-write-lock-file",
             "--",
@@ -431,13 +505,23 @@ mod tests {
     use super::*;
     use crate::hermetic_store_fixture::ScriptedNix;
 
+    /// What a caller keys one realization's engine-held root by. The engine
+    /// keys it by the durable operation that authorized the realization; a
+    /// unit test only needs one.
+    const HELD_AS: &str = "01998a0a-0000-7000-8000-00000000000a";
+
     /// Every command line this module can build, so the frozen V1 surface is
     /// checked as text rather than trusted to review.
     #[test]
     fn the_command_surface_is_the_one_the_spike_froze() {
         assert_eq!(
-            build("./runtime#offline").to_string(),
-            "nix build --no-link --print-out-paths --no-write-lock-file -- ./runtime#offline"
+            build(
+                Path::new("/engine/runtime/nix-roots/held"),
+                "./runtime#offline"
+            )
+            .to_string(),
+            "nix build --out-link /engine/runtime/nix-roots/held --print-out-paths \
+             --no-write-lock-file -- ./runtime#offline"
         );
         assert_eq!(
             requisites(Path::new("/nix/store/aaa-env")).to_string(),
@@ -519,7 +603,8 @@ mod tests {
         std::fs::create_dir_all(output.join("bin")).expect("a realized environment");
         nix.realizing_exactly(&format!("{}\n", output.display()));
 
-        let realized = realize(&nix, nix.store(), "./runtime#solo").expect("it realizes");
+        let realized = realize(&nix, nix.store(), nix.roots(), HELD_AS, "./runtime#solo")
+            .expect("it realizes");
         assert_eq!(realized.output, output);
         assert_eq!(realized.closure, vec![output]);
         assert_eq!(
@@ -527,6 +612,34 @@ mod tests {
             crate::hermetic_store_fixture::FIXTURE_SYSTEM
         );
         assert_eq!(realized.origin, "stated");
+    }
+
+    /// A realization with nowhere to be rooted is refused before Nix is asked
+    /// for anything. Building first and discovering afterwards that the result
+    /// cannot be held would trade a stated refusal for a store path that
+    /// disappears later with no record of why.
+    #[test]
+    fn a_realization_with_nowhere_to_be_rooted_is_refused_before_anything_is_built() {
+        let nix = ScriptedNix::start();
+        let occupied = nix.roots().join("a-file-where-a-directory-would-go");
+        std::fs::write(&occupied, b"not a directory").expect("a writable fixture");
+
+        let refusal = realize(
+            &nix,
+            nix.store(),
+            &occupied.join("beneath"),
+            HELD_AS,
+            "./runtime#anything",
+        )
+        .expect_err("no root can be held beneath a file");
+        assert_eq!(refusal.code(), UNROOTED);
+        let detail = refusal.detail().to_owned();
+        assert!(
+            detail.contains("garbage-collection root"),
+            "a refusal states what could not be held: {detail}"
+        );
+        assert_eq!(nix.located(), 0, "no installation was even located");
+        assert_eq!(nix.invoked(), 0, "nothing was asked of Nix");
     }
 
     /// A realized output that is not an executable environment is refused,
@@ -538,7 +651,8 @@ mod tests {
         std::fs::create_dir_all(&bare).expect("a realized output");
 
         nix.realizing_exactly(&bare.display().to_string());
-        let refusal = realize(&nix, nix.store(), "./runtime#bare").expect_err("it has no bin/");
+        let refusal = realize(&nix, nix.store(), nix.roots(), HELD_AS, "./runtime#bare")
+            .expect_err("it has no bin/");
         assert_eq!(refusal.code(), UNUSABLE_OUTPUT);
         assert!(
             refusal.detail().contains("bin/"),
@@ -546,8 +660,14 @@ mod tests {
         );
 
         nix.realizing_exactly("/etc/passwd");
-        let elsewhere = realize(&nix, nix.store(), "./runtime#elsewhere")
-            .expect_err("that is not a store path");
+        let elsewhere = realize(
+            &nix,
+            nix.store(),
+            nix.roots(),
+            HELD_AS,
+            "./runtime#elsewhere",
+        )
+        .expect_err("that is not a store path");
         assert_eq!(elsewhere.code(), UNUSABLE_OUTPUT);
         assert!(
             elsewhere.detail().contains("does not name a member"),
