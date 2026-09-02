@@ -1,3 +1,4 @@
+# Temporary ignition commit; the valid CI repair job removes this file.
 name: Boundary Summons repair
 
 on:
