@@ -2520,9 +2520,9 @@ mod tests {
         installable: &str,
         closure_count: usize,
     ) -> giwri_exec::RealizationFacts {
-        // `userspace`/`environment` are proven wired up rather than stubbed
-        // where `oci_realization_facts` states it; this builder differs only
-        // in the vocabulary it states.
+        // The trait's `userspace`/`environment` methods are exercised where
+        // `ProviderShapedRealization`'s own assertions state it; this builder
+        // differs only in the vocabulary it states.
         giwri_exec::RealizationFacts::of(&ProviderShapedRealization {
             class: provider_name("nix-environment"),
             identity: RealizationIdentity::Strong(provider_text(output)),
