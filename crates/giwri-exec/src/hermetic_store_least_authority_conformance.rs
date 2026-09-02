@@ -843,45 +843,123 @@ fn the_specification_carries_no_unrelated_store_path_or_engine_private_location(
     );
 }
 
-/// Every actual credential-reaching usage found in the Nix adapter's own
-/// sources — never the modules' prose about why each channel is scrubbed,
-/// since that prose necessarily names the channels and a substring scan over
-/// it would fail on the very comment stating the law this checks.
-///
-/// The needles are the code shapes a reintroduction would have: a settings
+/// The code shapes a reintroduced credential channel would have: a settings
 /// channel spelled as a string, an option override on the frozen command
 /// surface, and a reach into the invoking account's own directories. The
 /// account configuration is not GIWRI's to read; it is `nix`'s, reached by the
 /// child through the `HOME` this process passes on and never by this crate.
-fn credential_reaching_usages(source: &Path) -> Vec<String> {
-    const FILES: [&str; 2] = ["hermetic_store_tooling.rs", "hermetic_store_resolution.rs"];
-    const NEEDLES: [&str; 7] = [
-        "\"netrc\"",
-        "\"NIX_CONFIG\"",
-        "\"access-tokens\"",
+const NEEDLES: [&str; 7] = [
+    "\"netrc\"",
+    "\"NIX_CONFIG\"",
+    "\"access-tokens\"",
+    "\"--option\"",
+    ".join(\".config\")",
+    ".join(\".ssh\")",
+    ".join(\".aws\")",
+];
+
+/// The one file allowed to state one needle, and the reason it is allowed to.
+///
+/// Every entry names a *conformance* statement rather than an adapter usage:
+/// a needle written in order to prove it never reaches Nix, or a host
+/// configuration a specimen writes so that a real child has something to read.
+/// No entry may exist without the reason beside it, and
+/// [`every_exemption_still_names_something_real`] fails an entry that has
+/// stopped matching, so a stale exemption cannot quietly widen the scan's
+/// blind spot.
+const EXEMPTED: [(&str, &str, &str); 3] = [
+    (
+        "hermetic_store_conformance.rs",
         "\"--option\"",
+        "names the override in a negative assertion: the test proves no invocation carries it",
+    ),
+    (
+        "hermetic_store_least_authority_conformance.rs",
         ".join(\".config\")",
-        ".join(\".ssh\")",
-        ".join(\".aws\")",
-    ];
+        "this specimen writes the account configuration a real nix child then reads, standing \
+         in for a host's own",
+    ),
+    (
+        "hermetic_store_least_authority_conformance.rs",
+        "\"netrc\"",
+        "the same specimen's netrc, stated by the host and read by the child — never by this \
+         crate",
+    ),
+];
+
+/// Whether `file` may state `needle`, per [`EXEMPTED`].
+fn exempted(file: &str, needle: &str) -> bool {
+    EXEMPTED
+        .iter()
+        .any(|(exempt, allowed, _)| *exempt == file && *allowed == needle)
+}
+
+/// Every actual credential-reaching usage found anywhere in this crate's own
+/// sources — never the modules' prose about why each channel is scrubbed,
+/// since that prose necessarily names the channels and a substring scan over
+/// it would fail on the very comment stating the law this checks. Comment
+/// lines are therefore passed over, exactly as `giwri-sandbox`'s own
+/// host-file scan passes over them.
+///
+/// The whole tree is walked rather than a named pair of adapter files: the
+/// claim this scan backs is about the crate, and a claim about the crate that
+/// looked at two of its files would be a claim about two of its files. A
+/// credential channel reintroduced in a module nobody thought to list is
+/// exactly the case a fixed list cannot see.
+fn credential_reaching_usages(source: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    for file in FILES {
-        let text = std::fs::read_to_string(source.join(file))
-            .unwrap_or_else(|error| panic!("{file} is readable: {error}"));
-        for needle in NEEDLES {
-            if text.contains(needle) {
-                found.push(format!("{file}: {needle}"));
+    let mut scanned = 0_usize;
+    let mut unwalked = vec![source.to_path_buf()];
+    while let Some(directory) = unwalked.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("{} is readable: {error}", directory.display()));
+        for entry in entries {
+            let path = entry.expect("a readable entry").path();
+            if path.is_dir() {
+                unwalked.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let file = path
+                .file_name()
+                .expect("a named file")
+                .to_string_lossy()
+                .into_owned();
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{file} is readable: {error}"));
+            scanned += 1;
+            for line in text.lines() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for needle in NEEDLES {
+                    if line.contains(needle) && !exempted(&file, needle) {
+                        found.push(format!("{file}: {needle}"));
+                    }
+                }
             }
         }
     }
+    assert!(
+        scanned > 0,
+        "no source beneath {} is readable, and a scan that read nothing proves nothing",
+        source.display()
+    );
+    found.sort();
+    found.dedup();
     found
 }
 
 /// The scanner would not notice a real reintroduction if it could never report
 /// one, so this proves the positive case the adapter's own clean sources never
-/// exercise.
+/// exercise — and proves it over a file no allowlist ever named, in a
+/// subdirectory, which is the case the two-file scan this replaced was blind
+/// to. Prose naming a channel is passed over in the same specimen, so the
+/// scan's one exemption from its own needles is measured rather than assumed.
 #[test]
-fn the_scanner_reports_a_usage_it_actually_finds() {
+fn the_scanner_reports_a_usage_it_actually_finds_in_any_file_of_the_crate() {
     let root = workspace();
     let source = root.path();
     std::fs::write(
@@ -891,14 +969,25 @@ fn the_scanner_reports_a_usage_it_actually_finds() {
     .expect("a writable fixture file");
     std::fs::write(
         source.join("hermetic_store_resolution.rs"),
-        "fn realize() {}\n",
+        "//! GIWRI never states \"NIX_CONFIG\", and this line says so.\nfn realize() {}\n",
     )
     .expect("a writable fixture file");
+    let elsewhere = source.join("nested");
+    std::fs::create_dir_all(&elsewhere).expect("a writable fixture directory");
+    std::fs::write(
+        elsewhere.join("a_module_no_allowlist_named.rs"),
+        "fn reach() { let _ = home.join(\".ssh\"); }\n",
+    )
+    .expect("a writable fixture file");
+    std::fs::write(elsewhere.join("not-rust.txt"), "netrc\n").expect("a writable fixture file");
 
     assert_eq!(
         credential_reaching_usages(source),
-        vec!["hermetic_store_tooling.rs: \"netrc\"".to_owned()],
-        "a genuine reintroduction is exactly what this scanner exists to catch"
+        vec![
+            "a_module_no_allowlist_named.rs: .join(\".ssh\")".to_owned(),
+            "hermetic_store_tooling.rs: \"netrc\"".to_owned(),
+        ],
+        "a genuine reintroduction is exactly what this scanner exists to catch, wherever it is"
     );
 }
 
@@ -907,13 +996,40 @@ fn the_scanner_reports_a_usage_it_actually_finds() {
 #[test]
 #[should_panic(expected = "is readable")]
 fn the_scanner_panics_rather_than_silently_skip_an_unreadable_source() {
+    let _ = credential_reaching_usages(Path::new("/var/empty/giwri-no-such-source"));
+}
+
+/// A scan over a tree holding no source at all is silence, not a clean bill,
+/// and says so.
+#[test]
+#[should_panic(expected = "proves nothing")]
+fn a_scan_that_read_nothing_refuses_to_report_clean() {
     let root = workspace();
     let _ = credential_reaching_usages(root.path());
 }
 
-/// The structural half of the containment law: this crate states no cache
-/// credential, no settings channel, and no path into the invoking account's
-/// own configuration. Whatever a private substituter needs is `nix`'s to read
+/// An exemption is a stated reason for one file to name one needle. When the
+/// statement it excuses is gone, the exemption is a blind spot with nothing
+/// behind it, so it must go too.
+#[test]
+fn every_exemption_still_names_something_real() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (file, needle, why) in EXEMPTED {
+        assert!(!why.is_empty(), "{file} states no reason for {needle}");
+        let text = std::fs::read_to_string(source.join(file))
+            .unwrap_or_else(|error| panic!("{file} is readable: {error}"));
+        assert!(
+            text.lines()
+                .any(|line| !line.trim_start().starts_with("//") && line.contains(needle)),
+            "{file} no longer states {needle}, so its exemption excuses nothing: {why}"
+        );
+    }
+}
+
+/// The structural half of the containment law, over every source this crate
+/// has: it states no cache credential, no settings channel, and no path into
+/// the invoking account's own configuration, save the few conformance
+/// statements [`EXEMPTED`] names with the reason each is allowed. Whatever a private substituter needs is `nix`'s to read
 /// through the `HOME` it is passed, and GIWRI never holds it — which is why
 /// there is nothing for a payload surface to leak.
 #[test]
