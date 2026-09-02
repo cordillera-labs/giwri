@@ -36,6 +36,46 @@
 //! A refusal does name the paths, because an operator who cannot see what was
 //! probed has to guess.
 //!
+//! # And never the ambient environment
+//!
+//! An argument vector this crate builds decides only half of what a Nix
+//! invocation does. Nix reads `NIX_CONFIG` as an inline `nix.conf`, and the
+//! N2 host measured it: `NIX_CONFIG` replaces the substituters that a frozen
+//! argument vector never names, and the same channel spells `sandbox = false`
+//! and any experimental feature. `NIX_REMOTE` moves the store a realization
+//! lands in, `NIX_PATH` moves what an impure expression resolves against, and
+//! the proxy variables move where the bytes come from. An inherited
+//! environment is a second command surface, unfrozen, and it would quietly
+//! undo what the first one promises.
+//!
+//! So the child starts from nothing ([`NixEnvironment`]), and this process
+//! passes on exactly [`PASSED_VARIABLES`]:
+//!
+//! - **`HOME`**, because Nix reads `$HOME/.config/nix/nix.conf` and that file
+//!   is where a host states its own installation. On the measured host it is
+//!   where `experimental-features = nix-command flakes` lives, and a `nix
+//!   build` run without `HOME` refuses there outright — the flake enablement
+//!   the frozen vector deliberately does not spell arrives through the
+//!   account's configuration, not through an option GIWRI passes. `HOME` is
+//!   also where the evaluation and fetch caches live.
+//! - **`NIX_SSL_CERT_FILE`**, because it names the certificate bundle
+//!   substitution's transport trusts. The measured host resolves a bundle
+//!   without it, but an installation whose only bundle is the one Nix itself
+//!   installed states it in no other way. It is a transport trust root rather
+//!   than a Nix behaviour: substituted content is still admitted only against
+//!   its own store-path hash and signature, so a hostile value can deny a
+//!   substitution but cannot change what one means.
+//!
+//! `XDG_CONFIG_HOME` is scrubbed with the rest, which is the deliberate half
+//! of passing `HOME`: the configuration honoured is the invoking account's own
+//! `$HOME/.config/nix/`, together with the system-wide `/etc/nix/nix.conf`
+//! that Nix reads from a fixed path no variable moves. A host that reaches its
+//! substituters through a proxy states that today only in the scrubbed
+//! variables, so substitution there fails visibly rather than reaching an
+//! endpoint nothing durable records; the answer when an operator needs one is
+//! a stated GIWRI-side setting, never a variable the surrounding shell
+//! happened to carry.
+//!
 //! # One seam, and it is the process boundary
 //!
 //! [`NixTooling`] is the whole interface the realization path has to Nix:
@@ -55,6 +95,7 @@
 //! collapsing it into an ordinary non-zero exit would lose exactly the
 //! distinction that keeps it away from a Summon's `ambiguous_retry` policy.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -418,26 +459,91 @@ pub(crate) trait NixTooling: fmt::Debug + Send + Sync {
     fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable>;
 }
 
+/// The variables a Nix invocation inherits from this process, and the whole
+/// of what it inherits. Each one is argued for in the module's "never the
+/// ambient environment" section; everything absent from this list is scrubbed
+/// on purpose.
+const PASSED_VARIABLES: [&str; 2] = ["HOME", "NIX_SSL_CERT_FILE"];
+
+/// The environment one invocation runs under: nothing, plus what this process
+/// passes on deliberately.
+///
+/// Built from the host by [`NixEnvironment::of_this_process`] and by hand
+/// everywhere else, for the same reason [`NixSearch`] is: a test measures the
+/// scrub against a real child process without mutating this process's own
+/// environment, which the 2024 edition makes `unsafe` and this workspace
+/// forbids outright.
+#[derive(Debug)]
+pub(crate) struct NixEnvironment {
+    passed: Vec<(String, OsString)>,
+}
+
+impl NixEnvironment {
+    /// The environment passing exactly `passed`, and nothing else.
+    pub(crate) const fn passing(passed: Vec<(String, OsString)>) -> Self {
+        Self { passed }
+    }
+
+    /// What this process passes on: whichever of [`PASSED_VARIABLES`] it
+    /// carries. A variable this process does not have is not invented.
+    pub(crate) fn of_this_process() -> Self {
+        Self::passing(
+            PASSED_VARIABLES
+                .iter()
+                .filter_map(|name| std::env::var_os(name).map(|value| ((*name).to_owned(), value)))
+                .collect(),
+        )
+    }
+
+    /// Clears everything `command` would have inherited, then states the
+    /// passed variables back.
+    fn state(&self, command: &mut Command) {
+        command.env_clear();
+        for (name, value) in &self.passed {
+            command.env(name, value);
+        }
+    }
+
+    /// The names this environment passes.
+    #[cfg(test)]
+    fn names(&self) -> Vec<&str> {
+        self.passed.iter().map(|(name, _)| name.as_str()).collect()
+    }
+}
+
 /// The tooling installed on this host.
 #[derive(Debug)]
 pub(crate) struct HostNix {
     search: NixSearch,
+    environment: NixEnvironment,
 }
 
 impl HostNix {
-    /// The tooling this process's own search finds.
+    /// The tooling this process's own search finds, invoked under the
+    /// environment this process passes on.
     pub(crate) fn of_this_process() -> Self {
         Self {
             search: NixSearch::of_this_process(),
+            environment: NixEnvironment::of_this_process(),
         }
     }
 
-    /// The tooling `search` finds, which is how a test aims the real process
-    /// transport at real executables without touching this process's
-    /// environment.
+    /// The tooling `search` finds, passing nothing on, which is how a test
+    /// aims the real process transport at real executables without touching
+    /// this process's environment.
     #[cfg(test)]
     pub(crate) const fn searching(search: NixSearch) -> Self {
-        Self { search }
+        Self {
+            search,
+            environment: NixEnvironment::passing(Vec::new()),
+        }
+    }
+
+    /// The same tooling, passing `environment` on to what it spawns.
+    #[cfg(test)]
+    pub(crate) fn passing(mut self, environment: NixEnvironment) -> Self {
+        self.environment = environment;
+        self
     }
 
     fn installation(&self) -> Result<NixInstallation, NixUnavailable> {
@@ -453,15 +559,17 @@ impl NixTooling for HostNix {
     fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
         let installation = self.installation()?;
         let executable = installation.tool(invocation.tool());
-        // No shell, no `PATH` lookup, no inherited standard input: an
-        // absolute executable and an argument vector this process built.
-        let produced = Command::new(executable)
+        // No shell, no `PATH` lookup, no inherited standard input, and no
+        // inherited environment: an absolute executable, an argument vector
+        // this process built, and the variables it states on purpose.
+        let mut command = Command::new(executable);
+        command
             .args(invocation.arguments())
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map_err(|error| {
-                NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
-            })?;
+            .stdin(std::process::Stdio::null());
+        self.environment.state(&mut command);
+        let produced = command.output().map_err(|error| {
+            NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
+        })?;
         let status = if produced.status.success() {
             NixStatus::Succeeded
         } else {
@@ -481,6 +589,7 @@ impl NixTooling for HostNix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -664,6 +773,84 @@ mod tests {
             "nix build --"
         );
         assert_eq!(NixTool::NixStore.file_name(), "nix-store");
+    }
+
+    /// The transport hands the tool an environment this process chose, not the
+    /// one it happens to be running under: `NIX_CONFIG` alone would replace
+    /// the substituters, the sandbox setting, and the experimental features
+    /// that the frozen argument vector never mentions.
+    #[test]
+    fn the_transport_clears_the_environment_and_passes_only_what_it_states() {
+        // What a POSIX shell defines for itself, which is not inheritance.
+        const SYNTHESIZED: [&str; 5] = ["PWD", "OLDPWD", "SHLVL", "IFS", "_"];
+
+        let root = temporary();
+        let nix = installation(root.path(), "env\nexit 0");
+        let inherited = |answer: &NixAnswer| -> BTreeSet<String> {
+            answer
+                .stdout()
+                .lines()
+                .filter_map(|line| line.split_once('='))
+                .map(|(name, _)| name.to_owned())
+                .filter(|name| !SYNTHESIZED.contains(&name.as_str()))
+                .collect()
+        };
+        let ours: BTreeSet<String> = std::env::vars()
+            .map(|(name, _)| name)
+            .filter(|name| !SYNTHESIZED.contains(&name.as_str()))
+            .collect();
+        assert!(
+            !ours.is_empty(),
+            "this process must carry something for the scrub to be about"
+        );
+
+        let scrubbed = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()))
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        assert_eq!(
+            inherited(&scrubbed).intersection(&ours).collect::<Vec<_>>(),
+            Vec::<&String>::new(),
+            "nothing this process carries reaches the tool"
+        );
+
+        let stated = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .passing(NixEnvironment::passing(vec![
+                ("HOME".to_owned(), OsString::from("/stated/home")),
+                (
+                    "NIX_SSL_CERT_FILE".to_owned(),
+                    OsString::from("/stated/ca-bundle.crt"),
+                ),
+            ]))
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        assert_eq!(
+            inherited(&stated),
+            ["HOME", "NIX_SSL_CERT_FILE"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<BTreeSet<_>>(),
+            "exactly the stated variables, and no others"
+        );
+        assert!(
+            stated.stdout().contains("HOME=/stated/home"),
+            "a passed variable arrives with the value it was passed"
+        );
+    }
+
+    /// What this process passes on is the stated set and nothing it discovers.
+    #[test]
+    fn this_process_passes_on_only_the_variables_this_module_names() {
+        let environment = NixEnvironment::of_this_process();
+        for name in environment.names() {
+            assert!(
+                PASSED_VARIABLES.contains(&name),
+                "{name} is not a variable this module states"
+            );
+        }
+        assert!(
+            NixEnvironment::passing(Vec::new()).names().is_empty(),
+            "an environment passing nothing passes nothing"
+        );
     }
 
     /// A tool that terminated on a signal is not a tool that refused, and the
