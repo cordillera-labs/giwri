@@ -434,7 +434,7 @@ mod tests {
         let source = TempDir::new().unwrap();
         fs::write(
             source.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.3.0\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();
