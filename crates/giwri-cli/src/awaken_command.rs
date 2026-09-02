@@ -33,6 +33,7 @@
 //! naming the unsupported edge, never a wrong answer.
 
 use crate::cli_error::GiwriError;
+use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::{shadowed_helper_warning, unconfined_helper_warning};
 use giwri_core::{ActivationId, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
@@ -48,15 +49,11 @@ use giwri_sandbox::{
     HelperResolutionError, InstalledHelper, LinuxNamespaceSandbox, Sandbox, SandboxError,
     SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed, installed_helper, probe,
 };
-use giwri_store::{
-    ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
-    LocalObjectStore,
-};
+use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 
 /// Turns a helper that could not be named into this CLI's located refusal.
 ///
@@ -898,27 +895,7 @@ fn run_observed(
         })?;
     let workspace = invocation.path().to_path_buf();
 
-    // The rebuildable content index opens first and shares the metadata
-    // file's one exclusive handle with the authoritative registry; attached
-    // to the content store, it learns every value this invocation preserves.
-    let index = Arc::new(DurableContentIndex::create(project_root).map_err(|error| {
-        GiwriError::from(ExecError::new(
-            project_root.display().to_string(),
-            ExecErrorKind::Storage(error.to_string()),
-        ))
-    })?);
-    let content = Arc::new(
-        ContentStore::observed_by(
-            LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
-                GiwriError::from(ExecError::new(
-                    project_root.display().to_string(),
-                    ExecErrorKind::Storage(error.to_string()),
-                ))
-            })?,
-            observation.clone(),
-        )
-        .with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
-    );
+    let (content, index) = open_content_substrate(project_root, &observation)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
@@ -996,6 +973,7 @@ mod tests {
         Continue, DurabilityObserver, RecordRegistry, RecordingDurability, RegistryFailPoint,
     };
     use std::fs;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use tempfile::TempDir;
 

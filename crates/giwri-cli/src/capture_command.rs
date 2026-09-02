@@ -6,19 +6,16 @@
 
 use crate::capture_warning_report::capture_warnings;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
 use giwri_core::{ContentDigest, ContentRef};
 use giwri_definition::ProjectConfig;
 use giwri_exec::{CaptureFailure, capture};
 use giwri_protocol::MachineWarning;
-use giwri_store::{
-    ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
-    LocalObjectStore,
-};
+use giwri_store::{DurabilityObservation, DurableRecordRegistry};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::Arc;
 
 /// The `--json` payload of a successful `capture`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,27 +84,7 @@ pub fn run(
     warnings.extend(capture_warnings(&config));
 
     let observation = DurabilityObservation::unobserved();
-    // The rebuildable content index opens first and shares the metadata
-    // file's one exclusive handle with the authoritative registry; attached
-    // to the content store, it learns the tree this Capture preserves.
-    let index = Arc::new(DurableContentIndex::create(project_root).map_err(|error| {
-        GiwriError::from(ExecError::new(
-            project_root.display().to_string(),
-            ExecErrorKind::Storage(error.to_string()),
-        ))
-    })?);
-    let content = Arc::new(
-        ContentStore::observed_by(
-            LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
-                GiwriError::from(ExecError::new(
-                    project_root.display().to_string(),
-                    ExecErrorKind::Storage(error.to_string()),
-                ))
-            })?,
-            observation.clone(),
-        )
-        .with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
-    );
+    let (content, index) = open_content_substrate(project_root, &observation)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
@@ -135,6 +112,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use giwri_store::LocalObjectStore;
     use std::fs;
     use std::path::PathBuf;
     use tempfile::TempDir;

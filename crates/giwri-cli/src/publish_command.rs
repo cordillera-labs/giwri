@@ -6,19 +6,16 @@
 //! index before the authoritative `PublishAttempt` registry is opened.
 
 use crate::cli_error::GiwriError;
+use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
 use giwri_core::ContentRef;
 use giwri_exec::{
     MaterializationCache, PublishAttemptOutcome, PublishFailure, publish_safe, publish_safe_file,
 };
-use giwri_store::{
-    ContentIndex, ContentKind, ContentStore, DurabilityObservation, DurableContentIndex,
-    DurableRecordRegistry, LocalObjectStore, resolve_content_ref,
-};
+use giwri_store::{ContentKind, DurabilityObservation, DurableRecordRegistry, resolve_content_ref};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::Arc;
 
 /// The `--json` payload of a `publish` invocation, whichever outcome it reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,8 +87,12 @@ enum Publishable {
     File,
 }
 
-fn sound_keyword(keyword: &str) -> bool {
-    keyword == "created"
+/// Whether an attempt reached the one outcome that publishes: a completed
+/// `Created`. Matched on the enum while it is still in scope, so a variant
+/// rename or restructure breaks this check at compile time instead of
+/// letting a stringly comparison drift from the keyword rendering.
+fn is_sound(outcome: &PublishAttemptOutcome) -> bool {
+    matches!(outcome, PublishAttemptOutcome::Created { .. })
 }
 
 /// Runs `giwri publish <content-ref> --to <destination>` and returns the rendered
@@ -118,29 +119,7 @@ pub fn run(
         })?;
 
     let observation = DurabilityObservation::unobserved();
-    // Both metadata roles share redb's one exclusive handle: the rebuildable
-    // index opens first, learns each Preserve through the content store it is
-    // attached to, resolves and repairs the operator's reference, and then
-    // the authoritative registry opens over the same handle rather than the
-    // same file.
-    let index = Arc::new(DurableContentIndex::create(project_root).map_err(|error| {
-        GiwriError::from(ExecError::new(
-            project_root.display().to_string(),
-            ExecErrorKind::Storage(error.to_string()),
-        ))
-    })?);
-    let content = Arc::new(
-        ContentStore::observed_by(
-            LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
-                GiwriError::from(ExecError::new(
-                    project_root.display().to_string(),
-                    ExecErrorKind::Storage(error.to_string()),
-                ))
-            })?,
-            observation.clone(),
-        )
-        .with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
-    );
+    let (content, index) = open_content_substrate(project_root, &observation)?;
 
     let descriptor =
         resolve_content_ref(content.as_ref(), index.as_ref(), reference).map_err(|error| {
@@ -173,7 +152,7 @@ pub fn run(
         index.as_ref(),
     );
 
-    let rendered_payload = match publishable {
+    let (rendered_payload, sound) = match publishable {
         Publishable::Tree => {
             let cache = MaterializationCache::under(project_root);
             let outcome = publish_safe(
@@ -185,7 +164,10 @@ pub fn run(
                 &registry,
             )
             .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
-            attempt_payload(outcome.outcome())
+            (
+                attempt_payload(outcome.outcome()),
+                is_sound(outcome.outcome()),
+            )
         }
         Publishable::File => {
             let outcome = publish_safe_file(
@@ -196,11 +178,13 @@ pub fn run(
                 &registry,
             )
             .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
-            attempt_payload(outcome.outcome())
+            (
+                attempt_payload(outcome.outcome()),
+                is_sound(outcome.outcome()),
+            )
         }
     };
 
-    let sound = sound_keyword(&rendered_payload.outcome);
     Ok((
         crate::execute::render_success(json, Vec::new(), rendered_payload.clone(), |_| {
             summary_line(&rendered_payload)
@@ -215,8 +199,9 @@ mod tests {
     use giwri_core::{ContentDigest, DigestDomain};
     use giwri_definition::ProjectConfig;
     use giwri_exec::capture;
-    use giwri_store::render_content_id;
+    use giwri_store::{ContentStore, LocalObjectStore, render_content_id};
     use std::fs;
+    use std::sync::Arc;
     use tempfile::TempDir;
 
     fn captured_tree(project_root: &Path) -> ContentDigest {

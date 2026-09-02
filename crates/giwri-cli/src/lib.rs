@@ -74,6 +74,7 @@ mod capture_command;
 mod capture_warning_report;
 mod cli;
 mod cli_error;
+mod content_substrate;
 mod document_loading;
 mod error_code;
 mod exec_error;
