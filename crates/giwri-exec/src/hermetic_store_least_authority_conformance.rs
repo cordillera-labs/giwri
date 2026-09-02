@@ -66,9 +66,9 @@
 //! argument vector it built and the status it read — and there is no code path
 //! that could spell Nix's words into a record. §4.2 of
 //! `docs/runtime-environment-and-secret-semantics.md` states this law for the
-//! OCI adapter's registry credentials; §4.1 has no counterpart yet, and
-//! stating one there is a documentation reconciliation this slice
-//! deliberately leaves alone.
+//! OCI adapter's registry credentials, and since N8 §4.1 states the Nix
+//! counterpart in the form measured here, naming this file the way §4.2 names
+//! its own specimen.
 //!
 //! # What is already proven, and is not repeated here
 //!
