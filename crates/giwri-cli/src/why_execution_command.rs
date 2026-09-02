@@ -3045,15 +3045,25 @@ mod tests {
 
     /// Every refusal code `crate::hermetic_store_resolution` and the Nix half
     /// of `crate::hermetic_provider` can produce renders a useful explanation
-    /// of why no Waking exists -- including the three that are answers about
+    /// of why no Waking exists -- including the four that are answers about
     /// the *tooling* rather than about the installable
     /// (`nix_tooling_unavailable`, `nix_realization_interrupted`,
-    /// `nix_provenance_unstated`), and `nix_installable_unrealized`, the code
-    /// deliberately conflating evaluation, substitution and build because Nix
-    /// reports all three through one exit status. The detail carries what the
-    /// tool last said, so the explanation is as specific as Nix was, and never
-    /// more.
+    /// `nix_realization_overdue`, `nix_provenance_unstated`), and
+    /// `nix_installable_unrealized`, the code deliberately conflating
+    /// evaluation, substitution and build because Nix reports all three
+    /// through one exit status.
+    ///
+    /// Every detail here is spelled as the adapter now assembles one, which is
+    /// GIWRI's own words and never Nix's: the invocation GIWRI built, the
+    /// status it read, and the shape it could not make sense of. Nix's own
+    /// diagnostics reach no durable record at all -- the transport reads no
+    /// standard error -- so a fixture detail quoting the tool would be
+    /// measuring a rendering no operator can ever see. What such an operator
+    /// does instead is run the rendered command, which is exact.
     #[test]
+    // Nine codes, each with the detail the adapter actually assembles: the
+    // table is the measurement, and shortening it would measure less.
+    #[allow(clippy::too_many_lines)]
     fn each_nix_refusal_code_renders_a_useful_explanation() {
         let codes: &[(&str, &[(&str, &str)])] = &[
             (
@@ -3063,7 +3073,9 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "no Nix was found in any of the four searched installation layers",
+                        "no Nix installation was found; probed \
+                         /nix/var/nix/profiles/default/bin/nix, /run/current-system/sw/bin/nix, \
+                         /home/operator/.nix-profile/bin/nix",
                     ),
                 ],
             ),
@@ -3074,7 +3086,8 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build` exited 1: error: attribute 'hello' missing",
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` exited 1",
                     ),
                 ],
             ),
@@ -3085,7 +3098,22 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build` was terminated by a signal and decided nothing",
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` was terminated by a signal and \
+                         decided nothing",
+                    ),
+                ],
+            ),
+            (
+                "nix_realization_overdue",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` was still running after 3600 seconds \
+                         and was ended, so it decided nothing",
                     ),
                 ],
             ),
@@ -3108,8 +3136,8 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "the realized output has no bin/, so it is not the executable \
-                         environment a Nix Runtime source names",
+                        "/nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime has no bin/, \
+                         so it is not the executable environment a Nix Runtime source names",
                     ),
                 ],
             ),
@@ -3120,7 +3148,8 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix-store --query --requisites` exited 1: error: path is not valid",
+                        "`nix-store --query --requisites \
+                         /nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime` exited 1",
                     ),
                 ],
             ),
@@ -3200,7 +3229,10 @@ mod tests {
                 (provider_name("source"), provider_text(INSTALLABLE)),
                 (
                     provider_name("detail"),
-                    provider_text("`nix build` exited 1: error: attribute 'hello' missing"),
+                    provider_text(
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` exited 1",
+                    ),
                 ),
             ]),
         );
