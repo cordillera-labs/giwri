@@ -1422,10 +1422,10 @@ fn assert_no_durable_byte_holds(root: &Path, secret: &str) {
                 unread.push(path);
             } else {
                 let held = std::fs::read(&path).expect("a readable file");
+                let named = path.display().to_string();
                 assert!(
                     !String::from_utf8_lossy(&held).contains(secret),
-                    "a secret value reached the durable file {}",
-                    path.display()
+                    "a secret value reached the durable file {named}"
                 );
                 scanned += 1;
             }
