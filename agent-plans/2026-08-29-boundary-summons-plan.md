@@ -72,7 +72,7 @@ Every implementation slice is red-first. Do not begin B1 or later without explic
 
 - [ ] Write tests first proving GraphInstance admission Capture occurs exactly once before any entry Activation, is independent of first reference/scheduler order, pins `project.capture`, and prevents graph execution when admission Capture cannot be recorded.
 - [ ] Write graph tests for explicit Capture Summons as entry or later nodes, fresh Capture per Activation, project-grant refinement, Publish as a no-slot dataflow sink with permitted control successors, and prohibition on automatic Publish-to-Publish recovery from `publish_ambiguous`.
-- [ ] Remove `Origin::External`, generic effect scope/refinement participation, effect `ScopeGrant` conversion, and effect contribution to `ambiguous_retry`; derive Waking ambiguity only from Runtime effect-capable authority plus future typed interfaces.
+- [x] Remove `Origin::External`, generic effect scope/refinement participation, effect `ScopeGrant` conversion, and effect contribution to `ambiguous_retry`; derive Waking ambiguity only from Runtime effect-capable authority plus future typed interfaces.
 - [ ] Run the slice gate.
 
 ### B3 — boundary execution and provenance
