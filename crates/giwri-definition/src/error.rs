@@ -374,6 +374,18 @@ mod tests {
                 ),
                 "an OCI reference must not be empty".to_owned(),
             ),
+            (
+                DefinitionErrorKind::InvalidNixInstallable(
+                    crate::runtime_source::NixInstallableError::Empty,
+                ),
+                "a Nix Runtime source must name one installable".to_owned(),
+            ),
+            (
+                DefinitionErrorKind::ConflictingRuntimeSources,
+                "a Runtime source declares more than one provider tag; exactly one provider \
+                 realizes one Runtime"
+                    .to_owned(),
+            ),
         ];
         for (kind, message) in cases {
             assert_eq!(kind.to_string(), message);

@@ -418,14 +418,29 @@ mod tests {
         }
     }
 
-    /// A Runtime's declared `source.oci` malformed-reference error (Milestone
-    /// 2.2 O1).
+    /// Every way a Runtime's declared `source` can be refused: a malformed
+    /// OCI reference (Milestone 2.2 O1), an installable GIWRI cannot carry to
+    /// Nix, and a table naming both provider tags at once (Milestone 2.3 N1).
     #[test]
     fn every_runtime_source_error_kind_has_a_stable_code() {
-        let cases: &[(DefinitionErrorKind, &str)] = &[(
-            DefinitionErrorKind::InvalidOciReference(giwri_definition::OciReferenceError::Empty),
-            "invalid_oci_reference",
-        )];
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::InvalidOciReference(
+                    giwri_definition::OciReferenceError::Empty,
+                ),
+                "invalid_oci_reference",
+            ),
+            (
+                DefinitionErrorKind::InvalidNixInstallable(
+                    giwri_definition::NixInstallableError::OptionLike,
+                ),
+                "invalid_nix_installable",
+            ),
+            (
+                DefinitionErrorKind::ConflictingRuntimeSources,
+                "conflicting_runtime_sources",
+            ),
+        ];
         for (kind, expected) in cases {
             let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));

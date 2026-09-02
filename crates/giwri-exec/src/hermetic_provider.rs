@@ -838,10 +838,14 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let RuntimeSource::Oci(oci) = definition.source.as_ref().expect("OCI source") else {
-            panic!("this fixture declares an OCI source");
-        };
-        let source = oci.reference().clone();
+        let source = OciReference::parse("example.test/base:v1").expect("the fixture parses");
+        assert_eq!(
+            definition.source.as_ref(),
+            Some(&RuntimeSource::Oci(
+                giwri_definition::OciRuntimeSource::new(source.clone())
+            )),
+            "the fixture declares exactly this OCI source"
+        );
         let long = format!("  {}\n\t", "x".repeat(PROVIDER_TEXT_LIMIT + 100));
         let obtained = ResolvedUserspace {
             manifest: OciDigest::parse(

@@ -1619,18 +1619,22 @@ mod tests {
             .source
             .as_ref()
             .expect("the source was declared");
-        let RuntimeSource::Oci(oci) = source else {
-            panic!("the authored tag decides the variant");
-        };
-        assert_eq!(oci.reference().repository(), "example.test/base");
+        // Stated as an equality against the reference the author wrote,
+        // rather than by destructuring: the claim is that the parse produced
+        // exactly this value under exactly this tag, and a comparison says so
+        // without an arm for the tag the fixture did not author.
+        let reference = OciReference::parse("example.test/base:v1").expect("the fixture parses");
         assert_eq!(
-            oci.reference()
-                .tag()
-                .map(crate::runtime_source::OciTag::as_str),
+            source,
+            &RuntimeSource::Oci(OciRuntimeSource::new(reference.clone()))
+        );
+        assert_eq!(reference.repository(), "example.test/base");
+        assert_eq!(
+            reference.tag().map(crate::runtime_source::OciTag::as_str),
             Some("v1")
         );
         assert_eq!(
-            oci.reference().immutability(),
+            reference.immutability(),
             crate::runtime_source::OciImmutability::Mutable
         );
     }
@@ -1688,14 +1692,13 @@ mod tests {
             "command = [\"true\"]\n",
         ))
         .expect("Nix is the second source tag");
-        let RuntimeSource::Nix(installable) = nix.runtimes[&name("agent")]
-            .source
-            .as_ref()
-            .expect("source")
-        else {
-            panic!("the authored tag decides the variant");
-        };
-        assert_eq!(installable.installable(), "./runtime#offline");
+        assert_eq!(
+            nix.runtimes[&name("agent")].source.as_ref(),
+            Some(&RuntimeSource::Nix(
+                NixRuntimeSource::parse("./runtime#offline").expect("the fixture parses")
+            )),
+            "the authored tag decides the variant, and the installable is preserved exactly"
+        );
 
         let conflicting = bare_ritual(concat!(
             "name = \"r\"\n",
@@ -1707,9 +1710,11 @@ mod tests {
             "command = [\"true\"]\n",
         ))
         .expect_err("one Runtime has one provider source");
+        assert_eq!(conflicting.location(), "ritual.runtime.agent.source");
         assert_eq!(
             conflicting.kind(),
-            &DefinitionErrorKind::ConflictingRuntimeSources
+            &DefinitionErrorKind::ConflictingRuntimeSources,
+            "which provider realizes a Runtime is not decided by authored order"
         );
 
         let malformed = bare_ritual(concat!(
