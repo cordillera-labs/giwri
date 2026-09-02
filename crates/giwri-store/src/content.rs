@@ -236,18 +236,13 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
             .put_if_absent(&physical_identity(&digest), bytes)?;
         self.observation
             .pass(FailPoint::BeforeAcknowledgement, &digest.to_string())?;
-        if let Some(index) = &self.index
-            && let Err(error) = index.install(&ContentDescriptor::whole(digest))
-        {
-            // A same-hex/different-canonical-digest collision is an integrity
-            // failure the system must surface, never resolve by picking one.
-            // Every other install failure is best-effort follow-on the
-            // acknowledgement law does not wait on: the value is durable and
-            // merely unindexed, and the next bare-hex resolution repairs it
-            // from deterministic placement.
-            if matches!(error.kind(), StoreErrorKind::ObjectIdentityConflict) {
-                return Err(error);
-            }
+        if let Some(index) = &self.index {
+            // Best-effort follow-on the acknowledgement law does not wait on:
+            // the value is durable and merely unindexed on an ordinary index
+            // failure, and the next bare-hex resolution repairs it from
+            // deterministic placement. Only the identity-conflict exception
+            // [`ContentIndex::install_best_effort`] keeps can surface here.
+            index.install_best_effort(&ContentDescriptor::whole(digest))?;
         }
         Ok(Preserved(digest))
     }

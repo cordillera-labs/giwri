@@ -41,7 +41,7 @@ pub fn resolve_content_ref<P: PhysicalObjectStore>(
     if let Some(digest) = reference.canonical() {
         content.load(&digest)?;
         let descriptor = ContentDescriptor::whole(digest);
-        index.install(&descriptor)?;
+        index.install_best_effort(&descriptor)?;
         return Ok(descriptor);
     }
 
@@ -85,12 +85,21 @@ fn adopt_probe_outcome(
     index: &dyn ContentIndex,
 ) -> StoreResult<ContentDescriptor> {
     match found {
-        [] => Err(StoreError::new(key, StoreErrorKind::MissingContent)),
+        [] => {
+            if stale {
+                // The caller proved the indexed descriptor's content does not
+                // load and every placement holds nothing under these bits:
+                // the entry is dead, not merely momentarily unavailable, and
+                // keeping it would re-run the full probe on every lookup.
+                index.discard_best_effort(key);
+            }
+            Err(StoreError::new(key, StoreErrorKind::MissingContent))
+        }
         [descriptor] => {
             if stale {
-                index.discard(key)?;
+                index.discard_best_effort(key);
             }
-            index.install(descriptor)?;
+            index.install_best_effort(descriptor)?;
             Ok(descriptor.clone())
         }
         _ => Err(StoreError::new(key, StoreErrorKind::ObjectIdentityConflict)),
@@ -371,6 +380,126 @@ mod tests {
         let error = resolve_content_ref(&content, &index, reference).unwrap_err();
         assert_eq!(error.kind(), &StoreErrorKind::MissingContent);
         assert!(index.enumerate().unwrap().is_empty());
+    }
+
+    /// An index that answers reads from an inner memory index but refuses
+    /// every write, so the best-effort law is exercised where it matters: a
+    /// resolution already proven against the immutable store must not fail on
+    /// lookup metadata.
+    #[derive(Debug, Default)]
+    struct WriteRefusingIndex {
+        entries: MemoryContentIndex,
+    }
+
+    impl ContentIndex for WriteRefusingIndex {
+        fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
+            Err(StoreError::new(
+                descriptor.key(),
+                StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+            ))
+        }
+
+        fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>> {
+            self.entries.lookup(key)
+        }
+
+        fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
+            self.entries.enumerate()
+        }
+
+        fn discard(&self, key: &str) -> StoreResult<()> {
+            Err(StoreError::new(
+                key.to_owned(),
+                StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+            ))
+        }
+
+        fn clear(&self) -> StoreResult<()> {
+            self.entries.clear()
+        }
+    }
+
+    #[test]
+    fn a_canonical_resolution_survives_an_index_that_cannot_take_the_memo() {
+        let (_root, content) = project();
+        let preserved = content
+            .preserve(DigestDomain::FileContent, b"proven regardless")
+            .unwrap();
+        let index = WriteRefusingIndex::default();
+
+        let resolved =
+            resolve_content_ref(&content, &index, ContentRef::from(preserved.digest())).unwrap();
+        assert_eq!(resolved.digest(), preserved.digest());
+    }
+
+    #[test]
+    fn a_probe_repair_survives_an_index_that_cannot_take_the_memo() {
+        let (_root, content) = project();
+        let preserved = content
+            .preserve(DigestDomain::FileContent, b"repaired regardless")
+            .unwrap();
+        let index = WriteRefusingIndex::default();
+
+        let reference: ContentRef = render_hex(preserved.digest().bytes()).parse().unwrap();
+        let resolved = resolve_content_ref(&content, &index, reference).unwrap();
+        assert_eq!(resolved.digest(), preserved.digest());
+    }
+
+    #[test]
+    fn a_stale_memo_that_cannot_be_discarded_does_not_outrank_a_proven_answer() {
+        let (_root, content) = project();
+        let preserved = content
+            .preserve(DigestDomain::Tree, b"stale but proven")
+            .unwrap();
+        let bytes = *preserved.digest().bytes();
+        let index = WriteRefusingIndex::default();
+        index
+            .entries
+            .install(&ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+                DigestDomain::FileContent,
+                bytes,
+            )))
+            .unwrap();
+
+        let reference: ContentRef = render_hex(&bytes).parse().unwrap();
+        let resolved = resolve_content_ref(&content, &index, reference).unwrap();
+        assert_eq!(resolved.digest(), preserved.digest());
+    }
+
+    #[test]
+    fn a_canonical_resolution_still_surfaces_an_identity_conflict() {
+        let (_root, content) = project();
+        let preserved = content
+            .preserve(DigestDomain::FileContent, b"conflicted memo")
+            .unwrap();
+        let index = MemoryContentIndex::new();
+        index
+            .install(&ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+                DigestDomain::Tree,
+                *preserved.digest().bytes(),
+            )))
+            .unwrap();
+
+        let error = resolve_content_ref(&content, &index, ContentRef::from(preserved.digest()))
+            .unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::ObjectIdentityConflict);
+    }
+
+    #[test]
+    fn a_provably_dead_stale_entry_is_discarded_on_a_missing_probe() {
+        let (_root, content) = project();
+        let absent = ContentDigest::compute(DigestDomain::FileContent, b"never preserved");
+        let index = MemoryContentIndex::new();
+        index.install(&ContentDescriptor::whole(absent)).unwrap();
+
+        let reference: ContentRef = render_hex(absent.bytes()).parse().unwrap();
+        let error = resolve_content_ref(&content, &index, reference).unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::MissingContent);
+        assert_eq!(
+            index.lookup(&render_hex(absent.bytes())).unwrap(),
+            None,
+            "an entry every placement contradicts is dead, not merely stale"
+        );
     }
 
     #[test]

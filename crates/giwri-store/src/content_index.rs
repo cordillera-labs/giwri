@@ -293,6 +293,41 @@ pub trait ContentIndex: Send + Sync + fmt::Debug {
     /// Returns the backend failure that prevented the metadata from being
     /// discarded.
     fn clear(&self) -> StoreResult<()>;
+
+    /// Installs a descriptor as the best-effort follow-on it is once the
+    /// content is already proven present and verified.
+    ///
+    /// The index is lookup metadata, never authority: a backend that cannot
+    /// take the memo costs the next bare-hex lookup a deterministic-placement
+    /// probe, not a wrong answer, so an ordinary install failure is swallowed
+    /// here. A same-key collision between distinct canonical digests is the
+    /// one exception — an integrity failure the system must surface, never
+    /// resolve by picking one claimant. Recovery and rebuild keep using the
+    /// bare [`ContentIndex::install`], because replacing metadata wholesale
+    /// must fail loudly.
+    ///
+    /// # Errors
+    ///
+    /// Returns only [`StoreErrorKind::ObjectIdentityConflict`].
+    fn install_best_effort(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
+        match self.install(descriptor) {
+            Err(error) if error.kind() == &StoreErrorKind::ObjectIdentityConflict => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Discards a provably-stale entry without letting the discard's own
+    /// failure outrank an answer already in hand.
+    ///
+    /// A stale memo that cannot be removed costs repeated probing for one
+    /// key; failing a proven resolution over it would make lookup metadata
+    /// authority.
+    fn discard_best_effort(&self, key: &str) {
+        // justification: best-effort by contract — the entry stays stale and
+        // the next resolution probes again, which is the cost the name states.
+        #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+        let _ = self.discard(key);
+    }
 }
 
 /// In-memory implementation used to prove the role is independent of redb.
@@ -370,6 +405,83 @@ pub fn render_hex(bytes: &[u8; 32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An index whose writes all refuse, so the best-effort defaults can be
+    /// shown to swallow exactly the failures they claim to.
+    #[derive(Debug)]
+    struct RefusingWrites;
+
+    impl ContentIndex for RefusingWrites {
+        fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
+            Err(StoreError::new(
+                descriptor.key(),
+                StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+            ))
+        }
+
+        fn lookup(&self, _key: &str) -> StoreResult<Option<ContentDescriptor>> {
+            Ok(None)
+        }
+
+        fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
+            Ok(Vec::new())
+        }
+
+        fn discard(&self, key: &str) -> StoreResult<()> {
+            Err(StoreError::new(
+                key.to_owned(),
+                StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+            ))
+        }
+
+        fn clear(&self) -> StoreResult<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn best_effort_install_swallows_refusal_takes_the_memo_and_surfaces_conflict() {
+        let descriptor = ContentDescriptor::whole(ContentDigest::compute(
+            DigestDomain::FileContent,
+            b"one memo",
+        ));
+
+        // An ordinary backend refusal is swallowed: metadata, never authority.
+        RefusingWrites.install_best_effort(&descriptor).unwrap();
+
+        // A backend that can take the memo takes it.
+        let index = MemoryContentIndex::new();
+        index.install_best_effort(&descriptor).unwrap();
+        assert_eq!(
+            index.lookup(&descriptor.key()).unwrap(),
+            Some(descriptor.clone())
+        );
+
+        // The one exception: a same-key collision between distinct canonical
+        // digests is an integrity failure, and it alone propagates.
+        let imposter = ContentDescriptor::whole(ContentDigest::from_blake3_bytes(
+            DigestDomain::Tree,
+            *descriptor.digest().bytes(),
+        ));
+        let error = index.install_best_effort(&imposter).unwrap_err();
+        assert_eq!(error.kind(), &StoreErrorKind::ObjectIdentityConflict);
+    }
+
+    #[test]
+    fn best_effort_discard_removes_what_it_can_and_fails_nothing() {
+        let descriptor = ContentDescriptor::whole(ContentDigest::compute(
+            DigestDomain::FileContent,
+            b"a stale memo",
+        ));
+        let index = MemoryContentIndex::new();
+        index.install(&descriptor).unwrap();
+
+        index.discard_best_effort(&descriptor.key());
+        assert_eq!(index.lookup(&descriptor.key()).unwrap(), None);
+
+        // A discard the backend refuses is swallowed the same way.
+        RefusingWrites.discard_best_effort(&descriptor.key());
+    }
 
     #[test]
     fn descriptor_round_trips_and_keeps_the_logical_and_physical_layers_distinct() {
