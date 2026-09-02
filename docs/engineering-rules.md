@@ -185,6 +185,84 @@ Complexity is now **measured** — as a report, not a gate — in three metrics 
 
 Classic cyclomatic alone is a size proxy: it charges one decision per `match` arm, so a flat dispatch table (an error-code map, a `Display`, a decoder's tag `match`) scores as high as deeply nested code. **Modified** cyclomatic — McCabe's variant, the same one adopted elsewhere in the org's tooling — counts a whole `match` as a single decision, which is the difference between measuring difficulty and measuring line count (`definition_code` drops from 38 to 2). **Cognitive** complexity penalises nesting rather than counting branches. Reading the report, the two to watch are modified cyclomatic and cognitive; a function high on both (for example `parse` in `ritual.rs`) is genuinely dense, while one high on classic alone is usually reasonable dispatch. No threshold is enforced yet; adopting one is a separate decision made against the report, and would be set from the measured distribution rather than a style-guide number.
 
+Duplication is now **measured and ratcheted** — as a report in CI, not yet a
+gate. `scripts/duplication.sh` runs jscpd 5 (its Rust engine) over `crates/` at
+8 lines / 60 tokens in mild mode, and `scripts/duplication-judge.py` judges the
+resulting report against **two lines rather than one**. The ceiling fails the
+check. The baseline in `scripts/duplication-baseline.json` is the second line: a
+rise warns even far under the ceiling, so copy-paste creep has to be a sequence
+of deliberate decisions rather than something nobody ever said yes to. A rise
+warns rather than fails on purpose — two sites that read alike today may diverge
+tomorrow, and a check that forces premature abstraction is worse than the
+duplication it removes. A fall asks to be locked in. The ratchet turns one way:
+`--update` refuses to re-record a number the check does not accept, because a
+baseline names a state the check accepts. This is the freeze-new-violations,
+burn-the-baseline-down shape the ratchet paragraph above prescribes. The ceiling
+binds whether or not a baseline exists; an absent baseline disables the ratchet
+and never the ceiling.
+
+**The ceiling binds production clones, and its denominator is production lines.**
+Four fifths of this workspace's duplicated mass is test-gated fixture prose,
+where the parallel spelling is what makes each test readable on its own; gating
+the total would either force fixture abstraction the repository does not want or
+demand a line so slack it catches nothing. The total percentage, the clone count,
+and the test-clone mass are always printed for the record. The denominator is
+production (non-test) lines rather than every scanned line, so fixture growth
+cannot quietly dilute the production number and loosen the ratchet.
+
+The classifier that earns that split is sharper than "the first `#[cfg(test)]` in
+the file", which misclassifies in both directions:
+
+- a **test gate** is any `#[cfg(...)]` whose predicate carries a bare `test`
+  token, so `#[cfg(test)]` and `#[cfg(all(test, target_os = "linux"))]` count
+  alike, while `#[cfg(feature = "test-support")]` does not;
+- a file's **test extent** opens at the gate attached to its test module — the
+  attribute line, not the module line. A test-gated *helper item* earlier in the
+  file does not reclassify the production code that follows it;
+- a **whole file is test code** when a parent module declares it behind a test
+  gate (`#[cfg(test)] mod runtime_fixture;` and kin, closed transitively) or it
+  lives under a `tests/` tree. That list is derived from the parent
+  declarations, never hand-kept;
+- **loud-side default:** a clone is a test clone only when *both* sides are test
+  code. One production side makes it a production clone, and a file the
+  classifier cannot read counts as production — the failure mode is loud, never
+  a quiet exemption.
+
+Working with it: run `scripts/duplication.sh` (it is part of `scripts/check.sh`).
+When a rise is the right call — the two sites really will diverge — record it
+deliberately with `scripts/duplication.sh --update` and include
+`scripts/duplication-baseline.json` in the change, so the next rise is measured
+from there. When production duplication is genuinely parallel by design (a
+conformance harness is the plausible case), add the path to the `ignore` array in
+`scripts/duplication.sh` with its justification beside it — the same greppable,
+justified, in-place shape the dylint corpus uses for its allow attributes.
+**Raising the ceiling to make a run pass defeats the point of having one**, and
+is not an exit from either of the two above.
+
+The scan's sensitivity flags live in `scripts/duplication.sh` and nowhere else.
+They match the corpbook repository's jscpd settings deliberately, so the two
+repositories' numbers stay comparable; that comparability is a manual invariant
+to hold when touching them, not a checked one.
+
+jscpd is this repository's first npm dependency, and it arrives the way the Rust
+graph's tools do: a minimal `package.json` and `package-lock.json` at the
+repository root, installed with `npm ci --ignore-scripts`, invoking the local
+binary. A bare `npx --yes jscpd@X` is refused — it resolves its transitive tree
+and platform binary from the network at check time with no integrity record.
+This is an explicit, justified exemption from the supply-chain section above: the
+npm graph carries no analogue of `cargo deny`, the graph is tiny (jscpd plus one
+platform binary), and **the lockfile is the integrity boundary**. Revisit it if
+that graph grows. Node is a host requirement named by
+`scripts/bootstrap-dev.sh` and by the check's own preflight, rather than
+something CI discovers is missing.
+
+The CI step is **report-only** (`continue-on-error`), with its witness test
+(`scripts/duplication.test.sh`) run immediately before it, the way the
+architecture check's pair runs. Blocking authority is a separate, deliberate
+decision carrying the evidence this document requires of any rule: failure
+classes observed in the field, the classifier's known false-positive boundaries,
+current repository hits, the ratchet shape, and per-run cost.
+
 When persisted schema/store migrations arrive, transformations that claim reversibility or state preservation should be exercised against representative non-empty fixtures and compared after round trips. Destructive transformations should be explicit rather than smuggled into ordinary shape changes.
 
 Custom checks themselves also accumulate maintenance cost. If the rule set becomes substantial, GIWRI should eventually measure rule firings, false positives, runtime cost, and age rather than assuming every historical safeguard deserves immortality.
