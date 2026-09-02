@@ -56,6 +56,27 @@
 //! used it. That is `docs/runtime-environment-and-secret-semantics.md`'s
 //! per-Waking law doing the work a syntactic lock check was never going to do.
 //!
+//! # A refusal detail is GIWRI's own words
+//!
+//! A refusal becomes a `ProviderRefusal`, and a `ProviderRefusal` becomes a
+//! failed `RuntimeResolutionResult` that is retained for as long as the
+//! history that names it — so whatever a refusal detail says is durable, and
+//! `docs/runtime-environment-and-secret-semantics.md` §4.2's law that a
+//! provider credential reaches no durable record is a law about this text.
+//!
+//! Nix's own diagnostics cannot satisfy it. A private substituter is reached
+//! with a credential a host states for itself, hosts commonly state one inline
+//! in the cache URL, and an ordinary authentication or network failure echoes
+//! that URL back on standard error. A redactor over the tool's text would be
+//! GIWRI guessing at the shapes a credential can take in prose it does not
+//! author; every detail composed here is therefore GIWRI's own — the
+//! refusal code, the exit status, and the argument vector this module built,
+//! which carries the authored installable and nothing else. Nix's text is not
+//! shortened or scrubbed on the way to a record: `crate::hermetic_store_tooling`
+//! never reads it at all, so there is no code path that could spell it into
+//! one. What an operator does with `nix_installable_unrealized` is run the
+//! rendered command, which is exact.
+//!
 //! # An interrupted tool decided nothing
 //!
 //! Every invocation goes through [`ask`], which keeps three answers apart: the
@@ -83,7 +104,7 @@
 //! statement this slice cannot make truthfully.
 
 use crate::hermetic_resolution::Unrealized;
-use crate::hermetic_store_tooling::{NixInvocation, NixStatus, NixTool, NixTooling};
+use crate::hermetic_store_tooling::{LocatedNix, NixInvocation, NixStatus, NixTool, NixTooling};
 use std::path::{Component, Path, PathBuf};
 
 /// No Nix could be located, or the located tool would not run. Distinct from a
@@ -94,8 +115,10 @@ pub(crate) const TOOLING_UNAVAILABLE: &str = "nix_tooling_unavailable";
 ///
 /// Evaluation, substitution, and build failures deliberately reach one code:
 /// Nix reports them through one exit status, and a vocabulary promising to
-/// tell them apart would be promising something the tool does not supply. What
-/// the tool last said is carried as the detail.
+/// tell them apart would be promising something the tool does not supply. The
+/// detail is GIWRI's own — the invocation it built and the status it read —
+/// for the reason the module's "a refusal detail is GIWRI's own words"
+/// section states.
 pub(crate) const UNREALIZED: &str = "nix_installable_unrealized";
 
 /// A tool was terminated by a signal. It refused nothing; its work is
@@ -168,19 +191,24 @@ pub(crate) fn realize(
     store: &Path,
     installable: &str,
 ) -> Result<RealizedEnvironment, Unrealized> {
-    let origin = tooling
-        .origin()
+    // Located once, and every command below is asked of this one
+    // installation: the origin recorded is the origin of the Nix that
+    // answered, not of whichever one a second search would have found.
+    let located = tooling
+        .locate()
         .map_err(|unavailable| Unrealized::new(TOOLING_UNAVAILABLE, unavailable.detail()))?;
+    let nix = located.as_ref();
+    let origin = nix.origin();
 
-    let built = ask(tooling, &build(installable), UNREALIZED)?;
+    let built = ask(nix, &build(installable), UNREALIZED)?;
     let output = sole_output(&built.0)?;
     accept(store, &output)?;
 
-    let stated = ask(tooling, &requisites(&output), CLOSURE_UNSTATED)?;
+    let stated = ask(nix, &requisites(&output), CLOSURE_UNSTATED)?;
     let closure = closure(store, &output, &stated.0)?;
 
-    let system = ask(tooling, &system(), PROVENANCE_UNSTATED)?;
-    let version = ask(tooling, &version(), PROVENANCE_UNSTATED)?;
+    let system = ask(nix, &system(), PROVENANCE_UNSTATED)?;
+    let version = ask(nix, &version(), PROVENANCE_UNSTATED)?;
 
     Ok(RealizedEnvironment {
         output,
@@ -235,8 +263,11 @@ struct Said(String);
 /// `refused` is the code a non-zero exit reaches. Unavailability and
 /// termination by a signal reach their own codes for every invocation, because
 /// neither is a statement about the installable.
+///
+/// Every detail composed here is text this module wrote: the invocation GIWRI
+/// built, the status it read, and nothing the tool authored.
 fn ask(
-    tooling: &dyn NixTooling,
+    tooling: &dyn LocatedNix,
     invocation: &NixInvocation,
     refused: &'static str,
 ) -> Result<Said, Unrealized> {
@@ -254,7 +285,7 @@ fn ask(
         )),
         NixStatus::Failed(code) => Err(Unrealized::new(
             refused,
-            format!("`{invocation}` exited {code}: {}", answered.last_said()),
+            format!("`{invocation}` exited {code}"),
         )),
     }
 }

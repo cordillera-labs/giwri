@@ -49,6 +49,27 @@
 //! proves no containment, and containment nothing ever tested for proves no
 //! reachability.
 //!
+//! # The channel a failure opens
+//!
+//! A successful acquisition is not where such a credential escapes. A failed
+//! one is: a private substituter is commonly stated as
+//! `https://<login>:<token>@cache…`, an ordinary authentication or network
+//! failure makes Nix echo that URL back on its standard error, and a provider
+//! refusal is retained for as long as the history that names it. So the law
+//! above is measured a second time down the diagnostic channel, in
+//! [`a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_record`],
+//! against a real child really writing a real credential-bearing URL.
+//!
+//! It holds by construction rather than by filtering.
+//! `crate::hermetic_store_tooling` reads no standard error at all, so the
+//! detail `crate::hermetic_store_resolution` composes is GIWRI's own — the
+//! argument vector it built and the status it read — and there is no code path
+//! that could spell Nix's words into a record. §4.2 of
+//! `docs/runtime-environment-and-secret-semantics.md` states this law for the
+//! OCI adapter's registry credentials; §4.1 has no counterpart yet, and
+//! stating one there is a documentation reconciliation this slice
+//! deliberately leaves alone.
+//!
 //! # What is already proven, and is not repeated here
 //!
 //! N3 and N4 landed most of §11's surface, and this specimen points at those
@@ -87,22 +108,21 @@
 //! still leak it by its own means, and nothing here claims otherwise.
 
 use crate::hermetic_provider::{NixRuntimeProvider, tests::authority_for, tests::graph as ritual};
-use crate::hermetic_store_fixture::ScriptedNix;
+use crate::hermetic_store_fixture::{ScriptedNix, authorized_waking};
 use crate::hermetic_store_tooling::{HostNix, NixEnvironment, NixSearch};
 use crate::process_environment::EffectiveEnvironment;
 use crate::runtime_fixture::{name, provider_default, spec_delivering, spec_for};
 use crate::runtime_realization::{RealizationFacts, RuntimeProvider, RuntimeRealization};
-use crate::runtime_resolution::{ResolutionRequest, resolve_runtime};
+use crate::runtime_resolution::{ResolutionRequest, RuntimeResolutionError, resolve_runtime};
 use crate::secret_resolution::{
     SecretAuthority, SecretSource, SecretUnresolved, SecretValue, deliver_secrets_into_sandbox,
     resolve_runtime_secrets,
 };
-use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
+use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId};
 use giwri_definition::{Name, ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{
     ContentStore, LocalObjectStore, MemoryRecordRegistry, PhysicalObjectStore, RecordRegistry,
-    RecordTransaction,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -189,25 +209,6 @@ fn separated_graph() -> ValidatedRitual {
          [ritual.summon.offline-test]\nruntime = \"offline-test\"\ncommand = [\"tool\"]\n\
          [ritual.summon.publish]\nruntime = \"publish\"\ncommand = [\"tool\"]\n"
     ))
-}
-
-/// The durable authority a fresh Waking-domain admission grants: a real
-/// preserved object and a real registry admission, which is the cheapest
-/// `SecretAuthority` that is still an honest one.
-fn authorized_waking<P: PhysicalObjectStore, R: RecordRegistry>(
-    content: &ContentStore<P>,
-    registry: &R,
-) -> SecretAuthority {
-    let waking = RecordId::generate(RecordKind::Waking);
-    let preserved = content
-        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
-        .expect("an available store");
-    let mut transaction = registry.begin().expect("an open registry");
-    transaction
-        .admit(waking, preserved)
-        .expect("a fresh identity");
-    let admitted = transaction.finalize().expect("the admission is durable");
-    SecretAuthority::granted(&admitted, waking)
 }
 
 /// The exact `SandboxSpec` a Waking of `summon_name` would run under, over a
@@ -604,6 +605,124 @@ fn installation(root: &Path, witness: &Path, output: &Path, member: &Path) -> Pa
     root.join("nix")
 }
 
+/// An executable pair whose `build` refuses the way a substituter
+/// authentication failure does: it writes `said` on its standard error — and,
+/// so the test can prove the child really said it, into `witness` too — and
+/// exits non-zero.
+fn refusing_installation(root: &Path, witness: &Path, said: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::create_dir_all(root).expect("a tool directory");
+    let script = format!(
+        "#!/bin/sh\n\
+         printf '%s\\n' \"{said}\" >&2\n\
+         printf '%s\\n' \"{said}\" >> {witness}\n\
+         exit 1\n",
+        said = said,
+        witness = witness.display(),
+    );
+    for tool in ["nix", "nix-store"] {
+        let path = root.join(tool);
+        std::fs::write(&path, &script).expect("a tool");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable");
+    }
+    root.join("nix")
+}
+
+/// The containment law's diagnostic half: a credential Nix echoes back while
+/// *failing* reaches no refusal detail and no durable byte.
+///
+/// The specimen above measures the channel a successful acquisition uses. This
+/// one measures the channel a failure opens, which is the one that leaks
+/// without anybody meaning it to: a private substituter is commonly stated as
+/// `https://<login>:<token>@cache…`, and an ordinary authentication or network
+/// failure makes Nix echo that URL back. A refusal detail is retained for as
+/// long as the history naming it, so carrying the tool's words there would put
+/// a long-lived credential in permanent workflow history.
+///
+/// It cannot, and the reason is structural rather than a filter:
+/// `crate::hermetic_store_tooling` reads no standard error at all, so the
+/// detail `crate::hermetic_store_resolution` composes is GIWRI's own — the
+/// argument vector it built and the status it read. The child here is a real
+/// process writing a real credential-bearing URL on a real standard error, so
+/// what is measured is the whole path rather than a fixture's manners.
+#[test]
+fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_record() {
+    const CACHE_URL_CREDENTIAL: &str = "specimen-CACHEURLMARKER-9f3a17";
+
+    let engine = workspace();
+    let witness = engine.path().join("what-nix-said");
+    let said = format!(
+        "error: unable to download \
+         'https://giwri:{CACHE_URL_CREDENTIAL}@cache.example.test/nar/1q9x.nar.xz': HTTP error 403"
+    );
+    let nix = refusing_installation(&engine.path().join("tooling"), &witness, &said);
+    let provider = NixRuntimeProvider::composing(
+        Box::new(HostNix::searching(NixSearch::new(Some(nix), Vec::new()))),
+        engine.path().join("store"),
+    );
+    let graph = separated_graph();
+    let summon_name = name("agent");
+    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let content = ContentStore::new(
+        LocalObjectStore::create(&engine.path().join("content")).expect("a writable engine root"),
+    );
+    let registry = MemoryRecordRegistry::new();
+
+    let failure = resolve_runtime(
+        &content,
+        &registry,
+        &provider,
+        &ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        ),
+        ClockQuality::Synchronized,
+    )
+    .expect_err("the substituter refused this realization");
+    assert!(
+        matches!(failure, RuntimeResolutionError::Refused { .. }),
+        "a tool that ran and refused is a provider refusal: {failure:?}"
+    );
+
+    // The half that makes the rest mean something: the child really did write
+    // the credential-bearing URL, so its absence below is containment rather
+    // than a diagnostic nothing ever produced.
+    assert_eq!(
+        std::fs::read_to_string(&witness).expect("the child wrote what it said"),
+        format!("{said}\n"),
+        "the nix child really echoed the substituter URL it failed against"
+    );
+
+    // What the refusal says instead: GIWRI's own vocabulary, and the exact
+    // command an operator can run themselves. The whole failure is rendered,
+    // so the refusal's own provenance is what is read here and what is
+    // scanned below.
+    let refused = format!("{failure:?}");
+    assert!(
+        refused.contains("nix build --no-link --print-out-paths --no-write-lock-file -- ")
+            && refused.contains(INSTALLABLE)
+            && refused.contains("exited 1"),
+        "a refusal states the invocation GIWRI built and the status it read: {refused}"
+    );
+
+    let scan = |what: &str, rendered: &str| {
+        assert!(
+            !rendered.contains(CACHE_URL_CREDENTIAL),
+            "{what} holds the cache credential Nix echoed"
+        );
+        assert!(
+            !rendered.contains("cache.example.test"),
+            "{what} names the substituter the credential authenticates to"
+        );
+    };
+    scan("the refusal, entire", &refused);
+    scan("the rendered resolution failure", &failure.to_string());
+    scan_tree(&engine.path().join("content"), &scan);
+}
+
 /// Applies `scan` to the bytes of every file beneath `root`, and fails on a
 /// tree it read nothing from: a scan that read nothing proves nothing.
 fn scan_tree(root: &Path, scan: &impl Fn(&str, &str)) {
@@ -706,45 +825,123 @@ fn the_specification_carries_no_unrelated_store_path_or_engine_private_location(
     );
 }
 
-/// Every actual credential-reaching usage found in the Nix adapter's own
-/// sources — never the modules' prose about why each channel is scrubbed,
-/// since that prose necessarily names the channels and a substring scan over
-/// it would fail on the very comment stating the law this checks.
-///
-/// The needles are the code shapes a reintroduction would have: a settings
+/// The code shapes a reintroduced credential channel would have: a settings
 /// channel spelled as a string, an option override on the frozen command
 /// surface, and a reach into the invoking account's own directories. The
 /// account configuration is not GIWRI's to read; it is `nix`'s, reached by the
 /// child through the `HOME` this process passes on and never by this crate.
-fn credential_reaching_usages(source: &Path) -> Vec<String> {
-    const FILES: [&str; 2] = ["hermetic_store_tooling.rs", "hermetic_store_resolution.rs"];
-    const NEEDLES: [&str; 7] = [
-        "\"netrc\"",
-        "\"NIX_CONFIG\"",
-        "\"access-tokens\"",
+const NEEDLES: [&str; 7] = [
+    "\"netrc\"",
+    "\"NIX_CONFIG\"",
+    "\"access-tokens\"",
+    "\"--option\"",
+    ".join(\".config\")",
+    ".join(\".ssh\")",
+    ".join(\".aws\")",
+];
+
+/// The one file allowed to state one needle, and the reason it is allowed to.
+///
+/// Every entry names a *conformance* statement rather than an adapter usage:
+/// a needle written in order to prove it never reaches Nix, or a host
+/// configuration a specimen writes so that a real child has something to read.
+/// No entry may exist without the reason beside it, and
+/// [`every_exemption_still_names_something_real`] fails an entry that has
+/// stopped matching, so a stale exemption cannot quietly widen the scan's
+/// blind spot.
+const EXEMPTED: [(&str, &str, &str); 3] = [
+    (
+        "hermetic_store_conformance.rs",
         "\"--option\"",
+        "names the override in a negative assertion: the test proves no invocation carries it",
+    ),
+    (
+        "hermetic_store_least_authority_conformance.rs",
         ".join(\".config\")",
-        ".join(\".ssh\")",
-        ".join(\".aws\")",
-    ];
+        "this specimen writes the account configuration a real nix child then reads, standing \
+         in for a host's own",
+    ),
+    (
+        "hermetic_store_least_authority_conformance.rs",
+        "\"netrc\"",
+        "the same specimen's netrc, stated by the host and read by the child — never by this \
+         crate",
+    ),
+];
+
+/// Whether `file` may state `needle`, per [`EXEMPTED`].
+fn exempted(file: &str, needle: &str) -> bool {
+    EXEMPTED
+        .iter()
+        .any(|(exempt, allowed, _)| *exempt == file && *allowed == needle)
+}
+
+/// Every actual credential-reaching usage found anywhere in this crate's own
+/// sources — never the modules' prose about why each channel is scrubbed,
+/// since that prose necessarily names the channels and a substring scan over
+/// it would fail on the very comment stating the law this checks. Comment
+/// lines are therefore passed over, exactly as `giwri-sandbox`'s own
+/// host-file scan passes over them.
+///
+/// The whole tree is walked rather than a named pair of adapter files: the
+/// claim this scan backs is about the crate, and a claim about the crate that
+/// looked at two of its files would be a claim about two of its files. A
+/// credential channel reintroduced in a module nobody thought to list is
+/// exactly the case a fixed list cannot see.
+fn credential_reaching_usages(source: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    for file in FILES {
-        let text = std::fs::read_to_string(source.join(file))
-            .unwrap_or_else(|error| panic!("{file} is readable: {error}"));
-        for needle in NEEDLES {
-            if text.contains(needle) {
-                found.push(format!("{file}: {needle}"));
+    let mut scanned = 0_usize;
+    let mut unwalked = vec![source.to_path_buf()];
+    while let Some(directory) = unwalked.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("{} is readable: {error}", directory.display()));
+        for entry in entries {
+            let path = entry.expect("a readable entry").path();
+            if path.is_dir() {
+                unwalked.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let file = path
+                .file_name()
+                .expect("a named file")
+                .to_string_lossy()
+                .into_owned();
+            let text =
+                std::fs::read_to_string(&path).expect("every source in the tree is readable");
+            scanned += 1;
+            for line in text.lines() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for needle in NEEDLES {
+                    if line.contains(needle) && !exempted(&file, needle) {
+                        found.push(format!("{file}: {needle}"));
+                    }
+                }
             }
         }
     }
+    assert!(
+        scanned > 0,
+        "no source beneath {} is readable, and a scan that read nothing proves nothing",
+        source.display()
+    );
+    found.sort();
+    found.dedup();
     found
 }
 
 /// The scanner would not notice a real reintroduction if it could never report
 /// one, so this proves the positive case the adapter's own clean sources never
-/// exercise.
+/// exercise — and proves it over a file no allowlist ever named, in a
+/// subdirectory, which is the case the two-file scan this replaced was blind
+/// to. Prose naming a channel is passed over in the same specimen, so the
+/// scan's one exemption from its own needles is measured rather than assumed.
 #[test]
-fn the_scanner_reports_a_usage_it_actually_finds() {
+fn the_scanner_reports_a_usage_it_actually_finds_in_any_file_of_the_crate() {
     let root = workspace();
     let source = root.path();
     std::fs::write(
@@ -754,14 +951,25 @@ fn the_scanner_reports_a_usage_it_actually_finds() {
     .expect("a writable fixture file");
     std::fs::write(
         source.join("hermetic_store_resolution.rs"),
-        "fn realize() {}\n",
+        "//! GIWRI never states \"NIX_CONFIG\", and this line says so.\nfn realize() {}\n",
     )
     .expect("a writable fixture file");
+    let elsewhere = source.join("nested");
+    std::fs::create_dir_all(&elsewhere).expect("a writable fixture directory");
+    std::fs::write(
+        elsewhere.join("a_module_no_allowlist_named.rs"),
+        "fn reach() { let _ = home.join(\".ssh\"); }\n",
+    )
+    .expect("a writable fixture file");
+    std::fs::write(elsewhere.join("not-rust.txt"), "netrc\n").expect("a writable fixture file");
 
     assert_eq!(
         credential_reaching_usages(source),
-        vec!["hermetic_store_tooling.rs: \"netrc\"".to_owned()],
-        "a genuine reintroduction is exactly what this scanner exists to catch"
+        vec![
+            "a_module_no_allowlist_named.rs: .join(\".ssh\")".to_owned(),
+            "hermetic_store_tooling.rs: \"netrc\"".to_owned(),
+        ],
+        "a genuine reintroduction is exactly what this scanner exists to catch, wherever it is"
     );
 }
 
@@ -770,13 +978,40 @@ fn the_scanner_reports_a_usage_it_actually_finds() {
 #[test]
 #[should_panic(expected = "is readable")]
 fn the_scanner_panics_rather_than_silently_skip_an_unreadable_source() {
+    let _ = credential_reaching_usages(Path::new("/var/empty/giwri-no-such-source"));
+}
+
+/// A scan over a tree holding no source at all is silence, not a clean bill,
+/// and says so.
+#[test]
+#[should_panic(expected = "proves nothing")]
+fn a_scan_that_read_nothing_refuses_to_report_clean() {
     let root = workspace();
     let _ = credential_reaching_usages(root.path());
 }
 
-/// The structural half of the containment law: this crate states no cache
-/// credential, no settings channel, and no path into the invoking account's
-/// own configuration. Whatever a private substituter needs is `nix`'s to read
+/// An exemption is a stated reason for one file to name one needle. When the
+/// statement it excuses is gone, the exemption is a blind spot with nothing
+/// behind it, so it must go too.
+#[test]
+fn every_exemption_still_names_something_real() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (file, needle, why) in EXEMPTED {
+        assert!(!why.is_empty(), "{file} states no reason for {needle}");
+        let text =
+            std::fs::read_to_string(source.join(file)).expect("an exempted source is readable");
+        assert!(
+            text.lines()
+                .any(|line| !line.trim_start().starts_with("//") && line.contains(needle)),
+            "{file} no longer states {needle}, so its exemption excuses nothing: {why}"
+        );
+    }
+}
+
+/// The structural half of the containment law, over every source this crate
+/// has: it states no cache credential, no settings channel, and no path into
+/// the invoking account's own configuration, save the few conformance
+/// statements [`EXEMPTED`] names with the reason each is allowed. Whatever a private substituter needs is `nix`'s to read
 /// through the `HOME` it is passed, and GIWRI never holds it — which is why
 /// there is nothing for a payload surface to leak.
 #[test]

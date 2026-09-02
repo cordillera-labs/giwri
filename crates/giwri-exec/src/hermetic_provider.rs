@@ -91,8 +91,9 @@ use giwri_definition::{
 use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
+use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The provider's own name for what it realizes.
@@ -469,12 +470,17 @@ impl NixRealization {
 /// that would otherwise surface as a sandbox refusing to launch, long after
 /// the provider operation was recorded as a success.
 fn projected(closure: &[PathBuf]) -> Vec<UserspaceProjection> {
+    // A closure is commonly hundreds of members, so what has been seen is a
+    // set rather than a scan of what has been kept: the order below is still
+    // Nix's own, and the first mention of a member is the one projected.
+    let mut seen: BTreeSet<&Path> = BTreeSet::new();
     let mut projections: Vec<UserspaceProjection> = Vec::with_capacity(closure.len());
     for member in closure {
-        let projection = UserspaceProjection::new(member.clone(), member.clone())
-            .expect("a Nix store path is absolute");
-        if !projections.contains(&projection) {
-            projections.push(projection);
+        if seen.insert(member.as_path()) {
+            projections.push(
+                UserspaceProjection::new(member.clone(), member.clone())
+                    .expect("a Nix store path is absolute"),
+            );
         }
     }
     projections

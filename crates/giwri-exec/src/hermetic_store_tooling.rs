@@ -108,8 +108,13 @@
 //! # One seam, and it is the process boundary
 //!
 //! [`NixTooling`] is the whole interface the realization path has to Nix:
-//! run one invocation, and say what the tool said. [`HostNix`] implements it
-//! by spawning the resolved executable. The argument vector is built by
+//! locate an installation, then run invocations against that one installation
+//! and say what the tool printed. [`HostNix`] implements it by resolving the
+//! search once and spawning the executables the answer named — so one
+//! realization's build, closure query, and provenance questions cannot be
+//! answered by an installation other than the one whose origin that
+//! realization records, whatever a profile does mid-flight. The argument
+//! vector is built by
 //! [`crate::hermetic_store_resolution`] and never by an implementation of this
 //! trait, so a test that substitutes the transport still measures GIWRI's own
 //! command surface — that no impurity or lock-mutating option is ever passed,
@@ -421,32 +426,33 @@ impl fmt::Display for NixInvocation {
 pub(crate) enum NixStatus {
     /// The tool exited zero.
     Succeeded,
-    /// The tool exited non-zero, and said why on its standard error.
+    /// The tool exited non-zero. Why it did is the tool's own to say, and it
+    /// says it on a standard error this transport does not read.
     Failed(i32),
     /// The tool was terminated by a signal. It did not decide anything, so
     /// what it had done so far is unfinished rather than refused.
     Interrupted,
 }
 
-/// What one invocation said.
+/// What one invocation said — which is its exit status and its standard
+/// output, and deliberately nothing else.
+///
+/// There is no field here for what the tool wrote on its standard error, and
+/// that absence is the containment law of the section above expressed as a
+/// type: a refusal detail cannot carry a substituter URL Nix echoed, because
+/// this process never holds one to carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NixAnswer {
     status: NixStatus,
     stdout: String,
-    stderr: String,
 }
 
 impl NixAnswer {
-    /// The answer `status`, with `stdout` and `stderr` as the tool wrote them.
-    pub(crate) fn new(
-        status: NixStatus,
-        stdout: impl Into<String>,
-        stderr: impl Into<String>,
-    ) -> Self {
+    /// The answer `status`, with `stdout` as the tool wrote it.
+    pub(crate) fn new(status: NixStatus, stdout: impl Into<String>) -> Self {
         Self {
             status,
             stdout: stdout.into(),
-            stderr: stderr.into(),
         }
     }
 
@@ -456,16 +462,6 @@ impl NixAnswer {
 
     pub(crate) fn stdout(&self) -> &str {
         &self.stdout
-    }
-
-    /// The last thing the tool said, which is where Nix puts the error it
-    /// stopped on. Progress and warnings precede it and are not a diagnosis.
-    pub(crate) fn last_said(&self) -> &str {
-        self.stderr
-            .lines()
-            .map(str::trim)
-            .rfind(|line| !line.is_empty())
-            .unwrap_or("(the tool said nothing)")
     }
 }
 
@@ -491,12 +487,27 @@ impl NixUnavailable {
 }
 
 /// The one interface the realization path has to Nix.
+///
+/// Locating is the whole of it. A realization asks once, and everything it
+/// then does — the build, the closure query, and both provenance questions —
+/// it asks of the one installation that answered. That is a shape rather than
+/// a convention: there is no way to invoke a tool without first holding a
+/// [`LocatedNix`], so no invocation can run against an installation other than
+/// the one whose origin the result records.
 pub(crate) trait NixTooling: fmt::Debug + Send + Sync {
-    /// How this build located the tooling it invokes, as the keyword a durable
-    /// result records — or why it located none.
-    fn origin(&self) -> Result<&'static str, NixUnavailable>;
+    /// Locates the installation this operation will use, once, or says why
+    /// none could be located.
+    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable>;
+}
 
-    /// Runs `invocation` and reports what the tool said.
+/// One located Nix installation, for the length of one logical operation.
+pub(crate) trait LocatedNix {
+    /// How this installation was located, as the keyword a durable result
+    /// records. Infallible: it is already located.
+    fn origin(&self) -> &'static str;
+
+    /// Runs `invocation` against this installation and reports what the tool
+    /// said.
     fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable>;
 }
 
@@ -586,27 +597,47 @@ impl HostNix {
         self.environment = environment;
         self
     }
-
-    fn installation(&self) -> Result<NixInstallation, NixUnavailable> {
-        self.search.resolve().map_err(NixUnavailable::new)
-    }
 }
 
 impl NixTooling for HostNix {
-    fn origin(&self) -> Result<&'static str, NixUnavailable> {
-        Ok(self.installation()?.origin().keyword())
+    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+        Ok(Box::new(HostInstallation {
+            installation: self.search.resolve().map_err(NixUnavailable::new)?,
+            environment: &self.environment,
+        }))
+    }
+}
+
+/// The installation one search answered with, held for as long as the
+/// operation that located it — so the search runs once and its answer is what
+/// every later command of that operation runs.
+#[derive(Debug)]
+struct HostInstallation<'tooling> {
+    installation: NixInstallation,
+    environment: &'tooling NixEnvironment,
+}
+
+impl LocatedNix for HostInstallation<'_> {
+    fn origin(&self) -> &'static str {
+        self.installation.origin().keyword()
     }
 
     fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
-        let installation = self.installation()?;
-        let executable = installation.tool(invocation.tool());
+        let executable = self.installation.tool(invocation.tool());
         // No shell, no `PATH` lookup, no inherited standard input, and no
         // inherited environment: an absolute executable, an argument vector
         // this process built, and the variables it states on purpose.
         let mut command = Command::new(executable);
         command
             .args(invocation.arguments())
-            .stdin(std::process::Stdio::null());
+            .stdin(std::process::Stdio::null())
+            // And no standard error either. What Nix writes there is free
+            // text this process would then have to carry somewhere, and the
+            // only place a provider refusal goes is a retained result — so a
+            // substituter URL an ordinary authentication failure echoes,
+            // inline credential and all, would be durable history. Discarding
+            // it at the transport is why no later code can leak it.
+            .stderr(std::process::Stdio::null());
         self.environment.state(&mut command);
         let produced = command.output().map_err(|error| {
             NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
@@ -622,7 +653,6 @@ impl NixTooling for HostNix {
         Ok(NixAnswer::new(
             status,
             String::from_utf8_lossy(&produced.stdout),
-            String::from_utf8_lossy(&produced.stderr),
         ))
     }
 }
@@ -778,10 +808,15 @@ mod tests {
     }
 
     /// The transport runs a real process: the argument vector this module was
-    /// given, the tool's own standard output and error, and its exit status —
-    /// measured against real executables, because the development host this
-    /// suite runs on has no Nix and a transport nothing exercises is a
-    /// transport nothing checks.
+    /// given, the tool's own standard output, and its exit status — measured
+    /// against real executables, because the development host this suite runs
+    /// on has no Nix and a transport nothing exercises is a transport nothing
+    /// checks.
+    ///
+    /// And what the tool wrote on its standard error is nowhere in the answer,
+    /// which is the structural half of the containment law: a refused
+    /// invocation whose diagnostic named a credential hands this process
+    /// nothing to carry.
     #[test]
     fn the_transport_runs_the_stated_executable_and_reports_what_it_said() {
         let root = temporary();
@@ -790,10 +825,11 @@ mod tests {
             "echo \"$@\"\n[ \"$1\" = fail ] && { echo 'error: refused' >&2; exit 7; }\nexit 0",
         );
         let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()));
+        let located = tooling.locate().expect("the tool is there");
 
-        assert_eq!(tooling.origin().expect("the tool is there"), "stated");
+        assert_eq!(located.origin(), "stated");
 
-        let answered = tooling
+        let answered = located
             .invoke(&NixInvocation::of(
                 NixTool::Nix,
                 &["config", "show", "system"],
@@ -801,13 +837,16 @@ mod tests {
             .expect("the tool ran");
         assert_eq!(answered.status(), NixStatus::Succeeded);
         assert_eq!(answered.stdout().trim(), "config show system");
-        assert_eq!(answered.last_said(), "(the tool said nothing)");
 
-        let refused = tooling
+        let refused = located
             .invoke(&NixInvocation::of(NixTool::NixStore, &["fail"]))
             .expect("the tool ran and refused");
         assert_eq!(refused.status(), NixStatus::Failed(7));
-        assert_eq!(refused.last_said(), "error: refused");
+        assert_eq!(refused.stdout().trim(), "fail");
+        assert!(
+            !format!("{refused:?}").contains("error: refused"),
+            "the transport holds no part of what the tool wrote on its standard error"
+        );
 
         assert_eq!(
             NixInvocation::of(NixTool::Nix, &["build", "--"]).to_string(),
@@ -849,7 +888,10 @@ mod tests {
             "a test process carries PATH, so the scrub below is measured against it"
         );
 
-        let scrubbed = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()))
+        let plain = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()));
+        let scrubbed = plain
+            .locate()
+            .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
         assert_eq!(
@@ -858,14 +900,18 @@ mod tests {
             "nothing this process carries reaches the tool"
         );
 
-        let stated = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
-            .passing(NixEnvironment::passing(vec![
+        let passing = HostNix::searching(NixSearch::new(Some(nix), Vec::new())).passing(
+            NixEnvironment::passing(vec![
                 ("HOME".to_owned(), OsString::from("/stated/home")),
                 (
                     "NIX_SSL_CERT_FILE".to_owned(),
                     OsString::from("/stated/ca-bundle.crt"),
                 ),
-            ]))
+            ]),
+        );
+        let stated = passing
+            .locate()
+            .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
         assert_eq!(
@@ -904,6 +950,39 @@ mod tests {
         );
     }
 
+    /// One located installation answers everything the operation that located
+    /// it asks, and the search is not run again to answer any of it.
+    ///
+    /// Measured by making the search stop answering after the installation is
+    /// located — the sibling `nix-store` is taken away, which is exactly what
+    /// a profile changing mid-flight looks like to this module — and then
+    /// asking the located installation for both tools anyway. A transport that
+    /// re-resolved per call would refuse here, and the origin a result records
+    /// would no longer be the origin of the Nix that answered it.
+    #[test]
+    fn a_located_installation_answers_the_whole_operation_that_located_it() {
+        let root = temporary();
+        let nix = installation(root.path(), "echo \"$@\"\nexit 0");
+        let tooling = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()));
+
+        let located = tooling.locate().expect("the installation is there");
+        fs::remove_file(nix.with_file_name(NIX_STORE_FILE_NAME)).expect("the sibling tool");
+
+        assert!(
+            tooling.locate().is_err(),
+            "a second search would now find only half an installation"
+        );
+        assert_eq!(located.origin(), "stated");
+        assert_eq!(
+            located
+                .invoke(&NixInvocation::of(NixTool::Nix, &["--version"]))
+                .expect("the located tool still answers")
+                .stdout()
+                .trim(),
+            "--version"
+        );
+    }
+
     /// A tool that terminated on a signal is not a tool that refused, and the
     /// transport keeps them apart.
     #[test]
@@ -913,6 +992,8 @@ mod tests {
         let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()));
 
         let answered = tooling
+            .locate()
+            .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
         assert_eq!(answered.status(), NixStatus::Interrupted);
@@ -933,6 +1014,8 @@ mod tests {
             Vec::new(),
         ));
         let unavailable = tooling
+            .locate()
+            .expect("the file is there, executable or not")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect_err("the file is not executable");
         assert!(
@@ -944,23 +1027,14 @@ mod tests {
             None,
             vec![(NixOrigin::Daemon, root.path().join("absent"))],
         ));
+        let unlocatable = nowhere.locate().err().expect("nothing is installed");
+        assert!(unlocatable.detail().contains("probed"));
         assert!(
-            nowhere
-                .origin()
-                .expect_err("nothing is installed")
-                .detail()
-                .contains("probed")
-        );
-        assert!(
-            nowhere
-                .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
-                .expect_err("nothing is installed")
-                .detail()
-                .contains("no Nix installation")
+            unlocatable.detail().contains("no Nix installation"),
+            "an operation that located nothing is told so once, in one vocabulary: \
+             {unlocatable:?}"
         );
         assert!(format!("{nowhere:?}").contains("HostNix"));
-        assert!(
-            format!("{:?}", NixAnswer::new(NixStatus::Succeeded, "", "")).contains("NixAnswer")
-        );
+        assert!(format!("{:?}", NixAnswer::new(NixStatus::Succeeded, "")).contains("NixAnswer"));
     }
 }

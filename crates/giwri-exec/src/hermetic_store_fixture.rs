@@ -29,11 +29,38 @@
 //! measurement observed.
 
 use crate::hermetic_store_tooling::{
-    NixAnswer, NixInvocation, NixStatus, NixTool, NixTooling, NixUnavailable,
+    LocatedNix, NixAnswer, NixInvocation, NixStatus, NixTool, NixTooling, NixUnavailable,
 };
+use crate::secret_resolution::SecretAuthority;
+use giwri_core::{RecordId, RecordKind};
+use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry, RecordTransaction};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// The durable authority a fresh Waking-domain admission grants, for the Nix
+/// specimens that need one to ask for a secret at all.
+///
+/// A `SecretAuthority` exists only where a durable admission does, so the
+/// cheapest honest one is still a real preserved object and a real registry
+/// admission — eight lines of ceremony that says nothing about the law any
+/// particular test measures. It is stated once here rather than at each site,
+/// so what a secret test reads is the claim it makes.
+pub(crate) fn authorized_waking<P: PhysicalObjectStore, R: RecordRegistry>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> SecretAuthority {
+    let waking = RecordId::generate(RecordKind::Waking);
+    let preserved = content
+        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
+        .expect("an available store");
+    let mut transaction = registry.begin().expect("an open registry");
+    transaction
+        .admit(waking, preserved)
+        .expect("a fresh identity");
+    let admitted = transaction.finalize().expect("the admission is durable");
+    SecretAuthority::granted(&admitted, waking)
+}
 
 /// What the system string of the measured host was.
 pub(crate) const FIXTURE_SYSTEM: &str = "x86_64-linux";
@@ -46,8 +73,14 @@ pub(crate) const FIXTURE_VERSION: &str = "nix (Nix) 2.35.2";
 enum Realization {
     /// `nix build` prints this, verbatim.
     Prints(String),
-    /// `nix build` exits non-zero, saying this.
-    Fails(String),
+    /// `nix build` exits non-zero.
+    ///
+    /// It carries no text, because there is nowhere for a scripted diagnostic
+    /// to go: `crate::hermetic_store_tooling` reads no standard error at all.
+    /// What a real tool would have written there is measured where it can be
+    /// measured — against a real child, in
+    /// `crate::hermetic_store_least_authority_conformance`.
+    Fails,
     /// `nix build` is terminated by a signal.
     Interrupted,
 }
@@ -61,6 +94,9 @@ struct Script {
     last: Option<Realization>,
     closures: BTreeMap<PathBuf, Vec<PathBuf>>,
     invocations: Vec<NixInvocation>,
+    /// How many times this fixture has been asked to locate an installation.
+    /// One logical operation locates once, and a test measures that here.
+    locations: usize,
     states_closure: bool,
     states_system: bool,
     runs: bool,
@@ -154,9 +190,9 @@ impl ScriptedNix {
         self.queue(Realization::Prints(printed.to_owned()));
     }
 
-    /// The next realization fails, with `said` as the last thing Nix says.
-    pub(crate) fn failing(&self, said: &str) {
-        self.queue(Realization::Fails(said.to_owned()));
+    /// The next realization fails.
+    pub(crate) fn failing(&self) {
+        self.queue(Realization::Fails);
     }
 
     /// The next realization is terminated by a signal, mid-work.
@@ -190,6 +226,11 @@ impl ScriptedNix {
         self.locked().invocations.len()
     }
 
+    /// How many times it has been asked to locate an installation.
+    pub(crate) fn located(&self) -> usize {
+        self.locked().locations
+    }
+
     fn queue(&self, realization: Realization) {
         self.locked().queued.push(realization);
     }
@@ -200,11 +241,31 @@ impl ScriptedNix {
 }
 
 impl NixTooling for ScriptedNix {
-    fn origin(&self) -> Result<&'static str, NixUnavailable> {
-        Ok("stated")
+    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+        self.locked().locations += 1;
+        Ok(Box::new(ScriptedInstallation(self)))
+    }
+}
+
+/// The one installation a scripted fixture has, held for the length of the
+/// operation that located it — the fixture's whole answer to the law that a
+/// realization asks one installation everything it asks.
+#[derive(Debug)]
+struct ScriptedInstallation<'fixture>(&'fixture ScriptedNix);
+
+impl LocatedNix for ScriptedInstallation<'_> {
+    fn origin(&self) -> &'static str {
+        "stated"
     }
 
     fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
+        self.0.answer(invocation)
+    }
+}
+
+impl ScriptedNix {
+    /// What this fixture's tooling says to one invocation.
+    fn answer(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
         let mut script = self.locked();
         script.invocations.push(invocation.clone());
         if !script.runs {
@@ -218,25 +279,17 @@ impl NixTooling for ScriptedNix {
                 } else {
                     Some(script.queued.remove(0))
                 };
-                let realization = realization.unwrap_or(Realization::Fails(
-                    "error: the fixture was asked to realize nothing".to_owned(),
-                ));
+                let realization = realization.unwrap_or(Realization::Fails);
                 script.last = Some(realization.clone());
                 Ok(match realization {
-                    Realization::Prints(printed) => {
-                        NixAnswer::new(NixStatus::Succeeded, printed, "")
-                    }
-                    Realization::Fails(said) => NixAnswer::new(NixStatus::Failed(1), "", said),
-                    Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, "", ""),
+                    Realization::Prints(printed) => NixAnswer::new(NixStatus::Succeeded, printed),
+                    Realization::Fails => NixAnswer::new(NixStatus::Failed(1), ""),
+                    Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, ""),
                 })
             }
             (NixTool::NixStore, ["--query", "--requisites", queried]) => {
                 if !script.states_closure {
-                    return Ok(NixAnswer::new(
-                        NixStatus::Failed(1),
-                        "",
-                        format!("error: path '{queried}' is not valid"),
-                    ));
+                    return Ok(NixAnswer::new(NixStatus::Failed(1), ""));
                 }
                 let queried = PathBuf::from(queried);
                 let stated = match script.closures.get(&queried) {
@@ -253,18 +306,16 @@ impl NixTooling for ScriptedNix {
                         said.push('\n');
                         said
                     }),
-                    "",
                 ))
             }
             (NixTool::Nix, ["config", "show", "system"]) => Ok(if script.states_system {
-                NixAnswer::new(NixStatus::Succeeded, format!("{FIXTURE_SYSTEM}\n"), "")
+                NixAnswer::new(NixStatus::Succeeded, format!("{FIXTURE_SYSTEM}\n"))
             } else {
-                NixAnswer::new(NixStatus::Failed(1), "", "error: could not find setting")
+                NixAnswer::new(NixStatus::Failed(1), "")
             }),
             (NixTool::Nix, ["--version"]) => Ok(NixAnswer::new(
                 NixStatus::Succeeded,
                 format!("{FIXTURE_VERSION}\n"),
-                "",
             )),
             _ => Err(NixUnavailable::new(format!(
                 "the fixture was asked for `{invocation}`, which is not part of the V1 command \
@@ -277,11 +328,7 @@ impl NixTooling for ScriptedNix {
 /// A shared fixture is the tooling too, so a test can keep hold of the script
 /// while the provider owns its seam.
 impl NixTooling for std::sync::Arc<ScriptedNix> {
-    fn origin(&self) -> Result<&'static str, NixUnavailable> {
-        self.as_ref().origin()
-    }
-
-    fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
-        self.as_ref().invoke(invocation)
+    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+        self.as_ref().locate()
     }
 }
