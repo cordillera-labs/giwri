@@ -2,3 +2,8 @@ giwri_schema = "0.3.0"
 
 [project]
 name = "boundary-summons"
+
+# The project Capture is the maximum mutable-state authority for this instance.
+# GraphInstance admission captures this scope once before any entry Activation.
+[capture]
+include = ["src"]
