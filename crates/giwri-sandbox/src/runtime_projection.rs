@@ -587,6 +587,102 @@ mod tests {
         );
     }
 
+    /// The store-shaped form M2.3 brings: many sibling projections under one
+    /// ancestor directory no projection supplies.
+    ///
+    /// Nothing here is a special case, and that is the measurement. The
+    /// members are siblings, so no pair stands in the ancestor/descendant
+    /// relation validation refuses; each is classified as what it is and
+    /// targeted where it already lives; and `/nix/store` itself is never a
+    /// projection, so nothing unrelated sitting beside them on this executor
+    /// is carried in. The helper creates that ancestor as an ordinary
+    /// directory in the private root's own tmpfs while making the mount
+    /// points, which is what makes a member's native absolute path resolve,
+    /// and Landlock grants write authority over nothing but the facilities and
+    /// the declared writable scopes — so the skeleton is unwritable by the
+    /// same rule that makes the rest of the private root unwritable, rather
+    /// than by a rule invented for it.
+    #[test]
+    fn a_closure_of_sibling_store_paths_projects_member_by_member_at_its_own_paths() {
+        let held = tempfile::tempdir().unwrap();
+        let store = held.path();
+        for member in ["aaa-env", "bbb-glibc", "ccc-unrelated"] {
+            fs::create_dir(store.join(member)).unwrap();
+        }
+        fs::write(store.join("aaa-env").join("marker"), b"realized").unwrap();
+
+        // The closure, and not the store: the unrelated member is on this
+        // executor's store and is not projected, because nothing said it was
+        // part of what was realized.
+        let closure = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            vec!["/nix/store/aaa-env/bin/sh".to_owned()],
+            Duration::from_secs(1),
+        )
+        .projecting(
+            ["bbb-glibc", "aaa-env"]
+                .iter()
+                .map(|member| {
+                    RuntimeProjection::new(
+                        store.join(member),
+                        PathBuf::from("/nix/store").join(member),
+                    )
+                })
+                .collect(),
+        )
+        .granting(vec![ScopeGrant::new(
+            ViewPath::new("/out").unwrap(),
+            PathBuf::from("/views/w0/out"),
+            Writability::Writable,
+        )]);
+        closure.validate().unwrap();
+
+        assert_eq!(
+            projected_entries(&closure).unwrap(),
+            [
+                ProjectedEntry::Directory {
+                    source: store.join("bbb-glibc"),
+                    target: PathBuf::from("/nix/store/bbb-glibc"),
+                },
+                ProjectedEntry::Directory {
+                    source: store.join("aaa-env"),
+                    target: PathBuf::from("/nix/store/aaa-env"),
+                },
+            ],
+            "each member, in the order it was stated, at the path it already has"
+        );
+    }
+
+    /// The one arrangement the store shape could still get wrong: a member
+    /// projected over the ancestor its siblings sit under.
+    ///
+    /// A provider that stated the store itself alongside a member would be
+    /// asking for both a whole-store bind and a path inside it, and only one
+    /// could survive the mount ordering. It is refused where every other
+    /// overlapping pair is, by target rather than by anything knowing what a
+    /// store is.
+    #[test]
+    fn a_member_and_the_directory_it_sits_in_cannot_both_be_projected() {
+        let refused = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            Vec::new(),
+            Duration::from_secs(1),
+        )
+        .projecting(vec![
+            RuntimeProjection::new(PathBuf::from("/held/store"), PathBuf::from("/nix/store")),
+            RuntimeProjection::new(
+                PathBuf::from("/held/store/aaa-env"),
+                PathBuf::from("/nix/store/aaa-env"),
+            ),
+        ])
+        .validate()
+        .expect_err("the store and a path inside it cannot both be bound");
+        assert!(
+            refused.to_string().contains("overlaps the one at"),
+            "{refused}"
+        );
+    }
+
     /// The regression the bootstrap realization must keep proving: no
     /// projection, nothing projected, and a sandbox built exactly as it was.
     #[test]
