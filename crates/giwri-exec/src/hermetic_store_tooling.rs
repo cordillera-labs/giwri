@@ -128,11 +128,45 @@
 //! realization is provider-resolution ambiguity with its own recovery, and
 //! collapsing it into an ordinary non-zero exit would lose exactly the
 //! distinction that keeps it away from a Summon's `ambiguous_retry` policy.
+//!
+//! # And a hang is neither
+//!
+//! Every invocation runs under a wall-clock ceiling ([`INVOCATION_CEILING`]),
+//! and reaching it kills the tool's whole process group. Without one, a
+//! substituter that accepts a connection and then never answers, a fetch that
+//! stalls mid-transfer, or a tool waiting on input this transport already
+//! closed would hold the resolving thread for as long as the process lives:
+//! no refusal, no record, and a Runtime resolution that never ends. A
+//! resolution that cannot finish must still be able to *stop*, and stopping is
+//! only a diagnosis if the durable result says so — so a killed-at-the-ceiling
+//! invocation is [`NixStatus::Overdue`], which is its own refusal code rather
+//! than a signal somebody else sent ([`NixStatus::Interrupted`]) or an exit
+//! status the tool chose ([`NixStatus::Failed`]).
+//!
+//! The ceiling bounds hangs, not builds. A cold substitution of the measured
+//! V1 environment took 12–14 seconds on the N0 host, while a local build of a
+//! large environment legitimately takes minutes and can take far longer, so a
+//! ceiling tight enough to be a build budget would refuse honest work. One
+//! hour is past anything this provider's V1 contract asks for and short of
+//! forever, which is the whole of what it is for.
+//!
+//! The kill is addressed to the process group rather than to the child,
+//! because `nix` shells out — that is `giwri_sandbox`'s `Supervised`'s reason
+//! too, and the idiom is deliberately the same one. The supervision itself is
+//! not shared with it: that primitive drains a piped stream only after the
+//! child ends, and states that its callers must pipe only something bounded.
+//! A runtime closure is not bounded — `nix-store --query --requisites` prints
+//! a line per member, and a large closure fills a pipe buffer long before the
+//! tool exits — so this transport reads the stream while the tool still runs,
+//! which is the one thing that primitive's shape forbids.
 
 use std::ffi::OsString;
 use std::fmt;
+use std::io::Read as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 
 /// The environment variable that states where this host's `nix` is.
 pub(crate) const NIX_PATH_VARIABLE: &str = "GIWRI_NIX";
@@ -432,6 +466,10 @@ pub(crate) enum NixStatus {
     /// The tool was terminated by a signal. It did not decide anything, so
     /// what it had done so far is unfinished rather than refused.
     Interrupted,
+    /// The tool was still running at the stated ceiling and was ended, whole
+    /// process group and all. It decided nothing either, and the ceiling it
+    /// outlasted is carried so a refusal can name it.
+    Overdue(Duration),
 }
 
 /// What one invocation said — which is its exit status and its standard
@@ -511,6 +549,22 @@ pub(crate) trait LocatedNix {
     fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable>;
 }
 
+/// How long one Nix invocation may run before it is ended as hung.
+///
+/// A bound on hangs rather than a budget for work, argued in the module's "a
+/// hang is neither" section: the measured cold substitution took seconds, an
+/// honest local build takes minutes and may take many more, and an hour is
+/// past both while still being an end. It is stated here rather than authored:
+/// a Runtime source's realization is engine work, and there is no authored
+/// surface for how long the engine may spend on it.
+const INVOCATION_CEILING: Duration = Duration::from_secs(3_600);
+
+/// How often the transport asks whether the tool has ended.
+///
+/// A realization is measured in seconds at its very fastest, so a poll this
+/// coarse costs nothing against it and costs no core to wait out an hour.
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
 /// The variables a Nix invocation inherits from this process, and the whole
 /// of what it inherits. Each one is argued for in the module's "never the
 /// ambient environment" section; everything absent from this list is scrubbed
@@ -568,15 +622,17 @@ impl NixEnvironment {
 pub(crate) struct HostNix {
     search: NixSearch,
     environment: NixEnvironment,
+    ceiling: Duration,
 }
 
 impl HostNix {
     /// The tooling this process's own search finds, invoked under the
-    /// environment this process passes on.
+    /// environment this process passes on and the stated ceiling.
     pub(crate) fn of_this_process() -> Self {
         Self {
             search: NixSearch::of_this_process(),
             environment: NixEnvironment::of_this_process(),
+            ceiling: INVOCATION_CEILING,
         }
     }
 
@@ -588,6 +644,7 @@ impl HostNix {
         Self {
             search,
             environment: NixEnvironment::passing(Vec::new()),
+            ceiling: INVOCATION_CEILING,
         }
     }
 
@@ -597,6 +654,20 @@ impl HostNix {
         self.environment = environment;
         self
     }
+
+    /// The same tooling under a ceiling of `ceiling` rather than the stated
+    /// one.
+    ///
+    /// Only a test states this. The production constant is what a host runs
+    /// under, and it is deliberately longer than any suite may wait — so the
+    /// ceiling *mechanism* is measured against a real hung child under a
+    /// ceiling of milliseconds, while the ceiling *value* stays stated in one
+    /// place.
+    #[cfg(test)]
+    pub(crate) const fn waiting(mut self, ceiling: Duration) -> Self {
+        self.ceiling = ceiling;
+        self
+    }
 }
 
 impl NixTooling for HostNix {
@@ -604,6 +675,7 @@ impl NixTooling for HostNix {
         Ok(Box::new(HostInstallation {
             installation: self.search.resolve().map_err(NixUnavailable::new)?,
             environment: &self.environment,
+            ceiling: self.ceiling,
         }))
     }
 }
@@ -615,6 +687,7 @@ impl NixTooling for HostNix {
 struct HostInstallation<'tooling> {
     installation: NixInstallation,
     environment: &'tooling NixEnvironment,
+    ceiling: Duration,
 }
 
 impl LocatedNix for HostInstallation<'_> {
@@ -631,30 +704,97 @@ impl LocatedNix for HostInstallation<'_> {
         command
             .args(invocation.arguments())
             .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             // And no standard error either. What Nix writes there is free
             // text this process would then have to carry somewhere, and the
             // only place a provider refusal goes is a retained result — so a
             // substituter URL an ordinary authentication failure echoes,
             // inline credential and all, would be durable history. Discarding
             // it at the transport is why no later code can leak it.
-            .stderr(std::process::Stdio::null());
+            .stderr(std::process::Stdio::null())
+            // A process group of its own, so the ceiling's kill reaches
+            // everything the tool started and can never reach the engine.
+            .process_group(0);
         self.environment.state(&mut command);
-        let produced = command.output().map_err(|error| {
+        let mut child = command.spawn().map_err(|error| {
             NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
         })?;
-        let status = if produced.status.success() {
-            NixStatus::Succeeded
-        } else {
-            produced
-                .status
+
+        // Read while the tool runs rather than after it ends: a closure query
+        // prints a line per member, and a large one would fill the pipe and
+        // stop the tool at a write nothing was draining.
+        let mut stream = child.stdout.take().expect("a piped standard output");
+        let reading = std::thread::spawn(move || {
+            let mut said = Vec::new();
+            // A stream this process cannot finish reading leaves what it read,
+            // and the status below is what the answer is judged on either way.
+            // Nothing downstream trusts a partial statement: an output list, a
+            // closure, and a provenance line are each accepted only in an
+            // exact shape `crate::hermetic_store_resolution` checks, so a
+            // truncated one is refused there rather than believed here.
+            #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+            let _ = stream.read_to_end(&mut said);
+            said
+        });
+
+        let ended = self.wait(&mut child);
+        // The tool and everything it started are gone by now in the overdue
+        // case, and ended on their own in every other, so the write end of the
+        // pipe is closed and this read has reached its end.
+        let said = reading.join().unwrap_or_default();
+        let status = match ended {
+            None => NixStatus::Overdue(self.ceiling),
+            Some(ended) if ended.success() => NixStatus::Succeeded,
+            Some(ended) => ended
                 .code()
-                .map_or(NixStatus::Interrupted, NixStatus::Failed)
+                .map_or(NixStatus::Interrupted, NixStatus::Failed),
         };
-        Ok(NixAnswer::new(
-            status,
-            String::from_utf8_lossy(&produced.stdout),
-        ))
+        Ok(NixAnswer::new(status, String::from_utf8_lossy(&said)))
     }
+}
+
+impl HostInstallation<'_> {
+    /// Waits for `child` until it ends or the ceiling is reached, and says how
+    /// it ended — or nothing at all, which is the ceiling having ended it.
+    ///
+    /// A wait that cannot be answered is read as "not yet", so the ceiling
+    /// remains the one thing that always ends this loop.
+    fn wait(&self, child: &mut Child) -> Option<std::process::ExitStatus> {
+        let deadline = Instant::now() + self.ceiling;
+        loop {
+            if let Some(ended) = child.try_wait().ok().flatten() {
+                return Some(ended);
+            }
+            if Instant::now() >= deadline {
+                terminate_group(child);
+                // The direct child is reaped so the ceiling leaves no zombie;
+                // the rest of its group is already unreachable from here.
+                drop(child.wait());
+                return None;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+}
+
+/// Kills everything the invocation started.
+///
+/// Addressed to the negated group identifier rather than to the child, because
+/// `nix` shells out and a fetcher left behind would outlive the ceiling that
+/// ended its parent — and would hold the standard-error-free pipe this
+/// transport is still reading.
+fn terminate_group(child: &Child) {
+    // A process identifier always fits a signed integer on Linux, where
+    // pid_max is bounded far below `i32::MAX`, so this is a total conversion
+    // rather than a case that could be taken.
+    let group = i32::try_from(child.id()).unwrap_or(i32::MAX);
+    // A group whose last member ended between the deadline and this signal is
+    // an ordinary race, not a fault: the wait below reaps the child either
+    // way, and there is no second thing to try.
+    let _ = nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(-group),
+        nix::sys::signal::Signal::SIGKILL,
+    );
 }
 
 #[cfg(test)]
@@ -997,6 +1137,91 @@ mod tests {
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
         assert_eq!(answered.status(), NixStatus::Interrupted);
+    }
+
+    /// A tool that is still running at its ceiling is ended there, with
+    /// everything it started, and is reported as overdue rather than as a
+    /// refusal or a signal.
+    ///
+    /// The child forks a heartbeat away from itself before hanging, so what is
+    /// measured is a real process group really being ended: a kill addressed
+    /// to the tool alone would leave the fetcher a real `nix` shells out to
+    /// running, holding the pipe this transport reads. And the answer keeps
+    /// what the tool managed to print before the ceiling, because a partial
+    /// statement is still evidence an operator may read.
+    #[test]
+    fn a_tool_still_running_at_its_ceiling_is_ended_with_everything_it_started() {
+        let root = temporary();
+        let beats = root.path().join("beats");
+        let nix = installation(
+            root.path(),
+            &format!(
+                "echo early\n( while : ; do printf x >> {beats} ; sleep 0.02 ; done ) &\nsleep 300",
+                beats = beats.display()
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_millis(300));
+
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran, and ran too long");
+        assert_eq!(
+            answered.status(),
+            NixStatus::Overdue(Duration::from_millis(300)),
+            "an ended-at-the-ceiling tool is neither a refusal nor a signal somebody sent"
+        );
+        assert_eq!(
+            answered.stdout().trim(),
+            "early",
+            "what the tool said before the ceiling survives it"
+        );
+
+        let at_kill = fs::read(&beats).expect("the fork really ran").len();
+        assert!(at_kill > 0, "the forked child must have been running");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            fs::read(&beats).expect("the file outlives the group").len(),
+            at_kill,
+            "the whole process group stops dead at the ceiling and never resumes"
+        );
+    }
+
+    /// A tool printing more than a pipe holds still ends, and everything it
+    /// printed is read.
+    ///
+    /// This is the shape a real `nix-store --query --requisites` has on a
+    /// large closure, and it is why the standard output is read while the tool
+    /// runs rather than after it ends: a transport that drained afterwards
+    /// would stop the tool at a full pipe and then end it as overdue, which
+    /// would be a hang this transport invented.
+    #[test]
+    fn a_tool_that_outprints_a_pipe_buffer_still_ends_and_is_read_entire() {
+        const LINES: usize = 20_000;
+
+        let root = temporary();
+        let nix = installation(
+            root.path(),
+            &format!(
+                "i=0\nwhile [ $i -lt {LINES} ]; do echo /nix/store/member-$i; i=$((i+1)); done"
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(60));
+
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(
+                NixTool::NixStore,
+                &["--query", "--requisites", "/nix/store/aaa-env"],
+            ))
+            .expect("the tool ran");
+        assert_eq!(answered.status(), NixStatus::Succeeded);
+        assert_eq!(answered.stdout().lines().count(), LINES);
+        assert!(answered.stdout().ends_with("/nix/store/member-19999\n"));
     }
 
     /// A located executable that will not start, and a host with no

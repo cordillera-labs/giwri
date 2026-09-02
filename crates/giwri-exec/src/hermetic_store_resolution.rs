@@ -77,17 +77,21 @@
 //! one. What an operator does with `nix_installable_unrealized` is run the
 //! rendered command, which is exact.
 //!
-//! # An interrupted tool decided nothing
+//! # An interrupted tool decided nothing, and neither did an overdue one
 //!
-//! Every invocation goes through [`ask`], which keeps three answers apart: the
-//! tooling could not be run, the tool ran and refused, and the tool was
-//! terminated by a signal. The third is [`INTERRUPTED`] rather than an
-//! ordinary failure, because an interrupted realization is unfinished provider
-//! work. N0 measured the recovery: an ordinary replay of the identical locked
-//! installable converged on the identical output path with no reconciliation
-//! step. Either way it is provider-resolution ambiguity — Summon
-//! `ambiguous_retry` has no jurisdiction over it, and cannot acquire one,
-//! because no Waking exists for a resolution with no successful result.
+//! Every invocation goes through [`ask`], which keeps four answers apart: the
+//! tooling could not be run, the tool ran and refused, the tool was terminated
+//! by a signal, and the tool was still running at the transport's ceiling and
+//! was ended there. The last two are [`INTERRUPTED`] and [`OVERDUE`] rather
+//! than an ordinary failure, because neither realization finished: one was
+//! ended by somebody else, the other by this engine declining to wait past
+//! `crate::hermetic_store_tooling`'s stated ceiling. N0 measured the recovery
+//! for the first: an ordinary replay of the identical locked installable
+//! converged on the identical output path with no reconciliation step, and an
+//! overdue invocation replays by the same ordinary path. Either way it is
+//! provider-resolution ambiguity — Summon `ambiguous_retry` has no
+//! jurisdiction over it, and cannot acquire one, because no Waking exists for
+//! a resolution with no successful result.
 //!
 //! # What this slice deliberately does not do
 //!
@@ -124,6 +128,15 @@ pub(crate) const UNREALIZED: &str = "nix_installable_unrealized";
 /// A tool was terminated by a signal. It refused nothing; its work is
 /// unfinished.
 pub(crate) const INTERRUPTED: &str = "nix_realization_interrupted";
+
+/// A tool was still running at the transport's ceiling and was ended there. It
+/// refused nothing either, and it was GIWRI that ended it.
+///
+/// Distinct from [`INTERRUPTED`] on purpose: a signal is somebody else's
+/// decision about this executor, while an overdue invocation is this engine
+/// declining to wait forever, and the two ask an operator to look at different
+/// things.
+pub(crate) const OVERDUE: &str = "nix_realization_overdue";
 
 /// Nix realized something other than exactly one output.
 pub(crate) const AMBIGUOUS_OUTPUT: &str = "nix_output_ambiguous";
@@ -282,6 +295,14 @@ fn ask(
         NixStatus::Interrupted => Err(Unrealized::new(
             INTERRUPTED,
             format!("`{invocation}` was terminated by a signal and decided nothing"),
+        )),
+        NixStatus::Overdue(ceiling) => Err(Unrealized::new(
+            OVERDUE,
+            format!(
+                "`{invocation}` was still running after {} seconds and was ended, so it decided \
+                 nothing",
+                ceiling.as_secs()
+            ),
         )),
         NixStatus::Failed(code) => Err(Unrealized::new(
             refused,

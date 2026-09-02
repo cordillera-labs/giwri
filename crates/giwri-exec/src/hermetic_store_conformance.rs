@@ -28,8 +28,8 @@ use crate::hermetic_store_fixture::{
     FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix, authorized_waking,
 };
 use crate::hermetic_store_resolution::{
-    AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, PROVENANCE_UNSTATED, TOOLING_UNAVAILABLE,
-    UNREALIZED,
+    AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, OVERDUE, PROVENANCE_UNSTATED,
+    TOOLING_UNAVAILABLE, UNREALIZED,
 };
 use crate::hermetic_store_tooling::{
     HostNix, NixInvocation, NixOrigin, NixSearch, NixTool, NixTooling,
@@ -576,6 +576,89 @@ fn an_interrupted_resolution_is_provider_ambiguity_and_never_summon_retry() {
     assert!(
         recorded(&RealizationFacts::of(first.realization()))
             .contains(&output.display().to_string())
+    );
+}
+
+/// A realization the transport ended at its ceiling is provider-resolution
+/// trouble in its own vocabulary, and replays like any other unfinished
+/// provider work.
+///
+/// The distinction the code carries is the one an operator acts on: a signal
+/// is somebody else's decision about this executor, while an overdue
+/// invocation is GIWRI declining to wait past
+/// `crate::hermetic_store_tooling`'s stated ceiling — a stalled substituter, a
+/// fetch that never completes. Neither decided anything about the installable,
+/// so neither is an ordinary refusal; both record a failed result, authorize
+/// no Waking, and prove no payload ran. The ceiling mechanism itself is
+/// measured against a real hung child in
+/// `crate::hermetic_store_tooling::tests`; what is measured here is what the
+/// engine makes of one.
+#[test]
+fn an_overdue_realization_is_provider_trouble_and_replays_ordinarily() {
+    let nix = Arc::new(ScriptedNix::start());
+    let (content, records) = stores();
+    let graph = graph();
+    let provider = provider(&nix);
+
+    nix.overdue();
+    let failure = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &request(&graph),
+        ClockQuality::Synchronized,
+    )
+    .expect_err("the tool never finished");
+    let rendered = failure.to_string();
+    assert!(
+        rendered.contains(OVERDUE) && !rendered.contains(INTERRUPTED),
+        "a tool GIWRI ended is not a tool somebody signalled: {rendered}"
+    );
+
+    let operations = provider_operations(&content, &records).expect("recorded history reads");
+    assert_eq!(operations.len(), 1);
+    assert!(matches!(
+        operations[0].state(),
+        ProviderOperationState::Failed { .. }
+    ));
+    assert!(!operations[0].state().authorizes_waking());
+    assert!(
+        !operations[0].state().proves_payload_ran(),
+        "an invocation that decided nothing proves no workflow payload ran, so no Summon's \
+         ambiguous_retry policy is consulted at all"
+    );
+
+    // The durable detail is GIWRI's own words: the invocation it built, and
+    // the ceiling that invocation outlasted.
+    let refusal = refusal_of(operations[0].state()).expect("the operation refused");
+    assert_eq!(refusal.code(), &name(OVERDUE));
+    let detail = refusal
+        .provenance()
+        .get(&name("detail"))
+        .expect("a stated detail")
+        .to_string();
+    assert!(
+        detail.contains("nix build --no-link")
+            && detail.contains(INSTALLABLE)
+            && detail.contains("still running after 3600 seconds"),
+        "a refusal names the invocation and the ceiling it outlasted: {detail}"
+    );
+
+    // And the recovery: nothing about an overdue invocation needs
+    // reconciling, so the same installable realizes by the ordinary path.
+    let output = nix.realizing("aaa-env", 2);
+    let replayed = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &request(&graph),
+        ClockQuality::Synchronized,
+    )
+    .expect("the unfinished work replays");
+    assert!(
+        recorded(&RealizationFacts::of(replayed.realization()))
+            .contains(&output.display().to_string()),
+        "the replay realizes the ordinary way, with nothing to reconcile"
     );
 }
 

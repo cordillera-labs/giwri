@@ -36,6 +36,14 @@ ocirender.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 
+# The Nix provider adapter runs its composed tooling under a wall-clock
+# ceiling, and a hung realization is ended by signalling the tool's whole
+# process group rather than only the tool — `nix` shells out, and a fetcher
+# left behind would outlive the ceiling. That signal is the one thing this
+# crate needs from the platform; the crate is already in the dependency graph
+# `giwri-sandbox` pulls in, so naming it here adds none.
+nix = { workspace = true, features = ["signal"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 

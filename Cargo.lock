@@ -836,6 +836,7 @@ dependencies = [
  "giwri-definition",
  "giwri-sandbox",
  "giwri-store",
+ "nix",
  "oci-client",
  "ocirender",
  "serde_json",
