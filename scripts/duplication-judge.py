@@ -6,6 +6,15 @@ so every outcome is exercisable from a hand-written report over a scratch source
 tree (see ``scripts/duplication.test.sh``). ``scripts/duplication.sh`` is the
 wrapper that produces the report and calls this.
 
+Python, deliberately: the scanner is where the work is and it is already
+compiled (jscpd 5's Rust engine); this stage is file classification and
+arithmetic over a few hundred clones, finished in milliseconds. Python is the
+repository's accepted shape for dev tooling that is not performance-bottlenecked
+— ``scripts/complexity.sh`` set the precedent — and a Rust judge would be a
+whole crate (build, deny policy, compile time inside the check) for ~200 lines
+of decisions. If the check ever earns blocking authority, that is the moment to
+revisit the trade.
+
 Two lines rather than one. The **ceiling** fails the check. The **baseline**
 recorded in ``scripts/duplication-baseline.json`` is the second line: any rise
 is warned about even far under the ceiling, so copy-paste creep is a sequence of
@@ -212,6 +221,16 @@ class SourceTree:
         The denominator is production lines rather than every scanned line: a
         whole-tree denominator would let fixture growth quietly dilute the
         production number and loosen the ratchet.
+
+        Counted by walking ``SOURCE_ROOT``, because the report cannot answer
+        this. jscpd 5's base JSON is aggregate-only by design — its default
+        schema stayed lean and v4-compatible, and ``statistics.total.sources``
+        is a bare file count. Per-file statistics do exist behind the opt-in
+        ``--summary`` flag (an additive ``summary`` key), but that listing is
+        capped at ``--summary-top`` entries rather than guaranteed complete,
+        and it cannot tell test lines from production lines anyway — the
+        classification above needs the files open regardless. An exact walk
+        over sources already in hand costs milliseconds and depends on nothing.
         """
         total = 0
         for name, content in self.lines.items():
