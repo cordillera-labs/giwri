@@ -19,12 +19,22 @@
 //!
 //! GIWRI holds no Nix credential and has nowhere to put one: the provider
 //! composes two command-line tools and passes them no authentication of any
-//! kind. What a host with a private substituter states instead is
-//! account-local configuration — a netrc, a token setting — read by `nix`
-//! itself out of the home directory `crate::hermetic_store_tooling` passes on
-//! deliberately. That pass is correct and is the acquisition authority
+//! kind. What a host with a private substituter states instead is Nix's own
+//! configuration — a netrc, an `access-tokens` setting — and Nix reads it
+//! from two places. A Nix host was measured on 2026-09-02, on a multi-user
+//! daemon installation of 2.35.2: `netrc-file` resolved to `/etc/nix/netrc`
+//! under every home it was asked under, which is a system-wide path no
+//! variable moves and nothing GIWRI passes can reach at all. The other place
+//! is the invoking account's own `$HOME/.config/nix/nix.conf`, which is
+//! reached through the home directory `crate::hermetic_store_tooling` passes
+//! on deliberately, and which may itself state where a netrc or a token is.
+//!
+//! That pass is correct, and it is the acquisition authority
 //! `docs/runtime-environment-and-secret-semantics.md` §8.1 describes: the
-//! engine side of a resolution may hold what the resolution needs.
+//! engine side of a resolution may hold what the resolution needs. The
+//! account-home channel is the one this specimen models, because it is the
+//! only one of the two that anything GIWRI states can influence, and so the
+//! only one whose containment is GIWRI's to prove.
 //!
 //! So the law this file measures is not that the channel is closed to Nix. It
 //! is that the channel stops at Nix:
