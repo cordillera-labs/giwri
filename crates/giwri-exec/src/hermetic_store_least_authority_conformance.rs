@@ -1,0 +1,779 @@
+//! The M2.3 N6 least-authority conformance specimen: the agent/test/publish
+//! separation, repeated over Nix-sourced Runtimes realized into a real store.
+//!
+//! `agent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md` §11 asks this
+//! slice to repeat under Nix what
+//! `crate::hermetic_least_authority_conformance` measured under OCI, and to
+//! add the one thing that is Nix's own: the credentials a private binary cache
+//! is reached with. Both providers are asked the same question — *can anything
+//! the engine used to acquire a realization be seen from inside the Waking
+//! that runs on it* — and each answers it in the vocabulary of its own
+//! ecosystem.
+//!
+//! ```text
+//! OCI     a registry login this adapter holds and passes per call
+//! Nix     the invoking account's own configuration, read by the nix child
+//! ```
+//!
+//! # Where a Nix cache credential actually lives
+//!
+//! GIWRI holds no Nix credential and has nowhere to put one: the provider
+//! composes two command-line tools and passes them no authentication of any
+//! kind. What a host with a private substituter states instead is
+//! account-local configuration — a netrc, a token setting — read by `nix`
+//! itself out of the home directory `crate::hermetic_store_tooling` passes on
+//! deliberately. That pass is correct and is the acquisition authority
+//! `docs/runtime-environment-and-secret-semantics.md` §8.1 describes: the
+//! engine side of a resolution may hold what the resolution needs.
+//!
+//! So the law this file measures is not that the channel is closed to Nix. It
+//! is that the channel stops at Nix:
+//!
+//! > **A credential the engine's Nix reached a substituter with must be
+//! > absent from every payload surface, every durable record, and every
+//! > projected path — while remaining reachable by the child that needs it.**
+//!
+//! Both halves are measured together in
+//! [`cache_credentials_the_nix_child_really_read_reach_no_payload_surface`],
+//! because either alone would be misleading: a credential nothing ever read
+//! proves no containment, and containment nothing ever tested for proves no
+//! reachability.
+//!
+//! # What is already proven, and is not repeated here
+//!
+//! N3 and N4 landed most of §11's surface, and this specimen points at those
+//! measurements rather than restating them:
+//!
+//! - the payload's environment is exactly the realized output's `bin` plus the
+//!   authored `env`, with no ambient engine variable and neither of the two
+//!   this process passes to Nix
+//!   (`crate::hermetic_store_conformance`'s
+//!   `no_ambient_engine_environment_reaches_a_nix_backed_payload`);
+//! - a delivered secret reaches the payload and no durable byte of the
+//!   realization (that module's
+//!   `a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realization`);
+//! - provider acquisition network grants a payload nothing (its
+//!   `provider_acquisition_network_is_independent_of_the_payloads_network_authority`);
+//! - the userspace is the stated closure, member by member, and never a bind
+//!   of the store (its
+//!   `every_closure_member_projects_read_only_at_its_own_native_store_path`),
+//!   which a real mount namespace then enforces in
+//!   `crates/giwri-sandbox/tests/kernel_isolation.rs`'s
+//!   `unrelated_store_paths_and_host_userspace_are_absent_from_the_private_root`.
+//!
+//! What N6 adds is the composition of all of it: three Runtimes at once, each
+//! carrying its own authority and no other's, and an engine whose store, whose
+//! private records, and whose account configuration are all real and all
+//! absent from what a payload would run under.
+//!
+//! # What this specimen deliberately does not claim
+//!
+//! Everything here is measured at the specification level, exactly as its OCI
+//! counterpart is: it proves what a Waking's [`giwri_sandbox::SandboxSpec`]
+//! would carry, not that a kernel enforces it. The kernel half lives in
+//! `crates/giwri-sandbox/tests`, which measures the same delivery and
+//! projection shapes against a real mount namespace. And as every specimen in
+//! this lineage states: a process that legitimately receives a credential may
+//! still leak it by its own means, and nothing here claims otherwise.
+
+use crate::hermetic_provider::{NixRuntimeProvider, tests::authority_for, tests::graph as ritual};
+use crate::hermetic_store_fixture::ScriptedNix;
+use crate::hermetic_store_tooling::{HostNix, NixEnvironment, NixSearch};
+use crate::process_environment::EffectiveEnvironment;
+use crate::runtime_fixture::{name, provider_default, spec_delivering, spec_for};
+use crate::runtime_realization::{RealizationFacts, RuntimeProvider, RuntimeRealization};
+use crate::runtime_resolution::{ResolutionRequest, resolve_runtime};
+use crate::secret_resolution::{
+    SecretAuthority, SecretSource, SecretUnresolved, SecretValue, deliver_secrets_into_sandbox,
+    resolve_runtime_secrets,
+};
+use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
+use giwri_definition::{Name, ValidatedRitual, effective_runtime};
+use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
+use giwri_store::{
+    ContentStore, LocalObjectStore, MemoryRecordRegistry, PhysicalObjectStore, RecordRegistry,
+    RecordTransaction,
+};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The authored installable every Runtime in this specimen declares. Carried,
+/// never interpreted, exactly as N2 froze it.
+const INSTALLABLE: &str = "./runtime#offline";
+
+/// The credential only the `agent` Runtime declares.
+const MODEL_CREDENTIAL: &str = "specimen-MODELMARKER-c0ffee1";
+
+/// The credential only the `publish` Runtime declares.
+const PUBLISH_CREDENTIAL: &str = "specimen-PUBLISHMARKER-d0cked2";
+
+/// A real store sits beneath no GIWRI facility, and a fixture store that did
+/// would be refused by `SandboxSpec::validate` before anything composed —
+/// correctly, and for a reason that has nothing to do with authority. Every
+/// store in this file is therefore grounded where `/nix/store` is: outside
+/// `/tmp`.
+const STORE_GROUND: &str = "/var/tmp";
+
+/// The engine-private vault, holding **both** credentials.
+///
+/// That it holds both is the whole point: a Runtime that declares no reference
+/// to one is never even asked for it, so its absence downstream is separation
+/// rather than an empty vault.
+#[derive(Debug)]
+struct Vault {
+    held: BTreeMap<Name, String>,
+}
+
+impl Vault {
+    fn holding_everything() -> Self {
+        Self {
+            held: BTreeMap::from([
+                (name("model-service"), MODEL_CREDENTIAL.to_owned()),
+                (name("publish-token"), PUBLISH_CREDENTIAL.to_owned()),
+            ]),
+        }
+    }
+}
+
+impl SecretSource for Vault {
+    fn class(&self) -> &'static str {
+        "specimen-nix-least-authority-vault"
+    }
+
+    fn resolve(
+        &self,
+        authority: &SecretAuthority,
+        reference: &Name,
+    ) -> Result<SecretValue, SecretUnresolved> {
+        let _ = authority.waking();
+        self.held
+            .get(reference)
+            .map_or(Err(SecretUnresolved::Unconfigured), |held| {
+                Ok(SecretValue::new(held.clone()))
+            })
+    }
+}
+
+/// §11's graph, Nix-shaped: the three Runtimes
+/// `docs/runtime-environment-and-secret-semantics.md` §12 separates, all
+/// realized from one installable, differing only in the authority they carry.
+fn separated_graph() -> ValidatedRitual {
+    ritual(&format!(
+        "giwri_schema = \"0.2.4\"\n\
+         [ritual]\nname = \"nix-least-authority\"\ndefault-runtime = \"offline-test\"\n\
+         entries = [\"agent\", \"offline-test\", \"publish\"]\n\
+         [ritual.runtime.agent]\n\
+         source = {{ nix = \"{INSTALLABLE}\" }}\ncapabilities = [\"network\"]\n\
+         env = {{ SPECIMEN_RUNTIME = \"agent\" }}\n\
+         secrets = [{{ ref = \"model-service\", env = \"MODEL_API_KEY\" }}]\n\
+         [ritual.runtime.offline-test]\n\
+         source = {{ nix = \"{INSTALLABLE}\" }}\ncapabilities = []\n\
+         env = {{ SPECIMEN_RUNTIME = \"offline-test\" }}\n\
+         [ritual.runtime.publish]\n\
+         source = {{ nix = \"{INSTALLABLE}\" }}\ncapabilities = [\"network\"]\n\
+         env = {{ SPECIMEN_RUNTIME = \"publish\" }}\n\
+         secrets = [{{ ref = \"publish-token\", file = \"publish-token\" }}]\n\
+         [ritual.summon.agent]\nruntime = \"agent\"\ncommand = [\"tool\"]\n\
+         [ritual.summon.offline-test]\nruntime = \"offline-test\"\ncommand = [\"tool\"]\n\
+         [ritual.summon.publish]\nruntime = \"publish\"\ncommand = [\"tool\"]\n"
+    ))
+}
+
+/// The durable authority a fresh Waking-domain admission grants: a real
+/// preserved object and a real registry admission, which is the cheapest
+/// `SecretAuthority` that is still an honest one.
+fn authorized_waking<P: PhysicalObjectStore, R: RecordRegistry>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> SecretAuthority {
+    let waking = RecordId::generate(RecordKind::Waking);
+    let preserved = content
+        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
+        .expect("an available store");
+    let mut transaction = registry.begin().expect("an open registry");
+    transaction
+        .admit(waking, preserved)
+        .expect("a fresh identity");
+    let admitted = transaction.finalize().expect("the admission is durable");
+    SecretAuthority::granted(&admitted, waking)
+}
+
+/// The exact `SandboxSpec` a Waking of `summon_name` would run under, over a
+/// realization this provider produced and the secrets this vault answers for.
+fn spec_of<P: PhysicalObjectStore, R: RecordRegistry>(
+    content: &ContentStore<P>,
+    registry: &R,
+    provider: &NixRuntimeProvider,
+    graph: &ValidatedRitual,
+    summon_name: &Name,
+    root: &Path,
+    vault: &Vault,
+) -> SandboxSpec {
+    let runtime = effective_runtime(graph, summon_name).expect("declared Summon");
+    let realization = provider
+        .realize(&authority_for(provider, graph, summon_name))
+        .expect("the installable realizes");
+    let environment =
+        EffectiveEnvironment::compose(&provider_default(&realization), &runtime.definition().env);
+    let delivered = deliver_secrets_into_sandbox(
+        resolve_runtime_secrets(&authorized_waking(content, registry), runtime, vault)
+            .expect("the vault answers every reference this Runtime declares"),
+    )
+    .expect("every declared file name has an in-sandbox spelling");
+    let environment = environment.telling_secret_paths(
+        delivered
+            .paths()
+            .iter()
+            .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
+    );
+    spec_delivering(
+        graph,
+        summon_name,
+        root,
+        &realization,
+        &environment,
+        delivered.delivery().clone(),
+    )
+}
+
+/// A provider composing `nix`, over the store that fixture realizes into.
+fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
+    NixRuntimeProvider::composing(Box::new(Arc::clone(nix)), nix.store().to_path_buf())
+}
+
+fn workspace() -> tempfile::TempDir {
+    tempfile::tempdir().expect("a temporary directory")
+}
+
+/// §11's central claim, over a store-shaped realization: each Runtime's
+/// specification carries exactly its own declared secrets and network
+/// authority, and never another Runtime's.
+#[test]
+fn each_runtimes_specification_carries_only_its_own_secrets_and_network_authority() {
+    let nix = Arc::new(ScriptedNix::stored_beneath(Path::new(STORE_GROUND)));
+    nix.realizing("aaa-env", 2);
+    let graph = separated_graph();
+    let provider = provider(&nix);
+    let engine = workspace();
+    let content = ContentStore::new(
+        LocalObjectStore::create(&engine.path().join("content")).expect("a writable engine root"),
+    );
+    let registry = MemoryRecordRegistry::new();
+    let vault = Vault::holding_everything();
+
+    let composed = |summon: &str| {
+        spec_of(
+            &content,
+            &registry,
+            &provider,
+            &graph,
+            &name(summon),
+            &engine.path().join(summon),
+            &vault,
+        )
+    };
+    let agent = composed("agent");
+    let offline = composed("offline-test");
+    let publish = composed("publish");
+
+    // Ambient process authority: exactly what each Runtime declared.
+    assert_eq!(agent.network(), NetworkAuthority::Granted);
+    assert_eq!(offline.network(), NetworkAuthority::Denied);
+    assert_eq!(publish.network(), NetworkAuthority::Granted);
+
+    // agent: the model-service credential, delivered by environment, and
+    // nothing else — no file, and no publishing credential under any name.
+    assert!(agent.secrets().files().is_empty());
+    assert_eq!(
+        agent
+            .secrets()
+            .environment()
+            .get("MODEL_API_KEY")
+            .expect("agent's own declared secret is delivered")
+            .expose_for_delivery(),
+        MODEL_CREDENTIAL
+    );
+    assert!(
+        !agent
+            .secrets()
+            .environment()
+            .values()
+            .any(|value| value.expose_for_delivery() == PUBLISH_CREDENTIAL),
+        "the agent never receives the publishing credential under any name"
+    );
+
+    // offline-test: declares nothing, receives nothing.
+    assert!(
+        offline.secrets().is_empty(),
+        "a Runtime that declares nothing is delivered nothing"
+    );
+
+    // publish: the publishing credential, delivered by file, and no model
+    // credential under any name.
+    assert!(publish.secrets().environment().is_empty());
+    assert_eq!(
+        publish
+            .secrets()
+            .files()
+            .get("publish-token")
+            .expect("publish's own declared secret is delivered")
+            .expose_for_delivery(),
+        PUBLISH_CREDENTIAL
+    );
+    assert!(
+        !publish
+            .secrets()
+            .files()
+            .values()
+            .any(|value| value.expose_for_delivery() == MODEL_CREDENTIAL),
+        "the publisher never receives the model credential under any name"
+    );
+
+    // The non-secret told environment names where a file secret landed, and
+    // only for the Runtime that declared one.
+    assert!(
+        !agent
+            .environment()
+            .contains_key("GIWRI_SECRET_FILE_PUBLISH_TOKEN")
+    );
+    assert!(
+        publish
+            .environment()
+            .contains_key("GIWRI_SECRET_FILE_PUBLISH_TOKEN")
+    );
+
+    // And each payload is told its own authored `env` over one shared
+    // provider contribution: the separation under measurement is authority,
+    // not realization.
+    for (spec, declared) in [
+        (&agent, "agent"),
+        (&offline, "offline-test"),
+        (&publish, "publish"),
+    ] {
+        assert_eq!(
+            spec.environment().get("SPECIMEN_RUNTIME"),
+            Some(&declared.to_owned())
+        );
+    }
+    assert!(!agent.runtime().is_empty());
+    assert_eq!(targets(&agent), targets(&offline));
+    assert_eq!(targets(&agent), targets(&publish));
+}
+
+/// Where a specification projects a realization from, in order.
+fn targets(spec: &SandboxSpec) -> Vec<&Path> {
+    spec.runtime()
+        .iter()
+        .map(RuntimeProjection::target)
+        .collect()
+}
+
+/// An engine whose Nix reaches a private substituter the way a real host
+/// does: with a credential stated in the invoking account's own configuration,
+/// which the child reads and GIWRI never touches.
+struct AuthenticatedHost {
+    /// The engine's own root: its content store, its tooling, and the account
+    /// home it passes on.
+    engine: tempfile::TempDir,
+    /// The store the realization lands in. Held so it outlives the provider.
+    store: tempfile::TempDir,
+    /// The account home the credential is stated beneath.
+    home: PathBuf,
+    /// What the child recorded having read.
+    witness: PathBuf,
+    /// The realized output path.
+    output: PathBuf,
+    provider: NixRuntimeProvider,
+}
+
+impl AuthenticatedHost {
+    /// A host whose netrc states `credential`, whose store already holds the
+    /// realization its Nix will print, and whose provider reaches both through
+    /// the real process transport.
+    fn stating(credential: &str) -> Self {
+        let engine = workspace();
+        let home = engine.path().join("account-home");
+        let configuration = home.join(".config").join("nix");
+        std::fs::create_dir_all(&configuration).expect("a writable account configuration");
+        std::fs::write(configuration.join("netrc"), netrc(credential))
+            .expect("a stated cache credential");
+
+        let store = tempfile::Builder::new()
+            .prefix("giwri-nix-store")
+            .tempdir_in(STORE_GROUND)
+            .expect("a temporary store");
+        let output = store.path().join("aaa-env");
+        let member = store.path().join("aaa-env-dependency-0");
+        std::fs::create_dir_all(output.join("bin")).expect("a realized executable environment");
+        std::fs::create_dir_all(&member).expect("a closure member in the store");
+
+        let witness = engine.path().join("what-nix-read");
+        let nix = installation(&engine.path().join("tooling"), &witness, &output, &member);
+        let provider = NixRuntimeProvider::composing(
+            Box::new(
+                HostNix::searching(NixSearch::new(Some(nix), Vec::new())).passing(
+                    NixEnvironment::passing(vec![(
+                        "HOME".to_owned(),
+                        OsString::from(home.display().to_string()),
+                    )]),
+                ),
+            ),
+            store.path().to_path_buf(),
+        );
+        Self {
+            engine,
+            store,
+            home,
+            witness,
+            output,
+            provider,
+        }
+    }
+
+    /// What the child read out of the account configuration, if anything.
+    fn what_nix_read(&self) -> String {
+        std::fs::read_to_string(&self.witness).expect("the child wrote what it read")
+    }
+}
+
+/// One private substituter's credential, as a host states it.
+fn netrc(credential: &str) -> String {
+    format!("machine cache.example.test login giwri password {credential}\n")
+}
+
+/// §11's Nix-shaped claim: a credential the engine's `nix` really read, out of
+/// the account configuration this process passes on, reaches no payload
+/// surface, no durable record, and no projected path.
+///
+/// The fake Nix here is a real executable spawned through the real transport
+/// ([`HostNix`]), so `HOME` really is passed to a real child and the child
+/// really does read a netrc out of it — which is the acquisition-authority
+/// half. Everything downstream is then composed by the production path, and
+/// scanned.
+#[test]
+fn cache_credentials_the_nix_child_really_read_reach_no_payload_surface() {
+    const CACHE_CREDENTIAL: &str = "specimen-CACHESECRET-4b19af";
+
+    let host = AuthenticatedHost::stating(CACHE_CREDENTIAL);
+    let graph = separated_graph();
+    let summon_name = name("agent");
+    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let content = ContentStore::new(
+        LocalObjectStore::create(&host.engine.path().join("content"))
+            .expect("a writable engine root"),
+    );
+    let registry = MemoryRecordRegistry::new();
+
+    let obtained = resolve_runtime(
+        &content,
+        &registry,
+        &host.provider,
+        &ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        ),
+        ClockQuality::Synchronized,
+    )
+    .expect("the installable realizes");
+
+    // The acquisition half: the child really did reach the credential, so what
+    // follows is containment rather than an absent channel.
+    assert_eq!(
+        host.what_nix_read(),
+        netrc(CACHE_CREDENTIAL),
+        "the nix child reads the account's own cache credential, which is its acquisition \
+         authority"
+    );
+
+    let realization = obtained.realization();
+    let environment =
+        EffectiveEnvironment::compose(&provider_default(realization), &runtime.definition().env);
+    let spec = spec_for(
+        &graph,
+        &summon_name,
+        &host.engine.path().join("waking"),
+        realization,
+        &environment,
+    );
+
+    // The payload is told the composed environment, entire: no `HOME`, and so
+    // nothing that could lead to the file the credential is stated in.
+    assert_eq!(
+        spec.environment(),
+        &BTreeMap::from([
+            (
+                "PATH".to_owned(),
+                host.output.join("bin").display().to_string()
+            ),
+            ("SPECIMEN_RUNTIME".to_owned(), "agent".to_owned()),
+        ])
+    );
+
+    let held = host.home.display().to_string();
+    let scan = |what: &str, rendered: &str| {
+        assert!(
+            !rendered.contains(CACHE_CREDENTIAL),
+            "{what} holds the cache credential"
+        );
+        assert!(
+            !rendered.contains(&held),
+            "{what} names the account home the credential is stated in"
+        );
+    };
+
+    scan("the composed SandboxSpec", &format!("{spec:?}"));
+    scan(
+        "the realization's provenance",
+        &format!("{:?}", realization.provenance()),
+    );
+    scan(
+        "what a durable result records",
+        &format!("{:?}", RealizationFacts::of(realization)),
+    );
+    scan(
+        "the composed environment's provenance",
+        &format!("{:?}", environment.provenance()),
+    );
+    for projection in spec.runtime() {
+        scan(
+            "a projected path",
+            &projection.source().display().to_string(),
+        );
+        scan(
+            "a projected path",
+            &projection.target().display().to_string(),
+        );
+    }
+    scan_tree(&host.engine.path().join("content"), &scan);
+
+    // The store outlived the whole composition, which is what made every path
+    // above a real one rather than a name.
+    assert!(host.store.path().is_dir());
+}
+
+/// An executable pair that answers the four invocations of the frozen V1
+/// command surface the way this host's Nix would, reading the account's own
+/// cache credential on the way — and recording, in `witness`, exactly what it
+/// read.
+///
+/// A private substituter is reached with an account-local credential rather
+/// than with anything GIWRI passes, so this is what a real acquisition against
+/// one looks like from the engine's side.
+fn installation(root: &Path, witness: &Path, output: &Path, member: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::create_dir_all(root).expect("a tool directory");
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+         build)\n\
+           if [ -r \"$HOME/.config/nix/netrc\" ]\n\
+           then cat \"$HOME/.config/nix/netrc\" >> {witness}\n\
+           fi\n\
+           printf '%s\\n' {output}\n\
+           ;;\n\
+         --query) printf '%s\\n%s\\n' {member} {output} ;;\n\
+         config) printf 'x86_64-linux\\n' ;;\n\
+         --version) printf 'nix (Nix) 2.35.2\\n' ;;\n\
+         *) printf 'error: outside the V1 command surface\\n' >&2; exit 1 ;;\n\
+         esac\n\
+         exit 0\n",
+        witness = witness.display(),
+        output = output.display(),
+        member = member.display(),
+    );
+    for tool in ["nix", "nix-store"] {
+        let path = root.join(tool);
+        std::fs::write(&path, &script).expect("a tool");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable");
+    }
+    root.join("nix")
+}
+
+/// Applies `scan` to the bytes of every file beneath `root`, and fails on a
+/// tree it read nothing from: a scan that read nothing proves nothing.
+fn scan_tree(root: &Path, scan: &impl Fn(&str, &str)) {
+    let mut unread = vec![root.to_path_buf()];
+    let mut read = 0_usize;
+    while let Some(directory) = unread.pop() {
+        for entry in std::fs::read_dir(&directory).expect("a readable directory") {
+            let path = entry.expect("a readable entry").path();
+            if path.is_dir() {
+                unread.push(path);
+            } else {
+                let held = std::fs::read(&path).expect("a readable file");
+                scan(
+                    &format!("the durable file {}", path.display()),
+                    &String::from_utf8_lossy(&held),
+                );
+                read += 1;
+            }
+        }
+    }
+    assert!(
+        read > 0,
+        "the scan read nothing, so its silence proves nothing"
+    );
+}
+
+/// Nothing unrelated on this executor — not a neighbouring store path, not the
+/// store itself, not the engine's own private state, not the account home the
+/// cache credential is stated in — appears in what a Waking would run under.
+///
+/// N3 measured the projection law at the provider seam and
+/// `crates/giwri-sandbox/tests/kernel_isolation.rs` measured its kernel half
+/// against a real mount namespace. What this adds is the composed
+/// specification: a store holding a package this Runtime does not depend on,
+/// and an engine whose private directories are real, with the whole `SandboxSpec`
+/// scanned rather than only its projection list.
+#[test]
+fn the_specification_carries_no_unrelated_store_path_or_engine_private_location() {
+    let nix = Arc::new(ScriptedNix::stored_beneath(Path::new(STORE_GROUND)));
+    let output = nix.realizing("aaa-env", 1);
+    let unrelated = nix.store().join("zzz-unrelated-package");
+    std::fs::create_dir_all(unrelated.join("bin")).expect("a neighbour in the same store");
+    let graph = separated_graph();
+    let provider = provider(&nix);
+    let summon_name = name("offline-test");
+    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let engine = workspace();
+
+    let realization = provider
+        .realize(&authority_for(&provider, &graph, &summon_name))
+        .expect("the installable realizes");
+    let environment =
+        EffectiveEnvironment::compose(&provider_default(&realization), &runtime.definition().env);
+    let spec = spec_for(
+        &graph,
+        &summon_name,
+        &engine.path().join("waking"),
+        &realization,
+        &environment,
+    );
+
+    let projected = targets(&spec);
+    assert_eq!(
+        projected,
+        realization
+            .userspace()
+            .iter()
+            .map(crate::runtime_realization::UserspaceProjection::target)
+            .collect::<Vec<_>>(),
+        "the specification projects the realization's own userspace, unaltered"
+    );
+    assert!(
+        projected.contains(&output.as_path()),
+        "the realized output is projected"
+    );
+
+    // The neighbour is absent from the whole specification, not merely from
+    // the projection list: a payload that could name it could try to reach it.
+    let composed = format!("{spec:?}");
+    assert!(
+        !composed.contains(&unrelated.display().to_string()),
+        "a package this Runtime never depended on appears in what its payload would run under"
+    );
+    // And the store itself is projected nowhere. It is necessarily a prefix of
+    // every member's path, so this is a claim about targets rather than about
+    // the rendered specification: a bind of the store would carry every
+    // neighbour in at once, which is exactly the ambient host state this
+    // milestone exists to expose rather than inherit.
+    assert!(
+        !projected.contains(&nix.store()),
+        "a whole-store bind would carry every unrelated package on this executor into the Waking"
+    );
+
+    // The engine's own private state is not a Runtime's to see either, and the
+    // account home the cache credential of the specimen above is stated in is
+    // reachable from nothing here at all.
+    assert!(
+        !composed.contains(&engine.path().join("content").display().to_string()),
+        "engine-private storage appears in what a payload would run under"
+    );
+}
+
+/// Every actual credential-reaching usage found in the Nix adapter's own
+/// sources — never the modules' prose about why each channel is scrubbed,
+/// since that prose necessarily names the channels and a substring scan over
+/// it would fail on the very comment stating the law this checks.
+///
+/// The needles are the code shapes a reintroduction would have: a settings
+/// channel spelled as a string, an option override on the frozen command
+/// surface, and a reach into the invoking account's own directories. The
+/// account configuration is not GIWRI's to read; it is `nix`'s, reached by the
+/// child through the `HOME` this process passes on and never by this crate.
+fn credential_reaching_usages(source: &Path) -> Vec<String> {
+    const FILES: [&str; 2] = ["hermetic_store_tooling.rs", "hermetic_store_resolution.rs"];
+    const NEEDLES: [&str; 7] = [
+        "\"netrc\"",
+        "\"NIX_CONFIG\"",
+        "\"access-tokens\"",
+        "\"--option\"",
+        ".join(\".config\")",
+        ".join(\".ssh\")",
+        ".join(\".aws\")",
+    ];
+    let mut found = Vec::new();
+    for file in FILES {
+        let text = std::fs::read_to_string(source.join(file))
+            .unwrap_or_else(|error| panic!("{file} is readable: {error}"));
+        for needle in NEEDLES {
+            if text.contains(needle) {
+                found.push(format!("{file}: {needle}"));
+            }
+        }
+    }
+    found
+}
+
+/// The scanner would not notice a real reintroduction if it could never report
+/// one, so this proves the positive case the adapter's own clean sources never
+/// exercise.
+#[test]
+fn the_scanner_reports_a_usage_it_actually_finds() {
+    let root = workspace();
+    let source = root.path();
+    std::fs::write(
+        source.join("hermetic_store_tooling.rs"),
+        "const NETRC: &str = \"netrc\";\nfn realize() {}\n",
+    )
+    .expect("a writable fixture file");
+    std::fs::write(
+        source.join("hermetic_store_resolution.rs"),
+        "fn realize() {}\n",
+    )
+    .expect("a writable fixture file");
+
+    assert_eq!(
+        credential_reaching_usages(source),
+        vec!["hermetic_store_tooling.rs: \"netrc\"".to_owned()],
+        "a genuine reintroduction is exactly what this scanner exists to catch"
+    );
+}
+
+/// A scan that silently skipped an unreadable adapter source would be worse
+/// than none: it would report "clean" without having looked.
+#[test]
+#[should_panic(expected = "is readable")]
+fn the_scanner_panics_rather_than_silently_skip_an_unreadable_source() {
+    let root = workspace();
+    let _ = credential_reaching_usages(root.path());
+}
+
+/// The structural half of the containment law: this crate states no cache
+/// credential, no settings channel, and no path into the invoking account's
+/// own configuration. Whatever a private substituter needs is `nix`'s to read
+/// through the `HOME` it is passed, and GIWRI never holds it — which is why
+/// there is nothing for a payload surface to leak.
+#[test]
+fn the_nix_adapter_reaches_no_credential_channel_of_its_own() {
+    let usages = credential_reaching_usages(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    assert!(
+        usages.is_empty(),
+        "the adapter must state no credential channel of its own: {usages:?}"
+    );
+}
