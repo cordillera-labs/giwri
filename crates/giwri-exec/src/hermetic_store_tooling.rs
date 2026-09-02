@@ -262,6 +262,18 @@ impl NixSearch {
     }
 
     /// Names the installation this host should use.
+    ///
+    /// The shape of the search — a stated override that must be absolute and
+    /// present, then ordered candidates, then a refusal naming everything
+    /// probed — is `giwri_sandbox`'s `HelperSearch::resolve`'s shape, spelled
+    /// again here rather than shared. That repetition is deliberate, on the
+    /// same trade `giwri_definition`'s `MAXIMUM_INSTALLABLE` states across the
+    /// same kind of edge. The two searches agree only up to the located file
+    /// and then part: a helper is judged on confinability and can shadow a
+    /// build-layout binary, while a `nix` is half an installation until its
+    /// sibling `nix-store` is beside it. A shared probe would put a
+    /// sandbox-packaging type in the path of every Nix resolution and leave
+    /// each refusal speaking a vocabulary its own operator does not use.
     pub(crate) fn resolve(&self) -> Result<NixInstallation, NixResolutionError> {
         if let Some(stated) = &self.stated {
             if !stated.is_absolute() {

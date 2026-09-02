@@ -453,6 +453,12 @@ impl HelperSearch {
 
     /// Names the helper this host should use.
     ///
+    /// `giwri_exec`'s `NixSearch` spells this same override-then-ordered-probe
+    /// shape for the host's Nix tooling, and says at its own site why the two
+    /// are not shared: they agree only up to the located file, and then one
+    /// decides confinability and shadowing while the other decides whether an
+    /// installation is complete.
+    ///
     /// # Errors
     ///
     /// Returns [`HelperResolutionError::OverrideRelative`] or
