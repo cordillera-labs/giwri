@@ -1,0 +1,4 @@
+giwri_schema = "0.3.0"
+
+[project]
+name = "boundary-summons"
