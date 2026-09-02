@@ -257,8 +257,9 @@ the realization's projected userspace, the materialized filesystem scopes, and
 GIWRI's own `/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among the
 facilities GIWRI reserves, so there is no path by which GIWRI could supply one. A
 Waking that needs to resolve names or validate certificates gets those facilities
-from provider-supplied userspace — which is exactly the M2.2 law that the OCI
-provider supplies executable userspace and GIWRI supplies authority.
+from provider-supplied userspace — which is exactly the law Milestone 2.2
+landed and Milestone 2.3 repeated in a second shape: the provider supplies executable
+userspace and GIWRI supplies authority.
 
 The practical reading for an author: a Runtime whose image ships no CA bundle
 will fail TLS verification inside the sandbox even with `network` granted, and
@@ -287,6 +288,24 @@ from the projected userspace; a resolver of GIWRI's own could not strengthen it,
 because `resolv.conf` names a server only on port 53, which an unprivileged test
 process cannot bind. A specimen that resolves over a socket it owns waits on the
 graduated network grant.
+
+**A store-shaped realization supplies no resolver at all today**, and the law
+above is why. Milestone 2.3 measured it in the same file's store-shaped cases
+(`a_store_shaped_realization_supplies_no_ambient_name_resolution`) against a real
+kernel: a payload running from a projected Nix closure, with `network` granted
+and the endpoint listening, reaches that endpoint by address and completes a TLS
+exchange against an anchor held in one of its own projected store members — and
+cannot resolve a name. `getaddrinfo` answers `Temporary failure in name
+resolution`, and the private root's `/etc` is empty. A closure is store paths at
+their native absolute locations and carries no `/etc`, while libc reads
+`/etc/nsswitch.conf`, `/etc/hosts`, and `/etc/resolv.conf` at compiled-in
+absolute paths that no store path can be. Manufacturing an `/etc` for the
+payload would be the synthetic root filesystem that provider deliberately does
+not build, and copying this host's is precisely what the law above forbids. So
+nothing here claims a Nix-backed payload resolves names: it reaches endpoints by
+address, or resolves by a means of its own that does not go through NSS.
+`DEFERRED.md` carries the provider-supplied resolver facility and what each
+candidate for it would cost.
 
 ### Availability is established by launching, and unavailability is refusal
 
