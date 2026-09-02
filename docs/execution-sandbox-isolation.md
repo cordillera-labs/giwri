@@ -1,6 +1,6 @@
 # Execution sandbox isolation
 
-**Status:** **normative.** The isolation contract below is frozen. The Linux mechanism is implemented in `crates/giwri-sandbox` (M2 slice S12); it was selected by the bounded S11 spike, whose measured evidence is recorded in [`../agent-plans/2026-08-27-m2-sandbox-spike-report.md`](../agent-plans/2026-08-27-m2-sandbox-spike-report.md). Milestone 2.1 added the ephemeral secret facility and moved the helper protocol to version 2; Milestone 2.2 added Runtime-realization projection as a version-2 request field and measured the network model against a real hermetic realization. Neither reopened the frozen behaviour.  
+**Status:** **normative.** The isolation contract below is frozen. The Linux mechanism is implemented in `crates/giwri-sandbox` (M2 slice S12); it was selected by the bounded S11 spike, whose measured evidence is recorded in [`../agent-plans/2026-08-27-m2-sandbox-spike-report.md`](../agent-plans/2026-08-27-m2-sandbox-spike-report.md). Milestone 2.1 added the ephemeral secret facility and moved the helper protocol to version 2; Milestone 2.2 added Runtime-realization projection as a version-2 request field and measured the network model against a real hermetic realization; Milestone 2.3 measured the same projection field carrying a package-store closure, member by member, and added no mechanism to do it. None of the three reopened the frozen behaviour.  
 **Scope:** kernel-level process isolation for Waking execution; the frozen behaviour, the selected mechanism, and the boundary between them  
 **Non-goals:** choosing exact seccomp allowlists, designing GPU/accelerator partitioning, macOS-native isolation, remote execution sandboxing, or duplicating the execution-view materialization model frozen in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
 
@@ -150,7 +150,17 @@ top-level entries — `/bin`, `/etc`, `/lib`, `/usr` — each bound read-only, w
 top-level symlink reproduced *as a symlink* rather than bound, since `mount(2)`
 resolves its arguments and would attach whatever the link names. A provider whose
 userspace is not root-filesystem-shaped states its own targets and they are bound
-where it said. A realization that projects nothing — the bootstrap one, whose
+where it said. A package-store provider states one projection per member of the
+closure it realized, each at the member's own absolute path, because that is
+where every binary in that closure was built to look for its neighbours; the
+store directory itself is never a target, since binding it would carry every
+unrelated package on the executor into every Waking. The intermediate
+directories such members resolve through — `/nix/store` for a closure of
+`/nix/store/…` paths — are created as ordinary directories in the private
+root's own tmpfs while the mount points are made, and are unwritable for the
+same reason the rest of the private root is: the Landlock ruleset grants write
+authority over GIWRI's own facilities and the declared writable scopes and over
+nothing else. A realization that projects nothing — the bootstrap one, whose
 userspace is ambient host state — yields the specification the sandbox has always
 been given.
 
