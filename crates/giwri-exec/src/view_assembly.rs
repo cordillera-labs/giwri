@@ -1241,16 +1241,12 @@ mod tests {
             [
                 "/app",
                 "/detached",
-                "/app/publish",
                 "/app/src",
                 "/app/src/generated",
                 "/app/src/generated/tmp"
             ],
             "scopes are ordered broadest first so a narrower one can hide what a broader one placed"
         );
-
-        // An effect binding materializes nothing at all.
-        assert!(!view.host_path(&path("/app/publish")).exists());
 
         let roots: Vec<&str> = view
             .harvest_roots()
