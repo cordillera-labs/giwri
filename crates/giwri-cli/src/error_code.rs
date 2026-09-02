@@ -92,6 +92,8 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnexpectedRecordKind { .. } => "unexpected_record_kind",
         DefinitionErrorKind::DuplicateTrackedPath { .. } => "duplicate_tracked_path",
         DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",
+        DefinitionErrorKind::InvalidNixInstallable(_) => "invalid_nix_installable",
+        DefinitionErrorKind::ConflictingRuntimeSources => "conflicting_runtime_sources",
     }
 }
 
@@ -417,14 +419,29 @@ mod tests {
         }
     }
 
-    /// A Runtime's declared `source.oci` malformed-reference error (Milestone
-    /// 2.2 O1).
+    /// Every way a Runtime's declared `source` can be refused: a malformed
+    /// OCI reference (Milestone 2.2 O1), an installable GIWRI cannot carry to
+    /// Nix, and a table naming both provider tags at once (Milestone 2.3 N1).
     #[test]
     fn every_runtime_source_error_kind_has_a_stable_code() {
-        let cases: &[(DefinitionErrorKind, &str)] = &[(
-            DefinitionErrorKind::InvalidOciReference(giwri_definition::OciReferenceError::Empty),
-            "invalid_oci_reference",
-        )];
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::InvalidOciReference(
+                    giwri_definition::OciReferenceError::Empty,
+                ),
+                "invalid_oci_reference",
+            ),
+            (
+                DefinitionErrorKind::InvalidNixInstallable(
+                    giwri_definition::NixInstallableError::OptionLike,
+                ),
+                "invalid_nix_installable",
+            ),
+            (
+                DefinitionErrorKind::ConflictingRuntimeSources,
+                "conflicting_runtime_sources",
+            ),
+        ];
         for (kind, expected) in cases {
             let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
@@ -651,7 +668,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

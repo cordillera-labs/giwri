@@ -213,7 +213,7 @@ mod tests {
         let registry =
             DurableRecordRegistry::observed_by(project_root, content.clone(), observation).unwrap();
         let config =
-            ProjectConfig::parse("giwri_schema = \"0.2.3\"\n[project]\nname = \"p\"\n").unwrap();
+            ProjectConfig::parse("giwri_schema = \"0.2.4\"\n[project]\nname = \"p\"\n").unwrap();
         let outcome = capture(
             project_root,
             &config,
@@ -434,7 +434,7 @@ mod tests {
         let source = TempDir::new().unwrap();
         fs::write(
             source.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.4\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         fs::write(source.path().join("file.txt"), "hello\n").unwrap();

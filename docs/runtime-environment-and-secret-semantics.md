@@ -106,7 +106,7 @@ runtime = "offline"
 runtime = "publish"
 ```
 
-The exact authored spelling remains an implementation surface decision for Milestone 2.1. The semantic commitments are:
+The exact authored spelling remains an implementation surface decision for Milestone 2.1, and the settled surface lives in [`authored-surface-schema.md`](authored-surface-schema.md) rather than here: it differs from this sketch in the table headings, the `secrets` entry shape, and the `source` tag set. The one thing the sketch got exactly right is the `source` tag itself — `source = { nix = "<installable>" }` is accepted verbatim as of `giwri_schema` 0.2.4 (Milestone 2.3 N1), beside the `oci` tag Milestone 2.2 O1 landed first. The semantic commitments are:
 
 1. Runtime definitions are named within the pinned Ritual revision.
 2. A Ritual may name one default Runtime.

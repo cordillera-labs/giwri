@@ -4,9 +4,28 @@
 //! `docs/runtime-environment-and-secret-semantics.md` §2 sketches the shape
 //! before it was settled: `source = { nix = "./runtime#offline" }`. Milestone
 //! 2.2 O1 settles the first tag, `oci`, and the sketch's own shape is why the
-//! authored key is a tagged table rather than a bare string: a later
-//! provider's tag — Nix's, at Milestone 2.3 — joins the same `source` key
-//! rather than displacing it or requiring a second surface.
+//! authored key is a tagged table rather than a bare string: a second
+//! provider's tag joins the same `source` key rather than displacing it or
+//! requiring a second surface. Milestone 2.3 N1 takes that shape up and adds
+//! the second tag, `nix`, which is the whole of what a second provider costs
+//! this module: one more member of one enum, one more parsed source type, and
+//! nothing rewritten.
+//!
+//! # Two provider grammars, held to two different standards
+//!
+//! The two tags are deliberately unlike each other, because the two
+//! ecosystems are. An OCI reference has a short, stable, fully specified
+//! grammar that this module parses into its components, so a malformed
+//! reference is refused at the authored line. A Nix *installable* does not:
+//! its spelling is Nix's own evolving question — flake URLs, registry
+//! aliases, attribute paths — and a second implementation of it here would be
+//! a second, disagreeing answer that GIWRI has no standing to give. So
+//! [`NixRuntimeSource`] parses nothing about Nix. It enforces only what GIWRI
+//! itself is answerable for: that the authored text names one argument rather
+//! than smuggling provider command options, that it can be stated durably
+//! without truncation or mangling, and that it is not empty. Everything past
+//! that boundary is a question for the provider, and it is answered when the
+//! provider is asked, not when the document is read.
 //!
 //! # The OCI reference grammar
 //!
@@ -352,15 +371,125 @@ impl OciRuntimeSource {
     }
 }
 
-/// Which provider ecosystem a named Runtime's `source` declares, and that
-/// provider's own parsed reference.
+/// Why an authored Nix installable is not something GIWRI can carry to the
+/// provider.
 ///
-/// V1 admits exactly one tag. The type is already the tagged union the
-/// authored surface is: adding a member here — Nix's, at Milestone 2.3 — is
-/// the whole of what a second provider tag costs this surface.
+/// Every member is a rule about the *carrying*, never about Nix. None of them
+/// could be answered by asking Nix, and Nix answers none of GIWRI's questions
+/// about them, which is what makes this the right boundary to hold here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NixInstallableError {
+    /// The tag was authored with no installable at all, which names nothing
+    /// for any provider to realize.
+    Empty,
+    /// The text begins with `-`, which is how a command line spells an
+    /// option. A source is one argument the adapter hands the provider, never
+    /// a way for a document to reach the provider's own mode switches —
+    /// `--impure` above all, whose refusal is a law of this milestone rather
+    /// than a preference.
+    OptionLike,
+    /// The text carries a control character. A newline or a NUL would make
+    /// both the provider invocation and the durable provenance ambiguous
+    /// about how many things were named.
+    ControlCharacter,
+    /// The text is longer than a durable provider statement can carry, so the
+    /// exact authored spelling could not be retained beside the result it
+    /// produced.
+    TooLong,
+}
+
+impl fmt::Display for NixInstallableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("a Nix Runtime source must name one installable"),
+            Self::OptionLike => f.write_str(
+                "a Nix Runtime source must name an installable rather than begin with '-', which names a Nix command option",
+            ),
+            Self::ControlCharacter => {
+                f.write_str("a Nix Runtime source must not contain control characters")
+            }
+            Self::TooLong => write!(
+                f,
+                "a Nix Runtime source must be at most {MAXIMUM_INSTALLABLE} characters, so its exact spelling can be retained beside the realization it produced",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NixInstallableError {}
+
+/// The longest authored installable this surface accepts.
+///
+/// It is the bound a durable provider-stated value carries
+/// (`giwri_exec::PROVIDER_TEXT_LIMIT`), stated here rather than imported
+/// because the crate holding that constant depends on this one and not the
+/// other way round. The two agree on purpose: an authored source longer than
+/// a provider fact can hold would be a source whose realization could not
+/// state what it was realized from, and a refusal at the authored line is a
+/// better answer than a truncated provenance discovered afterwards.
+const MAXIMUM_INSTALLABLE: usize = 256;
+
+/// The Nix form of a Runtime `source`: one *installable*, carried exactly as
+/// authored, for ordinary Nix tooling to interpret.
+///
+/// A wrapper around a `String` rather than a parsed structure, and that is the
+/// point: the installable grammar belongs to Nix (module doc). What this type
+/// guarantees is only what GIWRI owns — that the text names one argument, and
+/// that the exact authored spelling survives into the provenance of whatever
+/// it realizes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NixRuntimeSource {
+    installable: String,
+}
+
+impl NixRuntimeSource {
+    /// Parses `text` as one installable GIWRI can carry to Nix.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NixInstallableError`] when `text` is empty, begins with `-`,
+    /// carries a control character, or is longer than a durable provider
+    /// statement can hold. It never returns an error about Nix's own grammar,
+    /// because it never asks.
+    pub fn parse(text: &str) -> Result<Self, NixInstallableError> {
+        if text.is_empty() {
+            return Err(NixInstallableError::Empty);
+        }
+        if text.starts_with('-') {
+            return Err(NixInstallableError::OptionLike);
+        }
+        if text.chars().any(char::is_control) {
+            return Err(NixInstallableError::ControlCharacter);
+        }
+        if text.chars().count() > MAXIMUM_INSTALLABLE {
+            return Err(NixInstallableError::TooLong);
+        }
+        Ok(Self {
+            installable: text.to_owned(),
+        })
+    }
+
+    /// The installable exactly as authored.
+    #[must_use]
+    pub fn installable(&self) -> &str {
+        &self.installable
+    }
+}
+
+/// Which provider ecosystem a named Runtime's `source` declares, and that
+/// provider's own source value.
+///
+/// V1 admits two tags, and the second one arriving cost this surface exactly
+/// what the first predicted it would: one more member here, and no change to
+/// the member already present. Two Runtimes declaring different members are
+/// two environment contracts, never two spellings of one — GIWRI infers no
+/// equivalence between what an OCI reference and a Nix installable realize.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeSource {
+    /// An OCI reference a registry-speaking provider realizes.
     Oci(OciRuntimeSource),
+    /// A Nix installable ordinary Nix tooling realizes.
+    Nix(NixRuntimeSource),
 }
 
 #[cfg(test)]
@@ -551,6 +680,80 @@ mod tests {
         }
     }
 
+    /// Every spelling Nix itself is answerable for passes through untouched.
+    /// GIWRI parses none of it, so a flake URL, a registry alias, an
+    /// attribute path, and a bare store path are all one thing here: text
+    /// preserved exactly.
+    #[test]
+    fn an_installable_is_preserved_exactly_rather_than_parsed_as_nix() {
+        for authored in [
+            "./runtime#offline",
+            "github:owner/repo/0123456789abcdef#packages.x86_64-linux.env",
+            "nixpkgs#hello",
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-env",
+            "#not-a-comment",
+        ] {
+            let source = NixRuntimeSource::parse(authored).expect("GIWRI asks nothing of it");
+            assert_eq!(source.installable(), authored);
+            assert_eq!(source.clone(), source);
+        }
+    }
+
+    /// A source is one argument the adapter hands the provider. Text that
+    /// would instead reach the provider's own mode switches — `--impure`
+    /// above all — is refused at the authored line rather than at the
+    /// invocation.
+    #[test]
+    fn an_installable_that_would_become_a_provider_option_is_refused() {
+        for authored in ["-", "--impure", "--expr", "-f"] {
+            assert_eq!(
+                NixRuntimeSource::parse(authored),
+                Err(NixInstallableError::OptionLike),
+                "{authored} names a Nix command option, not an installable"
+            );
+        }
+    }
+
+    /// The remaining refusals are the two facts about carrying the text at
+    /// all: that it names something, and that a durable provider statement
+    /// can hold what it named.
+    #[test]
+    fn an_unnameable_or_unstatable_installable_is_refused() {
+        assert_eq!(NixRuntimeSource::parse(""), Err(NixInstallableError::Empty));
+        for authored in ["flake\n#env", "flake\0", "\u{7f}"] {
+            assert_eq!(
+                NixRuntimeSource::parse(authored),
+                Err(NixInstallableError::ControlCharacter),
+                "a control character makes the named count ambiguous"
+            );
+        }
+        assert_eq!(
+            NixRuntimeSource::parse(&"x".repeat(MAXIMUM_INSTALLABLE + 1)),
+            Err(NixInstallableError::TooLong)
+        );
+        assert!(
+            NixRuntimeSource::parse(&"x".repeat(MAXIMUM_INSTALLABLE)).is_ok(),
+            "the bound itself is accepted; it is what a provider fact carries"
+        );
+        assert!(
+            NixRuntimeSource::parse(&"é".repeat(MAXIMUM_INSTALLABLE)).is_ok(),
+            "the bound counts characters, exactly as a provider fact does"
+        );
+    }
+
+    #[test]
+    fn every_installable_error_has_a_stable_message() {
+        for error in [
+            NixInstallableError::Empty,
+            NixInstallableError::OptionLike,
+            NixInstallableError::ControlCharacter,
+            NixInstallableError::TooLong,
+        ] {
+            assert!(!error.to_string().is_empty());
+            assert!(!format!("{error:?}").is_empty());
+        }
+    }
+
     #[test]
     fn oci_runtime_source_wraps_its_reference() {
         let reference = OciReference::parse("example.test/base:v1").unwrap();
@@ -561,5 +764,25 @@ mod tests {
         let variant = RuntimeSource::Oci(source);
         assert_eq!(variant.clone(), variant);
         assert!(format!("{variant:?}").contains("Oci"));
+    }
+
+    /// Two Runtimes declaring different provider tags are two environment
+    /// contracts. Nothing here equates them, and nothing downstream may:
+    /// equal outputs would not make an OCI userspace and a Nix closure the
+    /// same execution environment.
+    #[test]
+    fn nix_runtime_source_wraps_its_installable_and_is_not_an_oci_source() {
+        let source = NixRuntimeSource::parse("./runtime#offline").expect("the fixture parses");
+        assert_eq!(source.installable(), "./runtime#offline");
+
+        let variant = RuntimeSource::Nix(source);
+        assert_eq!(variant.clone(), variant);
+        assert!(format!("{variant:?}").contains("Nix"));
+        assert_ne!(
+            variant,
+            RuntimeSource::Oci(OciRuntimeSource::new(
+                OciReference::parse("example.test/base:v1").expect("the fixture parses")
+            ))
+        );
     }
 }

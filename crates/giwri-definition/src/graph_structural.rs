@@ -1105,7 +1105,7 @@ mod tests {
 
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
         );
         ValidatedRitual::validate(document(&text))
     }

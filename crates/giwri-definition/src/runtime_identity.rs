@@ -172,7 +172,7 @@ mod tests {
     /// One Summon, one Runtime table, everything else held still.
     fn ritual(runtimes: &str, default: &str, selection: &str) -> String {
         format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
+            "giwri_schema = \"0.2.4\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n\
              command = [\"make\"]\n{selection}"
         )
@@ -359,6 +359,36 @@ mod tests {
             identity_of(&sourced),
             identity_of(&by_digest),
             "a tag and a digest of the same repository are two different contracts"
+        );
+
+        // Milestone 2.3 N1: the second provider tag is a third contract, not a
+        // second spelling of either of the first two. Nothing here or
+        // downstream may infer that an OCI userspace and a Nix closure are the
+        // same execution environment.
+        let by_installable = ritual(
+            "runtime.local = { source = { nix = \"./runtime#offline\" } }\n",
+            "local",
+            "",
+        );
+        let other_installable = ritual(
+            "runtime.local = { source = { nix = \"./runtime#online\" } }\n",
+            "local",
+            "",
+        );
+        assert_ne!(
+            identity_of(&bare),
+            identity_of(&by_installable),
+            "a declared Nix source is a different contract than none at all"
+        );
+        assert_ne!(
+            identity_of(&sourced),
+            identity_of(&by_installable),
+            "two providers are two contracts, whatever either one realizes"
+        );
+        assert_ne!(
+            identity_of(&by_installable),
+            identity_of(&other_installable),
+            "two installables are two contracts"
         );
     }
 

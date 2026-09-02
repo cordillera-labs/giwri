@@ -128,7 +128,7 @@ impl SecretSource for Vault {
 /// contract.
 fn graph(source: &str) -> ValidatedRitual {
     let document = format!(
-        r#"giwri_schema = "0.2.3"
+        r#"giwri_schema = "0.2.4"
 
 [ritual]
 name = "oci-least-authority"

@@ -16,7 +16,7 @@ use crate::authored_duration::AuthoredDuration;
 use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
-use crate::runtime_source::{OciReference, OciRuntimeSource, RuntimeSource};
+use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
 use crate::scope::ViewPath;
 use crate::secret_requirement::{
     EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
@@ -205,7 +205,7 @@ impl fmt::Display for Capability {
 /// no Runtime-definition identity can hold one.
 ///
 /// `source` is the Runtime's optional declared provider source (Milestone 2.2
-/// O1, `giwri_schema = "0.2.3"`): a tagged table naming which provider
+/// O1, `giwri_schema = "0.2.4"`): a tagged table naming which provider
 /// realizes this Runtime's userspace and that provider's own reference. A
 /// Runtime with no `source` keeps meaning today's bootstrap/host realization,
 /// unchanged. See [`RuntimeSource`].
@@ -395,21 +395,38 @@ fn parse_secret_requirement(value: &ValueReader<'_>) -> Result<SecretRequirement
 
 /// Parses one Runtime's `source` tagged table.
 ///
-/// V1 admits exactly one tag, `oci`; an authored key other than `oci` is
-/// refused as unknown by [`TableReader::finish`], exactly as every other
-/// closed surface in this module is. A later provider's tag joins this same
-/// match arm by arm, never by displacing it.
+/// Parses one Runtime's `source` tagged table.
+///
+/// V1 admits two tags, `oci` and `nix`, and exactly one of them: a Runtime is
+/// realized by one provider, so a table naming both is refused rather than
+/// arbitrated by authored order. An authored key that is neither is refused as
+/// unknown by [`TableReader::finish`], exactly as every other closed surface
+/// in this module is — and every recognized tag is claimed *before* the count
+/// is examined, so an unrecognized third tag is reported as the unknown key it
+/// is rather than masked by "neither known tag was authored either".
+///
+/// A third provider joins this match arm by arm. Nothing about the two present
+/// here has to move for it, which is the property Milestone 2.2 O1 claimed
+/// when it wrote the first arm and Milestone 2.3 N1 is the first to test.
 fn parse_runtime_source(value: &ValueReader<'_>) -> Result<RuntimeSource> {
     let mut reader = value.table()?;
     let oci = reader.optional("oci");
-    // Claim every recognized tag before deciding one is missing, so an
-    // unrecognized tag such as a future `nix` is reported as the unknown key
-    // it is rather than being masked by "no `oci` was authored either".
+    let nix = reader.optional("nix");
     reader.finish()?;
-    let oci = oci.ok_or_else(|| value.error(DefinitionErrorKind::MissingKey))?;
-    let reference = OciReference::parse(oci.string()?)
-        .map_err(|error| oci.error(DefinitionErrorKind::InvalidOciReference(error)))?;
-    Ok(RuntimeSource::Oci(OciRuntimeSource::new(reference)))
+    match (oci, nix) {
+        (Some(_), Some(_)) => Err(value.error(DefinitionErrorKind::ConflictingRuntimeSources)),
+        (Some(oci), None) => {
+            let reference = OciReference::parse(oci.string()?)
+                .map_err(|error| oci.error(DefinitionErrorKind::InvalidOciReference(error)))?;
+            Ok(RuntimeSource::Oci(OciRuntimeSource::new(reference)))
+        }
+        (None, Some(nix)) => {
+            let installable = NixRuntimeSource::parse(nix.string()?)
+                .map_err(|error| nix.error(DefinitionErrorKind::InvalidNixInstallable(error)))?;
+            Ok(RuntimeSource::Nix(installable))
+        }
+        (None, None) => Err(value.error(DefinitionErrorKind::MissingKey)),
+    }
 }
 
 /// How a consumer's view exposes a bound value. V1 declares reads only.
@@ -1126,14 +1143,14 @@ mod tests {
     /// Runtime of its own, for the tests whose subject *is* the Runtime
     /// declaration.
     fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.2.3\"\n[ritual]\n{body}\n");
+        let text = format!("giwri_schema = \"0.2.4\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
         let text = format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
         );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
@@ -1602,16 +1619,22 @@ mod tests {
             .source
             .as_ref()
             .expect("the source was declared");
-        let RuntimeSource::Oci(oci) = source;
-        assert_eq!(oci.reference().repository(), "example.test/base");
+        // Stated as an equality against the reference the author wrote,
+        // rather than by destructuring: the claim is that the parse produced
+        // exactly this value under exactly this tag, and a comparison says so
+        // without an arm for the tag the fixture did not author.
+        let reference = OciReference::parse("example.test/base:v1").expect("the fixture parses");
         assert_eq!(
-            oci.reference()
-                .tag()
-                .map(crate::runtime_source::OciTag::as_str),
+            source,
+            &RuntimeSource::Oci(OciRuntimeSource::new(reference.clone()))
+        );
+        assert_eq!(reference.repository(), "example.test/base");
+        assert_eq!(
+            reference.tag().map(crate::runtime_source::OciTag::as_str),
             Some("v1")
         );
         assert_eq!(
-            oci.reference().immutability(),
+            reference.immutability(),
             crate::runtime_source::OciImmutability::Mutable
         );
     }
@@ -1640,11 +1663,11 @@ mod tests {
         );
     }
 
-    /// The `source` table is closed: only `oci` is admitted today, and an
-    /// unrecognized tag or a missing one is a located rejection rather than a
-    /// silently ignored key.
+    /// The `source` table is a closed tagged union: `oci` and `nix` are both
+    /// admitted, exactly one at a time, and a tag that is neither — or none at
+    /// all — is a located rejection rather than a silently ignored key.
     #[test]
-    fn the_source_table_admits_only_the_oci_tag() {
+    fn the_source_table_admits_exactly_one_known_provider_tag() {
         let missing = bare_ritual(concat!(
             "name = \"r\"\n",
             "entries = [\"only\"]\n",
@@ -1659,7 +1682,7 @@ mod tests {
         assert_eq!(missing.location(), "ritual.runtime.agent.source");
         assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
 
-        let unknown = bare_ritual(concat!(
+        let nix = bare_ritual(concat!(
             "name = \"r\"\n",
             "entries = [\"only\"]\n",
             "default-runtime = \"agent\"\n",
@@ -1668,11 +1691,65 @@ mod tests {
             "[ritual.summon.only]\n",
             "command = [\"true\"]\n",
         ))
-        .err()
-        .unwrap();
+        .expect("Nix is the second source tag");
+        assert_eq!(
+            nix.runtimes[&name("agent")].source.as_ref(),
+            Some(&RuntimeSource::Nix(
+                NixRuntimeSource::parse("./runtime#offline").expect("the fixture parses")
+            )),
+            "the authored tag decides the variant, and the installable is preserved exactly"
+        );
+
+        let conflicting = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"agent\"\n",
+            "[ritual.runtime.agent]\n",
+            "source = { oci = \"example.test/base:v1\", nix = \"./runtime#offline\" }\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ))
+        .expect_err("one Runtime has one provider source");
+        assert_eq!(conflicting.location(), "ritual.runtime.agent.source");
+        assert_eq!(
+            conflicting.kind(),
+            &DefinitionErrorKind::ConflictingRuntimeSources,
+            "which provider realizes a Runtime is not decided by authored order"
+        );
+
+        let malformed = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"agent\"\n",
+            "[ritual.runtime.agent]\n",
+            "source = { nix = \"--impure\" }\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ))
+        .expect_err("an option is not an installable");
+        assert_eq!(malformed.location(), "ritual.runtime.agent.source.nix");
+        assert_eq!(
+            malformed.kind(),
+            &DefinitionErrorKind::InvalidNixInstallable(
+                crate::runtime_source::NixInstallableError::OptionLike
+            )
+        );
+
+        let unknown = bare_ritual(concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"agent\"\n",
+            "[ritual.runtime.agent]\n",
+            "source = { rpm = \"package\" }\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ))
+        .expect_err("unknown provider tags stay closed");
+        assert_eq!(unknown.location(), "ritual.runtime.agent.source.rpm");
         assert_eq!(
             unknown.kind(),
-            &DefinitionErrorKind::UnknownKey("nix".to_owned())
+            &DefinitionErrorKind::UnknownKey("rpm".to_owned()),
+            "a third tag is the unknown key it is, not a missing 'oci'"
         );
     }
 
@@ -2479,7 +2556,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.2.3\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.2.4\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),

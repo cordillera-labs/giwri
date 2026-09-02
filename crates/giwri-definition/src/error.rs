@@ -99,6 +99,10 @@ pub enum DefinitionErrorKind {
     },
     /// A Runtime's `source.oci` is not a well-formed OCI reference.
     InvalidOciReference(crate::runtime_source::OciReferenceError),
+    /// A Runtime's `source.nix` cannot name one bounded Nix installable.
+    InvalidNixInstallable(crate::runtime_source::NixInstallableError),
+    /// More than one provider tag was authored for one Runtime source.
+    ConflictingRuntimeSources,
 }
 
 impl fmt::Display for DefinitionErrorKind {
@@ -197,6 +201,10 @@ impl fmt::Display for DefinitionErrorKind {
                 "the alias '{claimed}' already tracks '{path}', and a document is bound at most once"
             ),
             Self::InvalidOciReference(error) => write!(f, "{error}"),
+            Self::InvalidNixInstallable(error) => write!(f, "{error}"),
+            Self::ConflictingRuntimeSources => f.write_str(
+                "a Runtime source declares more than one provider tag; exactly one provider realizes one Runtime",
+            ),
         }
     }
 }
@@ -284,7 +292,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.2.3'",
+                "unsupported schema version '0.0.2'; this build accepts '0.2.4'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -365,6 +373,18 @@ mod tests {
                     crate::runtime_source::OciReferenceError::Empty,
                 ),
                 "an OCI reference must not be empty".to_owned(),
+            ),
+            (
+                DefinitionErrorKind::InvalidNixInstallable(
+                    crate::runtime_source::NixInstallableError::Empty,
+                ),
+                "a Nix Runtime source must name one installable".to_owned(),
+            ),
+            (
+                DefinitionErrorKind::ConflictingRuntimeSources,
+                "a Runtime source declares more than one provider tag; exactly one provider \
+                 realizes one Runtime"
+                    .to_owned(),
             ),
         ];
         for (kind, message) in cases {
