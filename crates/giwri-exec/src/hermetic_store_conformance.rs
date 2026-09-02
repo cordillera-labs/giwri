@@ -24,7 +24,9 @@ use crate::hermetic_provider::tests::{authority, authority_for, nix_sourced_grap
 use crate::hermetic_provider::{
     NixRuntimeProvider, SelectedProvider, SelectedRealization, select_provider,
 };
-use crate::hermetic_store_fixture::{FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix};
+use crate::hermetic_store_fixture::{
+    FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix, authorized_waking,
+};
 use crate::hermetic_store_resolution::{
     AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, PROVENANCE_UNSTATED, TOOLING_UNAVAILABLE,
     UNREALIZED,
@@ -56,7 +58,6 @@ use giwri_definition::{Name, ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, SecretDelivery as SandboxSecretDelivery, Writability};
 use giwri_store::{
     AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
-    RecordRegistry, RecordTransaction,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1337,25 +1338,12 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
     )
     .expect("the installable realizes");
 
-    let waking_id = RecordId::generate(RecordKind::Waking);
-    let preserved = content
-        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
-        .expect("an available store");
-    let mut transaction = records.begin().expect("an open registry");
-    transaction
-        .admit(waking_id, preserved)
-        .expect("a fresh identity");
-    let admitted = transaction.finalize().expect("the admission is durable");
     let vault = Vault {
         held: BTreeMap::from([(name("model-service"), CREDENTIAL.to_owned())]),
     };
     let delivered = deliver_secrets_into_sandbox(
-        resolve_runtime_secrets(
-            &SecretAuthority::granted(&admitted, waking_id),
-            runtime,
-            &vault,
-        )
-        .expect("the vault answers the one reference this Runtime declares"),
+        resolve_runtime_secrets(&authorized_waking(&content, &records), runtime, &vault)
+            .expect("the vault answers the one reference this Runtime declares"),
     )
     .expect("an environment-delivered secret needs no path at all");
 

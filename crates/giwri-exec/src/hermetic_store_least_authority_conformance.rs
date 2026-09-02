@@ -108,7 +108,7 @@
 //! still leak it by its own means, and nothing here claims otherwise.
 
 use crate::hermetic_provider::{NixRuntimeProvider, tests::authority_for, tests::graph as ritual};
-use crate::hermetic_store_fixture::ScriptedNix;
+use crate::hermetic_store_fixture::{ScriptedNix, authorized_waking};
 use crate::hermetic_store_tooling::{HostNix, NixEnvironment, NixSearch};
 use crate::process_environment::EffectiveEnvironment;
 use crate::runtime_fixture::{name, provider_default, spec_delivering, spec_for};
@@ -118,12 +118,11 @@ use crate::secret_resolution::{
     SecretAuthority, SecretSource, SecretUnresolved, SecretValue, deliver_secrets_into_sandbox,
     resolve_runtime_secrets,
 };
-use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
+use giwri_core::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId};
 use giwri_definition::{Name, ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{
     ContentStore, LocalObjectStore, MemoryRecordRegistry, PhysicalObjectStore, RecordRegistry,
-    RecordTransaction,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -210,25 +209,6 @@ fn separated_graph() -> ValidatedRitual {
          [ritual.summon.offline-test]\nruntime = \"offline-test\"\ncommand = [\"tool\"]\n\
          [ritual.summon.publish]\nruntime = \"publish\"\ncommand = [\"tool\"]\n"
     ))
-}
-
-/// The durable authority a fresh Waking-domain admission grants: a real
-/// preserved object and a real registry admission, which is the cheapest
-/// `SecretAuthority` that is still an honest one.
-fn authorized_waking<P: PhysicalObjectStore, R: RecordRegistry>(
-    content: &ContentStore<P>,
-    registry: &R,
-) -> SecretAuthority {
-    let waking = RecordId::generate(RecordKind::Waking);
-    let preserved = content
-        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
-        .expect("an available store");
-    let mut transaction = registry.begin().expect("an open registry");
-    transaction
-        .admit(waking, preserved)
-        .expect("a fresh identity");
-    let admitted = transaction.finalize().expect("the admission is durable");
-    SecretAuthority::granted(&admitted, waking)
 }
 
 /// The exact `SandboxSpec` a Waking of `summon_name` would run under, over a

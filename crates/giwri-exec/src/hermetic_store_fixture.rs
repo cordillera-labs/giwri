@@ -31,9 +31,36 @@
 use crate::hermetic_store_tooling::{
     LocatedNix, NixAnswer, NixInvocation, NixStatus, NixTool, NixTooling, NixUnavailable,
 };
+use crate::secret_resolution::SecretAuthority;
+use giwri_core::{RecordId, RecordKind};
+use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry, RecordTransaction};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// The durable authority a fresh Waking-domain admission grants, for the Nix
+/// specimens that need one to ask for a secret at all.
+///
+/// A `SecretAuthority` exists only where a durable admission does, so the
+/// cheapest honest one is still a real preserved object and a real registry
+/// admission — eight lines of ceremony that says nothing about the law any
+/// particular test measures. It is stated once here rather than at each site,
+/// so what a secret test reads is the claim it makes.
+pub(crate) fn authorized_waking<P: PhysicalObjectStore, R: RecordRegistry>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> SecretAuthority {
+    let waking = RecordId::generate(RecordKind::Waking);
+    let preserved = content
+        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
+        .expect("an available store");
+    let mut transaction = registry.begin().expect("an open registry");
+    transaction
+        .admit(waking, preserved)
+        .expect("a fresh identity");
+    let admitted = transaction.finalize().expect("the admission is durable");
+    SecretAuthority::granted(&admitted, waking)
+}
 
 /// What the system string of the measured host was.
 pub(crate) const FIXTURE_SYSTEM: &str = "x86_64-linux";
