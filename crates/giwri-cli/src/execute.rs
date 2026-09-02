@@ -194,8 +194,8 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
             };
         }
-        Command::Publish { tree_digest, to } => {
-            return dispatch_publish(&cli, tree_digest, to, out, err);
+        Command::Publish { content_ref, to } => {
+            return dispatch_publish(&cli, content_ref, to, out, err);
         }
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
@@ -436,11 +436,11 @@ fn report_error(
 /// `warnings` rides along only in the machine envelope; the human report has
 /// already had them printed to stderr, so that they are visible even when the
 /// command that follows goes on to fail.
-/// Resolves the project and publishes `tree_digest` to `to`, reporting as
-/// every command reports.
+/// Resolves the project and publishes the content `content_ref` names to
+/// `to`, reporting as every command reports.
 fn dispatch_publish(
     cli: &Cli,
-    tree_digest: &str,
+    content_ref: &str,
     to: &Path,
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -449,7 +449,7 @@ fn dispatch_publish(
         Ok(root) => root,
         Err(reported) => return reported,
     };
-    match crate::publish_command::run(cli.json, &project_root, tree_digest, to) {
+    match crate::publish_command::run(cli.json, &project_root, content_ref, to) {
         Ok((rendered, sound)) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
@@ -1629,7 +1629,7 @@ mod tests {
     }
 
     #[test]
-    fn publish_exits_failure_on_a_malformed_tree_digest() {
+    fn publish_exits_failure_on_a_malformed_content_ref() {
         let (project, _) = awaken_project();
         let (stdout, _, status) = run_args_with_status(&[
             "giwri",
@@ -1642,7 +1642,7 @@ mod tests {
             "out",
         ]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(value["error"]["code"], "malformed_tree_digest");
+        assert_eq!(value["error"]["code"], "malformed_content_ref");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))

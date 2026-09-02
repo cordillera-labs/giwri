@@ -39,7 +39,7 @@
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
-use giwri_core::{ActivationId, RecordId, RecordKind, WakingId};
+use giwri_core::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_exec::{
     ActivationResolutionFacts, ExecutionFrontier, InputConflictFact, ProviderFacts,
     RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet,
@@ -88,6 +88,11 @@ impl RecordedQuestion {
 }
 
 /// One immutable value as a recorded fact states it.
+///
+/// `content` keeps the canonical self-describing digest, per the recorded
+/// decision that machine payloads stay canonical — as `capture --json`'s
+/// tree field does. The bare content id is the human spelling, and it lives
+/// in the rendered `statement` lines instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyValue {
     pub kind: String,
@@ -812,7 +817,11 @@ fn slot_of(slot: &RecordedSlot) -> WhySlot {
                 content: value.to_string(),
             }),
             unsatisfied: None,
-            statement: format!("slot '{slot}' = {} {value}", kind.keyword()),
+            statement: format!(
+                "slot '{slot}' = {} {}",
+                kind.keyword(),
+                ContentRef::from(*value)
+            ),
         },
         RecordedSlot::Unsatisfied { slot, failure } => WhySlot {
             slot: slot.as_str().to_owned(),
@@ -1670,6 +1679,12 @@ mod tests {
         assert_eq!(input.target, "/in");
         assert_eq!(input.access, "read");
         assert_eq!(input.value.kind, "directory");
+        let canonical: giwri_core::ContentDigest = input
+            .value
+            .content
+            .parse()
+            .expect("the machine payload keeps the canonical self-describing digest");
+        assert_eq!(input.value.content, canonical.to_string());
         let provenance = &input.provenance;
         assert!(
             provenance.starts_with("activation_resolution:"),
@@ -1685,6 +1700,17 @@ mod tests {
             result.candidates[0].value.as_ref().map(|value| &value.kind),
             Some(&"file".to_owned())
         );
+        let reported = result.candidates[0]
+            .value
+            .as_ref()
+            .expect("a satisfied slot carries its value");
+        let reported_digest: giwri_core::ContentDigest = reported
+            .content
+            .parse()
+            .expect("the machine payload keeps the canonical self-describing digest");
+        let statement = &result.candidates[0].statement;
+        let bare = giwri_core::render_bare_hex(reported_digest.bytes());
+        assert!(statement.contains(&bare), "{statement}");
         assert_eq!(result.cleanup.outcome, "removed");
         assert_eq!(result.cleanup.detail, None);
         assert!(answer.ambiguity.is_none());

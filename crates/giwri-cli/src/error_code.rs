@@ -198,7 +198,8 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::PublishDestination(_) => "publish_destination_failed",
         ExecErrorKind::PublishEncoding(_) => "publish_encoding_failed",
         ExecErrorKind::PublishStorage(_) => "publish_storage_failed",
-        ExecErrorKind::MalformedTreeDigest(_) => "malformed_tree_digest",
+        ExecErrorKind::UnpublishableContentKind(_) => "unpublishable_content_kind",
+        ExecErrorKind::MalformedContentRef(_) => "malformed_content_ref",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
         ExecErrorKind::MalformedRuntimeResolutionId { .. } => "malformed_runtime_resolution_id",
         ExecErrorKind::UnknownWaking(_) => "unknown_waking",
@@ -771,6 +772,9 @@ mod tests {
                 b"x",
             )
             .unwrap();
+            // The first substrate role a reopening touches is the metadata
+            // file's content-index role, so that is whose refusal this
+            // staged failure carries.
             giwri_lore::LoreStore::initialize(directory.path())
                 .expect_err("a file where the engine-private root belongs is a storage failure")
                 .kind()
@@ -832,7 +836,11 @@ mod tests {
                 LoreErrorKind::LegacyDefinitionDigestMismatch,
                 "snapshot_digest_mismatch",
             ),
-            (storage, "unwritable_object_store"),
+            (
+                LoreErrorKind::ContentIndexDefect(String::new()),
+                "content_index_defect",
+            ),
+            (storage, "unwritable_record_registry"),
             (history, "cross_grimoire_parent"),
         ];
         for (kind, expected) in cases {
@@ -968,8 +976,12 @@ mod tests {
                 "publish_storage_failed",
             ),
             (
-                ExecErrorKind::MalformedTreeDigest(String::new()),
-                "malformed_tree_digest",
+                ExecErrorKind::UnpublishableContentKind(String::new()),
+                "unpublishable_content_kind",
+            ),
+            (
+                ExecErrorKind::MalformedContentRef(String::new()),
+                "malformed_content_ref",
             ),
             (
                 ExecErrorKind::Storage(String::new()),

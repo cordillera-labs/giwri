@@ -602,7 +602,7 @@ For manual/Git-addressable review, the invocation names the exact Git revision r
 
 1. the review Waking/Activation;
 2. that GraphInstance's exact admission `project.capture` identity;
-3. the exact immutable file-content/output identity harvested for the review Summon's declared `round` slot, already available through `why waking`'s recorded `WhySlot.value.content`, plus a trusted way to retrieve that exact immutable file by content reference (file-or-tree safe Publish from the content-index plan).
+3. the exact immutable file-content/output identity harvested for the review Summon's declared `round` slot, already available through `why waking`'s recorded `WhySlot.value.content`, plus a trusted way to retrieve that exact immutable file by content reference (file-or-tree safe Publish from the content-index plan) — **landed** (2026-09-01): `giwri publish <content-ref> --to <dest>` retrieves it, accepting the bare content id or the canonical digest.
 
 Only fact 2 requires a new execution-provenance exposure from the `0.3.0` boundary work. The slot identity already exists; the content-index plan is the local storage/CLI prerequisite that makes the recorded identity directly retrievable without shell-side digest reimplementation. Git correspondence itself requires no new encoder: §3.3 proves it with the existing `giwri capture --json` path.
 

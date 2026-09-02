@@ -83,8 +83,11 @@
 mod assumed_durable;
 mod conformance;
 mod content;
+mod content_index;
+mod content_resolution;
 mod crash_conformance;
 mod durability;
+mod durable_content_index;
 mod durable_registry;
 mod local_objects;
 mod memory_objects;
@@ -101,6 +104,14 @@ pub use conformance::{
     CaseOutcome, ConformanceCase, ConformanceReport, run_object_store_conformance,
 };
 pub use content::{ContentStore, Preserved, physical_identity};
+pub use content_index::{
+    CONTENT_DESCRIPTOR_VERSION, ContentDescriptor, ContentIndex, ContentKind,
+    ContentRepresentation, MemoryContentIndex, render_hex as render_content_id,
+};
+pub use content_resolution::{
+    ContentIndexRecovery, rebuild_local_content_index, recover_local_content_index,
+    resolve_content_ref, verify_local_content_index,
+};
 pub use crash_conformance::{
     CrashCase, CrashConformanceReport, CrashOutcome, CrashProject, InterruptedAt, OpenProject,
     run_crash_conformance,
@@ -110,6 +121,7 @@ pub use durability::{
     RecordingDurability, RegistryFailPoint, UnobservedDurability, synchronize_directory,
     synchronize_file,
 };
+pub use durable_content_index::{CONTENT_INDEX_LOCATION, DurableContentIndex};
 pub use durable_registry::{DurableRecordRegistry, DurableTransaction};
 pub use local_objects::LocalObjectStore;
 pub use memory_objects::MemoryObjectStore;

@@ -269,6 +269,18 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Prerequisite:** none external. Planned in `agent-plans/2026-08-31-secret-value-zeroization-plan.md`, which carries the design, the carriers the value's copies live in, and the boundary where GIWRI's control of the plaintext ends.
 - **Status:** Pending
 
+## Canonical-rendering flag for bare-hex operator surfaces (2026-09-01)
+- **Deferred from:** `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` slice C2.
+- **What remains:** An explicit CLI flag that renders the full canonical `domain:algorithm:hex` digest instead of the bare 64-hex content id on the operator surfaces that now print bare by default (`capture`'s summary line, the `why waking` / `why runtime-resolution` value and slot renderings). No information is unreachable today: every surface that takes a reference accepts either spelling, and the machine payloads — `capture --json`'s tree field, `why`'s `--json` value and slot `content` fields, and the `--events` envelopes — keep the canonical self-describing digest.
+- **Why deferred:** The bare rendering also appears inside the statement strings `why`'s `--json` payload carries, so the flag forces a surface-design decision — whether it reshapes those recorded-fact statements too, while the payload's `content` fields stay canonical per the recorded machine-payload decision — that deserves its own review rather than a mechanical flag added during documentation reconciliation.
+- **Status:** Pending
+
+## Node on the second self-hosted runner (2026-09-01)
+- **Deferred from:** `agent-plans/2026-09-01-duplication-gate.md`, checklist items 3.3 and 5.2 — both since resolved for the runner that serves CI.
+- **What remains:** When the second self-hosted runner (the no-AVX host) returns to service, give its runner environment node (>= 18) and npm the way zebes got them — a stable node bin directory (fnm's `aliases/default`, or a system install) on the runner service's PATH, not a shell-session multishell path — so the `Duplication ratchet (report-only)` step does not go quietly red there under `continue-on-error`.
+- **Why deferred:** The runner has taken no jobs across the 40 workflow runs preceding 2026-09-02 — it is out of service entirely, so it cannot currently produce the silent-red state, and its host is not reachable from this checkout. zebes was provisioned on 2026-09-02 and CI run 33587912047 confirmed the step's first genuine verdict (`production 0.81% … steady against the 0.81% baseline`).
+- **Status:** Pending (blocked on the runner returning to service)
+
 ## M2.3 N0 measured Nix provider evidence (2026-09-01)
 - **Deferred from:** `agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md`, "Remaining N0 evidence before implementation may claim completion"; N0 of `agent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md`.
 - **What remains:** The measured half of N0. Run `scripts/m2.3-nix-tooling-spike.sh` against a locked pure executable-environment fixture; demonstrate a cold binary-cache substitution path and a local sandboxed build path where substitution is unavailable, recording the resulting output and closure; interrupt evaluation, substitution, and build at representative points in a disposable Nix store and characterize whether replay converges or requires explicit reconciliation; bind-project the reported closure through the existing sandbox mechanism and show that the required store paths are read-only at their native absolute paths while unrelated store paths are absent; and identify which impure or unrestricted provider modes N2 must refuse until characterized.

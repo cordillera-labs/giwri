@@ -126,6 +126,14 @@ but these should be treated as rebuildable indexes wherever their information is
 
 The registry must not become a second canonical home for record bytes merely because a convenient backend can store blobs.
 
+The same rebuildable-index doctrine sanctions storage-metadata tables that are not registry indexes at all. The rebuildable content index — `giwri.content-by-id`, the bare-hex → representation-descriptor mapping of [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §2.5 — lives beside the registry's own tables in the one embedded metadata file for operational convenience. Physical co-residence shares nothing semantic:
+
+- the roles own disjoint tables;
+- a backend that holds one exclusive handle per open database shares that handle — open either role, then derive the other from it — rather than opening the file twice;
+- no admission, authoritative lookup, or recovery-correctness decision ever reads the index, and admissions are byte-for-byte unaffected by its presence, absence, or rebuild.
+
+Losing or rebuilding such a table changes lookup speed, not authority.
+
 ### Required semantic capabilities
 
 A RecordRegistry implementation must support the semantic operations required by the durable model, including:

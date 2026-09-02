@@ -127,11 +127,11 @@ pub enum Command {
     /// Preserve the mutable project root's current state as one immutable,
     /// durably recorded observation.
     Capture,
-    /// Apply an already-preserved immutable tree to an external mutable
-    /// filesystem in safe, create-only mode.
+    /// Apply an already-preserved immutable file or tree to an external
+    /// mutable filesystem in safe, create-only mode.
     Publish {
-        /// The tree to publish.
-        tree_digest: String,
+        /// The content to publish, as a bare 64-hex id or a canonical digest.
+        content_ref: String,
         /// The external destination to publish to.
         #[arg(long = "to")]
         to: PathBuf,
@@ -637,14 +637,14 @@ mod tests {
     }
 
     #[test]
-    fn publish_parses_a_tree_digest_and_a_destination() {
+    fn publish_parses_a_content_ref_and_a_destination() {
         let cli =
             Cli::try_parse_from(["giwri", "publish", "tree:blake3:ab", "--to", "out"]).unwrap();
         assert_eq!(shape(&cli.command), "publish");
         assert_eq!(
             cli.command,
             Command::Publish {
-                tree_digest: "tree:blake3:ab".to_owned(),
+                content_ref: "tree:blake3:ab".to_owned(),
                 to: PathBuf::from("out"),
             }
         );

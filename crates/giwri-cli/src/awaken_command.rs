@@ -33,6 +33,7 @@
 //! naming the unsupported edge, never a wrong answer.
 
 use crate::cli_error::GiwriError;
+use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::{shadowed_helper_warning, unconfined_helper_warning};
 use giwri_core::{ActivationId, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
@@ -53,7 +54,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 
 /// Turns a helper that could not be named into this CLI's located refusal.
 ///
@@ -895,22 +895,12 @@ fn run_observed(
         })?;
     let workspace = invocation.path().to_path_buf();
 
-    let content = Arc::new(ContentStore::observed_by(
-        LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                project_root.display().to_string(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        })?,
-        observation.clone(),
-    ));
-    let registry = DurableRecordRegistry::observed_by(project_root, content.clone(), observation)
-        .map_err(|error| {
-        GiwriError::from(ExecError::new(
-            project_root.display().to_string(),
-            ExecErrorKind::Storage(error.to_string()),
-        ))
-    })?;
+    let (content, index) = open_content_substrate(project_root, &observation)?;
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
     let cache = MaterializationCache::under(project_root);
     let sandbox = select_sandbox(unsandboxed, &workspace, warnings)?;
     let sandbox_kind = sandbox.kind();
@@ -983,6 +973,7 @@ mod tests {
         Continue, DurabilityObserver, RecordRegistry, RecordingDurability, RegistryFailPoint,
     };
     use std::fs;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use tempfile::TempDir;
 
@@ -1745,6 +1736,34 @@ mod tests {
 
         permissions.set_mode(0o755);
         fs::set_permissions(&store_directory, permissions).unwrap();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+    }
+
+    /// The object store is the second substrate component to open: the
+    /// shared metadata file's content-index role creates fine beneath a
+    /// writable `store`, and then the object store's own layout is refused
+    /// because a file squats where its directories belong.
+    #[test]
+    fn an_object_store_the_engine_cannot_create_reports_its_own_storage_error() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+
+        let store_directory = project
+            .path()
+            .join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store");
+        fs::create_dir_all(&store_directory).unwrap();
+        fs::write(store_directory.join("objects"), b"a file, not a directory").unwrap();
+
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
 
         assert_eq!(
             crate::error_code::code(&error),
