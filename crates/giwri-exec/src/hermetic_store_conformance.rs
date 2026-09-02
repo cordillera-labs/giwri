@@ -1476,29 +1476,13 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
 
 /// Every durable byte beneath `root` is read, and none of them holds `secret`.
 ///
-/// A scan that read nothing would prove nothing, so it counts what it read and
-/// fails on an empty tree rather than passing silently.
+/// The walk — and the guard that fails an empty tree rather than passing
+/// silently — is `crate::durable_scan`'s, so this states only the claim.
 fn assert_no_durable_byte_holds(root: &Path, secret: &str) {
-    let mut unread = vec![root.to_path_buf()];
-    let mut scanned = 0_usize;
-    while let Some(directory) = unread.pop() {
-        for entry in std::fs::read_dir(&directory).expect("a readable directory") {
-            let path = entry.expect("a readable entry").path();
-            if path.is_dir() {
-                unread.push(path);
-            } else {
-                let held = std::fs::read(&path).expect("a readable file");
-                let named = path.display().to_string();
-                assert!(
-                    !String::from_utf8_lossy(&held).contains(secret),
-                    "a secret value reached the durable file {named}"
-                );
-                scanned += 1;
-            }
-        }
-    }
-    assert!(
-        scanned > 0,
-        "the scan read nothing, so its silence proves nothing"
-    );
+    crate::durable_scan::scan_durable_tree(root, &|named: &str, held: &[u8]| {
+        assert!(
+            !String::from_utf8_lossy(held).contains(secret),
+            "a secret value reached {named}"
+        );
+    });
 }

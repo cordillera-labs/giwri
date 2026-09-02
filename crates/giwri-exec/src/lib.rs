@@ -267,6 +267,12 @@ mod provider_neutrality_conformance;
 #[cfg(test)]
 mod dataflow_fixture;
 
+// The one walk every "no durable byte holds this" claim in this crate reads
+// its evidence through, so the guard against a scan that read nothing is
+// stated once rather than remembered four times.
+#[cfg(test)]
+mod durable_scan;
+
 #[cfg(test)]
 mod runtime_fixture;
 

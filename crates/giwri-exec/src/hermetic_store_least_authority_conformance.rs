@@ -723,30 +723,15 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     scan_tree(&engine.path().join("content"), &scan);
 }
 
-/// Applies `scan` to the bytes of every file beneath `root`, and fails on a
-/// tree it read nothing from: a scan that read nothing proves nothing.
+/// Applies `scan` to the text of every durable file beneath `root`.
+///
+/// The walk is `crate::durable_scan`'s, including its refusal to report clean
+/// over a tree it read nothing from; this only renders each file's bytes as
+/// the text these claims are stated over.
 fn scan_tree(root: &Path, scan: &impl Fn(&str, &str)) {
-    let mut unread = vec![root.to_path_buf()];
-    let mut read = 0_usize;
-    while let Some(directory) = unread.pop() {
-        for entry in std::fs::read_dir(&directory).expect("a readable directory") {
-            let path = entry.expect("a readable entry").path();
-            if path.is_dir() {
-                unread.push(path);
-            } else {
-                let held = std::fs::read(&path).expect("a readable file");
-                scan(
-                    &format!("the durable file {}", path.display()),
-                    &String::from_utf8_lossy(&held),
-                );
-                read += 1;
-            }
-        }
-    }
-    assert!(
-        read > 0,
-        "the scan read nothing, so its silence proves nothing"
-    );
+    crate::durable_scan::scan_durable_tree(root, &|named: &str, held: &[u8]| {
+        scan(named, &String::from_utf8_lossy(held));
+    });
 }
 
 /// Nothing unrelated on this executor — not a neighbouring store path, not the
