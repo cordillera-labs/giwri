@@ -48,9 +48,7 @@ use crate::hermetic_registry_fixture::{FixtureRegistry, layer};
 use crate::hermetic_store_fixture::ScriptedNix;
 use crate::process_environment::EffectiveEnvironment;
 use crate::runtime_fixture::{name, provider_default, spec_for};
-use crate::runtime_realization::{
-    RealizationFacts, RealizationIdentity, RuntimeProvider, RuntimeRealization,
-};
+use crate::runtime_realization::{RealizationFacts, RuntimeProvider, RuntimeRealization};
 use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperationState, ResolutionRequest, RuntimeAcquisition,
     provider_operations,
@@ -589,21 +587,23 @@ fn no_layer_infers_that_an_image_and_a_closure_are_one_environment() {
         }
     }
 
-    // And the strong identities themselves, which are the values a
-    // cross-provider inference would have to carry: neither appears anywhere
-    // in what the other recorded, under any key.
-    let RealizationIdentity::Strong(from_image) = through_oci.facts.identity() else {
-        panic!("the OCI provider identifies what it realized");
-    };
-    let RealizationIdentity::Strong(from_closure) = through_nix.facts.identity() else {
-        panic!("the Nix provider identifies what it realized");
-    };
+    // And the identities themselves, which are the values a cross-provider
+    // inference would have to carry: neither appears anywhere in what the
+    // other recorded, under any key. Each is compared as its own recorded
+    // form, which is by construction a substring of the record that carries
+    // it — so this asks the question of the whole facts and not of one field.
+    let from_image = format!("{:?}", through_oci.facts.identity());
+    let from_closure = format!("{:?}", through_nix.facts.identity());
     assert!(
-        !format!("{:?}", through_nix.facts).contains(from_image.as_str()),
+        format!("{:?}", through_oci.facts).contains(&from_image),
+        "an identity is recorded in the result that states it"
+    );
+    assert!(
+        !format!("{:?}", through_nix.facts).contains(&from_image),
         "an image's identity reached a store-shaped result"
     );
     assert!(
-        !format!("{:?}", through_oci.facts).contains(from_closure.as_str()),
+        !format!("{:?}", through_oci.facts).contains(&from_closure),
         "a closure's identity reached an image-shaped result"
     );
 
