@@ -1,0 +1,10 @@
+{
+  "name": "giwri-repository-tooling",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned host tooling for repository checks that are not Rust crates. Currently only the jscpd copy-paste detector behind scripts/duplication.sh.",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "jscpd": "5.1.1"
+  }
+}
