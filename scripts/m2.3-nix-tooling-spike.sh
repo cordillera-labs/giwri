@@ -5,6 +5,13 @@ set -euo pipefail
 # implementation: it asks ordinary Nix tooling the exact questions GIWRI's
 # adapter will later depend on and records only machine-readable/stdout facts.
 #
+# It is a manual tool, run by hand on a host that has Nix. No repository gate
+# runs it, and none should: it needs a Nix installation, a network-reachable
+# binary cache, and a locked flake fixture, none of which the ordinary gate
+# has. Its output is evidence for the N0 spike document, transcribed there by
+# whoever ran it. See `DEFERRED.md`, "M2.3 N0 measured Nix provider evidence",
+# for why that has not happened yet.
+#
 # Usage:
 #   GIWRI_NIX_SPIKE_INSTALLABLE='path:/absolute/locked/flake#environment' \
 #     bash scripts/m2.3-nix-tooling-spike.sh
