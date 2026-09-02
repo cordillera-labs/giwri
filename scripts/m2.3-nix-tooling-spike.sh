@@ -9,8 +9,8 @@ set -euo pipefail
 # runs it, and none should: it needs a Nix installation, a network-reachable
 # binary cache, and a locked flake fixture, none of which the ordinary gate
 # has. Its output is evidence for the N0 spike document, transcribed there by
-# whoever ran it. See `DEFERRED.md`, "M2.3 N0 measured Nix provider evidence",
-# for why that has not happened yet.
+# whoever ran it; the first measured run (2026-09-02) is recorded in that
+# document's "Measured evidence" section.
 #
 # Usage:
 #   GIWRI_NIX_SPIKE_INSTALLABLE='path:/absolute/locked/flake#environment' \
