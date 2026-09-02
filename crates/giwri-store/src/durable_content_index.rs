@@ -9,15 +9,20 @@
 //! tables, and nothing authoritative ever reads this one.
 
 use crate::content_index::{ContentDescriptor, ContentIndex};
+use crate::durable_registry::{REGISTRY_DIRECTORY, REGISTRY_FILE, written_table};
 use crate::store_error::{LocatedRegistry, StoreError, StoreErrorKind, StoreResult};
 use giwri_core::EnginePrivateRoot;
 use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
 use std::path::Path;
 use std::sync::Arc;
 
-const REGISTRY_DIRECTORY: &str = "store";
-const REGISTRY_FILE: &str = "registry.giwri";
-const INDEX_LOCATION: &str = "store/registry.giwri:giwri.content-by-id";
+/// Where a content-index defect or backend failure is located: the shared
+/// metadata file and the index's own table, never the content it mislays.
+///
+/// Exported so callers that report index defects name the physical layout
+/// from the one crate that owns it instead of restating it as a literal that
+/// could drift.
+pub const CONTENT_INDEX_LOCATION: &str = "store/registry.giwri:giwri.content-by-id";
 const CONTENT_BY_ID: TableDefinition<'_, &str, &str> = TableDefinition::new("giwri.content-by-id");
 
 /// Durable rebuildable content lookup metadata.
@@ -40,9 +45,9 @@ impl DurableContentIndex {
         let directory = project_root
             .join(EnginePrivateRoot::giwri_state().location().as_str())
             .join(REGISTRY_DIRECTORY);
-        std::fs::create_dir_all(&directory).registry_write(INDEX_LOCATION)?;
-        let database =
-            Database::create(directory.join(REGISTRY_FILE)).registry_write(INDEX_LOCATION)?;
+        std::fs::create_dir_all(&directory).registry_write(CONTENT_INDEX_LOCATION)?;
+        let database = Database::create(directory.join(REGISTRY_FILE))
+            .registry_write(CONTENT_INDEX_LOCATION)?;
         Ok(Self {
             database: Arc::new(database),
         })
@@ -63,14 +68,19 @@ impl DurableContentIndex {
 
     #[cfg(test)]
     pub(crate) fn corrupt_raw(&self, key: &str, value: &str) -> StoreResult<()> {
-        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
+        let transaction = self
+            .database
+            .begin_write()
+            .registry_write(CONTENT_INDEX_LOCATION)?;
         {
             let mut table = transaction
                 .open_table(CONTENT_BY_ID)
-                .registry_write(INDEX_LOCATION)?;
-            table.insert(key, value).registry_write(INDEX_LOCATION)?;
+                .registry_write(CONTENT_INDEX_LOCATION)?;
+            table
+                .insert(key, value)
+                .registry_write(CONTENT_INDEX_LOCATION)?;
         }
-        transaction.commit().registry_write(INDEX_LOCATION)
+        transaction.commit().registry_write(CONTENT_INDEX_LOCATION)
     }
 }
 
@@ -84,12 +94,18 @@ impl ContentIndex for DurableContentIndex {
     fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
         let key = descriptor.key();
         let encoded = descriptor.encode();
-        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
+        let transaction = self
+            .database
+            .begin_write()
+            .registry_write(CONTENT_INDEX_LOCATION)?;
         {
             let mut table = transaction
                 .open_table(CONTENT_BY_ID)
-                .registry_write(INDEX_LOCATION)?;
-            if let Some(existing) = table.get(key.as_str()).registry_read(INDEX_LOCATION)? {
+                .registry_write(CONTENT_INDEX_LOCATION)?;
+            if let Some(existing) = table
+                .get(key.as_str())
+                .registry_read(CONTENT_INDEX_LOCATION)?
+            {
                 let existing = ContentDescriptor::decode(&key, existing.value())?;
                 if existing.digest() != descriptor.digest() {
                     return Err(StoreError::new(
@@ -101,66 +117,72 @@ impl ContentIndex for DurableContentIndex {
             }
             table
                 .insert(key.as_str(), encoded.as_str())
-                .registry_write(INDEX_LOCATION)?;
+                .registry_write(CONTENT_INDEX_LOCATION)?;
         }
-        transaction.commit().registry_write(INDEX_LOCATION)
+        transaction.commit().registry_write(CONTENT_INDEX_LOCATION)
     }
 
     fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>> {
-        let transaction = self.database.begin_read().registry_read(INDEX_LOCATION)?;
-        let table = match transaction.open_table(CONTENT_BY_ID) {
-            Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
-            Err(error) => {
-                return Err(StoreError::new(
-                    INDEX_LOCATION,
-                    StoreErrorKind::UnreadableRecordRegistry(error.to_string()),
-                ));
-            }
+        let transaction = self
+            .database
+            .begin_read()
+            .registry_read(CONTENT_INDEX_LOCATION)?;
+        let Some(table) = written_table(
+            transaction.open_table(CONTENT_BY_ID),
+            CONTENT_INDEX_LOCATION,
+        )?
+        else {
+            return Ok(None);
         };
-        match table.get(key).registry_read(INDEX_LOCATION)? {
+        match table.get(key).registry_read(CONTENT_INDEX_LOCATION)? {
             Some(value) => ContentDescriptor::decode(key, value.value()).map(Some),
             None => Ok(None),
         }
     }
 
     fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
-        let transaction = self.database.begin_read().registry_read(INDEX_LOCATION)?;
-        let table = match transaction.open_table(CONTENT_BY_ID) {
-            Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
-            Err(error) => {
-                return Err(StoreError::new(
-                    INDEX_LOCATION,
-                    StoreErrorKind::UnreadableRecordRegistry(error.to_string()),
-                ));
-            }
+        let transaction = self
+            .database
+            .begin_read()
+            .registry_read(CONTENT_INDEX_LOCATION)?;
+        let Some(table) = written_table(
+            transaction.open_table(CONTENT_BY_ID),
+            CONTENT_INDEX_LOCATION,
+        )?
+        else {
+            return Ok(Vec::new());
         };
         let mut descriptors = Vec::new();
-        for entry in table.iter().registry_read(INDEX_LOCATION)? {
-            let (key, value) = entry.registry_read(INDEX_LOCATION)?;
+        for entry in table.iter().registry_read(CONTENT_INDEX_LOCATION)? {
+            let (key, value) = entry.registry_read(CONTENT_INDEX_LOCATION)?;
             descriptors.push(ContentDescriptor::decode(key.value(), value.value())?);
         }
         Ok(descriptors)
     }
 
     fn discard(&self, key: &str) -> StoreResult<()> {
-        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
+        let transaction = self
+            .database
+            .begin_write()
+            .registry_write(CONTENT_INDEX_LOCATION)?;
         {
             let mut table = transaction
                 .open_table(CONTENT_BY_ID)
-                .registry_write(INDEX_LOCATION)?;
-            table.remove(key).registry_write(INDEX_LOCATION)?;
+                .registry_write(CONTENT_INDEX_LOCATION)?;
+            table.remove(key).registry_write(CONTENT_INDEX_LOCATION)?;
         }
-        transaction.commit().registry_write(INDEX_LOCATION)
+        transaction.commit().registry_write(CONTENT_INDEX_LOCATION)
     }
 
     fn clear(&self) -> StoreResult<()> {
-        let transaction = self.database.begin_write().registry_write(INDEX_LOCATION)?;
+        let transaction = self
+            .database
+            .begin_write()
+            .registry_write(CONTENT_INDEX_LOCATION)?;
         transaction
             .delete_table(CONTENT_BY_ID)
-            .registry_write(INDEX_LOCATION)?;
-        transaction.commit().registry_write(INDEX_LOCATION)
+            .registry_write(CONTENT_INDEX_LOCATION)?;
+        transaction.commit().registry_write(CONTENT_INDEX_LOCATION)
     }
 }
 
@@ -170,6 +192,20 @@ mod tests {
     use crate::ContentKind;
     use giwri_core::{ContentDigest, DigestDomain};
     use tempfile::TempDir;
+
+    #[test]
+    fn the_index_location_names_the_shared_registry_file_and_its_own_table() {
+        use redb::TableHandle as _;
+        assert_eq!(
+            CONTENT_INDEX_LOCATION,
+            format!(
+                "{REGISTRY_DIRECTORY}/{REGISTRY_FILE}:{}",
+                CONTENT_BY_ID.name()
+            ),
+            "the exported location must restate nothing: it is the shared \
+             registry file's own constants plus this role's table"
+        );
+    }
 
     #[test]
     fn durable_index_survives_reopen_and_is_idempotent() {

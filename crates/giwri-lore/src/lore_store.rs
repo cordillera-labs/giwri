@@ -61,8 +61,9 @@ use giwri_history::{
     verify_history,
 };
 use giwri_store::{
-    ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex, DurableRecordRegistry,
-    LocalObjectStore, recover_local_content_index, verify_local_content_index,
+    CONTENT_INDEX_LOCATION, ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex,
+    DurableRecordRegistry, LocalObjectStore, recover_local_content_index,
+    verify_local_content_index,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -81,10 +82,6 @@ pub const DEFAULT_BLOODLINE_NAME: &str = "stable";
 /// because an origin GIWRI parsed would be a claim about history it never
 /// observed.
 const APOCRYPHAL_ORIGIN: &str = "apocryphal import: origin not locally verifiable";
-
-/// Where a content-index metadata defect is located: the index's own table,
-/// never the content it mislays.
-const CONTENT_INDEX_LOCATION: &str = "store/registry.giwri:giwri.content-by-id";
 
 /// Whether a record of byte-identical content is an authoring event or a
 /// mistake.

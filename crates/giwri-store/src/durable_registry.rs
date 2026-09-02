@@ -110,10 +110,14 @@ use std::sync::Arc;
 /// The directory the registry file lives in, relative to the engine-private
 /// root. It is the same directory the object layout uses, because both are the
 /// project's storage rather than two independent stores.
-const REGISTRY_DIRECTORY: &str = "store";
+///
+/// The content-index role imports this pair rather than spelling its own,
+/// because the two roles deliberately share one physical metadata file and a
+/// second literal could drift with no compiler signal.
+pub(crate) const REGISTRY_DIRECTORY: &str = "store";
 
 /// The registry file's name within [`REGISTRY_DIRECTORY`].
-const REGISTRY_FILE: &str = "registry.giwri";
+pub(crate) const REGISTRY_FILE: &str = "registry.giwri";
 
 /// The canonical association: a record identity's canonical rendering to the
 /// canonical rendering of its record body's content identity.
@@ -478,8 +482,12 @@ fn finalize_backend_transaction(transaction: redb::WriteTransaction) -> StoreRes
 /// nothing happened.
 ///
 /// This is the one place that distinction is made, so it cannot be made two
-/// different ways by two readers.
-fn written_table<T>(opened: Result<T, redb::TableError>, location: &str) -> StoreResult<Option<T>> {
+/// different ways by two readers — the content-index role over the shared
+/// metadata file reads its own table through it too.
+pub(crate) fn written_table<T>(
+    opened: Result<T, redb::TableError>,
+    location: &str,
+) -> StoreResult<Option<T>> {
     match opened {
         Err(redb::TableError::TableDoesNotExist(_)) => Ok(None),
         opened => opened.registry_read(location).map(Some),
