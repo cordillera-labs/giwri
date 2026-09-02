@@ -47,9 +47,9 @@ Two immutability claims meet here and are not the same claim. An authored digest
 
 M2.2 is the first milestone that demonstrates full sandboxed least-authority separation and supplies strong realization identity suitable for later exact-reuse reasoning. Both are measured rather than asserted: the least-authority specimen runs under real isolation against a real OCI realization, and network conformance measures both halves of the coarse V1 network model with the payload's trust store and name databases coming from projected userspace alone. The kernel-level halves of both specimens skip with a printed reason on a host that refuses unprivileged user namespaces and run on CI, exactly as the sandbox's own kernel criteria do.
 
-## Milestone 2.3 — Nix Runtime provider and provider-neutrality proof — next
+## Milestone 2.3 — Nix Runtime provider and provider-neutrality proof — **landed**
 
-M2.3 adds Nix using ordinary Nix tooling to realize an immutable closure/environment through the same RuntimeResolution authority/result lifecycle.
+M2.3 adds Nix using ordinary Nix tooling to realize an immutable closure/environment through the same RuntimeResolution authority/result lifecycle. It is complete; what follows describes the delivered milestone, and `docs/roadmap.md` lists the landed scope item by item.
 
 Nix is deliberately second because its natural physical shape differs from OCI: read-only `/nix/store` closure paths plus a provider-produced executable environment rather than one conventional root filesystem.
 
@@ -57,15 +57,17 @@ Supporting both through the same RuntimeRealization→Waking contract is the con
 
 GIWRI must not reimplement Nix evaluation, closure computation, package management, or store semantics. Nix-shaped runtimes may remain Nix-shaped.
 
-M2.3 separately establishes whether the selected Nix realization mode is replay-safe after an ambiguous RuntimeResolution. Initial support should prefer locked/sandboxed/pure paths whose replay behavior can be characterized and refuse uncharacterized impure modes.
+M2.3 separately had to establish whether the selected Nix realization mode is replay-safe after an ambiguous RuntimeResolution, and it did, for the path V1 contracts for. The V1 source is one locked, pure flake installable whose realized output is an executable environment; GIWRI supplies every option itself, so the uncharacterized impure modes are refused by absence rather than by a check — no code path can spell them. A substitution terminated by `SIGKILL` against a disposable store replayed by the ordinary path onto the identical output with no reconciliation step, which is the dominant long-running phase of a substituted environment. Two shapes are kept apart from an ordinary failure because neither refused anything: a tool terminated by a signal, and a tool still running at this engine's own wall-clock invocation ceiling and ended there. Neither reaches Summon `ambiguous_retry`, and neither requires explicit provider reconciliation today. What stays openly unmeasured is Nix's behaviour after a long *local build* is killed — a claim about Nix rather than about GIWRI, carried in `DEFERRED.md` rather than assumed either way.
 
-As with OCI, each Waking records the exact successful RuntimeResolutionResult it actually used. Locked inputs constrain later resolution through Nix's own identity model; GIWRI does not add a separate graph-wide realization lock.
+As with OCI, each Waking records the exact successful RuntimeResolutionResult it actually used. Locked inputs constrain later resolution through Nix's own identity model; GIWRI does not add a separate graph-wide realization lock. Measured against Nix 2.35.2, `--no-write-lock-file` makes an unlocked input a warning rather than a failure, so the adapter claims no lockedness classification and claims the exact realized output path instead — which is what a historical Waking actually needs.
+
+The neutrality proof M2.3 exists for is measured rather than asserted. One authored workload said twice, differing only in `source`, is driven through admission, resolution, realization, executor-local reuse, and the sandbox specification by a single function generic over the provider, and the enumeration of what legitimately differs is closed and asserted. No layer infers that an image and a closure are one environment. The strongest evidence is what did not have to be written: projecting a closure member by member needed no new sandbox mechanism, and generic inspection rendered a Nix realization the moment the adapter recorded one.
 
 ## Relationship to Milestone 3
 
 M3 exact reuse must account for the actual Runtime realization of the historical Waking and the proposed new execution.
 
-M2.1 established the identity, authority, and provenance seam. M2.2 supplied the first strong hermetic realization identity. M2.3 stress-tests that the realization model is not tied to OCI/rootfs representation.
+M2.1 established the identity, authority, and provenance seam. M2.2 supplied the first strong hermetic realization identity. M2.3 stress-tested that the realization model is not tied to OCI/rootfs representation, and it held: M3 now has two strong identities of materially different physical shape to reason over, and no basis anywhere for treating one as the other.
 
 Historical reuse reasoning follows:
 
