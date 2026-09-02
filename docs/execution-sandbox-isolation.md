@@ -258,8 +258,8 @@ GIWRI's own `/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among th
 facilities GIWRI reserves, so there is no path by which GIWRI could supply one. A
 Waking that needs to resolve names or validate certificates gets those facilities
 from provider-supplied userspace — which is exactly the law Milestone 2.2
-landed and Milestone 2.3 repeated in a second shape: the provider supplies executable
-userspace and GIWRI supplies authority.
+landed and Milestone 2.3 measured again against a second ecosystem: the provider
+supplies executable userspace and GIWRI supplies authority.
 
 The practical reading for an author: a Runtime whose image ships no CA bundle
 will fail TLS verification inside the sandbox even with `network` granted, and
