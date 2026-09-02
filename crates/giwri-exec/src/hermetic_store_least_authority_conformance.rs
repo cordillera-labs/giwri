@@ -827,6 +827,12 @@ const NEEDLES: [&str; 7] = [
 
 /// The one file allowed to state one needle, and the reason it is allowed to.
 ///
+/// A file is named by its path relative to the scanned source root, not by its
+/// basename: an exemption is a statement about one known file, and a basename
+/// would hand the same excuse to any namesake a subdirectory later acquires.
+/// Every entry below happens to sit directly beneath `src/`, so every path is
+/// a bare file name today and the distinction costs nothing until it matters.
+///
 /// Every entry names a *conformance* statement rather than an adapter usage:
 /// a needle written in order to prove it never reaches Nix, or a host
 /// configuration a specimen writes so that a real child has something to read.
@@ -854,7 +860,8 @@ const EXEMPTED: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// Whether `file` may state `needle`, per [`EXEMPTED`].
+/// Whether the source at `file` — a path relative to the scanned root — may
+/// state `needle`, per [`EXEMPTED`].
 fn exempted(file: &str, needle: &str) -> bool {
     EXEMPTED
         .iter()
@@ -889,9 +896,11 @@ fn credential_reaching_usages(source: &Path) -> Vec<String> {
             if path.extension().is_none_or(|extension| extension != "rs") {
                 continue;
             }
+            // Relative to the scanned root, so an exemption excuses the one
+            // file it names and never a namesake somewhere below it.
             let file = path
-                .file_name()
-                .expect("a named file")
+                .strip_prefix(source)
+                .expect("every walked path is beneath the scanned root")
                 .to_string_lossy()
                 .into_owned();
             let text =
@@ -925,6 +934,12 @@ fn credential_reaching_usages(source: &Path) -> Vec<String> {
 /// subdirectory, which is the case the two-file scan this replaced was blind
 /// to. Prose naming a channel is passed over in the same specimen, so the
 /// scan's one exemption from its own needles is measured rather than assumed.
+///
+/// The same specimen holds both halves of the exemption law: the exempted file
+/// states its needle at the path [`EXEMPTED`] names and is passed over, while a
+/// namesake of it in a subdirectory states the identical needle and is
+/// reported. An exemption excuses one known file, never every file that happens
+/// to be called the same thing.
 #[test]
 fn the_scanner_reports_a_usage_it_actually_finds_in_any_file_of_the_crate() {
     let root = workspace();
@@ -939,6 +954,13 @@ fn the_scanner_reports_a_usage_it_actually_finds_in_any_file_of_the_crate() {
         "//! GIWRI never states \"NIX_CONFIG\", and this line says so.\nfn realize() {}\n",
     )
     .expect("a writable fixture file");
+    // The exempted file, at the exact path its exemption names: passed over.
+    let exempted_usage = "fn read() { let _ = home.join(\".config\"); }\n";
+    std::fs::write(
+        source.join("hermetic_store_least_authority_conformance.rs"),
+        exempted_usage,
+    )
+    .expect("a writable fixture file");
     let elsewhere = source.join("nested");
     std::fs::create_dir_all(&elsewhere).expect("a writable fixture directory");
     std::fs::write(
@@ -946,13 +968,22 @@ fn the_scanner_reports_a_usage_it_actually_finds_in_any_file_of_the_crate() {
         "fn reach() { let _ = home.join(\".ssh\"); }\n",
     )
     .expect("a writable fixture file");
+    // A namesake of that exempted file, one directory down, stating the
+    // identical needle: reported, because the exemption was never about the
+    // name.
+    std::fs::write(
+        elsewhere.join("hermetic_store_least_authority_conformance.rs"),
+        exempted_usage,
+    )
+    .expect("a writable fixture file");
     std::fs::write(elsewhere.join("not-rust.txt"), "netrc\n").expect("a writable fixture file");
 
     assert_eq!(
         credential_reaching_usages(source),
         vec![
-            "a_module_no_allowlist_named.rs: .join(\".ssh\")".to_owned(),
             "hermetic_store_tooling.rs: \"netrc\"".to_owned(),
+            "nested/a_module_no_allowlist_named.rs: .join(\".ssh\")".to_owned(),
+            "nested/hermetic_store_least_authority_conformance.rs: .join(\".config\")".to_owned(),
         ],
         "a genuine reintroduction is exactly what this scanner exists to catch, wherever it is"
     );
