@@ -1405,7 +1405,15 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
             "a secret value reached an ordinary surface: {surface}"
         );
     }
-    let mut unread = vec![engine.path().join("content")];
+    assert_no_durable_byte_holds(&engine.path().join("content"), CREDENTIAL);
+}
+
+/// Every durable byte beneath `root` is read, and none of them holds `secret`.
+///
+/// A scan that read nothing would prove nothing, so it counts what it read and
+/// fails on an empty tree rather than passing silently.
+fn assert_no_durable_byte_holds(root: &Path, secret: &str) {
+    let mut unread = vec![root.to_path_buf()];
     let mut scanned = 0_usize;
     while let Some(directory) = unread.pop() {
         for entry in std::fs::read_dir(&directory).expect("a readable directory") {
@@ -1415,7 +1423,7 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
             } else {
                 let held = std::fs::read(&path).expect("a readable file");
                 assert!(
-                    !String::from_utf8_lossy(&held).contains(CREDENTIAL),
+                    !String::from_utf8_lossy(&held).contains(secret),
                     "a secret value reached the durable file {}",
                     path.display()
                 );
