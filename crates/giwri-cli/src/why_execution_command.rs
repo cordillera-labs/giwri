@@ -89,9 +89,10 @@ impl RecordedQuestion {
 
 /// One immutable value as a recorded fact states it.
 ///
-/// `content` is the bare content id — the concise spelling operator surfaces
-/// print by default and accept back — never a weakening of identity: the
-/// record body itself persists the canonical self-describing digest.
+/// `content` keeps the canonical self-describing digest, per the recorded
+/// decision that machine payloads stay canonical — as `capture --json`'s
+/// tree field does. The bare content id is the human spelling, and it lives
+/// in the rendered `statement` lines instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyValue {
     pub kind: String,
@@ -791,7 +792,7 @@ pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
 fn value_of(value: giwri_exec::ImmutableValue) -> WhyValue {
     WhyValue {
         kind: value.kind().as_str().to_owned(),
-        content: ContentRef::from(value.content()).to_string(),
+        content: value.content().to_string(),
     }
 }
 
@@ -809,18 +810,19 @@ fn input_of(input: &ResolvedInput) -> WhyInput {
 
 fn slot_of(slot: &RecordedSlot) -> WhySlot {
     match slot {
-        RecordedSlot::Satisfied { slot, kind, value } => {
-            let reference = ContentRef::from(*value);
-            WhySlot {
-                slot: slot.as_str().to_owned(),
-                value: Some(WhyValue {
-                    kind: kind.keyword().to_owned(),
-                    content: reference.to_string(),
-                }),
-                unsatisfied: None,
-                statement: format!("slot '{slot}' = {} {reference}", kind.keyword()),
-            }
-        }
+        RecordedSlot::Satisfied { slot, kind, value } => WhySlot {
+            slot: slot.as_str().to_owned(),
+            value: Some(WhyValue {
+                kind: kind.keyword().to_owned(),
+                content: value.to_string(),
+            }),
+            unsatisfied: None,
+            statement: format!(
+                "slot '{slot}' = {} {}",
+                kind.keyword(),
+                ContentRef::from(*value)
+            ),
+        },
         RecordedSlot::Unsatisfied { slot, failure } => WhySlot {
             slot: slot.as_str().to_owned(),
             value: None,
@@ -1677,12 +1679,12 @@ mod tests {
         assert_eq!(input.target, "/in");
         assert_eq!(input.access, "read");
         assert_eq!(input.value.kind, "directory");
-        assert_eq!(input.value.content.len(), 64, "{}", input.value.content);
-        assert!(
-            input.value.content.parse::<ContentRef>().is_ok(),
-            "the printed bare id reads back as a content reference: {}",
-            input.value.content
-        );
+        let canonical: giwri_core::ContentDigest = input
+            .value
+            .content
+            .parse()
+            .expect("the machine payload keeps the canonical self-describing digest");
+        assert_eq!(input.value.content, canonical.to_string());
         let provenance = &input.provenance;
         assert!(
             provenance.starts_with("activation_resolution:"),
@@ -1702,11 +1704,16 @@ mod tests {
             .value
             .as_ref()
             .expect("a satisfied slot carries its value");
-        assert_eq!(reported.content.len(), 64, "{}", reported.content);
+        let reported_digest: giwri_core::ContentDigest = reported
+            .content
+            .parse()
+            .expect("the machine payload keeps the canonical self-describing digest");
         assert!(
-            reported.content.parse::<ContentRef>().is_ok(),
-            "the printed bare id reads back as a content reference: {}",
-            reported.content
+            result.candidates[0]
+                .statement
+                .contains(&giwri_core::render_bare_hex(reported_digest.bytes())),
+            "the human statement keeps the bare content id: {}",
+            result.candidates[0].statement
         );
         assert_eq!(result.cleanup.outcome, "removed");
         assert_eq!(result.cleanup.detail, None);
