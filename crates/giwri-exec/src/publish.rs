@@ -786,7 +786,9 @@ where
 ///
 /// Returns [`PublishFailure::SourceKind`] when `source` is not file content —
 /// refused before any destination path is inspected, naming the kind — and
-/// otherwise the same failures as [`publish_safe`].
+/// otherwise the same failures as [`publish_safe`]. The source's bytes are
+/// read only once the destination is proven absent: an occupied destination
+/// is a recorded refusal that needs no bytes and pays no load.
 pub fn publish_safe_file<P, R>(
     source: ContentDigest,
     destination: &Path,
@@ -804,8 +806,6 @@ where
             needed: DigestDomain::FileContent,
         });
     }
-    let bytes = content.load(&source).map_err(PublishFailure::Source)?;
-
     let parent = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty());
@@ -831,6 +831,10 @@ where
         .map_err(PublishFailure::Destination)?;
 
     let outcome = if pre_state == NodeState::Absent {
+        // Loaded only now: cheap inspection precedes the expensive read, so
+        // an occupied destination is refused without paying the source's
+        // load and verification — the refusal needs no bytes.
+        let bytes = content.load(&source).map_err(PublishFailure::Source)?;
         let mut created = Vec::new();
         match place_file_bytes(&bytes, false, destination, &mut created) {
             Ok(()) => PublishAttemptOutcome::Created { created },
@@ -1377,6 +1381,31 @@ mod tests {
         assert!(rendered.contains("tree"), "{rendered}");
         assert!(rendered.contains("file-content"), "{rendered}");
         assert!(!destination.exists());
+    }
+
+    /// An occupied destination is refused before the source's bytes are
+    /// read: the refusal needs no bytes, so a no-op re-publish never pays
+    /// the load — even for a source the store cannot produce. The
+    /// absent-destination path still loads, and still fails on a source
+    /// that is missing, before anything external is touched.
+    #[test]
+    fn an_occupied_destination_is_refused_before_source_bytes_are_read() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = ContentDigest::compute(DigestDomain::FileContent, b"never preserved");
+        let destination = workspace.path().join("out");
+        fs::write(&destination, b"already here\n").unwrap();
+
+        let published =
+            publish_safe_file(source, &destination, authority(), &store, &registry).unwrap();
+        assert_eq!(published.outcome().keyword(), "refused_collision");
+        assert_eq!(fs::read(&destination).unwrap(), b"already here\n");
+
+        let absent = workspace.path().join("fresh");
+        let error = publish_safe_file(source, &absent, authority(), &store, &registry).unwrap_err();
+        assert!(matches!(error, PublishFailure::Source(_)));
+        assert!(!absent.exists());
     }
 
     /// The pre-flight can still observe an unwritable parent's child, so the
