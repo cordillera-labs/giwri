@@ -7,6 +7,7 @@
 //! ambiguous or absent; they never manufacture a semantic identity on their
 //! own.
 
+use crate::digest::render_bare_hex;
 use crate::{ContentDigest, DigestError};
 use std::fmt;
 use std::str::FromStr;
@@ -96,24 +97,6 @@ fn nibble(value: u8) -> Result<u8, DigestError> {
     }
 }
 
-/// The one canonical rendering of 32 digest bytes as 64 lowercase
-/// hexadecimal characters.
-///
-/// Every spelling of a content identity's bytes — a bare [`ContentRef`], the
-/// hex tail of a canonical [`ContentDigest`], a storage lookup key — routes
-/// through here, so the workspace has exactly one opinion about what those 64
-/// characters look like.
-#[must_use]
-pub fn render_bare_hex(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut rendered = String::with_capacity(64);
-    for byte in bytes {
-        rendered.push(HEX[usize::from(byte >> 4)] as char);
-        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
-    }
-    rendered
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,18 +141,6 @@ mod tests {
                 "{invalid:?}"
             );
         }
-    }
-
-    #[test]
-    fn the_one_hex_rendering_matches_the_canonical_digest_spelling() {
-        let digest = ContentDigest::compute(DigestDomain::Tree, b"one spelling");
-        let rendered = render_bare_hex(digest.bytes());
-        assert_eq!(rendered.len(), 64);
-        assert!(digest.to_string().ends_with(&rendered));
-        assert_eq!(
-            rendered.parse::<ContentRef>(),
-            Ok(ContentRef::Bare(*digest.bytes()))
-        );
     }
 
     #[test]

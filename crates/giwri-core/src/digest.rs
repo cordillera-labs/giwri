@@ -351,6 +351,27 @@ impl ContentDigest {
     }
 }
 
+/// The one canonical rendering of 32 digest bytes as 64 lowercase
+/// hexadecimal characters.
+///
+/// Every spelling of a content identity's bytes — a bare
+/// [`ContentRef`](crate::ContentRef), the hex tail of a canonical
+/// [`ContentDigest`], a storage lookup key — routes through here, so the
+/// workspace has exactly one opinion about what those 64 characters look
+/// like. It lives beside [`ContentDigest`] because rendering its own bytes
+/// is the identity module's behavior; the weaker reference types import it
+/// from here.
+#[must_use]
+pub fn render_bare_hex(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut rendered = String::with_capacity(64);
+    for byte in bytes {
+        rendered.push(HEX[usize::from(byte >> 4)] as char);
+        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
+    }
+    rendered
+}
+
 impl fmt::Display for ContentDigest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -358,7 +379,7 @@ impl fmt::Display for ContentDigest {
             "{}:{}:{}",
             self.domain,
             self.algorithm,
-            crate::content_ref::render_bare_hex(&self.bytes)
+            render_bare_hex(&self.bytes)
         )
     }
 }
@@ -425,6 +446,18 @@ impl<'de> Deserialize<'de> for ContentDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_one_hex_rendering_matches_the_canonical_digest_spelling() {
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"one spelling");
+        let rendered = render_bare_hex(digest.bytes());
+        assert_eq!(rendered.len(), 64);
+        assert!(digest.to_string().ends_with(&rendered));
+        assert_eq!(
+            rendered.parse::<crate::ContentRef>(),
+            Ok(crate::ContentRef::Bare(*digest.bytes()))
+        );
+    }
 
     #[test]
     fn equal_canonical_content_converges_in_one_domain() {
