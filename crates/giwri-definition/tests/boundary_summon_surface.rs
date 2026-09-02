@@ -1,6 +1,4 @@
-use giwri_definition::{
-    BoundarySummon, DefinitionErrorKind, RitualDocument, SlotKind,
-};
+use giwri_definition::{BoundarySummon, DefinitionErrorKind, RitualDocument, SlotKind};
 
 fn document(summon_body: &str) -> String {
     format!(
@@ -68,6 +66,47 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
 }
 
 #[test]
+fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
+    let capture = RitualDocument::parse(&document(concat!(
+        "capture = { source = \"external-results/\", include = [\"reports/\", \"raw.json\"], exclude = [\"reports/tmp/\"] }\n",
+        "slots.snapshot = { kind = \"tree\" }"
+    )))
+    .expect("Capture fields form one typed boundary declaration");
+    let Some(BoundarySummon::Capture(capture)) = capture.ritual.summons["only"].boundary.as_ref()
+    else {
+        panic!("Capture declaration must remain a Capture boundary")
+    };
+    assert_eq!(capture.source.to_authored(), "external-results/");
+    assert_eq!(
+        capture
+            .include
+            .iter()
+            .map(|pattern| pattern.to_authored())
+            .collect::<Vec<_>>(),
+        ["reports/", "raw.json"]
+    );
+    assert_eq!(
+        capture
+            .exclude
+            .iter()
+            .map(|pattern| pattern.to_authored())
+            .collect::<Vec<_>>(),
+        ["reports/tmp/"]
+    );
+
+    let publish = RitualDocument::parse(&document(
+        "publish = { from = \"build.artifacts\", destination = \"dist/\" }",
+    ))
+    .expect("Publish fields form one typed boundary declaration");
+    let Some(BoundarySummon::Publish(publish)) = publish.ritual.summons["only"].boundary.as_ref()
+    else {
+        panic!("Publish declaration must remain a Publish boundary")
+    };
+    assert_eq!(publish.from.to_string(), "build.artifacts");
+    assert_eq!(publish.destination.to_authored(), "dist/");
+}
+
+#[test]
 fn boundary_summons_reject_command_only_fields_and_publish_has_no_mode() {
     for extra in [
         "reuse = \"never\"",
@@ -86,9 +125,8 @@ fn boundary_summons_reject_command_only_fields_and_publish_has_no_mode() {
             "Capture must reject command-only field: {extra}"
         );
 
-        let body = format!(
-            "publish = {{ from = \"build.artifacts\", destination = \"dist/\" }}\n{extra}"
-        );
+        let body =
+            format!("publish = {{ from = \"build.artifacts\", destination = \"dist/\" }}\n{extra}");
         assert_eq!(
             kind(&body),
             DefinitionErrorKind::CommandFieldOnBoundarySummon,
@@ -136,7 +174,10 @@ fn capture_slot_shape_and_publish_sink_shape_are_closed() {
         "slots.snapshot = { kind = \"file\" }"
     )))
     .expect("Capture may produce a file");
-    assert_eq!(file.ritual.summons["only"].slots["snapshot"].kind, SlotKind::File);
+    assert_eq!(
+        file.ritual.summons["only"].slots["snapshot"].kind,
+        SlotKind::File
+    );
 
     assert_eq!(
         kind(concat!(
