@@ -275,8 +275,8 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The bare rendering also appears inside the statement strings `why`'s `--json` payload carries, so the flag forces a surface-design decision — whether it reshapes those recorded-fact statements too, while the payload's `content` fields stay canonical per the recorded machine-payload decision — that deserves its own review rather than a mechanical flag added during documentation reconciliation.
 - **Status:** Pending
 
-## Node on the self-hosted runners, and the duplication check's scratch-branch CI run (2026-09-01)
-- **Deferred from:** `agent-plans/2026-09-01-duplication-gate.md`, checklist items 3.3 and 5.2.
-- **What remains:** Install node (>= 18) and npm on both self-hosted CI runners, then push `feat/duplication-gate` as a scratch branch and confirm the `quality` job's new `Duplication ratchet (report-only)` step goes green there, before the change lands on a real PR. The step is `continue-on-error`, so a runner without node reports a red step rather than failing the job — which is exactly the silence the plan wants ruled out first.
-- **Why deferred:** Both are operator actions outside the implementation checkout: the runner hosts are not reachable from it, and a scratch-branch CI run needs the branch pushed, which this work deliberately did not do. Everything the plan's validation could exercise locally was exercised: the judge witness tests, an end-to-end scan, the `--update` round trip, and the architecture check over the new prose.
-- **Status:** Pending
+## Node on the second self-hosted runner (2026-09-01)
+- **Deferred from:** `agent-plans/2026-09-01-duplication-gate.md`, checklist items 3.3 and 5.2 — both since resolved for the runner that serves CI.
+- **What remains:** When the second self-hosted runner (the no-AVX host) returns to service, give its runner environment node (>= 18) and npm the way zebes got them — a stable node bin directory (fnm's `aliases/default`, or a system install) on the runner service's PATH, not a shell-session multishell path — so the `Duplication ratchet (report-only)` step does not go quietly red there under `continue-on-error`.
+- **Why deferred:** The runner has taken no jobs across the 40 workflow runs preceding 2026-09-02 — it is out of service entirely, so it cannot currently produce the silent-red state, and its host is not reachable from this checkout. zebes was provisioned on 2026-09-02 and CI run 33587912047 confirmed the step's first genuine verdict (`production 0.81% … steady against the 0.81% baseline`).
+- **Status:** Pending (blocked on the runner returning to service)

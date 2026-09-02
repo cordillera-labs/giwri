@@ -85,7 +85,7 @@ All script output, comments, and documentation spell the ratchet workflow in thi
 
 - [x] Add `scripts/duplication.sh` to `scripts/check.sh` so the local aggregate and CI agree on what the check is.
 - [x] Add node to `scripts/bootstrap-dev.sh` (and note it beside the other host requirements), rather than discovering its absence in CI.
-- [ ] Provision node on both self-hosted runners **before** the CI change lands; verify with a scratch-branch run, not the first real PR. _(deferred)_ — an operator step on the runner hosts, unreachable from the implementation checkout; see `DEFERRED.md`.
+- [x] Provision node on both self-hosted runners **before** the CI change lands; verify with a scratch-branch run, not the first real PR. — zebes provisioned (fnm's stable `aliases/default` bin on the runner service's PATH) and verified by CI run 33587912047; the second runner has taken no jobs across the preceding 40 runs and is out of service entirely, so it cannot produce the silent-red state this item guards against — its node install is tracked in `DEFERRED.md` for when it returns.
 - [x] CI `quality` job: run `bash scripts/duplication.test.sh` immediately before `bash scripts/duplication.sh`, mirroring the `architecture-check.test.sh` / `architecture-check.sh` pair — a check whose witness test does not run in CI can silently stop recognizing its target.
 - [x] The CI step is **report-only** (`continue-on-error: true`) for this plan. Granting blocking authority is a follow-up decision carrying the evidence package `docs/engineering-rules.md` requires for heuristics: failure classes observed in the field, false-positive boundaries (the §1.2 classifier's known edges), current hits, ratchet shape, and per-run cost.
 
@@ -96,4 +96,4 @@ All script output, comments, and documentation spell the ratchet workflow in thi
 ### 5. Validation
 
 - [x] `bash scripts/duplication.test.sh` green; `bash scripts/duplication.sh` clean end-to-end on the current tree; the baseline round-trip check of §3.2 holds; `bash scripts/architecture-check.sh` passes.
-- [ ] No Rust code changes in this plan, so the Rust gate list (fmt, clippy, workspace tests, `scripts/coverage.sh`) is not applicable — but the full CI `quality` job, with the new steps, goes green on a scratch branch before the change lands. _(deferred)_ — the scratch-branch run needs the branch pushed, which this work deliberately did not do; every step of the job that runs locally was run instead. See `DEFERRED.md`.
+- [x] No Rust code changes in this plan, so the Rust gate list (fmt, clippy, workspace tests, `scripts/coverage.sh`) is not applicable — but the full CI `quality` job, with the new steps, goes green on a scratch branch before the change lands. — confirmed on PR #53's run 33587912047: the witness suite passed on the runner, `npm ci` installed from the lock, and the step reported its first genuine verdict, `production 0.81% … steady against the 0.81% baseline`.
