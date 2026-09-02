@@ -6,15 +6,16 @@
 
 use crate::capture_warning_report::capture_warnings;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
+use giwri_core::{ContentDigest, ContentRef};
 use giwri_definition::ProjectConfig;
 use giwri_exec::{CaptureFailure, capture};
 use giwri_protocol::MachineWarning;
-use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
+use giwri_store::{DurabilityObservation, DurableRecordRegistry};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::Arc;
 
 /// The `--json` payload of a successful `capture`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,10 +33,14 @@ fn payload(outcome: &giwri_exec::CaptureOutcome) -> CapturePayload {
     }
 }
 
-fn summary_line(payload: &CapturePayload) -> String {
+/// The operator's one-line summary. The tree renders as its bare content id
+/// — the concise spelling every operator surface prints and accepts back —
+/// while the machine payload keeps the canonical self-describing digest.
+fn summary_line(tree: ContentDigest, payload: &CapturePayload) -> String {
     format!(
         "captured: {} (observation {})",
-        payload.tree, payload.observation
+        ContentRef::from(tree),
+        payload.observation
     )
 }
 
@@ -79,22 +84,12 @@ pub fn run(
     warnings.extend(capture_warnings(&config));
 
     let observation = DurabilityObservation::unobserved();
-    let content = Arc::new(ContentStore::observed_by(
-        LocalObjectStore::observed_by(project_root, observation.clone()).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                project_root.display().to_string(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        })?,
-        observation.clone(),
-    ));
-    let registry = DurableRecordRegistry::observed_by(project_root, content.clone(), observation)
-        .map_err(|error| {
-        GiwriError::from(ExecError::new(
-            project_root.display().to_string(),
-            ExecErrorKind::Storage(error.to_string()),
-        ))
-    })?;
+    let (content, index) = open_content_substrate(project_root, &observation)?;
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
 
     let outcome = capture(
         project_root,
@@ -110,13 +105,14 @@ pub fn run(
         json,
         warnings.clone(),
         rendered_payload.clone(),
-        |_| summary_line(&rendered_payload),
+        |_| summary_line(outcome.tree(), &rendered_payload),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use giwri_store::LocalObjectStore;
     use std::fs;
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -185,10 +181,21 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_reports_a_human_summary() {
+    fn a_capture_reports_a_human_summary_with_a_bare_content_id() {
         let project = project();
         let rendered = run(false, project.path(), &mut Vec::new()).unwrap();
-        assert!(rendered.starts_with("captured: tree:"), "{rendered}");
+        assert!(rendered.starts_with("captured: "), "{rendered}");
+        let bare = rendered
+            .strip_prefix("captured: ")
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap();
+        assert_eq!(bare.len(), 64, "{rendered}");
+        assert!(
+            bare.parse::<ContentRef>().is_ok(),
+            "the printed bare id reads back as a content reference: {rendered}"
+        );
     }
 
     #[test]
@@ -283,6 +290,32 @@ mod tests {
         );
     }
 
+    /// The object store is the second substrate component to open: the
+    /// shared metadata file's content-index role creates fine beneath a
+    /// writable `store`, and then the object store's own layout is refused
+    /// because a file squats where its directories belong.
+    #[test]
+    fn an_object_store_the_engine_cannot_create_reports_its_own_storage_error() {
+        let project = project();
+        let store_directory = project
+            .path()
+            .join(
+                giwri_core::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store");
+        fs::create_dir_all(&store_directory).unwrap();
+        fs::write(store_directory.join("objects"), b"a file, not a directory").unwrap();
+
+        let error = run(true, project.path(), &mut Vec::new()).unwrap_err();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+    }
+
     #[test]
     fn two_captures_of_the_same_state_agree_on_the_tree() {
         let project = project();
@@ -297,12 +330,12 @@ mod tests {
         );
     }
 
-    /// The object store and the record registry are two separate substrate
-    /// components, opened one after the other, and each has its own located
-    /// storage-failure path: the object store's directories already exist
-    /// (so opening it succeeds), but the registry's own subdirectory does
-    /// not yet, and the engine-private root is locked down before it can be
-    /// created.
+    /// The object store and the shared metadata file are two separate
+    /// substrate components with their own located storage-failure paths:
+    /// the object store's directories already exist (so opening it
+    /// succeeds), but the metadata file the content-index role opens first
+    /// does not yet, and the engine-private root is locked down before it
+    /// can be created.
     #[test]
     fn a_registry_the_engine_cannot_create_reports_its_own_storage_error() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -312,10 +345,10 @@ mod tests {
         LocalObjectStore::observed_by(project.path(), observation).unwrap();
 
         // The object store's own initialization already created
-        // `.giwri/store` (it shares that parent with the registry's file,
+        // `.giwri/store` (it shares that parent with the metadata file,
         // which lives at `store/registry.giwri`), so locking down the
-        // engine-private root itself would prove nothing new; the registry's
-        // own directory has to be the one locked down.
+        // engine-private root itself would prove nothing new; the metadata
+        // file's own directory has to be the one locked down.
         let store_directory = project
             .path()
             .join(

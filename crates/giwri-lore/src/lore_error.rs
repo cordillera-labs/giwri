@@ -63,6 +63,10 @@ pub enum LoreErrorKind {
     /// A retired M1 preserved definition is not the bytes its content digest
     /// names.
     LegacyDefinitionDigestMismatch,
+    /// The rebuildable content index diverges from the immutable object
+    /// layout. A metadata defect only: the content itself is verified
+    /// separately, and this kind never claims anything about it.
+    ContentIndexDefect(String),
     /// The storage substrate refused, or could not answer.
     Storage(StoreError),
     /// The history domain refused: this record would make the history false.
@@ -91,6 +95,7 @@ impl LoreErrorKind {
             Self::LegacyStorageKeyMismatch { .. } => "storage_key_mismatch",
             Self::MissingLegacyDefinition => "missing_snapshot_payload",
             Self::LegacyDefinitionDigestMismatch => "snapshot_digest_mismatch",
+            Self::ContentIndexDefect(_) => "content_index_defect",
             Self::Storage(error) => error.kind().code(),
             Self::History(error) => error.code(),
         }
@@ -147,6 +152,10 @@ impl fmt::Display for LoreErrorKind {
             ),
             Self::LegacyDefinitionDigestMismatch => f.write_str(
                 "the preserved definition bytes are not the bytes their content digest names",
+            ),
+            Self::ContentIndexDefect(defect) => write!(
+                f,
+                "the rebuildable content index diverges from immutable storage: {defect}"
             ),
             Self::Storage(error) => error.fmt(f),
             Self::History(error) => error.fmt(f),
@@ -295,6 +304,16 @@ mod tests {
                 concat!(
                     "the working definition is byte-identical to the Scion; recording an ",
                     "authoring event for identical content must be explicit"
+                )
+                .to_owned(),
+            ),
+            (
+                LoreErrorKind::ContentIndexDefect(
+                    "content index contains stale entry aa".to_owned(),
+                ),
+                concat!(
+                    "the rebuildable content index diverges from immutable storage: ",
+                    "content index contains stale entry aa"
                 )
                 .to_owned(),
             ),

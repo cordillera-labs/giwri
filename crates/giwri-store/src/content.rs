@@ -29,15 +29,18 @@
 //! store it however they like; what they must never do is let their storage
 //! arrangement become part of what a `ContentDigest` means.
 
+use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::durability::{DurabilityObservation, FailPoint};
 use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
 use crate::record_registry::PreservedContent;
 use crate::store_error::{StoreError, StoreErrorKind, StoreResult};
-use giwri_core::{ContentDigest, DigestDomain, StorageObjectId};
+use giwri_core::{ContentDigest, ContentRef, DigestDomain, StorageObjectId, render_bare_hex};
+use std::sync::Arc;
 
-/// Lowercase hexadecimal, written by hand so that deriving a physical name is
-/// an infallible operation with no formatting machinery behind it.
-const HEX: &[u8; 16] = b"0123456789abcdef";
+/// Hex characters in the shard segment of a deterministic placement.
+const PLACEMENT_SHARD_HEX: usize = 2;
+/// Hex characters in the remainder segment of a deterministic placement.
+const PLACEMENT_REMAINDER_HEX: usize = 64 - PLACEMENT_SHARD_HEX;
 
 /// The physical identity under which a logical value is stored.
 ///
@@ -57,17 +60,47 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 /// changed underneath the storage layer.
 #[must_use]
 pub fn physical_identity(digest: &ContentDigest) -> StorageObjectId {
-    let mut rendered = String::with_capacity(digest.domain().as_str().len() + 66);
-    rendered.push_str(digest.domain().as_str());
-    rendered.push('/');
-    for (index, byte) in digest.bytes().iter().enumerate() {
-        rendered.push(HEX[usize::from(byte >> 4)] as char);
-        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
-        if index == 0 {
-            rendered.push('/');
-        }
-    }
+    let hex = render_bare_hex(digest.bytes());
+    let (shard, remainder) = hex.split_at(PLACEMENT_SHARD_HEX);
+    let rendered = format!("{}/{shard}/{remainder}", digest.domain().as_str());
     StorageObjectId::new(rendered).expect("a rendered content digest is a canonical identifier")
+}
+
+/// The inverse of [`physical_identity`]: the logical identity one deterministic
+/// whole-object placement names.
+///
+/// The `<domain>/<shard>/<remainder>` split is read back here, beside the one
+/// place it is written, so the two directions can never drift apart: the
+/// domain parse accepts only a domain's own stable name, the bare parse
+/// accepts only the one lowercase rendering [`render_bare_hex`] produces, and
+/// re-joining what they accepted reproduces the placement byte for byte. An
+/// identity that is not such a placement is reported as an unexpected store
+/// entry rather than guessed at.
+pub(crate) fn digest_from_physical_identity(
+    object: &StorageObjectId,
+) -> StoreResult<ContentDigest> {
+    let mut parts = object.as_str().split('/');
+    let domain_text = parts.next().unwrap_or_default();
+    let shard = parts.next().unwrap_or_default();
+    let remainder = parts.next().unwrap_or_default();
+    if parts.next().is_some()
+        || shard.len() != PLACEMENT_SHARD_HEX
+        || remainder.len() != PLACEMENT_REMAINDER_HEX
+    {
+        return Err(unexpected_object(object));
+    }
+    let domain: DigestDomain = domain_text.parse().map_err(|_| unexpected_object(object))?;
+    let bare: ContentRef = format!("{shard}{remainder}")
+        .parse()
+        .map_err(|_| unexpected_object(object))?;
+    Ok(ContentDigest::from_blake3_bytes(domain, *bare.bytes()))
+}
+
+fn unexpected_object(object: &StorageObjectId) -> StoreError {
+    StoreError::new(
+        object.to_string(),
+        StoreErrorKind::UnexpectedStoreEntry(object.to_string()),
+    )
 }
 
 /// Proof that Preserve completed durably for one content identity.
@@ -129,6 +162,7 @@ fn require_durability_claim(
 pub struct ContentStore<P: PhysicalObjectStore> {
     objects: P,
     observation: DurabilityObservation,
+    index: Option<Arc<dyn ContentIndex>>,
 }
 
 impl<P: PhysicalObjectStore> ContentStore<P> {
@@ -149,7 +183,23 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
         Self {
             objects,
             observation,
+            index: None,
         }
+    }
+
+    /// Attaches a rebuildable content-index collaborator.
+    ///
+    /// The index never joins the durability contract: Preserve acknowledges
+    /// exactly as it does without one, and the descriptor install is a
+    /// best-effort follow-on after the barrier. A store with no index, or
+    /// with one that cannot answer, differs only in how quickly a bare-hex
+    /// lookup later finds the value. The one exception is a same-hex
+    /// collision between distinct canonical digests, which is an integrity
+    /// failure Preserve surfaces rather than swallows.
+    #[must_use]
+    pub fn with_index(mut self, index: Arc<dyn ContentIndex>) -> Self {
+        self.index = Some(index);
+        self
     }
 
     /// The physical adapter underneath.
@@ -186,6 +236,14 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
             .put_if_absent(&physical_identity(&digest), bytes)?;
         self.observation
             .pass(FailPoint::BeforeAcknowledgement, &digest.to_string())?;
+        if let Some(index) = &self.index {
+            // Best-effort follow-on the acknowledgement law does not wait on:
+            // the value is durable and merely unindexed on an ordinary index
+            // failure, and the next bare-hex resolution repairs it from
+            // deterministic placement. Only the identity-conflict exception
+            // [`ContentIndex::install_best_effort`] keeps can surface here.
+            index.install_best_effort(&ContentDescriptor::whole(digest))?;
+        }
         Ok(Preserved(digest))
     }
 
@@ -251,6 +309,8 @@ mod tests {
     use std::sync::Arc;
     use tempfile::TempDir;
 
+    use crate::content_index::MemoryContentIndex;
+
     /// The fast semantic fixture: memory, with durability *assumed* so that
     /// Preserve can be exercised at all. Nothing here is evidence about crash
     /// survival; the tests over `observed_local` are.
@@ -299,6 +359,110 @@ mod tests {
                 .expect_err("reading what was refused is an ordinary miss")
                 .kind(),
             &StoreErrorKind::MissingContent
+        );
+    }
+
+    #[test]
+    fn an_attached_index_learns_each_acknowledged_descriptor() {
+        let index = Arc::new(MemoryContentIndex::new());
+        let store = memory().with_index(index.clone());
+
+        let preserved = store
+            .preserve(DigestDomain::FileContent, b"indexed on the way out")
+            .expect("preserves");
+
+        let descriptor = ContentDescriptor::whole(preserved.digest());
+        assert_eq!(
+            index.lookup(&descriptor.key()).expect("answers"),
+            Some(descriptor),
+            "the acknowledged value's descriptor reaches the collaborator"
+        );
+    }
+
+    #[test]
+    fn an_index_that_cannot_answer_never_touches_the_acknowledgement() {
+        /// An index that refuses everything, so best-effort means what it
+        /// says: the Preserve acknowledgement owes this collaborator nothing.
+        #[derive(Debug)]
+        struct RefusingIndex;
+
+        impl ContentIndex for RefusingIndex {
+            fn install(&self, descriptor: &ContentDescriptor) -> StoreResult<()> {
+                Err(StoreError::new(
+                    descriptor.key(),
+                    StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn lookup(&self, key: &str) -> StoreResult<Option<ContentDescriptor>> {
+                Err(StoreError::new(
+                    key.to_owned(),
+                    StoreErrorKind::UnreadableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn enumerate(&self) -> StoreResult<Vec<ContentDescriptor>> {
+                Err(StoreError::new(
+                    "content-index",
+                    StoreErrorKind::UnreadableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn discard(&self, key: &str) -> StoreResult<()> {
+                Err(StoreError::new(
+                    key.to_owned(),
+                    StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+                ))
+            }
+
+            fn clear(&self) -> StoreResult<()> {
+                Err(StoreError::new(
+                    "content-index",
+                    StoreErrorKind::UnwritableRecordRegistry("refused".to_owned()),
+                ))
+            }
+        }
+
+        let store = memory().with_index(Arc::new(RefusingIndex));
+
+        let preserved = store
+            .preserve(DigestDomain::FileContent, b"acknowledged regardless")
+            .expect("the acknowledgement law does not wait on lookup metadata");
+        assert_eq!(
+            store.load(&preserved.digest()).expect("loads"),
+            b"acknowledged regardless"
+        );
+
+        // The refusals themselves, so the helper's honesty is evidence
+        // rather than assumption.
+        assert!(RefusingIndex.lookup("00").is_err());
+        assert!(RefusingIndex.enumerate().is_err());
+        assert!(RefusingIndex.discard("00").is_err());
+        assert!(RefusingIndex.clear().is_err());
+    }
+
+    #[test]
+    fn a_same_hex_collision_in_the_index_is_surfaced_not_swallowed() {
+        let index = Arc::new(MemoryContentIndex::new());
+        let store = memory().with_index(index.clone());
+
+        // The same 256 bits under another domain: exactly the collision the
+        // descriptor semantics refuse to resolve by picking one.
+        let file = ContentDigest::compute(DigestDomain::FileContent, b"colliding bits");
+        let imposter = ContentDigest::from_blake3_bytes(DigestDomain::Tree, *file.bytes());
+        index
+            .install(&ContentDescriptor::whole(imposter))
+            .expect("seeds the conflicting descriptor");
+
+        let surfaced = store
+            .preserve(DigestDomain::FileContent, b"colliding bits")
+            .expect_err("a collision is an integrity failure, not a lookup inconvenience");
+        assert_eq!(surfaced.kind(), &StoreErrorKind::ObjectIdentityConflict);
+        assert_eq!(
+            store
+                .load(&file)
+                .expect("the value itself is already durable"),
+            b"colliding bits"
         );
     }
 
@@ -425,6 +589,37 @@ mod tests {
         assert!(
             digest.to_string().ends_with(&hex),
             "the name renders the same digest bytes the identity does"
+        );
+    }
+
+    #[test]
+    fn a_physical_name_that_is_not_a_deterministic_placement_is_refused() {
+        let remainder = "a".repeat(PLACEMENT_REMAINDER_HEX);
+        for name in [
+            "file-content".to_owned(),
+            "file-content/ab".to_owned(),
+            format!("file-content/ab/{remainder}/extra"),
+            format!("file-content/abc/{}", "a".repeat(61)),
+            format!("gruel/ab/{remainder}"),
+            format!("file-content/ab/{}", "z".repeat(PLACEMENT_REMAINDER_HEX)),
+            format!("file-content/AB/{remainder}"),
+        ] {
+            let object = StorageObjectId::new(name.clone()).expect("a nameable entry");
+            let refused = digest_from_physical_identity(&object)
+                .expect_err("an identity that is not a placement is never guessed at");
+            assert_eq!(
+                refused.kind(),
+                &StoreErrorKind::UnexpectedStoreEntry(name.clone()),
+                "{name}"
+            );
+            assert_eq!(refused.location(), name);
+        }
+
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"a placement that reads back");
+        assert_eq!(
+            digest_from_physical_identity(&physical_identity(&digest)).expect("reads back"),
+            digest,
+            "the inverse map reproduces exactly the identity the forward map rendered"
         );
     }
 

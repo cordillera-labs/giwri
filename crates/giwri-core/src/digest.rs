@@ -324,6 +324,24 @@ impl ContentDigest {
         &self.bytes
     }
 
+    /// Assembles an identity from already-validated parts.
+    ///
+    /// This is the typed constructor behind lookup-candidate reconstruction:
+    /// the domain and algorithm are already values of their own vocabularies
+    /// and the bytes are already exactly 32, so there is nothing left for a
+    /// rendered-text round trip to validate.
+    pub(crate) const fn assembled(
+        domain: DigestDomain,
+        algorithm: DigestAlgorithm,
+        bytes: [u8; 32],
+    ) -> Self {
+        Self {
+            domain,
+            algorithm,
+            bytes,
+        }
+    }
+
     /// Verifies that canonical `content` is the exact value this identity
     /// names. A mismatch on import/merge is an integrity failure, never
     /// ordinary convergence.
@@ -333,15 +351,36 @@ impl ContentDigest {
     }
 }
 
+/// The one canonical rendering of 32 digest bytes as 64 lowercase
+/// hexadecimal characters.
+///
+/// Every spelling of a content identity's bytes — a bare
+/// [`ContentRef`](crate::ContentRef), the hex tail of a canonical
+/// [`ContentDigest`], a storage lookup key — routes through here, so the
+/// workspace has exactly one opinion about what those 64 characters look
+/// like. It lives beside [`ContentDigest`] because rendering its own bytes
+/// is the identity module's behavior; the weaker reference types import it
+/// from here.
+#[must_use]
+pub fn render_bare_hex(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut rendered = String::with_capacity(64);
+    for byte in bytes {
+        rendered.push(HEX[usize::from(byte >> 4)] as char);
+        rendered.push(HEX[usize::from(byte & 0x0f)] as char);
+    }
+    rendered
+}
+
 impl fmt::Display for ContentDigest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut hex = String::with_capacity(64);
-        for byte in self.bytes {
-            hex.push(HEX[usize::from(byte >> 4)] as char);
-            hex.push(HEX[usize::from(byte & 0x0f)] as char);
-        }
-        write!(f, "{}:{}:{hex}", self.domain, self.algorithm)
+        write!(
+            f,
+            "{}:{}:{}",
+            self.domain,
+            self.algorithm,
+            render_bare_hex(&self.bytes)
+        )
     }
 }
 
@@ -407,6 +446,18 @@ impl<'de> Deserialize<'de> for ContentDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_one_hex_rendering_matches_the_canonical_digest_spelling() {
+        let digest = ContentDigest::compute(DigestDomain::Tree, b"one spelling");
+        let rendered = render_bare_hex(digest.bytes());
+        assert_eq!(rendered.len(), 64);
+        assert!(digest.to_string().ends_with(&rendered));
+        assert_eq!(
+            rendered.parse::<crate::ContentRef>(),
+            Ok(crate::ContentRef::Bare(*digest.bytes()))
+        );
+    }
 
     #[test]
     fn equal_canonical_content_converges_in_one_domain() {

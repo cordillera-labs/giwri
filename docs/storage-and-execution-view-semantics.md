@@ -157,6 +157,32 @@ The storage abstraction must not pretend every backend has identical guarantees.
 
 A backend suitable for immutable physical objects is not automatically suitable for transactional RecordRegistry admission.
 
+### 2.5 The rebuildable content index and the representation descriptor
+
+The mapping from logical identity to physical representation is explicit metadata: a **content index** from the bare 64-hex spelling of a `ContentDigest` to one versioned **representation descriptor**:
+
+```text
+content-by-id[<64 hex>] = {
+  descriptor_version : 1,
+  digest             : "<domain>:<algorithm>:<hex>",  # full canonical, self-describing
+  kind               : file | tree | record | other,  # the logical kind the domain implies
+  representation     : { whole-v1 : { object: "<StorageObjectId>" } }
+}
+```
+
+The index is lookup metadata, never authority:
+
+> **The content index accelerates bare-hex lookup. Nothing about Preserve acknowledgement, record admission, authoritative history, or `RecordId -> ContentDigest` reads it, and losing it loses lookup speed only.**
+
+- Persisted identities remain the full self-describing canonical `ContentDigest`. The bare 64-hex `ContentRef` spelling is an operator-surface convenience that resolves through the index; it never enters a canonical record body.
+- A miss or stale entry degrades to the deterministic whole-object placement probe and is repaired in place. Only when no object exists is the reference reported absent, so a stale or empty index is a slower path, never a wrong answer.
+- The same 64 hex bits resolving to two distinct canonical digests is an integrity failure the system surfaces, never an ambiguity it resolves by picking one. Domain separation lives in the digest computation, so this state cannot arise from honest hashing.
+- The index is rebuildable from the enumerable object layout because every representation must keep enough immutable self-description to reconstruct it. A mutable table is never the only surviving explanation of stored bytes.
+
+The descriptor's `representation` union is the seam a later physical representation plugs into. Its only V1 member is `whole-v1`, naming the one whole object the deterministic placement stores. A later chunked, packed, compressed, or remote representation adds a member naming an immutable manifest object under its own digest; the key, the canonical digest, and every consumer of the logical value are unchanged. This makes §1's law mechanical rather than aspirational: the descriptor is where a new representation lands without touching semantic identity.
+
+The index physically lives beside the RecordRegistry's tables in the one embedded metadata file, under the co-residence rules of [`record-registry-semantics.md`](record-registry-semantics.md). Its durability and recovery placement — outside the Preserve acknowledgement barrier, rebuilt or left as evidence on reopen — are normative in [`crash-and-power-loss-durability-contract.md`](crash-and-power-loss-durability-contract.md); its `verify` classification is in [`storage-validation-and-verification.md`](storage-validation-and-verification.md).
+
 ---
 
 ## 3. Backend-neutral benchmarking is an architecture goal

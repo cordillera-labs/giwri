@@ -1,7 +1,9 @@
 //! Core identities and invariant types for GIWRI.
 
 mod authority;
+mod content_ref;
 mod digest;
+mod digest_lookup;
 mod error;
 mod identity;
 mod observation;
@@ -14,7 +16,8 @@ mod tree;
 pub use authority::{
     AuthorityClass, AuthorityTarget, EnginePrivateRoot, ReservedNamespace, WorkflowBinding,
 };
-pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError};
+pub use content_ref::ContentRef;
+pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError, render_bare_hex};
 pub use error::{BindingError, ErrorCode};
 pub use identity::{ExpansionSiteId, GraphDefinitionId, IdError, PrincipalId, StorageObjectId};
 pub use observation::{

@@ -151,6 +151,12 @@ When the same primitive invariant fails, ordinary use and `verify` should report
 
 This lets machine consumers rely on one stable integrity taxonomy regardless of whether a fault was discovered during normal operation, replication ingestion, or exhaustive verification.
 
+## Index divergence is a metadata defect, never a content claim
+
+The rebuildable content index (`storage-and-execution-view-semantics.md` §2.5) is audited as lookup metadata. `verify` compares the index against the deterministic placements of the enumerable object layout and reports every disagreement — an entry the index is missing, a descriptor that disagrees with immutable storage, a stale entry naming no placement — as its own typed kind, `LoreErrorKind::ContentIndexDefect` with machine code `content_index_defect`, located at the index's own table (`store/registry.giwri:giwri.content-by-id`). An index defect asserts nothing about content: a diverging entry means the lookup accelerator disagrees with the store, and the value's own verification remains the ordinary CAS walk above.
+
+The converse holds too. A content failure discovered while walking for the index check — bytes that do not verify, an enumeration entry that is not a deterministic placement, storage that cannot answer — surfaces under the existing content taxonomy, because that failure belongs to the immutable store, not to its lookup accelerator. The index check reuses the same enumeration and the same verified `ContentStore::load` path as every other walk; it forks no truth.
+
 ## Design consequence for the definition-revision store
 
 The `giwri-lore` store, since its migration onto the CAS + RecordRegistry substrate, meets this target as follows. (An earlier revision of this section described the retired M1 file-based layout — `verify_recorded_identity`, `revision_if_present`, `registration_of_entry`, `LoreStore::audit`, and its snapshot-namespace walk; those primitives are gone, and their invariants live in the mechanisms below.)

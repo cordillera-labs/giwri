@@ -92,6 +92,9 @@
 //!   anything and recording one `PublishAttempt` that states what actually
 //!   happened. It is an explicit effect: nothing else in this crate reaches it,
 //!   and no Preserve or Record implies it.
+//! - [`publish`] also carries the bare-file shape of the same crossing:
+//!   `publish_safe_file` shares the boundary, the outcome vocabulary, and the
+//!   `PublishAttempt` family with tree Publish rather than forking them.
 //!
 //! Merge and force publication, which displace existing destination state and
 //! therefore carry §15's preservation-first obligations, are not implemented.
@@ -298,6 +301,7 @@ pub use process_environment::{
 pub use publish::{
     Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
     PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,
+    publish_safe_file,
 };
 
 pub use record_encoding::RecordDecodeError;
