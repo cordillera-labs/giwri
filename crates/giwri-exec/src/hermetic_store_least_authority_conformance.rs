@@ -682,9 +682,10 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
         ClockQuality::Synchronized,
     )
     .expect_err("the substituter refused this realization");
-    let RuntimeResolutionError::Refused { result, refusal } = &failure else {
-        panic!("a tool that ran and refused is a provider refusal: {failure:?}");
-    };
+    assert!(
+        matches!(failure, RuntimeResolutionError::Refused { .. }),
+        "a tool that ran and refused is a provider refusal: {failure:?}"
+    );
 
     // The half that makes the rest mean something: the child really did write
     // the credential-bearing URL, so its absence below is containment rather
@@ -696,13 +697,15 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     );
 
     // What the refusal says instead: GIWRI's own vocabulary, and the exact
-    // command an operator can run themselves.
-    let detail = format!("{:?}", refusal.provenance());
+    // command an operator can run themselves. The whole failure is rendered,
+    // so the refusal's own provenance is what is read here and what is
+    // scanned below.
+    let refused = format!("{failure:?}");
     assert!(
-        detail.contains("nix build --no-link --print-out-paths --no-write-lock-file -- ")
-            && detail.contains(INSTALLABLE)
-            && detail.contains("exited 1"),
-        "a refusal states the invocation GIWRI built and the status it read: {detail}"
+        refused.contains("nix build --no-link --print-out-paths --no-write-lock-file -- ")
+            && refused.contains(INSTALLABLE)
+            && refused.contains("exited 1"),
+        "a refusal states the invocation GIWRI built and the status it read: {refused}"
     );
 
     let scan = |what: &str, rendered: &str| {
@@ -715,9 +718,8 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
             "{what} names the substituter the credential authenticates to"
         );
     };
-    scan("the refusal detail", &format!("{refusal:?}"));
+    scan("the refusal, entire", &refused);
     scan("the rendered resolution failure", &failure.to_string());
-    scan("the durable result identity", &result.to_string());
     scan_tree(&engine.path().join("content"), &scan);
 }
 
@@ -907,8 +909,8 @@ fn credential_reaching_usages(source: &Path) -> Vec<String> {
                 .expect("a named file")
                 .to_string_lossy()
                 .into_owned();
-            let text = std::fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("{file} is readable: {error}"));
+            let text =
+                std::fs::read_to_string(&path).expect("every source in the tree is readable");
             scanned += 1;
             for line in text.lines() {
                 if line.trim_start().starts_with("//") {
@@ -996,8 +998,8 @@ fn every_exemption_still_names_something_real() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for (file, needle, why) in EXEMPTED {
         assert!(!why.is_empty(), "{file} states no reason for {needle}");
-        let text = std::fs::read_to_string(source.join(file))
-            .unwrap_or_else(|error| panic!("{file} is readable: {error}"));
+        let text =
+            std::fs::read_to_string(source.join(file)).expect("an exempted source is readable");
         assert!(
             text.lines()
                 .any(|line| !line.trim_start().starts_with("//") && line.contains(needle)),
