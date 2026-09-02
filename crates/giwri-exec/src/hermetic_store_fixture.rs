@@ -29,7 +29,7 @@
 //! measurement observed.
 
 use crate::hermetic_store_tooling::{
-    NixAnswer, NixInvocation, NixStatus, NixTool, NixTooling, NixUnavailable,
+    LocatedNix, NixAnswer, NixInvocation, NixStatus, NixTool, NixTooling, NixUnavailable,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,9 @@ struct Script {
     last: Option<Realization>,
     closures: BTreeMap<PathBuf, Vec<PathBuf>>,
     invocations: Vec<NixInvocation>,
+    /// How many times this fixture has been asked to locate an installation.
+    /// One logical operation locates once, and a test measures that here.
+    locations: usize,
     states_closure: bool,
     states_system: bool,
     runs: bool,
@@ -190,6 +193,11 @@ impl ScriptedNix {
         self.locked().invocations.len()
     }
 
+    /// How many times it has been asked to locate an installation.
+    pub(crate) fn located(&self) -> usize {
+        self.locked().locations
+    }
+
     fn queue(&self, realization: Realization) {
         self.locked().queued.push(realization);
     }
@@ -200,11 +208,31 @@ impl ScriptedNix {
 }
 
 impl NixTooling for ScriptedNix {
-    fn origin(&self) -> Result<&'static str, NixUnavailable> {
-        Ok("stated")
+    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+        self.locked().locations += 1;
+        Ok(Box::new(ScriptedInstallation(self)))
+    }
+}
+
+/// The one installation a scripted fixture has, held for the length of the
+/// operation that located it — the fixture's whole answer to the law that a
+/// realization asks one installation everything it asks.
+#[derive(Debug)]
+struct ScriptedInstallation<'fixture>(&'fixture ScriptedNix);
+
+impl LocatedNix for ScriptedInstallation<'_> {
+    fn origin(&self) -> &'static str {
+        "stated"
     }
 
     fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
+        self.0.answer(invocation)
+    }
+}
+
+impl ScriptedNix {
+    /// What this fixture's tooling says to one invocation.
+    fn answer(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
         let mut script = self.locked();
         script.invocations.push(invocation.clone());
         if !script.runs {
@@ -277,11 +305,7 @@ impl NixTooling for ScriptedNix {
 /// A shared fixture is the tooling too, so a test can keep hold of the script
 /// while the provider owns its seam.
 impl NixTooling for std::sync::Arc<ScriptedNix> {
-    fn origin(&self) -> Result<&'static str, NixUnavailable> {
-        self.as_ref().origin()
-    }
-
-    fn invoke(&self, invocation: &NixInvocation) -> Result<NixAnswer, NixUnavailable> {
-        self.as_ref().invoke(invocation)
+    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+        self.as_ref().locate()
     }
 }

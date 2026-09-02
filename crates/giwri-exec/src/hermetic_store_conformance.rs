@@ -464,6 +464,8 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
     let working = Arc::new(ScriptedNix::start());
     assert!(
         working
+            .locate()
+            .expect("the fixture is installed")
             .invoke(&NixInvocation::of(NixTool::Nix, &["flake", "update"]))
             .is_err()
     );
@@ -849,6 +851,57 @@ fn projecting_the_closure_adds_nothing_to_what_a_result_records() {
             "{named} reached a durable record merely because it is projected"
         );
     }
+}
+
+/// One realization locates its tooling once, and every command it issues is
+/// asked of that one installation.
+///
+/// The origin a durable result records is the located installation's, so a
+/// second resolution anywhere inside a realization would be a result that
+/// names one Nix and was answered by another — a provenance gap this adapter's
+/// own law forbids. The seam makes it unrepresentable rather than merely
+/// avoided: nothing can be invoked without first holding a located
+/// installation, and this counts what the frozen four-command surface costs in
+/// locations.
+#[test]
+fn a_realization_locates_its_tooling_once_and_asks_it_everything() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.realizing("aaa-env", 2);
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+
+    assert_eq!(
+        nix.located(),
+        1,
+        "one realization, one located installation"
+    );
+    assert_eq!(
+        nix.invoked(),
+        4,
+        "the frozen V1 command surface, all of it against that one installation"
+    );
+    assert_eq!(
+        realization
+            .provenance()
+            .get(&name("realization-tool-origin"))
+            .map(ToString::to_string),
+        Some("stated".to_owned()),
+        "the recorded origin is the located installation's own"
+    );
+
+    // A second realization is a second logical operation, and locates again:
+    // the guarantee is one installation per operation, never one installation
+    // for the life of the process.
+    drop(
+        provider
+            .realize(&authority(&provider, &graph))
+            .expect("the installable realizes again"),
+    );
+    assert_eq!(nix.located(), 2);
 }
 
 /// A closure Nix stated twice is projected once. Nix's own requisites query
