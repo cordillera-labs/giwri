@@ -49,6 +49,27 @@
 //! proves no containment, and containment nothing ever tested for proves no
 //! reachability.
 //!
+//! # The channel a failure opens
+//!
+//! A successful acquisition is not where such a credential escapes. A failed
+//! one is: a private substituter is commonly stated as
+//! `https://<login>:<token>@cache…`, an ordinary authentication or network
+//! failure makes Nix echo that URL back on its standard error, and a provider
+//! refusal is retained for as long as the history that names it. So the law
+//! above is measured a second time down the diagnostic channel, in
+//! [`a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_record`],
+//! against a real child really writing a real credential-bearing URL.
+//!
+//! It holds by construction rather than by filtering.
+//! `crate::hermetic_store_tooling` reads no standard error at all, so the
+//! detail `crate::hermetic_store_resolution` composes is GIWRI's own — the
+//! argument vector it built and the status it read — and there is no code path
+//! that could spell Nix's words into a record. §4.2 of
+//! `docs/runtime-environment-and-secret-semantics.md` states this law for the
+//! OCI adapter's registry credentials; §4.1 has no counterpart yet, and
+//! stating one there is a documentation reconciliation this slice
+//! deliberately leaves alone.
+//!
 //! # What is already proven, and is not repeated here
 //!
 //! N3 and N4 landed most of §11's surface, and this specimen points at those
@@ -92,7 +113,7 @@ use crate::hermetic_store_tooling::{HostNix, NixEnvironment, NixSearch};
 use crate::process_environment::EffectiveEnvironment;
 use crate::runtime_fixture::{name, provider_default, spec_delivering, spec_for};
 use crate::runtime_realization::{RealizationFacts, RuntimeProvider, RuntimeRealization};
-use crate::runtime_resolution::{ResolutionRequest, resolve_runtime};
+use crate::runtime_resolution::{ResolutionRequest, RuntimeResolutionError, resolve_runtime};
 use crate::secret_resolution::{
     SecretAuthority, SecretSource, SecretUnresolved, SecretValue, deliver_secrets_into_sandbox,
     resolve_runtime_secrets,
@@ -602,6 +623,122 @@ fn installation(root: &Path, witness: &Path, output: &Path, member: &Path) -> Pa
             .expect("an executable");
     }
     root.join("nix")
+}
+
+/// An executable pair whose `build` refuses the way a substituter
+/// authentication failure does: it writes `said` on its standard error — and,
+/// so the test can prove the child really said it, into `witness` too — and
+/// exits non-zero.
+fn refusing_installation(root: &Path, witness: &Path, said: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::create_dir_all(root).expect("a tool directory");
+    let script = format!(
+        "#!/bin/sh\n\
+         printf '%s\\n' \"{said}\" >&2\n\
+         printf '%s\\n' \"{said}\" >> {witness}\n\
+         exit 1\n",
+        said = said,
+        witness = witness.display(),
+    );
+    for tool in ["nix", "nix-store"] {
+        let path = root.join(tool);
+        std::fs::write(&path, &script).expect("a tool");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable");
+    }
+    root.join("nix")
+}
+
+/// The containment law's diagnostic half: a credential Nix echoes back while
+/// *failing* reaches no refusal detail and no durable byte.
+///
+/// The specimen above measures the channel a successful acquisition uses. This
+/// one measures the channel a failure opens, which is the one that leaks
+/// without anybody meaning it to: a private substituter is commonly stated as
+/// `https://<login>:<token>@cache…`, and an ordinary authentication or network
+/// failure makes Nix echo that URL back. A refusal detail is retained for as
+/// long as the history naming it, so carrying the tool's words there would put
+/// a long-lived credential in permanent workflow history.
+///
+/// It cannot, and the reason is structural rather than a filter:
+/// `crate::hermetic_store_tooling` reads no standard error at all, so the
+/// detail `crate::hermetic_store_resolution` composes is GIWRI's own — the
+/// argument vector it built and the status it read. The child here is a real
+/// process writing a real credential-bearing URL on a real standard error, so
+/// what is measured is the whole path rather than a fixture's manners.
+#[test]
+fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_record() {
+    const CACHE_URL_CREDENTIAL: &str = "specimen-CACHEURLMARKER-9f3a17";
+
+    let engine = workspace();
+    let witness = engine.path().join("what-nix-said");
+    let said = format!(
+        "error: unable to download \
+         'https://giwri:{CACHE_URL_CREDENTIAL}@cache.example.test/nar/1q9x.nar.xz': HTTP error 403"
+    );
+    let nix = refusing_installation(&engine.path().join("tooling"), &witness, &said);
+    let provider = NixRuntimeProvider::composing(
+        Box::new(HostNix::searching(NixSearch::new(Some(nix), Vec::new()))),
+        engine.path().join("store"),
+    );
+    let graph = separated_graph();
+    let summon_name = name("agent");
+    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let content = ContentStore::new(
+        LocalObjectStore::create(&engine.path().join("content")).expect("a writable engine root"),
+    );
+    let registry = MemoryRecordRegistry::new();
+
+    let failure = resolve_runtime(
+        &content,
+        &registry,
+        &provider,
+        &ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        ),
+        ClockQuality::Synchronized,
+    )
+    .expect_err("the substituter refused this realization");
+    let RuntimeResolutionError::Refused { result, refusal } = &failure else {
+        panic!("a tool that ran and refused is a provider refusal: {failure:?}");
+    };
+
+    // The half that makes the rest mean something: the child really did write
+    // the credential-bearing URL, so its absence below is containment rather
+    // than a diagnostic nothing ever produced.
+    assert_eq!(
+        std::fs::read_to_string(&witness).expect("the child wrote what it said"),
+        format!("{said}\n"),
+        "the nix child really echoed the substituter URL it failed against"
+    );
+
+    // What the refusal says instead: GIWRI's own vocabulary, and the exact
+    // command an operator can run themselves.
+    let detail = format!("{:?}", refusal.provenance());
+    assert!(
+        detail.contains("nix build --no-link --print-out-paths --no-write-lock-file -- ")
+            && detail.contains(INSTALLABLE)
+            && detail.contains("exited 1"),
+        "a refusal states the invocation GIWRI built and the status it read: {detail}"
+    );
+
+    let scan = |what: &str, rendered: &str| {
+        assert!(
+            !rendered.contains(CACHE_URL_CREDENTIAL),
+            "{what} holds the cache credential Nix echoed"
+        );
+        assert!(
+            !rendered.contains("cache.example.test"),
+            "{what} names the substituter the credential authenticates to"
+        );
+    };
+    scan("the refusal detail", &format!("{refusal:?}"));
+    scan("the rendered resolution failure", &failure.to_string());
+    scan("the durable result identity", &result.to_string());
+    scan_tree(&engine.path().join("content"), &scan);
 }
 
 /// Applies `scan` to the bytes of every file beneath `root`, and fails on a

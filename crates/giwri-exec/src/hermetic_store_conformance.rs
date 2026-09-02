@@ -324,7 +324,7 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
 
     let mut expected = Vec::new();
 
-    nix.failing("error: flake 'flake:nixpkgs' does not provide attribute 'nosuch'");
+    nix.failing();
     expected.push(UNREALIZED);
 
     nix.realizing_exactly("/nix/store/a-env\n/nix/store/b-env\n");
@@ -364,7 +364,10 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
     }
 
     // A refusal explains itself in the provider's own vocabulary: which
-    // provider, which authored source, and what the tool last said.
+    // provider, which authored source, and the invocation GIWRI built with the
+    // status it read. Nix's own words are deliberately not among them —
+    // `crate::hermetic_store_least_authority_conformance` measures why, and
+    // measures that a credential Nix echoes reaches nothing durable.
     let refusal = refusal_of(operations[0].state()).expect("the first operation refused");
     assert_eq!(
         refusal
@@ -384,8 +387,12 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
         refusal
             .provenance()
             .get(&name("detail"))
-            .is_some_and(|detail| detail.as_str().contains("does not provide attribute")),
-        "what Nix last said is carried into the durable failed result"
+            .is_some_and(|detail| {
+                detail.as_str().contains("nix build --no-link")
+                    && detail.as_str().contains("exited 1")
+            }),
+        "the durable failed result carries GIWRI's own rendering of what it asked and what it \
+         was told"
     );
 }
 
@@ -598,7 +605,7 @@ fn a_source_resolves_consistently_or_fails_truthfully() {
     assert_eq!(first.identity(), again.identity());
     assert_eq!(first, again, "one locked source, one realization");
 
-    nix.failing("error: cannot evaluate this flake");
+    nix.failing();
     let refusal = provider
         .realize(&authority(&provider, &graph))
         .expect_err("Nix could not evaluate it");
