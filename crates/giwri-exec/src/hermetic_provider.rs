@@ -439,7 +439,10 @@ impl NixRealization {
                 // Explanatory, never identity, and a count rather than the
                 // members: where this executor holds them is not history.
                 ("closure-count", realized.closure.len().to_string()),
-                ("realization-tool", realized.version.clone()),
+                // Nix's own statement of which Nix answered, verbatim. The key
+                // names the *version*, beside the origin key naming where that
+                // Nix was found: a durable vocabulary says what each fact is.
+                ("realization-tool-version", realized.version.clone()),
                 // How the tooling was located, so a result says which Nix
                 // answered without carrying a host-local path into history.
                 ("realization-tool-origin", realized.origin.to_owned()),

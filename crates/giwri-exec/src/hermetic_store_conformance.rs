@@ -211,7 +211,7 @@ fn an_exact_output_and_stated_closure_are_recorded_before_any_waking() {
     );
     assert_eq!(
         provenance
-            .get(&name("realization-tool"))
+            .get(&name("realization-tool-version"))
             .map(ToString::to_string),
         Some(FIXTURE_VERSION.to_owned())
     );
