@@ -92,6 +92,8 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnexpectedRecordKind { .. } => "unexpected_record_kind",
         DefinitionErrorKind::DuplicateTrackedPath { .. } => "duplicate_tracked_path",
         DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",
+        DefinitionErrorKind::InvalidNixInstallable(_) => "invalid_nix_installable",
+        DefinitionErrorKind::ConflictingRuntimeSources => "conflicting_runtime_sources",
     }
 }
 
@@ -650,7 +652,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );

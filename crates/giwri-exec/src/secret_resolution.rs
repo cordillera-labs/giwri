@@ -1070,7 +1070,7 @@ mod tests {
 
     fn document(secrets: &str) -> RitualDocument {
         let text = format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.2.4\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.only]\ncommand = [\"true\"]\n"
         );

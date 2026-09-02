@@ -125,7 +125,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.2.4\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         fs::write(directory.path().join("src.txt"), "hello\n").unwrap();
@@ -218,7 +218,7 @@ mod tests {
         fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.2.3\"\n\n[project]\nname = \"p\"\n",
+                "giwri_schema = \"0.2.4\"\n\n[project]\nname = \"p\"\n",
                 "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
             ),
         )

@@ -259,7 +259,7 @@ publish = { from = "build.artifacts", destination = "dist/" }
 
 The three keys `command`, `capture`, and `publish` are mutually exclusive. Boundary Summons reject command-only fields such as Runtime selection, filesystem bindings, timeout, `ambiguous_retry`, and reuse.
 
-The exact parser/normalizer implementation remains pending. Until it lands, the current pre-alpha `0.2.3` parser and standalone `giwri capture` / `giwri publish` operations remain the implementation truth.
+The exact parser/normalizer implementation remains pending. Until it lands, the current pre-alpha `0.2.4` parser and standalone `giwri capture` / `giwri publish` operations remain the implementation truth.
 
 ---
 

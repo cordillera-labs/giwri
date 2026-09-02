@@ -23,6 +23,19 @@
 //! nothing about OCI crosses back out — neither `SelectedProvider` nor
 //! [`SelectedRealization`] says which ecosystem answered.
 //!
+//! # A second tag with no adapter behind it yet
+//!
+//! Milestone 2.3 N1 adds a second member to `RuntimeSource`, so routing now
+//! reads two tags rather than one — and the claim O1 made about that routing,
+//! that a second ecosystem would cost the generic path one arm and nothing
+//! else, is now measured rather than asserted. The Nix adapter itself is N2's
+//! work and is gated on evidence N0 has not produced yet, so the arm N1 adds
+//! routes to [`SelectedProvider::Unadapted`]: a provider that names itself
+//! truthfully and refuses, exactly as this module's OCI arm did between O1 and
+//! O2. What it must never do is fall back to the bootstrap provider, because
+//! that would run a Waking on ambient host userspace while its durable record
+//! said a Nix Runtime was pinned.
+//!
 //! # Synchronous over an async client, with one runtime
 //!
 //! [`RuntimeProvider::realize`] is synchronous and `oci-client` is async, so
@@ -290,14 +303,18 @@ impl RuntimeProvider for OciRuntimeProvider {
         // `RuntimeResolution`: no registry or tool call can precede it.
         let source = match &authority.runtime().definition().source {
             Some(RuntimeSource::Oci(source)) => source.reference().clone(),
-            // Routing never sends a sourceless Runtime here, so this is
-            // totality rather than an expected path — and refusing is the
-            // honest answer, since a provider that invented a reference would
-            // be realizing something nobody authored.
-            None => {
+            // Routing never sends a Runtime this adapter cannot read here —
+            // neither a sourceless one nor another provider's — so this is
+            // totality rather than an expected path, and refusing is the
+            // honest answer: a provider that invented a reference would be
+            // realizing something nobody authored.
+            Some(RuntimeSource::Nix(_)) | None => {
                 return Err(refusal(
                     SOURCELESS,
-                    &[("detail", "the pinned Runtime declares no source".to_owned())],
+                    &[(
+                        "detail",
+                        "the pinned Runtime declares no OCI source".to_owned(),
+                    )],
                 ));
             }
         };
@@ -383,7 +400,15 @@ fn stated_text(value: &str) -> ProviderText {
     .expect("a flattened, bounded, non-empty value is statable")
 }
 
-/// Either provider the executor may route a Waking's provider work through.
+/// The declared provider is one this build's authored surface admits and this
+/// build has no adapter for.
+///
+/// Deliberately not ecosystem-named: it is a fact about which adapters this
+/// build ships, not about Nix, and the refusal states the declared provider as
+/// a fact rather than encoding it in the code.
+const UNADAPTED: &str = "runtime_provider_unadapted";
+
+/// Every provider the executor may route a Waking's provider work through.
 ///
 /// [`select_provider`] is the one place that reads a Runtime definition's
 /// declared source to decide which; every other generic executor path only
@@ -392,6 +417,11 @@ fn stated_text(value: &str) -> ProviderText {
 pub(crate) enum SelectedProvider<H: HostObservation = AmbientHost> {
     Bootstrap(BootstrapProvider<H>),
     Oci(OciRuntimeProvider),
+    /// A declared provider this build admits on the authored surface and
+    /// cannot realize, holding the provider's own name so its refusal can say
+    /// which one it was. It realizes nothing, so it contributes no member to
+    /// [`SelectedRealization`].
+    Unadapted(Name),
 }
 
 /// The realization either provider in [`SelectedProvider`] hands back.
@@ -452,6 +482,7 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
         match self {
             Self::Bootstrap(provider) => provider.provider(),
             Self::Oci(provider) => provider.provider(),
+            Self::Unadapted(provider) => provider,
         }
     }
 
@@ -464,6 +495,22 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
                 .realize(authority)
                 .map(SelectedRealization::Bootstrap),
             Self::Oci(provider) => provider.realize(authority).map(SelectedRealization::Oci),
+            // The one thing an unadapted provider must not do is realize
+            // something else. A durable failed result naming the declared
+            // provider is a truthful answer; a bootstrap realization under a
+            // record that pins another provider would not be.
+            Self::Unadapted(provider) => Err(ProviderRefusal::new(
+                canonical(UNADAPTED),
+                facts(&[
+                    ("provider", provider.as_str().to_owned()),
+                    (
+                        "detail",
+                        "this build admits the declared provider on the authored surface and \
+                         ships no adapter that can realize it"
+                            .to_owned(),
+                    ),
+                ]),
+            )),
         }
     }
 
@@ -486,8 +533,9 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
 }
 
 /// Chooses the provider `definition` must be realized through: the bootstrap
-/// provider when it declares no source, the OCI adapter when it names one,
-/// caching beneath `cache_root`.
+/// provider when it declares no source, the OCI adapter when it names an OCI
+/// reference (caching beneath `cache_root`), and a refusing provider when it
+/// names one this build has no adapter for.
 ///
 /// This is the one place generic executor routing touches a provider
 /// ecosystem's name, and it touches only the tag `RuntimeSource` carries.
@@ -500,6 +548,7 @@ pub(crate) fn select_provider(
         Some(RuntimeSource::Oci(_)) => {
             SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.to_path_buf()))
         }
+        Some(RuntimeSource::Nix(_)) => SelectedProvider::Unadapted(canonical("nix")),
     }
 }
 
@@ -525,7 +574,7 @@ pub(crate) mod tests {
 
     pub(crate) fn bootstrap_graph() -> ValidatedRitual {
         graph(
-            "giwri_schema = \"0.2.3\"\n[ritual]\nruntime.local.capabilities = []\n\
+            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n",
         )
@@ -533,8 +582,17 @@ pub(crate) mod tests {
 
     pub(crate) fn sourced_graph(source: &str) -> ValidatedRitual {
         graph(&format!(
-            "giwri_schema = \"0.2.3\"\n[ritual]\n\
+            "giwri_schema = \"0.2.4\"\n[ritual]\n\
              runtime.local = {{ source = {{ oci = \"{source}\" }} }}\n\
+             default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+             [ritual.summon.only]\ncommand = [\"make\"]\n"
+        ))
+    }
+
+    pub(crate) fn nix_sourced_graph(installable: &str) -> ValidatedRitual {
+        graph(&format!(
+            "giwri_schema = \"0.2.4\"\n[ritual]\n\
+             runtime.local = {{ source = {{ nix = \"{installable}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
         ))
@@ -607,6 +665,73 @@ pub(crate) mod tests {
         assert!(matches!(provider, SelectedProvider::Oci(_)));
         assert_eq!(provider.provider(), &fixture_name("oci"));
         assert!(format!("{provider:?}").contains("OciRuntimeProvider"));
+    }
+
+    /// A Runtime declaring a provider this build has no adapter for routes to
+    /// a provider that says so and refuses. It must not reach the bootstrap
+    /// provider: a Waking on ambient host userspace under a record pinning a
+    /// hermetic Runtime is the one wrong answer available here.
+    #[test]
+    fn a_runtime_declaring_an_unadapted_provider_refuses_rather_than_falling_back() {
+        let root = temporary_root();
+        let graph = nix_sourced_graph("./runtime#offline");
+        let definition = graph
+            .runtime(&fixture_name("only"))
+            .expect("declared Summon");
+        let provider = select_provider(definition, root.path());
+        assert!(matches!(provider, SelectedProvider::Unadapted(_)));
+        assert_eq!(
+            provider.provider(),
+            &fixture_name("nix"),
+            "the refusal names the provider the author declared"
+        );
+        assert!(format!("{provider:?}").contains("Unadapted"));
+
+        let refusal = provider
+            .realize(&authority(&provider, &graph))
+            .expect_err("no adapter can realize it");
+        assert_eq!(refusal.code(), &fixture_name(UNADAPTED));
+        assert_eq!(
+            refusal
+                .provenance()
+                .get(&fixture_name("provider"))
+                .map(ToString::to_string),
+            Some("nix".to_owned()),
+        );
+        assert!(
+            refusal
+                .provenance()
+                .get(&fixture_name("detail"))
+                .is_some_and(|detail| detail.as_str().contains("no adapter")),
+            "the refusal explains itself rather than only naming a code"
+        );
+    }
+
+    /// Every provider answers `false` about a realization it did not produce,
+    /// and one that produces none answers `false` about all of them. So the
+    /// next Waking goes through a new authoritative operation rather than
+    /// inheriting a tree another provider obtained.
+    #[test]
+    fn an_unadapted_provider_holds_no_realization_to_reuse() {
+        let root = temporary_root();
+        let host = bootstrap_graph();
+        let bootstrap = select_provider(
+            host.runtime(&fixture_name("only"))
+                .expect("declared Summon"),
+            root.path(),
+        );
+        let realization = bootstrap
+            .realize(&authority(&bootstrap, &host))
+            .expect("bootstrap never refuses");
+
+        let declared = nix_sourced_graph("./runtime#offline");
+        let unadapted = select_provider(
+            declared
+                .runtime(&fixture_name("only"))
+                .expect("declared Summon"),
+            root.path(),
+        );
+        assert!(!unadapted.available(&realization));
     }
 
     /// Routing never sends a sourceless Runtime to the OCI adapter, so the
@@ -713,9 +838,10 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let source = match definition.source.as_ref().expect("OCI source") {
-            RuntimeSource::Oci(source) => source.reference().clone(),
+        let RuntimeSource::Oci(oci) = definition.source.as_ref().expect("OCI source") else {
+            panic!("this fixture declares an OCI source");
         };
+        let source = oci.reference().clone();
         let long = format!("  {}\n\t", "x".repeat(PROVIDER_TEXT_LIMIT + 100));
         let obtained = ResolvedUserspace {
             manifest: OciDigest::parse(
