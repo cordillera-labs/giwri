@@ -78,8 +78,14 @@ pub enum ExecErrorKind {
     PublishEncoding(String),
     /// A Publish attempt could not become durable or authoritative.
     PublishStorage(String),
-    /// The `<tree-digest>` argument to `publish` does not name a value.
-    MalformedTreeDigest(String),
+    /// `publish` was asked to apply preserved content of a kind it does not
+    /// publish. Safe Publish consumes one immutable file or tree; the refusal
+    /// lands before any destination mutation and names the kind that was
+    /// actually resolved.
+    UnpublishableContentKind(String),
+    /// The `<content-ref>` argument to `publish` is neither a bare 64-hex
+    /// content id nor a canonical digest.
+    MalformedContentRef(String),
     /// `why waking`/`why activation`/`why input-conflict`: the given value is
     /// not a durable observation identity at all.
     MalformedObservationId {
@@ -207,8 +213,14 @@ impl fmt::Display for ExecErrorKind {
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
             | Self::PublishStorage(message) => write!(f, "{message}"),
-            Self::MalformedTreeDigest(message) => {
-                write!(f, "'<tree-digest>' does not name a value: {message}")
+            Self::UnpublishableContentKind(message) => {
+                write!(
+                    f,
+                    "safe Publish applies one immutable file or tree: {message}"
+                )
+            }
+            Self::MalformedContentRef(message) => {
+                write!(f, "'<content-ref>' does not name a value: {message}")
             }
             Self::MalformedObservationId { expected, value } => write!(
                 f,
@@ -390,6 +402,22 @@ mod tests {
                  packaged helper must be a root-owned, non-symlink file no unprivileged user can \
                  replace, or a payload could run outside the kernel boundary",
             ),
+            (
+                ExecErrorKind::Storage("bad".to_owned()),
+                "could not open the engine substrate: bad",
+            ),
+        ];
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// The two boundary crossings' rejections: Capture and Publish wrap their
+    /// infrastructure's own located renderings, and the one refusal among
+    /// them states its own law.
+    #[test]
+    fn every_boundary_crossing_exec_error_kind_has_a_stable_message() {
+        let cases: Vec<(ExecErrorKind, &str)> = vec![
             (ExecErrorKind::CaptureObservation("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureStorage("bad".to_owned()), "bad"),
@@ -398,12 +426,14 @@ mod tests {
             (ExecErrorKind::PublishEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishStorage("bad".to_owned()), "bad"),
             (
-                ExecErrorKind::MalformedTreeDigest("bad".to_owned()),
-                "'<tree-digest>' does not name a value: bad",
+                ExecErrorKind::UnpublishableContentKind(
+                    "'aa' resolved to record content".to_owned(),
+                ),
+                "safe Publish applies one immutable file or tree: 'aa' resolved to record content",
             ),
             (
-                ExecErrorKind::Storage("bad".to_owned()),
-                "could not open the engine substrate: bad",
+                ExecErrorKind::MalformedContentRef("bad".to_owned()),
+                "'<content-ref>' does not name a value: bad",
             ),
         ];
         for (kind, message) in cases {
@@ -531,7 +561,8 @@ mod tests {
             ExecErrorKind::PublishDestination("bad".to_owned()),
             ExecErrorKind::PublishEncoding("bad".to_owned()),
             ExecErrorKind::PublishStorage("bad".to_owned()),
-            ExecErrorKind::MalformedTreeDigest("bad".to_owned()),
+            ExecErrorKind::UnpublishableContentKind("bad".to_owned()),
+            ExecErrorKind::MalformedContentRef("bad".to_owned()),
             ExecErrorKind::MalformedObservationId {
                 expected: "Waking",
                 value: "nope".to_owned(),

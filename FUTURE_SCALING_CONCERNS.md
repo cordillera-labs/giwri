@@ -52,6 +52,24 @@ Add a packed, embedded-database, or remote `PhysicalObjectStore` adapter while p
 
 ---
 
+## Content-Index Reopening Recovery: Full Placement Enumeration per Open → Persisted Watermark / Lazy Validation
+
+**Current approach:**
+Every open of a project's store substrate (`LoreStore::initialize`, beneath every ritual/execution CLI command) runs `recover_local_content_index`, which validates the rebuildable content index against a full enumeration of the deterministic local whole-object placements — O(stored objects) per open. Validation reads placement identities only, not object bytes; a rebuild (only when the index is merely behind) additionally reads and verifies the objects it re-indexes.
+
+**Why this was chosen:**
+At current project scale, object counts are small and the enumeration is one readdir walk over a shallow deterministic layout, so validating on every open is cheap and makes the recovery law simple and always-exercised: crash residue between object install and index install is repaired before the first lookup, and a contradicted index is detected immediately rather than on some later unlucky lookup. No watermark state means no second piece of mutable metadata whose own staleness would need reasoning about.
+
+**Trigger conditions:**
+- Store-open latency from placement enumeration becomes operator-noticeable on ordinary CLI commands.
+- Object counts grow to where the enumeration walk measurably dominates command startup (e.g. hundreds of thousands of loose objects, or the packed-store migration above lands and enumeration is no longer one cheap walk).
+- Profiling shows reopening recovery as a material share of short-command wall time.
+
+**Migration path:**
+Persist a recovery watermark (e.g. an index generation acknowledged against the layout) so an unchanged store validates in O(1), or validate lazily — on the first bare-hex lookup, or over the probed placement only — instead of eagerly at open. Either variant must preserve the recovery split exactly: an index that is merely behind is rebuilt (or repaired entry-by-entry through the existing miss-repair law), while an index that contradicts the layout is left untouched, Diverged, for `verify` to report as a metadata defect. The index remains non-authoritative throughout — deferring or skipping validation may never change what Preserve acknowledges, what admissions contain, or what `verify` reports; it only moves when divergence is noticed.
+
+---
+
 ## Payload Residency: Local Project Store → Tiered/Remote Archive and Hydration
 
 **Current approach:**

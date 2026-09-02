@@ -92,9 +92,20 @@ CAS cannot retrieve a value verifying as X
 
 GIWRI must surface such a condition as storage/integrity failure and must not reinterpret history to hide it.
 
----
+### The content index is outside the acknowledgement barrier
 
-## 3. RecordRegistry finalization guarantee
+The rebuildable content index ([`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §2.5) never joins the Preserve durability contract. The descriptor install is a best-effort follow-on after the acknowledgement barrier, so a crash between object install and index install leaves a value that is durable, retrievable, and verifiable under its canonical digest — merely not yet indexed by its bare-hex spelling. That state is valid crash residue, not a durability failure.
+
+The repair-on-lookup law makes the residue self-healing:
+
+> **A bare-hex lookup that misses or hits a stale entry consults the deterministic placement; an object found there repairs the index entry on the spot. A stale or empty index degrades to a slower path, never a wrong answer.**
+
+Reopening recovery distinguishes the two ways the index can disagree with the object layout, because they mean different things:
+
+- an index that is merely **behind** — every entry it holds agrees with the deterministic placement, and some placements are unindexed — is exactly the residue the crash window leaves, so recovery rebuilds it from the verified layout;
+- an index that **contradicts** the layout, or holds metadata the build cannot decode, is not crash residue at all — no interruption of the install ordering can produce it — so recovery leaves it untouched as evidence for `verify` to report as an index defect, rather than silently rewriting a claim something other than a crash wrote.
+
+The one index condition Preserve itself must surface is a same-hex collision between two distinct canonical digests: that is an integrity failure of the identity model, not of the lookup accelerator, and is never resolved by picking one.
 
 The RecordRegistry establishes authoritative durable record identity over immutable CAS-resident record bodies.
 
@@ -397,6 +408,12 @@ no first BloodlineAdvance
 Waking exists
 WakingResult absent
     -> ambiguous physical execution
+```
+
+```text
+CAS value durable under its canonical digest
+content-index entry absent
+    -> rebuildable lookup-metadata residue; repaired on lookup or rebuilt on reopen
 ```
 
 ```text

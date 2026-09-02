@@ -1446,6 +1446,33 @@ mod tests {
         let _ = file;
     }
 
+    /// The rebuildable content index is audited as metadata: a planted entry
+    /// the layout contradicts flips the verdict under its own stable code,
+    /// and never masquerades as content damage.
+    #[test]
+    fn verify_reports_a_planted_index_defect_with_its_own_code() {
+        use giwri_store::ContentIndex as _;
+
+        let project = Project::new();
+        let file = project.file();
+        project.track();
+
+        let stale = giwri_store::ContentDescriptor::whole(giwri_core::ContentDigest::compute(
+            giwri_core::DigestDomain::FileContent,
+            b"never preserved here",
+        ));
+        let index = giwri_store::DurableContentIndex::create(project.directory.path()).unwrap();
+        index.install(&stale).unwrap();
+        drop(index);
+
+        let payload = project.ritual_json(&["verify"])["payload"].clone();
+        assert_eq!(payload["sound"], false);
+        let problems = payload["problems"].as_array().unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0]["code"], "content_index_defect");
+        let _ = file;
+    }
+
     fn corrupt_one_object(project_root: &Path, original: &[u8]) {
         let mut pending = vec![
             project_root
