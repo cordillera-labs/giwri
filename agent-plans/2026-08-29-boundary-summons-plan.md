@@ -89,7 +89,7 @@ Every implementation slice is red-first. Do not begin B1 or later without explic
 - [x] Before changing `GatherPopulation` canonical encoding, decide whether Capture/Publish Summons may be expansion templates. `0.3.0` freezes both boundary action kinds out of expansion templates, so schema-1 GatherPopulation remains unchanged; see `docs/boundary-summon-expansion-template-decision.md`.
 - [ ] Extend `why` and awaken summaries for admission Capture and boundary Activations, including established partial-Publish progress and `publish_ambiguous` operator guidance.
 - [ ] Keep standalone `giwri capture` / `giwri publish` as direct operations sharing the same underlying implementation.
-- [ ] Ship an example where instance `project.capture` feeds work, a later explicit Capture demonstrates causal re-observation, and selected immutable artifacts pass a Vigil before Publish.
+- [x] Ship an example where instance `project.capture` feeds work, a later explicit Capture demonstrates causal re-observation, and selected immutable artifacts pass a Vigil before Publish.
 - [ ] Reconcile the docs against landed implementation, move the reserved `0.3.0` row into the published mapping table, mark the DEFERRED entry complete, and run the full repository gate.
 
 ## 4. Deferred adjacent work
