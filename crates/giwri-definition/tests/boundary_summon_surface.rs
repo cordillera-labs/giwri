@@ -1,4 +1,4 @@
-use giwri_definition::{BoundarySummon, DefinitionErrorKind, RitualDocument, SlotKind};
+use giwri_definition::{BoundarySummon, DefinitionErrorKind, Name, RitualDocument, SlotKind};
 
 fn document(summon_body: &str) -> String {
     format!(
@@ -21,11 +21,20 @@ fn kind(summon_body: &str) -> DefinitionErrorKind {
         .clone()
 }
 
+fn only() -> Name {
+    Name::new("only").expect("fixture name is canonical")
+}
+
+fn snapshot() -> Name {
+    Name::new("snapshot").expect("fixture slot name is canonical")
+}
+
 #[test]
 fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
+    let only = only();
     let command = RitualDocument::parse(&document("command = [\"true\"]"))
         .expect("command remains an authored Summon kind");
-    assert!(command.ritual.summons["only"].boundary.is_none());
+    assert!(command.ritual.summons[&only].boundary.is_none());
 
     let capture = RitualDocument::parse(&document(concat!(
         "capture = { source = \"external-results/\" }\n",
@@ -33,7 +42,7 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
     )))
     .expect("Capture is an authored Summon kind");
     assert!(matches!(
-        capture.ritual.summons["only"].boundary,
+        capture.ritual.summons[&only].boundary,
         Some(BoundarySummon::Capture(_))
     ));
 
@@ -42,7 +51,7 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
     ))
     .expect("Publish is an authored Summon kind");
     assert!(matches!(
-        publish.ritual.summons["only"].boundary,
+        publish.ritual.summons[&only].boundary,
         Some(BoundarySummon::Publish(_))
     ));
 
@@ -52,6 +61,13 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
             "command = [\"true\"]\n",
             "capture = { source = \"external-results/\" }\n",
             "slots.snapshot = { kind = \"tree\" }"
+        )),
+        DefinitionErrorKind::ConflictingSummonKind
+    );
+    assert_eq!(
+        kind(concat!(
+            "command = [\"true\"]\n",
+            "publish = { from = \"build.artifacts\", destination = \"dist/\" }"
         )),
         DefinitionErrorKind::ConflictingSummonKind
     );
@@ -67,12 +83,13 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
 
 #[test]
 fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
+    let only = only();
     let capture = RitualDocument::parse(&document(concat!(
         "capture = { source = \"external-results/\", include = [\"reports/\", \"raw.json\"], exclude = [\"reports/tmp/\"] }\n",
         "slots.snapshot = { kind = \"tree\" }"
     )))
     .expect("Capture fields form one typed boundary declaration");
-    let Some(BoundarySummon::Capture(capture)) = capture.ritual.summons["only"].boundary.as_ref()
+    let Some(BoundarySummon::Capture(capture)) = capture.ritual.summons[&only].boundary.as_ref()
     else {
         panic!("Capture declaration must remain a Capture boundary")
     };
@@ -98,7 +115,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
         "publish = { from = \"build.artifacts\", destination = \"dist/\" }",
     ))
     .expect("Publish fields form one typed boundary declaration");
-    let Some(BoundarySummon::Publish(publish)) = publish.ritual.summons["only"].boundary.as_ref()
+    let Some(BoundarySummon::Publish(publish)) = publish.ritual.summons[&only].boundary.as_ref()
     else {
         panic!("Publish declaration must remain a Publish boundary")
     };
@@ -169,13 +186,15 @@ fn capture_slot_shape_and_publish_sink_shape_are_closed() {
         DefinitionErrorKind::CaptureSlotKind
     );
 
+    let only = only();
+    let snapshot = snapshot();
     let file = RitualDocument::parse(&document(concat!(
         "capture = { source = \"external-result.json\" }\n",
         "slots.snapshot = { kind = \"file\" }"
     )))
     .expect("Capture may produce a file");
     assert_eq!(
-        file.ritual.summons["only"].slots["snapshot"].kind,
+        file.ritual.summons[&only].slots[&snapshot].kind,
         SlotKind::File
     );
 
