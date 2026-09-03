@@ -107,7 +107,7 @@ fn unsandboxed_identity() -> (u32, u32) {
 /// that maps to nothing is truthful; claiming uid 0 would not be.
 #[cfg(not(target_os = "linux"))]
 const fn unsandboxed_identity() -> (u32, u32) {
-    (u32::from(u16::MAX) - 1, u32::from(u16::MAX) - 1)
+    (65_534, 65_534)
 }
 
 impl fmt::Display for SandboxKind {
