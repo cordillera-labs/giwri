@@ -121,7 +121,7 @@ giwri-dev rules report
 
 ### `check`
 
-Run the repository's authoritative local pre-merge checks: formatting, linting, architecture constraints, tests, and coverage.
+Run the repository's authoritative local pre-merge checks: formatting, linting, repository rules, applicable architecture-conformance tests, and coverage.
 
 The implementation may delegate to existing scripts while the project is young. Callers should not need to know that.
 
@@ -152,6 +152,14 @@ Exercise a rule against its representative valid and forbidden fixtures. A rule 
 Summarize the repository's Rule Witness Ledger: challenge witnesses, field witnesses, relevant exposures, waivers/variances, false-positive evidence, age, and other evidence useful for deciding whether an engineering rule still deserves authority.
 
 The command is intentionally named for inspection rather than enforcement. The ledger should preserve evidence; policy decides what to do with it.
+
+### Repository rules are not the architecture-conformance suite
+
+The `rules` command family owns mechanically recognized repository/source constraints and their challenge witnesses. It does not become a universal runner for GIWRI's architecture contracts.
+
+Architecture conformance may require ordinary Rust behavior tests, restart/failpoint tests, real-kernel specimens, cross-provider suites, replica/history scenarios, or external durability validation. Those should use the mechanism appropriate to the claim. `giwri-dev check` may invoke the merge-gated subset, but the existence of a `rules check` surface must never imply that all architecture evidence is reducible to a static rule.
+
+See [`architecture-test-contract-assessment.md`](architecture-test-contract-assessment.md).
 
 ## Why this is one command
 

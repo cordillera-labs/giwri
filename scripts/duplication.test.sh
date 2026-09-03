@@ -5,7 +5,7 @@ set -euo pipefail
 # duplication check. The judge is driven here with hand-written jscpd reports
 # over a scratch source tree of synthetic .rs files, so every verdict, the
 # ratchet's refusal, and each classifier edge is exercised without running a
-# scan. An architecture guard that silently stops recognizing its target is
+# scan. A repository-rule guard that silently stops recognizing its target is
 # worse than no guard (docs/engineering-rules.md); these are that evidence.
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

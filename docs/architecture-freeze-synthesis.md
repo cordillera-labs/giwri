@@ -809,6 +809,8 @@ The Reference Ritual / conformance suite should be expanded with fixtures that f
 
 These fixtures should be treated as executable architecture tests, not merely examples.
 
+The 17-item list above remains the historical Reference Ritual architecture-test backlog produced by this freeze. [`architecture-test-contract-assessment.md`](architecture-test-contract-assessment.md) now owns the current cross-document assessment of what evidence class each architecture claim requires, what executable evidence exists, and which post-freeze obligations (including the immutable STDIO boundary and bounded-Waking resource envelopes) have joined that backlog. It does not replace the specialist semantic documents that define the expected outcomes.
+
 ---
 
 # G. Documentation reconciliation status

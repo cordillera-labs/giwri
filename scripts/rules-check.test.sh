@@ -2,7 +2,7 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-check_script="${script_dir}/architecture-check.sh"
+check_script="${script_dir}/rules-check.sh"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 
@@ -10,7 +10,7 @@ repo="${tmp_dir}/repo"
 mkdir -p "${repo}/crates/demo/src/formatters"
 git init -q "${repo}"
 git -C "${repo}" config user.email test@example.invalid
-git -C "${repo}" config user.name 'GIWRI architecture test'
+git -C "${repo}" config user.name 'GIWRI rule challenge'
 
 printf 'pub fn format_id() {}\n' > "${repo}/crates/demo/src/formatters/id.rs"
 printf 'pub fn utilization() {}\n' > "${repo}/crates/demo/src/utilization.rs"
@@ -21,11 +21,11 @@ GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
 printf 'pub fn nope() {}\n' > "${repo}/crates/demo/src/utils.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
-    echo 'architecture-check test failed: utils.rs was accepted' >&2
+    echo 'rules-check test failed: utils.rs was accepted' >&2
     exit 1
 fi
 if [[ "${output}" != *"crates/demo/src/utils.rs"* ]]; then
-    echo 'architecture-check test failed: utils.rs diagnostic did not name the path' >&2
+    echo 'rules-check test failed: utils.rs diagnostic did not name the path' >&2
     exit 1
 fi
 
@@ -35,11 +35,11 @@ mkdir -p "${repo}/crates/demo/src/helpers"
 printf 'pub fn nope() {}\n' > "${repo}/crates/demo/src/helpers/mod.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
-    echo 'architecture-check test failed: helpers/ was accepted' >&2
+    echo 'rules-check test failed: helpers/ was accepted' >&2
     exit 1
 fi
 if [[ "${output}" != *"generic module component 'helpers' is forbidden"* ]]; then
-    echo 'architecture-check test failed: helpers diagnostic was not specific' >&2
+    echo 'rules-check test failed: helpers diagnostic was not specific' >&2
     exit 1
 fi
 
@@ -54,11 +54,11 @@ printf '// preserve the record and %s it once finalized\n' "${banned_vcs_verb}" 
     > "${repo}/crates/demo/src/prose.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
-    echo 'architecture-check test failed: prose VCS verb was accepted' >&2
+    echo 'rules-check test failed: prose VCS verb was accepted' >&2
     exit 1
 fi
 if [[ "${output}" != *"deprecated VCS-derived persistence terminology"* ]]; then
-    echo 'architecture-check test failed: prose VCS verb diagnosis was not the expected one' >&2
+    echo 'rules-check test failed: prose VCS verb diagnosis was not the expected one' >&2
     exit 1
 fi
 
@@ -92,11 +92,11 @@ printf 'tx.%s(); // %s the authoritative record\n' "${banned_vcs_verb}" "${banne
     > "${repo}/crates/demo/src/mixed_method.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
-    echo 'architecture-check test failed: a method exemption waived prose on the same line' >&2
+    echo 'rules-check test failed: a method exemption waived prose on the same line' >&2
     exit 1
 fi
 if [[ "${output}" != *"crates/demo/src/mixed_method.rs"* ]]; then
-    echo 'architecture-check test failed: mixed method line diagnostic did not name the path' >&2
+    echo 'rules-check test failed: mixed method line diagnostic did not name the path' >&2
     exit 1
 fi
 git -C "${repo}" rm -q --cached crates/demo/src/mixed_method.rs
@@ -106,11 +106,11 @@ printf 'const SQL: &str = "%s;"; // %s project state\n' "${banned_vcs_verb^^}" "
     > "${repo}/crates/demo/src/mixed_sql.rs"
 git -C "${repo}" add .
 if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
-    echo 'architecture-check test failed: an SQL exemption waived prose on the same line' >&2
+    echo 'rules-check test failed: an SQL exemption waived prose on the same line' >&2
     exit 1
 fi
 if [[ "${output}" != *"crates/demo/src/mixed_sql.rs"* ]]; then
-    echo 'architecture-check test failed: mixed SQL line diagnostic did not name the path' >&2
+    echo 'rules-check test failed: mixed SQL line diagnostic did not name the path' >&2
     exit 1
 fi
 git -C "${repo}" rm -q --cached crates/demo/src/mixed_sql.rs
@@ -128,4 +128,4 @@ git -C "${repo}" rm -q --cached crates/demo/src/double_sql.rs crates/demo/src/do
 rm "${repo}/crates/demo/src/double_sql.rs" "${repo}/crates/demo/src/double_method.rs"
 git -C "${repo}" add .
 
-printf 'GIWRI architecture-check tests passed.\n'
+printf 'GIWRI rules-check challenge tests passed.\n'

@@ -51,7 +51,7 @@ while IFS= read -r occurrence; do
 done < <(
     git -C "${repo_root}" grep -n -i "${legacy_vcs_verb}" -- \
         'README.md' 'DEFERRED.md' 'docs/*.md' 'crates/**/*.rs' \
-        'scripts/*.sh' ':!scripts/architecture-check.sh' \
+        'scripts/*.sh' ':!scripts/rules-check.sh' \
         ':!docs/git-interoperability-and-lifecycle-hooks.md' 2>/dev/null \
     | sed -E \
         -e "s/${legacy_vcs_verb}ments?/<exempt-word>/gI" \
@@ -65,7 +65,7 @@ done < <(
 )
 
 if (( ${#violations[@]} > 0 )); then
-    printf 'GIWRI architecture check failed:\n' >&2
+    printf 'GIWRI repository rules check failed:\n' >&2
     for violation in "${violations[@]}"; do
         printf '  - %s\n' "${violation}" >&2
     done
@@ -73,4 +73,4 @@ if (( ${#violations[@]} > 0 )); then
     exit 1
 fi
 
-printf 'GIWRI architecture check passed.\n'
+printf 'GIWRI repository rules check passed.\n'

@@ -3,7 +3,7 @@
 //! Each lint here is the mechanized residue of a review finding: a defect a
 //! reviewer actually found, restated as a rule the compiler can hold, with the
 //! motivating incident cited on the lint. This library sits one tier above
-//! `scripts/architecture-check.sh`: rules land here exactly when they need
+//! `scripts/rules-check.sh`: rules land here exactly when they need
 //! type information that a textual check cannot see.
 //!
 //! Sanctioned exceptions are spelled beside the code they excuse:

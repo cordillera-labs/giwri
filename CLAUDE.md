@@ -17,6 +17,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/technical-spec.md` — architecture snapshot
 - `docs/engineering-rules.md` — engineering constraints and local gates
 - `docs/architecture-freeze-synthesis.md` — freeze decisions and rationale
+- `docs/architecture-test-contract-assessment.md` — architecture claims, required evidence classes, conformance gaps, and Reference Ritual test backlog
 
 **Graph model and execution:**
 - `docs/control-execution-semantics.md` — control flow, Waking lifecycle, sandbox contract, retry

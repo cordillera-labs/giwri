@@ -36,8 +36,8 @@ This installs the repository Git hook path, ensures the required Rust components
 
 The pre-commit hook runs the aggregate repository check:
 
-1. repository-specific architecture-rule tests;
-2. repository-specific architecture rules;
+1. repository-rule challenge tests;
+2. repository-specific rules;
 3. `cargo fmt --all --check`;
 4. `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
 5. the 100% coverage gate.
@@ -63,6 +63,10 @@ In particular:
 - Every module name states a coherent responsibility. Exact generic `util`, `utils`, `helper`, and `helpers` modules are rejected mechanically.
 
 When adding a repository-specific check, prefer a narrow rule with representative valid and invalid fixtures over a broad heuristic that creates false confidence. Heuristics such as complexity and duplication should be measured and calibrated before becoming merge gates.
+
+Repository rules and architecture tests are different obligations. A rule rejects a mechanically recognizable source/repository shape and should carry a challenge fixture proving it still bites. An architecture test demonstrates behavior required by a normative semantic document and must exercise the layer where that claim is made. A lower-level proxy is insufficient when the architecture makes a stronger claim: parser coverage does not prove restart semantics, process termination does not prove power-loss durability, and a serialized resource field does not prove the launched Waking was actually bounded.
+
+Not every required architecture proof must run on every PR. Host-specific kernel or external durability evidence may be environment-qualified or periodic, but the gap must remain explicit rather than being represented as a green merge gate. The current assessment is [`docs/architecture-test-contract-assessment.md`](docs/architecture-test-contract-assessment.md).
 
 ## Contributions and license
 

@@ -3,7 +3,7 @@
 **Date:** 2026-09-03
 **Status:** Not Started
 **Scope:** Generalize GIWRI's already-mandatory finite wall-clock ceiling into a fully resolved per-Waking generic machine-resource envelope; truth-test the existing `setrlimit` mechanisms before freezing public resource names; pin finite execution-policy defaults; add authored command-Summon ceilings; enforce them on every Waking path; retain exact effective envelope provenance and provable limit-hit evidence; keep scheduler concurrency and application/API economics separate.
-**Consumes:** [`docs/waking-resource-envelope-semantics.md`](../docs/waking-resource-envelope-semantics.md); [`docs/control-execution-semantics.md`](../docs/control-execution-semantics.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); `crates/giwri-exec/src/{activation.rs,waking.rs,exec_records.rs,terminal.rs}`; `crates/giwri-sandbox/src/{spec.rs,protocol.rs,supervision.rs,unsandboxed.rs,linux_namespaces.rs,bin/giwri-sandbox-helper.rs}`.
+**Consumes:** [`docs/architecture-test-contract-assessment.md`](../docs/architecture-test-contract-assessment.md); [`docs/waking-resource-envelope-semantics.md`](../docs/waking-resource-envelope-semantics.md); [`docs/control-execution-semantics.md`](../docs/control-execution-semantics.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); `crates/giwri-exec/src/{activation.rs,waking.rs,exec_records.rs,terminal.rs}`; `crates/giwri-sandbox/src/{spec.rs,protocol.rs,supervision.rs,unsandboxed.rs,linux_namespaces.rs,bin/giwri-sandbox-helper.rs}`.
 **Unblocks:** the V1 "basic resource ceilings" commitment; truthful per-Waking resource provenance; later scheduler resource admission using a stable generic vocabulary; stronger cgroup-v2 enforcement/accounting without changing GIWRI's resource ontology.
 **Does not implement:** LLM/API token, request, turn, tool-call, credit, or dollar budgets; service-specific quota/rate-limit accounting; a dedicated API/agent harness; scheduler packing/reservations; aggregate graph budgets; GPU-specific accounting; cgroup-v2 deployment itself; arbitrary resource adaptation between retries.
 
@@ -37,6 +37,8 @@ These facts mean the work is an extension and truth-hardening of existing seams,
 ## 3. R0 — mechanism-truth spike before schema freeze
 
 **Goal:** determine exactly what each existing mechanism can honestly mean at Waking scope.
+
+This slice follows the architecture-test contract: the proof must exercise the layer at which the claim is made. Encoding a ceiling or passing it into `SandboxSpec` is not evidence that the kernel actually bounded the launched Waking; the real mechanism specimen and end-to-end recorded-envelope check are separate obligations.
 
 Write focused kernel/process fixtures before adding authored resource keys.
 
