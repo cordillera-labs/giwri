@@ -68,6 +68,13 @@ pub(crate) const FIXTURE_SYSTEM: &str = "x86_64-linux";
 /// What `nix --version` said on the measured host.
 pub(crate) const FIXTURE_VERSION: &str = "nix (Nix) 2.35.2";
 
+/// The ceiling a scripted overdue realization reports having outlasted.
+///
+/// A fixture states its own rather than reading the transport's: what a
+/// refusal must carry is the ceiling the invocation actually ran under, and
+/// this fixture runs no invocation at all.
+pub(crate) const FIXTURE_CEILING: std::time::Duration = std::time::Duration::from_secs(3_600);
+
 /// One scripted realization.
 #[derive(Debug, Clone)]
 enum Realization {
@@ -83,6 +90,10 @@ enum Realization {
     Fails,
     /// `nix build` is terminated by a signal.
     Interrupted,
+    /// `nix build` is still running at the transport's ceiling and is ended
+    /// there. What the ceiling *is* stays the transport's; a fixture only says
+    /// that one was reached.
+    Overdue,
 }
 
 #[derive(Debug, Default)]
@@ -200,6 +211,12 @@ impl ScriptedNix {
         self.queue(Realization::Interrupted);
     }
 
+    /// The next realization hangs past the transport's ceiling and is ended
+    /// there.
+    pub(crate) fn overdue(&self) {
+        self.queue(Realization::Overdue);
+    }
+
     /// The located tooling stops running at all — the executable is there and
     /// the process will not start. Unavailability, never an answer.
     pub(crate) fn breaking(&self) {
@@ -285,6 +302,7 @@ impl ScriptedNix {
                     Realization::Prints(printed) => NixAnswer::new(NixStatus::Succeeded, printed),
                     Realization::Fails => NixAnswer::new(NixStatus::Failed(1), ""),
                     Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, ""),
+                    Realization::Overdue => NixAnswer::new(NixStatus::Overdue(FIXTURE_CEILING), ""),
                 })
             }
             (NixTool::NixStore, ["--query", "--requisites", queried]) => {

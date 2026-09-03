@@ -751,14 +751,19 @@ pub fn explain_runtime_resolution(
 /// stable name order [`ProviderFacts`] already iterates in.
 ///
 /// Shared between `why waking` and `why runtime-resolution` so a provider's
-/// platform requirements and provenance — including every OCI-realized fact
-/// `crate::hermetic_provider`/`crate::hermetic_resolution` state, under their
-/// own stable field names (`source`, `config-digest`, `layer-count`,
-/// `distribution-tool`, `application-tool`, `image-env-count`,
-/// `resolved-index-digest`, `image-env-malformed-count`, `provider`,
-/// `detail`) — render identically for either question, from the one
-/// [`facts_map`] decode this module already performs. No second decode path
-/// is invented here: this only formats what `facts_map` already produced.
+/// platform requirements and provenance render identically for either
+/// question, from the one [`facts_map`] decode this module already performs.
+///
+/// It knows no provider vocabulary at all, which is what lets one renderer
+/// state every provider's own stable field names: the OCI ones
+/// `crate::hermetic_provider`/`crate::hermetic_resolution` state (`source`,
+/// `config-digest`, `layer-count`, `distribution-tool`, `application-tool`,
+/// `image-env-count`, `resolved-index-digest`, `image-env-malformed-count`),
+/// the Nix ones `crate::hermetic_provider`/`crate::hermetic_store_resolution`
+/// state (`source`, `closure-count`, `realization-tool`,
+/// `realization-tool-origin`), and the `provider`/`detail` a refusal of
+/// either states. No second decode path is invented here: this only formats
+/// what `facts_map` already produced.
 fn render_facts(indent: &str, heading: &str, facts: &BTreeMap<String, String>) -> Vec<String> {
     if facts.is_empty() {
         return Vec::new();
@@ -1489,6 +1494,30 @@ mod tests {
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
+    );
+
+    /// The exact installable a Nix-sourced Runtime here authors.
+    ///
+    /// Its spelling is the point: a Nix installable is retained provenance,
+    /// not a reference GIWRI normalizes, so what an operator reads back must
+    /// be character for character what the author wrote.
+    const INSTALLABLE: &str = "github:NixOS/nixpkgs/24.05#hello";
+
+    /// A Ritual whose Runtime is Nix-sourced, so the pinned definition an
+    /// authoritative resolution names really does carry a Nix installable
+    /// rather than a provider name attached to a sourceless Runtime.
+    ///
+    /// Nothing awakens it: this module measures what inspection *says* about
+    /// recorded provider operations, and realizing this installable would
+    /// measure Nix. The realizations are stated as the durable facts the real
+    /// adapter states, and read back through the one decode path.
+    const NIX_SOURCED: &str = concat!(
+        "giwri_schema = \"0.2.4\"\n\n",
+        "[ritual]\nname = \"ci\"\ndefault-runtime = \"env\"\nentries = [\"build\"]\n\n",
+        "[ritual.runtime.env]\n",
+        "source = { nix = \"github:NixOS/nixpkgs/24.05#hello\" }\n",
+        "capabilities = []\n\n",
+        "[ritual.summon.build]\ncommand = [\"hello\"]\n",
     );
 
     /// A project root with a `giwri.toml` and one Ritual document, set up the
@@ -2314,38 +2343,44 @@ mod tests {
 
     /// A bounded, non-empty [`giwri_exec::ProviderText`] -- the only shape a
     /// durable record can carry, and the one every provider-stated value in
-    /// this module's OCI fixtures is built from.
-    fn oci_text(value: &str) -> giwri_exec::ProviderText {
+    /// this module's provider fixtures, OCI and Nix alike, is built from.
+    fn provider_text(value: &str) -> giwri_exec::ProviderText {
         giwri_exec::ProviderText::new(value).unwrap()
     }
 
-    fn oci_name(value: &str) -> giwri_definition::Name {
+    fn provider_name(value: &str) -> giwri_definition::Name {
         giwri_definition::Name::new(value).unwrap()
     }
 
     /// A fixture realization stating exactly the class, identity, platform,
-    /// and provenance field names the real OCI adapter states
-    /// (`crate::hermetic_provider::OciRealization::of`,
-    /// `crate::hermetic_resolution::ResolvedUserspace`) -- `oci-rootfs`,
+    /// and provenance field names one real provider adapter states. The OCI
+    /// adapter (`crate::hermetic_provider::OciRealization::of`,
+    /// `crate::hermetic_resolution::ResolvedUserspace`) states `oci-rootfs`,
     /// `os`/`architecture`, and `source`/`config-digest`/`layer-count`/
     /// `distribution-tool`/`application-tool`/`image-env-count`/
-    /// `resolved-index-digest`. That adapter is private to `giwri-exec`
-    /// (`runtime_realization`'s own architecture test confines "oci" and
-    /// friends to a narrow, tested allowlist of adapter modules), so this is
-    /// the only way this crate's inspection surface can be proven against the
-    /// real vocabulary without importing an OCI client of its own.
+    /// `resolved-index-digest`; the Nix adapter
+    /// (`crate::hermetic_provider::NixRealization::of`) states
+    /// `nix-environment`, `system`, and `source`/`closure-count`/
+    /// `realization-tool`/`realization-tool-origin`. Both adapters are
+    /// private to `giwri-exec` (`runtime_realization`'s own architecture test
+    /// confines "oci", "nix" and friends to a narrow, tested allowlist of
+    /// adapter modules), so this is the only way this crate's inspection
+    /// surface can be proven against either real vocabulary without importing
+    /// a registry client or a Nix of its own. This one fixture serves both:
+    /// the inspection surface is generic, so measuring it through two
+    /// provider-shaped fixtures rather than two fixture types is the point.
     /// [`giwri_exec::RealizationFacts::of`] is the one route from a live
     /// realization to the durable facts a result records, and this fixture is
-    /// read back through the identical decode path a real OCI result would
-    /// be -- nothing here reimplements that decode.
-    struct OciShapedRealization {
+    /// read back through the identical decode path a real result of either
+    /// provider would be -- nothing here reimplements that decode.
+    struct ProviderShapedRealization {
         class: giwri_definition::Name,
         identity: RealizationIdentity,
         platform: ProviderFacts,
         provenance: ProviderFacts,
     }
 
-    impl giwri_exec::RuntimeRealization for OciShapedRealization {
+    impl giwri_exec::RuntimeRealization for ProviderShapedRealization {
         fn class(&self) -> &giwri_definition::Name {
             &self.class
         }
@@ -2382,25 +2417,33 @@ mod tests {
         use giwri_exec::RuntimeRealization as _;
 
         let mut provenance = vec![
-            (oci_name("source"), oci_text(source)),
+            (provider_name("source"), provider_text(source)),
             (
-                oci_name("config-digest"),
-                oci_text("sha256:cfg0000000000000000000000000000000000000000000000000000000000"),
+                provider_name("config-digest"),
+                provider_text(
+                    "sha256:cfg0000000000000000000000000000000000000000000000000000000000",
+                ),
             ),
-            (oci_name("layer-count"), oci_text("3")),
-            (oci_name("distribution-tool"), oci_text("oci-client 0.17")),
-            (oci_name("application-tool"), oci_text("ocirender 0.2.2")),
-            (oci_name("image-env-count"), oci_text("2")),
+            (provider_name("layer-count"), provider_text("3")),
+            (
+                provider_name("distribution-tool"),
+                provider_text("oci-client 0.17"),
+            ),
+            (
+                provider_name("application-tool"),
+                provider_text("ocirender 0.2.2"),
+            ),
+            (provider_name("image-env-count"), provider_text("2")),
         ];
         if let Some(index) = index {
-            provenance.push((oci_name("resolved-index-digest"), oci_text(index)));
+            provenance.push((provider_name("resolved-index-digest"), provider_text(index)));
         }
-        let realization = OciShapedRealization {
-            class: oci_name("oci-rootfs"),
-            identity: RealizationIdentity::Strong(oci_text(manifest)),
+        let realization = ProviderShapedRealization {
+            class: provider_name("oci-rootfs"),
+            identity: RealizationIdentity::Strong(provider_text(manifest)),
             platform: ProviderFacts::stating([
-                (oci_name("os"), oci_text("linux")),
-                (oci_name("architecture"), oci_text("amd64")),
+                (provider_name("os"), provider_text("linux")),
+                (provider_name("architecture"), provider_text("amd64")),
             ]),
             provenance: ProviderFacts::stating(provenance),
         };
@@ -2459,6 +2502,146 @@ mod tests {
             &result.to_canonical_bytes(),
         );
         (resolution, result)
+    }
+
+    /// The durable facts a real Nix resolution of `installable` to `output`
+    /// would record: the realized output store path as the strong identity
+    /// (settled decision 4), Nix's own `system` statement as the platform
+    /// (settled decision 3), and the provenance
+    /// `crate::hermetic_provider::NixRealization::of` states -- the authored
+    /// installable verbatim, the closure's *size* rather than its members,
+    /// the tool's own version statement, and which search layer located it.
+    ///
+    /// `closure_count` is a count on purpose: where this executor holds the
+    /// closure's members is not history, so no member path can reach a
+    /// durable record and therefore none can reach an inspection answer.
+    fn nix_realization_facts(
+        output: &str,
+        installable: &str,
+        closure_count: usize,
+    ) -> giwri_exec::RealizationFacts {
+        // The trait's `userspace`/`environment` methods are exercised where
+        // `ProviderShapedRealization`'s own assertions state it; this builder
+        // differs only in the vocabulary it states.
+        giwri_exec::RealizationFacts::of(&ProviderShapedRealization {
+            class: provider_name("nix-environment"),
+            identity: RealizationIdentity::Strong(provider_text(output)),
+            platform: ProviderFacts::stating([(
+                provider_name("system"),
+                provider_text("x86_64-linux"),
+            )]),
+            provenance: ProviderFacts::stating([
+                (provider_name("source"), provider_text(installable)),
+                (
+                    provider_name("closure-count"),
+                    provider_text(&closure_count.to_string()),
+                ),
+                (
+                    provider_name("realization-tool"),
+                    provider_text("nix (Nix) 2.35.2"),
+                ),
+                (
+                    provider_name("realization-tool-origin"),
+                    provider_text("daemon-profile"),
+                ),
+            ]),
+        })
+    }
+
+    /// Admits one failed `RuntimeResolution` per `(code, provenance)` over the
+    /// Ritual `text` authors, and asserts each renders a useful explanation of
+    /// why no Waking exists: the refusal code, the statement that no workflow
+    /// payload may have run, and every fact the provider stated to explain it.
+    ///
+    /// Shared by both providers' refusal suites because the surface under
+    /// measurement is one generic renderer: a second copy of this loop would
+    /// be measuring a second thing that does not exist.
+    fn refusals_render_useful_explanations(
+        text: &str,
+        summon: &str,
+        provider: &str,
+        codes: &[(&str, &[(&str, &str)])],
+    ) {
+        let (root, ritual) = project(text);
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new(summon).unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let mut resolutions = Vec::new();
+        for (code, facts) in codes {
+            let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+            let request = giwri_exec::ResolutionRequest::new(
+                runtime,
+                ExecutionContinuationId::generate(),
+                ExecutorInstanceId::generate(),
+            );
+            let resolution = RuntimeResolution::new(
+                RecordId::generate(RecordKind::RuntimeResolution),
+                &request,
+                provider_name(provider),
+                observed_at,
+            );
+            admit(
+                &content,
+                &registry,
+                RuntimeResolution::DOMAIN,
+                resolution.id(),
+                &resolution.to_canonical_bytes(),
+            );
+
+            let refusal = giwri_exec::ProviderRefusal::new(
+                provider_name(code),
+                ProviderFacts::stating(
+                    facts
+                        .iter()
+                        .map(|(fact, value)| (provider_name(fact), provider_text(value))),
+                ),
+            );
+            let result = RuntimeResolutionResult::failed(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                resolution.id(),
+                refusal,
+                observed_at,
+            );
+            admit(
+                &content,
+                &registry,
+                RuntimeResolutionResult::DOMAIN,
+                result.id(),
+                &result.to_canonical_bytes(),
+            );
+            resolutions.push((*code, *facts, resolution.id()));
+        }
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        for (code, facts, resolution_id) in resolutions {
+            let answer = explain_runtime_resolution(&recorded, &resolution_id.to_string()).unwrap();
+            assert_eq!(answer.status, "failed");
+            assert_eq!(answer.failure_code.as_deref(), Some(code));
+            assert_eq!(
+                answer.provenance.get("provider").map(String::as_str),
+                Some(provider)
+            );
+
+            let rendered = render_runtime_resolution(&answer);
+            assert!(rendered.contains(code), "{rendered}");
+            assert!(
+                rendered.contains("no workflow payload may have run"),
+                "{rendered}"
+            );
+            assert!(rendered.contains("  provenance:"), "{rendered}");
+            for (fact, value) in facts {
+                assert!(
+                    rendered.contains(&format!("    {fact}: {value}")),
+                    "{rendered}"
+                );
+            }
+        }
     }
 
     /// O7: a real OCI realization's provenance renders under the real
@@ -2590,18 +2773,6 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn each_oci_refusal_code_renders_a_useful_explanation() {
-        let (root, ritual) = project(LINEAR);
-        assert!(
-            awaken(root.path(), &ritual, &[]),
-            "a linear Ritual resolves"
-        );
-        let loaded = crate::document_loading::load(&ritual).unwrap();
-        let name = giwri_definition::Name::new("build").unwrap();
-        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
-        let objects = LocalObjectStore::create(root.path()).unwrap();
-        let content = Arc::new(ContentStore::new(objects));
-        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
-
         let source = "registry.example.test/base:v1";
         let codes: &[(&str, &[(&str, &str)])] = &[
             (
@@ -2679,8 +2850,353 @@ mod tests {
             ),
         ];
 
-        let mut resolutions = Vec::new();
-        for (code, facts) in codes {
+        refusals_render_useful_explanations(LINEAR, "build", "oci", codes);
+    }
+
+    /// N7: the generic inspection surface answers over a Nix-backed
+    /// execution exactly as it does over OCI, and says the Nix-shaped things
+    /// -- the authoritative `RuntimeResolution` and its result, the authored
+    /// installable in the author's own spelling, the realized output path as
+    /// the strong identity, the closure's size, Nix's own platform statement,
+    /// which Nix answered and how it was found -- and then the Waking linkage:
+    /// which attempt used which result.
+    ///
+    /// Two laws are measured here at the seam an operator actually reads,
+    /// where a rendering that undid them would be indistinguishable from the
+    /// records never having held them. No cache credential text: the Nix
+    /// adapter reaches a substituter credential only through the tooling it
+    /// invokes, never through anything durable. And no executor-local
+    /// projection path: N3 projects every closure member at its own absolute
+    /// store path, and none of those may render -- so the one store path in
+    /// the whole answer is the identity itself.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn a_nix_realization_renders_its_installable_output_closure_and_waking_linkage() {
+        let (root, ritual) = project(NIX_SOURCED);
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let output = "/nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime";
+        let (resolution, result) = admit_resolved_runtime_resolution(
+            &content,
+            &registry,
+            runtime,
+            "nix",
+            nix_realization_facts(output, INSTALLABLE, 42),
+            observed_at,
+        );
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        let answer = explain_runtime_resolution(&recorded, &resolution.id().to_string()).unwrap();
+        assert_eq!(answer.resolution, resolution.id().to_string());
+        assert_eq!(
+            answer.result.as_deref(),
+            Some(result.id().to_string().as_str())
+        );
+        assert_eq!(answer.status, "resolved");
+        assert_eq!(answer.provider, "nix");
+        assert_eq!(answer.runtime, "env");
+        assert_eq!(answer.realization_class.as_deref(), Some("nix-environment"));
+        let identity = answer.identity.as_ref().expect("a stated identity");
+        assert_eq!(identity.strength, "strong");
+        assert_eq!(identity.identity.as_deref(), Some(output));
+        assert_eq!(
+            answer.platform.get("system").map(String::as_str),
+            Some("x86_64-linux")
+        );
+        assert_eq!(
+            answer.provenance.get("source").map(String::as_str),
+            Some(INSTALLABLE)
+        );
+        assert_eq!(
+            answer.provenance.get("closure-count").map(String::as_str),
+            Some("42")
+        );
+        assert_eq!(
+            answer
+                .provenance
+                .get("realization-tool")
+                .map(String::as_str),
+            Some("nix (Nix) 2.35.2")
+        );
+        assert_eq!(
+            answer
+                .provenance
+                .get("realization-tool-origin")
+                .map(String::as_str),
+            Some("daemon-profile")
+        );
+
+        let rendered = render_runtime_resolution(&answer);
+        assert!(rendered.contains("provider: nix"), "{rendered}");
+        assert!(
+            rendered.contains("as a 'nix-environment' realization"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("identity: strong {output}")),
+            "{rendered}"
+        );
+        assert!(rendered.contains("    system: x86_64-linux"), "{rendered}");
+        assert!(
+            rendered.contains(&format!("    source: {INSTALLABLE}")),
+            "{rendered}"
+        );
+        assert!(rendered.contains("    closure-count: 42"), "{rendered}");
+        assert!(
+            rendered.contains("    realization-tool: nix (Nix) 2.35.2"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("    realization-tool-origin: daemon-profile"),
+            "{rendered}"
+        );
+
+        let json = serde_json::to_string(&answer).unwrap();
+        for forbidden in [
+            "netrc",
+            "access-token",
+            "Authorization",
+            "password",
+            "token",
+        ] {
+            assert!(!rendered.contains(forbidden), "{rendered}");
+            assert!(!json.contains(forbidden), "{json}");
+        }
+        assert_eq!(
+            rendered.matches("/nix/store/").count(),
+            1,
+            "the identity is the only store path an answer may carry: {rendered}"
+        );
+        assert_eq!(json.matches("/nix/store/").count(), 1, "{json}");
+
+        // The Waking linkage: which attempt used which result, answered from
+        // the recorded join alone.
+        let waking_id = record_further_waking_with_result(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+            result.id(),
+        );
+        let recorded = reopen(root.path());
+        let waking_answer = explain_waking(&recorded, &waking_id.to_string()).unwrap();
+        assert_eq!(
+            waking_answer.runtime.runtime_resolution_result,
+            result.id().to_string()
+        );
+        assert_eq!(
+            waking_answer.runtime.resolution.as_deref(),
+            Some(resolution.id().to_string().as_str())
+        );
+        assert_eq!(waking_answer.runtime.status, "resolved");
+        assert_eq!(waking_answer.runtime.provider.as_deref(), Some("nix"));
+        assert_eq!(waking_answer.runtime.runtime_name.as_deref(), Some("env"));
+
+        let rendered_waking = render_waking(&waking_answer);
+        assert!(
+            rendered_waking.contains("provider: nix"),
+            "{rendered_waking}"
+        );
+        assert!(
+            rendered_waking.contains(&format!(
+                "realization: class nix-environment, identity {output}"
+            )),
+            "{rendered_waking}"
+        );
+        assert!(
+            rendered_waking.contains(&format!("source: {INSTALLABLE}")),
+            "{rendered_waking}"
+        );
+        assert!(
+            rendered_waking.contains("closure-count: 42"),
+            "{rendered_waking}"
+        );
+        assert!(
+            rendered_waking.contains("system: x86_64-linux"),
+            "{rendered_waking}"
+        );
+        assert_eq!(
+            rendered_waking.matches("/nix/store/").count(),
+            1,
+            "{rendered_waking}"
+        );
+        let waking_json = serde_json::to_string(&waking_answer).unwrap();
+        for forbidden in [
+            "netrc",
+            "access-token",
+            "Authorization",
+            "password",
+            "token",
+        ] {
+            assert!(!rendered_waking.contains(forbidden), "{rendered_waking}");
+            assert!(!waking_json.contains(forbidden), "{waking_json}");
+        }
+    }
+
+    /// Every refusal code `crate::hermetic_store_resolution` and the Nix half
+    /// of `crate::hermetic_provider` can produce renders a useful explanation
+    /// of why no Waking exists -- including the four that are answers about
+    /// the *tooling* rather than about the installable
+    /// (`nix_tooling_unavailable`, `nix_realization_interrupted`,
+    /// `nix_realization_overdue`, `nix_provenance_unstated`), and
+    /// `nix_installable_unrealized`, the code deliberately conflating
+    /// evaluation, substitution and build because Nix reports all three
+    /// through one exit status.
+    ///
+    /// Every detail here is spelled as the adapter now assembles one, which is
+    /// GIWRI's own words and never Nix's: the invocation GIWRI built, the
+    /// status it read, and the shape it could not make sense of. Nix's own
+    /// diagnostics reach no durable record at all -- the transport reads no
+    /// standard error -- so a fixture detail quoting the tool would be
+    /// measuring a rendering no operator can ever see. What such an operator
+    /// does instead is run the rendered command, which is exact.
+    #[test]
+    // Nine codes, each with the detail the adapter actually assembles: the
+    // table is the measurement, and shortening it would measure less.
+    #[allow(clippy::too_many_lines)]
+    fn each_nix_refusal_code_renders_a_useful_explanation() {
+        let codes: &[(&str, &[(&str, &str)])] = &[
+            (
+                "nix_tooling_unavailable",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "no Nix installation was found; probed \
+                         /nix/var/nix/profiles/default/bin/nix, /run/current-system/sw/bin/nix, \
+                         /home/operator/.nix-profile/bin/nix",
+                    ),
+                ],
+            ),
+            (
+                "nix_installable_unrealized",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` exited 1",
+                    ),
+                ],
+            ),
+            (
+                "nix_realization_interrupted",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` was terminated by a signal and \
+                         decided nothing",
+                    ),
+                ],
+            ),
+            (
+                "nix_realization_overdue",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` was still running after 3600 seconds \
+                         and was ended, so it decided nothing",
+                    ),
+                ],
+            ),
+            (
+                "nix_output_ambiguous",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "the realization printed 2 output paths; a Nix Runtime source names one \
+                         executable environment",
+                    ),
+                ],
+            ),
+            (
+                "nix_output_unusable",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "/nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime has no bin/, \
+                         so it is not the executable environment a Nix Runtime source names",
+                    ),
+                ],
+            ),
+            (
+                "nix_closure_unstated",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "`nix-store --query --requisites \
+                         /nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime` exited 1",
+                    ),
+                ],
+            ),
+            (
+                "nix_provenance_unstated",
+                &[
+                    ("provider", "nix"),
+                    ("source", INSTALLABLE),
+                    (
+                        "detail",
+                        "Nix stated 0 lines about its system, and a durable result records what \
+                         the provider said or nothing at all",
+                    ),
+                ],
+            ),
+            (
+                "nix_source_absent",
+                &[
+                    ("provider", "nix"),
+                    ("detail", "the pinned Runtime declares no Nix source"),
+                ],
+            ),
+        ];
+        refusals_render_useful_explanations(NIX_SOURCED, "build", "nix", codes);
+    }
+
+    /// N7's second law: provider-resolution trouble is provider-resolution
+    /// trouble. A Nix resolution that failed, and one that recorded no result
+    /// at all, are both statements that *no Waking exists* -- and the answers
+    /// say exactly that, in the provider's own vocabulary, never borrowing the
+    /// Waking vocabulary of an attempt whose outcome is unknown. The contrast
+    /// is measured in the same project: the one Waking there is sits over the
+    /// one resolution that succeeded, and it is that Waking -- not either
+    /// troubled resolution -- that renders potential execution.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn nix_provider_resolution_trouble_is_never_waking_failure_or_ambiguity() {
+        let (root, ritual) = project(NIX_SOURCED);
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_definition::Name::new("build").unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let resolution_of = |content: &ContentStore<LocalObjectStore>,
+                             registry: &DurableRecordRegistry| {
             let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
             let request = giwri_exec::ResolutionRequest::new(
                 runtime,
@@ -2690,63 +3206,137 @@ mod tests {
             let resolution = RuntimeResolution::new(
                 RecordId::generate(RecordKind::RuntimeResolution),
                 &request,
-                giwri_definition::Name::new("oci").unwrap(),
+                provider_name("nix"),
                 observed_at,
             );
             admit(
-                &content,
-                &registry,
+                content,
+                registry,
                 RuntimeResolution::DOMAIN,
                 resolution.id(),
                 &resolution.to_canonical_bytes(),
             );
+            resolution
+        };
 
-            let refusal = giwri_exec::ProviderRefusal::new(
-                giwri_definition::Name::new(*code).unwrap(),
-                ProviderFacts::stating(facts.iter().map(|(k, v)| (oci_name(k), oci_text(v)))),
-            );
-            let result = RuntimeResolutionResult::failed(
-                RecordId::generate(RecordKind::RuntimeResolutionResult),
-                resolution.id(),
-                refusal,
-                observed_at,
-            );
-            admit(
-                &content,
-                &registry,
-                RuntimeResolutionResult::DOMAIN,
-                result.id(),
-                &result.to_canonical_bytes(),
-            );
-            resolutions.push((*code, *facts, resolution.id()));
-        }
+        // One provider operation that refused, one that recorded nothing at
+        // all, and one that succeeded and was used.
+        let refused = resolution_of(&content, &registry);
+        let refusal = giwri_exec::ProviderRefusal::new(
+            provider_name("nix_installable_unrealized"),
+            ProviderFacts::stating([
+                (provider_name("provider"), provider_text("nix")),
+                (provider_name("source"), provider_text(INSTALLABLE)),
+                (
+                    provider_name("detail"),
+                    provider_text(
+                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                         github:NixOS/nixpkgs/24.05#hello` exited 1",
+                    ),
+                ),
+            ]),
+        );
+        let failed = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            refused.id(),
+            refusal,
+            observed_at,
+        );
+        admit(
+            &content,
+            &registry,
+            RuntimeResolutionResult::DOMAIN,
+            failed.id(),
+            &failed.to_canonical_bytes(),
+        );
+        let resultless = resolution_of(&content, &registry);
+        let runtime = giwri_definition::effective_runtime(&loaded.graph, &name).unwrap();
+        let output = "/nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime";
+        let (_, used) = admit_resolved_runtime_resolution(
+            &content,
+            &registry,
+            runtime,
+            "nix",
+            nix_realization_facts(output, INSTALLABLE, 42),
+            observed_at,
+        );
         drop(registry);
         drop(content);
 
+        let waking_id = record_further_waking_with_result(
+            root.path(),
+            &ritual,
+            "build",
+            ActivationId::generate(),
+            AttemptCoordinates::first(),
+            used.id(),
+        );
         let recorded = reopen(root.path());
-        for (code, facts, resolution_id) in resolutions {
-            let answer = explain_runtime_resolution(&recorded, &resolution_id.to_string()).unwrap();
-            assert_eq!(answer.status, "failed");
-            assert_eq!(answer.failure_code.as_deref(), Some(code));
-            assert_eq!(
-                answer.provenance.get("provider").map(String::as_str),
-                Some("oci")
-            );
 
-            let rendered = render_runtime_resolution(&answer);
-            assert!(rendered.contains(code), "{rendered}");
-            assert!(
-                rendered.contains("no workflow payload may have run"),
-                "{rendered}"
-            );
-            assert!(rendered.contains("  provenance:"), "{rendered}");
-            for (fact, value) in facts {
-                assert!(
-                    rendered.contains(&format!("    {fact}: {value}")),
-                    "{rendered}"
-                );
-            }
+        // The vocabulary an attempt of unknown outcome renders in, and which
+        // a provider operation may never borrow.
+        let waking_vocabulary = [
+            "no WakingResult is recorded",
+            "potentially executed",
+            "ambiguous_retry",
+            "waking ",
+        ];
+
+        let refused_answer = explain_runtime_resolution(&recorded, &refused.id().to_string())
+            .expect("a refused provider operation answers");
+        assert_eq!(refused_answer.status, "failed");
+        assert_eq!(
+            refused_answer.failure_code.as_deref(),
+            Some("nix_installable_unrealized")
+        );
+        let rendered = render_runtime_resolution(&refused_answer);
+        assert!(
+            rendered.contains("provider setup produced no Waking"),
+            "{rendered}"
+        );
+        for borrowed in waking_vocabulary {
+            assert!(!rendered.contains(borrowed), "{rendered}");
         }
+
+        let resultless_answer = explain_runtime_resolution(&recorded, &resultless.id().to_string())
+            .expect("a provider operation with no result answers");
+        assert_eq!(resultless_answer.status, "ambiguous");
+        assert_eq!(resultless_answer.result, None);
+        assert_eq!(resultless_answer.failure_code, None);
+        let rendered = render_runtime_resolution(&resultless_answer);
+        assert!(
+            rendered.contains(
+                "an ambiguous provider operation that proves no workflow payload may have run"
+            ),
+            "{rendered}"
+        );
+        for borrowed in waking_vocabulary {
+            assert!(!rendered.contains(borrowed), "{rendered}");
+        }
+
+        // And the contrast: the one Waking in this project sits over the one
+        // resolution that succeeded. Its own outcome is unknown, so it renders
+        // the Waking ambiguity the provider answers never borrowed -- while
+        // its runtime block still reads as a resolved provider operation.
+        assert_eq!(recorded.wakings.len(), 1);
+        let waking_answer = explain_waking(&recorded, &waking_id.to_string()).unwrap();
+        assert_eq!(waking_answer.runtime.status, "resolved");
+        assert_eq!(waking_answer.runtime.failure_code, None);
+        let ambiguity = waking_answer.ambiguity.as_ref().expect("no result exists");
+        assert_eq!(ambiguity.ambiguous_retry, "safe");
+        let rendered_waking = render_waking(&waking_answer);
+        assert!(
+            rendered_waking.contains("no WakingResult is recorded"),
+            "{rendered_waking}"
+        );
+        assert!(
+            rendered_waking.contains("potentially executed"),
+            "{rendered_waking}"
+        );
+        assert!(
+            !rendered_waking.contains("nix_installable_unrealized"),
+            "{rendered_waking}"
+        );
     }
 
     /// M2.2's M3 seam, made operator-visible: two Wakings backed by two
