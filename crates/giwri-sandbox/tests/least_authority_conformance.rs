@@ -52,6 +52,7 @@ use giwri_sandbox::{
     ScopeGrant, SecretDelivery, TerminalOutcome, UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -491,4 +492,100 @@ fn no_ambient_host_credential_location_is_visible_from_inside() {
             "{ungranted} must never appear at the projected root: {root:?}"
         );
     }
+}
+
+/// The identity half of least authority, inside a projected Runtime rather
+/// than over the host's own userspace.
+///
+/// A projected realization is exactly where an image's own account metadata
+/// could have crept in, so this measures what the payload actually observes
+/// there: the fixed non-root identity, no mapped supplementary-group
+/// authority, and none of the capabilities stage 2 spent building the root.
+/// Its owner-only secret is still readable at §8.0's permissions, and what it
+/// writes through a writable scope still lands owned by the invoking host
+/// account — the identity is portable inside the sandbox and mapped outside it.
+#[test]
+fn a_projected_payload_runs_as_the_fixed_non_root_identity() {
+    let Some(sandbox) = kernel_sandbox("O6 payload identity") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("O6 payload identity") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let secrets = SecretDelivery::none().into_facility(
+        ViewPath::new("/run/giwri-secrets").unwrap(),
+        BTreeMap::from([(
+            "publish-token".to_owned(),
+            DeliveredSecret::new(PUBLISH_CREDENTIAL),
+        )]),
+    );
+    let launch = spec(
+        &fixture,
+        &realization,
+        "printf 'uid=%s gid=%s groups=%s owner=%s ' \"$(id -u)\" \"$(id -g)\" \"$(id -G)\" \
+         \"$(stat -c %u /run/giwri-secrets/publish-token)\"; \
+         printf 'secret=%s ' \"$(cat /run/giwri-secrets/publish-token)\"; \
+         sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\|CapBnd\\):/\\1=/p' /proc/self/status \
+         | tr '\\n' ' '; \
+         echo projected > /out/identity-output",
+        secrets,
+    );
+
+    let outcome = run(&sandbox, &launch);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    assert!(
+        said.contains("uid=1000 gid=1000"),
+        "the projected payload observes the fixed identity: {said}"
+    );
+    assert!(
+        said.contains("owner=1000"),
+        "its own secret facility is owned by the identity that must read it: {said}"
+    );
+    assert!(
+        said.contains(&format!("secret={PUBLISH_CREDENTIAL}")),
+        "owner-only delivery survives the identity boundary: {said}"
+    );
+    let groups = said
+        .split(" groups=")
+        .nth(1)
+        .and_then(|tail| tail.split(" owner=").next())
+        .expect("the specimen printed its supplementary groups");
+    assert!(
+        groups
+            .split_whitespace()
+            .all(|group| group == "1000" || group == "65534"),
+        "no host supplementary group is mapped into the sandbox identity: {said}"
+    );
+    for cleared in [
+        "CapPrm=0000000000000000",
+        "CapEff=0000000000000000",
+        "CapInh=0000000000000000",
+        "CapAmb=0000000000000000",
+    ] {
+        assert!(
+            said.contains(cleared),
+            "construction authority must not reach the payload, missing {cleared}: {said}"
+        );
+    }
+    assert!(
+        said.contains("CapBnd="),
+        "the bounding set is observed and reported, never claimed empty: {said}"
+    );
+
+    let written = std::fs::metadata(fixture.at("out").join("identity-output"))
+        .expect("the payload wrote through its writable scope");
+    let host = std::fs::metadata(fixture.at("out")).expect("the scope exists on the host");
+    assert_eq!(
+        (written.uid(), written.gid()),
+        (host.uid(), host.gid()),
+        "the portable inner identity still maps out to the invoking host account"
+    );
 }

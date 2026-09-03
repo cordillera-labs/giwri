@@ -38,6 +38,7 @@ use giwri_sandbox::{
     UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -364,11 +365,13 @@ fn the_ephemeral_secret_facility_is_private_owner_only_and_leaves_no_host_residu
     let facility = ViewPath::new("/run/giwri-secrets").unwrap();
     let spec = fixture
         .running(
-            "printf '%s|%s|%s|%s' \
+            "printf '%s|%s|%s|%s|%s|%s' \
              \"$(cat /run/giwri-secrets/github-token)\" \
              \"$API_KEY\" \
              \"$(stat -c %a /run/giwri-secrets)\" \
-             \"$(stat -c %a /run/giwri-secrets/github-token)\"",
+             \"$(stat -c %a /run/giwri-secrets/github-token)\" \
+             \"$(stat -c %u /run/giwri-secrets)\" \
+             \"$(stat -c %u /run/giwri-secrets/github-token)\"",
         )
         .delivering(
             SecretDelivery::none()
@@ -394,7 +397,7 @@ fn the_ephemeral_secret_facility_is_private_owner_only_and_leaves_no_host_residu
     );
     assert_eq!(
         fixture.said(),
-        "ghp_measured|sk_measured|700|600",
+        "ghp_measured|sk_measured|700|600|1000|1000",
         "the payload receives both adapters, at exactly §8.0's permissions"
     );
 
@@ -415,6 +418,117 @@ fn the_ephemeral_secret_facility_is_private_owner_only_and_leaves_no_host_residu
         "a Waking that delivers nothing has no facility at all: {}",
         fixture.said()
     );
+}
+
+/// The construction user is deliberately not the payload user. This specimen
+/// is kernel-backed: it records the credential and capability state the
+/// command actually receives, verifies that the owner-only secret remains
+/// readable, and proves a writable scope maps back to the invoking host owner.
+#[test]
+fn payload_starts_as_the_fixed_non_root_identity_without_construction_capabilities() {
+    let Some(sandbox) = kernel_sandbox("payload identity") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let facility = ViewPath::new("/run/giwri-secrets").unwrap();
+    let spec = fixture
+        .running(
+            "printf 'uid=%s gid=%s groups=%s secret=%s:%s ' \"$(id -u)\" \"$(id -g)\" \"$(id -G)\" \
+             \"$(stat -c %u /run/giwri-secrets)\" \"$(stat -c %u /run/giwri-secrets/token)\"; \
+             sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\|CapBnd\\):/\\1=/p' /proc/self/status; \
+             cat /run/giwri-secrets/token; echo written > /out/identity-output",
+        )
+        .delivering(SecretDelivery::none().into_facility(
+            facility,
+            BTreeMap::from([("token".to_owned(), DeliveredSecret::new("owner-only"))]),
+        ));
+
+    assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
+    let said = fixture.said();
+    assert!(said.contains("uid=1000 gid=1000"), "{said}");
+    assert!(
+        said.contains("secret=1000:1000"),
+        "the secret remains owner-readable: {said}"
+    );
+    let groups = said
+        .split(" groups=")
+        .nth(1)
+        .and_then(|tail| tail.split(" secret=").next())
+        .expect("the specimen printed its supplementary groups");
+    assert!(
+        groups
+            .split_whitespace()
+            .all(|group| group == "1000" || group == "65534"),
+        "only the fixed primary group or unmapped overflow residue is visible: {said}"
+    );
+    for capability in [
+        "CapPrm=0000000000000000",
+        "CapEff=0000000000000000",
+        "CapInh=0000000000000000",
+        "CapAmb=0000000000000000",
+    ] {
+        assert!(said.contains(capability), "missing {capability}: {said}");
+    }
+    assert!(
+        said.contains("CapBnd="),
+        "the bounding set is observed separately: {said}"
+    );
+    assert!(
+        said.contains("owner-only"),
+        "the 0700/0600 secret remains owner-readable: {said}"
+    );
+    let metadata = std::fs::metadata(fixture.at("out").join("identity-output")).unwrap();
+    let host_owner = std::fs::metadata(fixture.at("out")).unwrap();
+    assert_eq!(metadata.uid(), host_owner.uid());
+    assert_eq!(metadata.gid(), host_owner.gid());
+}
+
+/// An unmapped supplementary host group must never grant payload access merely
+/// because it renders as an overflow group in the nested namespace.
+#[test]
+fn residual_supplementary_groups_are_permission_inert_for_presented_scopes() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Some(sandbox) = kernel_sandbox("supplementary-group exclusivity") else {
+        return;
+    };
+    let primary = nix::unistd::getgid().as_raw();
+    let supplementary = std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Groups:"))
+        .into_iter()
+        .flat_map(str::split_whitespace)
+        .map(|group| group.parse::<u32>().unwrap())
+        .find(|group| *group != primary);
+    let Some(supplementary) = supplementary else {
+        println!(
+            "SKIPPED supplementary-group exclusivity: invoking account has no supplementary group"
+        );
+        return;
+    };
+
+    let fixture = Fixture::new();
+    let protected = fixture.at("in").join("supplementary-only");
+    std::fs::write(&protected, b"host supplementary group only\n").unwrap();
+    std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o070)).unwrap();
+    assert!(
+        std::process::Command::new("chgrp")
+            .arg(supplementary.to_string())
+            .arg(&protected)
+            .status()
+            .unwrap()
+            .success(),
+        "the invoking account must be able to make the scope file group-owned by its supplementary group"
+    );
+
+    let spec = fixture.running(
+        "if cat /in/supplementary-only >/dev/null 2>&1; then echo group-granted; else echo group-denied; fi; \
+         test \"$(stat -c %u /in/supplementary-only)\" = 1000; \
+         test \"$(stat -c %a /in/supplementary-only)\" = 70",
+    );
+    assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
+    assert_eq!(fixture.said().trim(), "group-denied");
 }
 
 // ---------------------------------------------------------------------------
