@@ -136,4 +136,68 @@ mod unix {
             "a symlinked subdirectory's .. must resolve through the link target"
         );
     }
+
+    /// Publish resolves its destination one no-follow component at a time, so a
+    /// symbolic link anywhere along the way — an ancestor included — is a
+    /// recorded collision refusal rather than a path it resolves through. This
+    /// is today's behavior, pinned deliberately through the real binary.
+    #[test]
+    fn publishing_through_a_symlinked_path_component_refuses_with_the_collision_recorded() {
+        let project = TempDir::new().unwrap();
+        write_file(
+            project.path(),
+            "giwri.toml",
+            "giwri_schema = \"0.3.0\"\n\n[project]\nname = \"p\"\n",
+        );
+        write_file(project.path(), "README.md", "readme\n");
+
+        let captured = giwri()
+            .args([
+                "--json",
+                "--project",
+                project.path().to_str().unwrap(),
+                "capture",
+            ])
+            .ok()
+            .unwrap();
+        let captured: serde_json::Value = serde_json::from_slice(&captured.stdout).unwrap();
+        let tree = captured["payload"]["tree"].as_str().unwrap().to_owned();
+
+        let destination = TempDir::new().unwrap();
+        let real = destination.path().join("real");
+        fs::create_dir(&real).unwrap();
+        let link = destination.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let published = giwri()
+            .args([
+                "--json",
+                "--project",
+                project.path().to_str().unwrap(),
+                "publish",
+                &tree,
+                "--to",
+                link.join("out").to_str().unwrap(),
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        let value: serde_json::Value = serde_json::from_slice(&published.stdout).unwrap();
+
+        assert_eq!(
+            value["payload"]["outcome"], "refused_collision",
+            "a link component is a refusal the attempt records, not a path it follows"
+        );
+        let collisions = value["payload"]["collisions"].as_array().unwrap();
+        assert_eq!(collisions.len(), 1, "{collisions:?}");
+        let reported = collisions[0].as_str().unwrap();
+        assert!(reported.contains("a symlink is already here"), "{reported}");
+        assert!(reported.contains(link.to_str().unwrap()), "{reported}");
+        assert_eq!(
+            fs::read_dir(&real).unwrap().count(),
+            0,
+            "and nothing was published through the link"
+        );
+    }
 }

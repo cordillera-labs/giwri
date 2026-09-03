@@ -47,6 +47,7 @@ fn summary_line(tree: ContentDigest, payload: &CapturePayload) -> String {
 fn failure(root: &Path, error: CaptureFailure) -> GiwriError {
     let location = root.display().to_string();
     let kind = match error {
+        CaptureFailure::Refinement(error) => ExecErrorKind::CaptureRefinement(error.to_string()),
         CaptureFailure::Observation(error) => ExecErrorKind::CaptureObservation(error.to_string()),
         CaptureFailure::Encoding(error) => ExecErrorKind::CaptureEncoding(error.to_string()),
         CaptureFailure::Storage(error) => ExecErrorKind::CaptureStorage(error.to_string()),
@@ -128,10 +129,21 @@ mod tests {
         directory
     }
 
-    /// Every one of the three ways [`giwri_exec::capture`] can fail maps to
-    /// its own stable machine code, located at the project root.
+    /// Every one of the ways a Capture can fail maps to its own stable machine
+    /// code, located at the project root — the refinement refusal an explicit
+    /// Capture selection can reach included, so the mapping is total for the
+    /// boundary-execution caller as well as for `giwri capture`.
     #[test]
     fn every_capture_failure_kind_maps_to_a_stable_exec_error_kind() {
+        let refinement =
+            CaptureFailure::Refinement(giwri_definition::RefinementError::SourceOutsideGrant {
+                source: giwri_definition::CapturePattern::new("elsewhere").unwrap(),
+            });
+        assert_eq!(
+            crate::error_code::code(&failure(Path::new("/root"), refinement)),
+            "capture_refinement_refused"
+        );
+
         let observation = CaptureFailure::Observation(giwri_exec::CaptureError::Unreadable {
             path: PathBuf::from("/nonexistent"),
             source: std::io::Error::other("denied"),

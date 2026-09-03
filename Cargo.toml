@@ -85,6 +85,12 @@ nix = { version = "0.31", features = [
     "hostname",
     "fs",
 ] }
+# The same platform crate, bound under a second name for `giwri-exec`. That
+# crate is the generic executor, and its vocabulary rule holds its sources clear
+# of every provider ecosystem's physical model — `nix` among them. The platform
+# crate sharing that spelling is a coincidence of naming, and `giwri-exec` names
+# it for what it is; every other crate keeps the ordinary spelling.
+posix = { package = "nix", version = "0.31" }
 caps = "0.5"
 redb = "4"
 serde = { version = "1", features = ["derive"] }

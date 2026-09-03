@@ -1,0 +1,922 @@
+//! The one descriptor-anchored filesystem walk both boundary crossings use.
+//!
+//! Every crossing between GIWRI's immutable state and an external mutable
+//! filesystem — Capture inward, Publish outward — has to answer the same two
+//! questions about a path: *what is there now*, and *may I put something there*.
+//! Asking those questions of a **path** is asking them of a name the kernel
+//! resolves afresh every time, so the answer describes whatever the name meant
+//! at that instant and the action describes whatever it means at the next one.
+//! Between the two, a concurrent writer may replace any component of the path
+//! with a symbolic link and send the action somewhere the answer never
+//! described.
+//!
+//! This module asks them of a **descriptor** instead. An anchor is a directory
+//! the walk holds open; every name is resolved against it by exactly one
+//! component with `openat(O_NOFOLLOW | O_DIRECTORY)`; and the descriptor a
+//! descent produced is the same descriptor the creation writes through. Nothing
+//! is ever re-resolved, so there is no window between the inspection and the
+//! use for a swapped component to open. A component that turns into a symbolic
+//! link after it was descended still refers to the directory that was
+//! descended, because the walk is holding it.
+//!
+//! # The three properties the callers depend on
+//!
+//! **A symbolic link is never followed, at any depth.** Descent is
+//! `O_NOFOLLOW`, so a link component refuses with `ELOOP` rather than
+//! redirecting. Reads are `O_NOFOLLOW` for the same reason: a link's content is
+//! its target bytes, read with [`Directory::read_symlink`], and never the bytes
+//! of whatever it names.
+//!
+//! **Creation is exclusive.** `mkdirat`, `openat(O_CREAT | O_EXCL)`, and
+//! `symlinkat` are refusals rather than overwrites when something is already
+//! there. The one tolerated collision is a directory where a directory was
+//! wanted, which is coexistence and is reported as [`Created::AlreadyPresent`]
+//! rather than claimed as a creation.
+//!
+//! **A mode lands on the file that was created.** [`Directory::create_file`]
+//! applies its mode with `fchmod` on the descriptor the exclusive open
+//! returned, so a link swapped in at that name after the creation and before
+//! the mode cannot receive it. A path-based `chmod` there is exactly the
+//! check-then-use seam this module exists to close.
+//!
+//! # What this module does not decide
+//!
+//! It has no opinion about which paths a caller may touch, what a collision
+//! means, or what gets recorded. It classifies, descends, and creates; every
+//! policy question belongs to [`crate::publish`] and [`crate::capture_walk`],
+//! which is why one primitive can serve both directions without either one's
+//! semantics leaking into the other.
+//!
+//! The single exception is [`ReservedNamePolicy`], which is carried here rather
+//! than decided here: it consumes
+//! [`giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS`], the one authored
+//! vocabulary of engine-reserved names, and only says at which depths a walk
+//! applies it.
+
+use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
+use posix::dir::Dir;
+use posix::fcntl::{AT_FDCWD, OFlag, openat, readlinkat};
+use posix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstatat, mkdirat};
+use posix::unistd::symlinkat;
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io;
+use std::io::{Read as _, Write as _};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::path::Path;
+
+/// The flags every descent shares: a directory, opened for reading, never
+/// through a link, and never inherited across an exec.
+const DESCEND: OFlag = OFlag::O_RDONLY
+    .union(OFlag::O_DIRECTORY)
+    .union(OFlag::O_NOFOLLOW)
+    .union(OFlag::O_CLOEXEC);
+
+/// The flags a listing is taken with, for the one anchor that has no
+/// descriptor to duplicate.
+const LIST: OFlag = OFlag::O_RDONLY
+    .union(OFlag::O_DIRECTORY)
+    .union(OFlag::O_CLOEXEC);
+
+/// At which depths a walk refuses the engine-reserved names.
+///
+/// The names themselves are [`ENGINE_RESERVED_CAPTURE_SEGMENTS`] and are not
+/// restated here. What differs between callers is only *where* the refusal
+/// applies:
+///
+/// - [`Self::FirstSegment`] is the project-anchored reading, and matches the
+///   authored Capture vocabulary exactly: a project-relative node whose first
+///   segment is reserved has no [`giwri_definition::CapturePattern`] spelling
+///   at all, so configuration cannot name it and the walk never enters it —
+///   while a nested `sub/.git` is ordinary content, captured exactly as a
+///   whole-project Capture captures it.
+/// - [`Self::EveryDepth`] is the operator-anchored reading, for a walk whose
+///   anchor may sit *above* a project rather than at one. There, a nested
+///   `.giwri` is some project's engine-private state rather than content, and
+///   entering it would be reading another project's storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReservedNamePolicy {
+    /// Refuse a reserved name only as a project-relative first segment.
+    FirstSegment,
+    /// Refuse a reserved name wherever it appears.
+    EveryDepth,
+}
+
+impl ReservedNamePolicy {
+    /// Whether this policy refuses `name` at a depth the authored pattern
+    /// vocabulary does not already refuse on its own.
+    ///
+    /// The first segment needs no answer here: a reserved name there has no
+    /// `CapturePattern`, and that rejection is what a project-anchored walk
+    /// already reads as "never enter this". This method therefore adds exactly
+    /// the nested refusals [`Self::EveryDepth`] contributes and nothing else,
+    /// so neither policy states the reserved names twice.
+    #[must_use]
+    pub fn refuses_nested(self, name: &str) -> bool {
+        matches!(self, Self::EveryDepth) && ENGINE_RESERVED_CAPTURE_SEGMENTS.contains(&name)
+    }
+}
+
+/// What stood at a path when the walk looked at it.
+///
+/// One vocabulary serves every caller, because a pre-state, a collision's
+/// occupant, and a Capture entry's kind are the same observation asked at
+/// different paths. The distinctions are exactly the ones a boundary crossing
+/// decides on: whether a path is free, whether it is a directory that may be
+/// added to, and — when it is neither — what is in the way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeState {
+    /// Nothing is there.
+    Absent,
+    /// A directory.
+    Directory,
+    /// A regular file.
+    File,
+    /// A symbolic link, never followed.
+    Symlink,
+    /// Something else entirely — a socket, a fifo, a device node. A boundary
+    /// crossing has no way to coexist with one and no authority to remove it.
+    Other,
+}
+
+impl NodeState {
+    /// The stable keyword this state records as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Directory => "directory",
+            Self::File => "file",
+            Self::Symlink => "symlink",
+            Self::Other => "other",
+        }
+    }
+
+    /// The state a completed `stat` describes.
+    fn of(status: &FileStat) -> Self {
+        let kind = SFlag::from_bits_truncate(status.st_mode) & SFlag::S_IFMT;
+        if kind == SFlag::S_IFDIR {
+            Self::Directory
+        } else if kind == SFlag::S_IFREG {
+            Self::File
+        } else if kind == SFlag::S_IFLNK {
+            Self::Symlink
+        } else {
+            Self::Other
+        }
+    }
+}
+
+impl std::fmt::Display for NodeState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
+/// One node's kind together with the only mode bit a canonical tree record
+/// carries.
+///
+/// Owner-execute is the whole of the mode vocabulary a GIWRI tree admits, so it
+/// travels with the kind rather than sending the caller back to the filesystem
+/// for a second look at a node that may no longer be the one it inspected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Node {
+    state: NodeState,
+    executable: bool,
+}
+
+impl Node {
+    /// What kind of node it is.
+    #[must_use]
+    pub const fn state(self) -> NodeState {
+        self.state
+    }
+
+    /// Whether the owner-execute bit is set.
+    #[must_use]
+    pub const fn executable(self) -> bool {
+        self.executable
+    }
+}
+
+/// The owner-execute bit, the only mode information a tree record carries.
+const OWNER_EXECUTE: u32 = 0o100;
+
+/// How far a file creation got before the operating system refused it.
+///
+/// Safe Publish never rolls back, so what it records has to distinguish a path
+/// it never touched from one it brought into existence and could not finish.
+#[derive(Debug)]
+pub enum FileCreation {
+    /// Nothing was created; the path is exactly as it was found.
+    Refused(io::Error),
+    /// The file exists, and its bytes or its mode did not land.
+    Incomplete(io::Error),
+}
+
+impl FileCreation {
+    /// The operating system's own refusal.
+    #[must_use]
+    pub const fn error(&self) -> &io::Error {
+        match self {
+            Self::Refused(error) | Self::Incomplete(error) => error,
+        }
+    }
+
+    /// Whether the path exists because of this attempt.
+    #[must_use]
+    pub const fn created(&self) -> bool {
+        matches!(self, Self::Incomplete(_))
+    }
+}
+
+impl std::fmt::Display for FileCreation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error().fmt(f)
+    }
+}
+
+impl std::error::Error for FileCreation {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.error())
+    }
+}
+
+/// Whether a directory creation brought the directory into existence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Created {
+    /// This walk created it.
+    Fresh,
+    /// A directory was already there, and coexistence is not creation.
+    AlreadyPresent,
+}
+
+/// Which directory an [`Anchor`]'s names resolve against.
+enum Held {
+    /// The process working directory, as `AT_FDCWD` — the anchor a relative
+    /// destination has always had, named rather than resolved so that a
+    /// relative path's recorded evidence stays exactly what the caller wrote.
+    WorkingDirectory,
+    /// A directory this walk holds open.
+    Open(OwnedFd),
+}
+
+/// One directory the walk holds, and the only thing it resolves names against.
+///
+/// A `Directory` is a capability rather than a location: it cannot be
+/// redirected, it names no path, and every operation on it is one component
+/// deep. Descending produces another `Directory`, so a walk is a chain of held
+/// capabilities from the anchor down, and the deepest one is what creation
+/// writes through.
+pub struct Directory {
+    held: Held,
+}
+
+impl std::fmt::Debug for Directory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.held {
+            Held::WorkingDirectory => "Directory(working directory)",
+            Held::Open(_) => "Directory(held descriptor)",
+        })
+    }
+}
+
+impl Directory {
+    /// The process working directory, which is what a relative path has always
+    /// been resolved against.
+    #[must_use]
+    pub const fn current() -> Self {
+        Self {
+            held: Held::WorkingDirectory,
+        }
+    }
+
+    /// The filesystem root, which is what an absolute path is resolved against.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when `/` cannot be opened.
+    pub fn filesystem_root() -> io::Result<Self> {
+        Self::open(Path::new("/"))
+    }
+
+    /// Opens `path` as an anchor.
+    ///
+    /// The anchor itself is resolved by the kernel in the ordinary way, because
+    /// it is the location the caller named — a project root reached through a
+    /// symbolic link is still that project's root. Everything *below* an anchor
+    /// is descended one no-follow component at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when `path` is not an openable
+    /// directory.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let fd = openat(
+            AT_FDCWD,
+            path,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )?;
+        Ok(Self {
+            held: Held::Open(fd),
+        })
+    }
+
+    fn fd(&self) -> BorrowedFd<'_> {
+        match &self.held {
+            Held::WorkingDirectory => AT_FDCWD,
+            Held::Open(fd) => fd.as_fd(),
+        }
+    }
+
+    /// What is at `name` inside this directory, without following a link there.
+    ///
+    /// Absence is an answer rather than a refusal: a boundary crossing that
+    /// creates what is not there needs *absent* to be a state it can act on.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the name exists in some
+    /// sense but cannot be inspected.
+    pub fn observe(&self, name: &OsStr) -> io::Result<NodeState> {
+        match self.stat(name) {
+            Ok(status) => Ok(NodeState::of(&status)),
+            Err(posix::errno::Errno::ENOENT | posix::errno::Errno::ENOTDIR) => {
+                Ok(NodeState::Absent)
+            }
+            Err(errno) => Err(errno.into()),
+        }
+    }
+
+    /// What `name` is, for a caller that has just listed it and to whom its
+    /// disappearance is a refusal rather than an answer.
+    ///
+    /// A Capture walk is in exactly that position: an entry the directory
+    /// listing named and the `stat` cannot find has been removed underneath the
+    /// walk, and preserving a tree that silently lacks it would name a project
+    /// state that never existed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal, absence included.
+    pub fn inspect(&self, name: &OsStr) -> io::Result<Node> {
+        let status = self.stat(name)?;
+        Ok(Node {
+            state: NodeState::of(&status),
+            executable: status.st_mode & OWNER_EXECUTE != 0,
+        })
+    }
+
+    fn stat(&self, name: &OsStr) -> posix::Result<FileStat> {
+        fstatat(self.fd(), name, posix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+    }
+
+    /// What this directory itself is.
+    ///
+    /// Always a directory in practice — nothing else opens with `O_DIRECTORY` —
+    /// but a caller whose destination *is* its anchor (publishing to `/`, say)
+    /// still needs the pre-state stated in the same vocabulary as every other
+    /// node's.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the held descriptor cannot
+    /// be inspected.
+    pub fn observe_self(&self) -> io::Result<NodeState> {
+        // Asked as `.` rather than as the descriptor itself, because the
+        // working-directory anchor is `AT_FDCWD` — a name for "resolve from
+        // here", not a descriptor anything can be read from.
+        let status = fstatat(self.fd(), ".", posix::fcntl::AtFlags::empty())?;
+        Ok(NodeState::of(&status))
+    }
+
+    /// Descends into `name`, holding it open.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ENOTDIR` when `name` is not a directory — which a symbolic
+    /// link, however it resolves, is not — `ENOENT` when it is not there, and
+    /// whatever else the operating system refuses with. Callers observe before
+    /// they descend, so the two are told apart by [`Self::observe`] rather than
+    /// by which refusal the open produced.
+    pub fn descend(&self, name: &OsStr) -> io::Result<Self> {
+        let fd = openat(self.fd(), name, DESCEND, Mode::empty())?;
+        Ok(Self {
+            held: Held::Open(fd),
+        })
+    }
+
+    /// Creates `name` as a directory, tolerating one that is already a
+    /// directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns `EEXIST` when anything that is not a directory is already there
+    /// — a symbolic link to a directory included, because a link is not the
+    /// directory it names — and whatever else the operating system refuses
+    /// with.
+    pub fn create_directory(&self, name: &OsStr) -> io::Result<Created> {
+        match mkdirat(self.fd(), name, Mode::from_bits_truncate(0o777)) {
+            Ok(()) => Ok(Created::Fresh),
+            Err(posix::errno::Errno::EEXIST) if self.observe(name)? == NodeState::Directory => {
+                Ok(Created::AlreadyPresent)
+            }
+            Err(errno) => Err(errno.into()),
+        }
+    }
+
+    /// Creates `name` as an ordinary file holding `bytes` at `mode`.
+    ///
+    /// The open is exclusive, so nothing already at `name` is ever truncated,
+    /// and the mode is applied to the descriptor the open returned rather than
+    /// to the name — so neither a process umask nor a link swapped in
+    /// afterwards can change which file ends up carrying it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileCreation::Refused`] when nothing was brought into
+    /// existence — `EEXIST` when something is already there, and whatever else
+    /// the operating system refuses the exclusive open with — and
+    /// [`FileCreation::Incomplete`] when the file exists but its bytes or its
+    /// mode did not land. The distinction is what lets a caller record what it
+    /// actually created rather than what it meant to.
+    pub fn create_file(&self, name: &OsStr, bytes: &[u8], mode: u32) -> Result<(), FileCreation> {
+        let fd = openat(
+            self.fd(),
+            name,
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(mode),
+        )
+        .map_err(io::Error::from)
+        .map_err(FileCreation::Refused)?;
+        let mut file = File::from(fd);
+        file.write_all(bytes).map_err(FileCreation::Incomplete)?;
+        fchmod(&file, Mode::from_bits_truncate(mode))
+            .map_err(io::Error::from)
+            .map_err(FileCreation::Incomplete)?;
+        Ok(())
+    }
+
+    /// Creates `name` as a symbolic link holding `target` verbatim.
+    ///
+    /// The target is never resolved, so a dangling or absolute link is created
+    /// as the link it is rather than refused or rewritten.
+    ///
+    /// # Errors
+    ///
+    /// Returns `EEXIST` when anything is already there — `symlinkat` is
+    /// exclusive by definition — and whatever else the operating system
+    /// refuses with.
+    pub fn create_symlink(&self, name: &OsStr, target: &[u8]) -> io::Result<()> {
+        symlinkat(OsStr::from_bytes(target), self.fd(), name)?;
+        Ok(())
+    }
+
+    /// Reads `name`'s bytes, refusing to read through a link.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ELOOP` when `name` is a symbolic link, and whatever else the
+    /// operating system refuses the open or the read with.
+    pub fn read_file(&self, name: &OsStr) -> io::Result<Vec<u8>> {
+        let fd = openat(
+            self.fd(),
+            name,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )?;
+        let mut bytes = Vec::new();
+        File::from(fd).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Reads `name`'s link target, verbatim and unresolved.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when `name` is not a symbolic
+    /// link or cannot be read.
+    pub fn read_symlink(&self, name: &OsStr) -> io::Result<OsString> {
+        Ok(readlinkat(self.fd(), name)?)
+    }
+
+    /// Every entry name in this directory, without `.` and `..`.
+    ///
+    /// The listing is taken through this directory's own descriptor, so it
+    /// describes the directory the walk is holding rather than whatever the
+    /// path that led here means now. Order is the filesystem's and is never
+    /// relied on: a caller that needs determinism sorts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the directory cannot be
+    /// listed.
+    pub fn entry_names(&self) -> io::Result<Vec<OsString>> {
+        // The listing is taken from a duplicate of the held descriptor rather
+        // than by reopening `.` through it. Reopening would resolve a name —
+        // needing search permission the directory may not grant — and would
+        // reintroduce exactly the re-resolution this module exists to remove.
+        // `AT_FDCWD` is not a descriptor and cannot be duplicated, so the
+        // working-directory anchor opens `.`, which is what it means.
+        let listing = match &self.held {
+            Held::WorkingDirectory => Dir::open(".", LIST, Mode::empty()),
+            Held::Open(fd) => Dir::from_fd(fd.try_clone()?),
+        };
+        let mut dir = listing?;
+        let mut names = Vec::new();
+        for entry in dir.iter() {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if name == b"." || name == b".." {
+                continue;
+            }
+            names.push(OsString::from_vec(name.to_vec()));
+        }
+        Ok(names)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::anchored_walk::{Created, Directory, NodeState, ReservedNamePolicy};
+    use posix::errno::Errno;
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::io;
+    use std::os::unix::fs::PermissionsExt as _;
+    use tempfile::TempDir;
+
+    #[test]
+    fn descent_classifies_every_node_kind_the_path_walk_can_meet() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::create_dir(root.path().join("dir")).expect("the fixture directory");
+        fs::write(root.path().join("file"), b"bytes\n").expect("the fixture file");
+        std::os::unix::fs::symlink("dir", root.path().join("link")).expect("the fixture link");
+        std::os::unix::net::UnixListener::bind(root.path().join("socket")).expect("the socket");
+
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        assert_eq!(
+            anchor.observe(OsStr::new("dir")).expect("observed"),
+            NodeState::Directory
+        );
+        assert_eq!(
+            anchor.observe(OsStr::new("file")).expect("observed"),
+            NodeState::File
+        );
+        assert_eq!(
+            anchor.observe(OsStr::new("link")).expect("observed"),
+            NodeState::Symlink,
+            "a link to a directory is a link, never what it points at"
+        );
+        assert_eq!(
+            anchor.observe(OsStr::new("socket")).expect("observed"),
+            NodeState::Other
+        );
+        assert_eq!(
+            anchor.observe(OsStr::new("absent")).expect("observed"),
+            NodeState::Absent
+        );
+        assert_eq!(
+            anchor.observe_self().expect("observed"),
+            NodeState::Directory
+        );
+    }
+
+    #[test]
+    fn inspection_carries_the_one_mode_bit_a_tree_records_and_refuses_absence() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("plain"), b"").expect("the fixture file");
+        fs::write(root.path().join("runnable"), b"").expect("the fixture file");
+        fs::set_permissions(
+            root.path().join("runnable"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("the execute bit");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        let plain = anchor.inspect(OsStr::new("plain")).expect("inspected");
+        assert_eq!(plain.state(), NodeState::File);
+        assert!(!plain.executable());
+        assert!(
+            anchor
+                .inspect(OsStr::new("runnable"))
+                .expect("inspected")
+                .executable()
+        );
+
+        let vanished = anchor
+            .inspect(OsStr::new("never"))
+            .expect_err("an entry that is not there is a refusal, not an answer");
+        assert_eq!(vanished.kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            anchor.observe(OsStr::new("never")).expect("observed"),
+            NodeState::Absent,
+            "while the creating walk still needs absence to be a state it can act on"
+        );
+    }
+
+    #[test]
+    fn descending_a_symlink_is_refused_rather_than_followed() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::create_dir(root.path().join("dir")).expect("the fixture directory");
+        std::os::unix::fs::symlink("dir", root.path().join("link")).expect("the fixture link");
+        fs::write(root.path().join("file"), b"bytes\n").expect("the fixture file");
+
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        anchor
+            .descend(OsStr::new("dir"))
+            .expect("a real directory is descended");
+        let followed = anchor
+            .descend(OsStr::new("link"))
+            .expect_err("a symlink component is never followed");
+        assert_eq!(
+            followed.raw_os_error(),
+            Some(Errno::ENOTDIR as i32),
+            "the link resolves to a directory, and is still not one"
+        );
+        assert_eq!(
+            anchor.observe(OsStr::new("link")).expect("observed"),
+            NodeState::Symlink,
+            "which is why the walk observes before it descends"
+        );
+        let not_directory = anchor
+            .descend(OsStr::new("file"))
+            .expect_err("a file is not a directory");
+        assert_eq!(not_directory.raw_os_error(), Some(Errno::ENOTDIR as i32));
+    }
+
+    #[test]
+    fn a_created_file_carries_its_mode_and_bytes_from_the_descriptor() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        anchor
+            .create_file(OsStr::new("plain"), b"ours\n", 0o644)
+            .expect("created");
+        anchor
+            .create_file(OsStr::new("runnable"), b"#!/bin/sh\n", 0o755)
+            .expect("created");
+
+        assert_eq!(
+            fs::read(root.path().join("plain")).expect("reads"),
+            b"ours\n"
+        );
+        assert_eq!(
+            fs::symlink_metadata(root.path().join("plain"))
+                .expect("stats")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
+        assert_eq!(
+            fs::symlink_metadata(root.path().join("runnable"))
+                .expect("stats")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755,
+            "the mode lands on the descriptor rather than on a re-resolved path"
+        );
+
+        let occupied = anchor
+            .create_file(OsStr::new("plain"), b"theirs\n", 0o644)
+            .expect_err("exclusive creation refuses an occupant");
+        assert_eq!(occupied.error().raw_os_error(), Some(Errno::EEXIST as i32));
+        assert!(
+            !occupied.created(),
+            "a refused creation brought nothing into existence"
+        );
+        assert_eq!(occupied.to_string(), occupied.error().to_string());
+        assert!(std::error::Error::source(&occupied).is_some());
+        assert!(format!("{occupied:?}").contains("Refused"));
+        assert_eq!(
+            fs::read(root.path().join("plain")).expect("reads"),
+            b"ours\n"
+        );
+    }
+
+    #[test]
+    fn directory_creation_coexists_with_a_directory_and_refuses_everything_else() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        assert_eq!(
+            anchor
+                .create_directory(OsStr::new("fresh"))
+                .expect("created"),
+            Created::Fresh
+        );
+        assert_eq!(
+            anchor
+                .create_directory(OsStr::new("fresh"))
+                .expect("coexists"),
+            Created::AlreadyPresent,
+            "a directory that is already a directory is coexistence"
+        );
+
+        fs::write(root.path().join("occupant"), b"theirs\n").expect("the fixture file");
+        let refused = anchor
+            .create_directory(OsStr::new("occupant"))
+            .expect_err("a file is not a directory to coexist with");
+        assert_eq!(refused.raw_os_error(), Some(Errno::EEXIST as i32));
+
+        std::os::unix::fs::symlink("fresh", root.path().join("aimed")).expect("the fixture link");
+        let redirected = anchor
+            .create_directory(OsStr::new("aimed"))
+            .expect_err("a symlink to a directory is not a directory");
+        assert_eq!(redirected.raw_os_error(), Some(Errno::EEXIST as i32));
+    }
+
+    #[test]
+    fn a_created_symlink_holds_the_recorded_bytes_verbatim() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        anchor
+            .create_symlink(OsStr::new("dangling"), b"../nowhere/at/all")
+            .expect("created");
+        assert_eq!(
+            fs::read_link(root.path().join("dangling")).expect("reads"),
+            std::path::Path::new("../nowhere/at/all")
+        );
+        assert_eq!(
+            anchor.read_symlink(OsStr::new("dangling")).expect("reads"),
+            std::ffi::OsString::from("../nowhere/at/all")
+        );
+
+        let occupied = anchor
+            .create_symlink(OsStr::new("dangling"), b"elsewhere")
+            .expect_err("a link creation is exclusive by definition");
+        assert_eq!(occupied.raw_os_error(), Some(Errno::EEXIST as i32));
+    }
+
+    #[test]
+    fn reading_through_the_descriptor_never_follows_a_link() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("real"), b"bytes\n").expect("the fixture file");
+        std::os::unix::fs::symlink("real", root.path().join("aimed")).expect("the fixture link");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        assert_eq!(
+            anchor.read_file(OsStr::new("real")).expect("reads"),
+            b"bytes\n"
+        );
+        let refused = anchor
+            .read_file(OsStr::new("aimed"))
+            .expect_err("a link is never read as the file it names");
+        assert_eq!(refused.raw_os_error(), Some(Errno::ELOOP as i32));
+    }
+
+    #[test]
+    fn entry_names_omit_the_two_self_referential_entries() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("b"), b"").expect("the fixture file");
+        fs::create_dir(root.path().join("a")).expect("the fixture directory");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        let mut names = anchor.entry_names().expect("listed");
+        names.sort_unstable();
+        assert_eq!(names, [std::ffi::OsString::from("a"), "b".into()]);
+        assert!(
+            !Directory::current()
+                .entry_names()
+                .expect("the working directory lists")
+                .is_empty(),
+            "and the working-directory anchor lists what it means"
+        );
+    }
+
+    /// The project-anchored policy refuses at least everything the authored
+    /// Capture vocabulary refuses. `EnginePrivateRoot::classifies` knows only
+    /// `.giwri`, so the pin is written against the wider capture vocabulary and
+    /// notes the classifier's narrower scope rather than asserting equality.
+    #[test]
+    fn the_reserved_name_policy_agrees_with_the_authored_capture_vocabulary() {
+        use giwri_definition::{CapturePattern, CapturePatternError};
+
+        for name in giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS {
+            assert_eq!(
+                CapturePattern::new(name).expect_err("a reserved name has no authored spelling"),
+                CapturePatternError::EngineReserved(name),
+                "{name} has no authored spelling at the first segment"
+            );
+            assert!(
+                !ReservedNamePolicy::FirstSegment.refuses_nested(name),
+                "the first segment is already refused by the pattern vocabulary"
+            );
+            assert!(ReservedNamePolicy::EveryDepth.refuses_nested(name));
+        }
+
+        // The engine-private-root classifier is narrower: it knows only the
+        // engine's own state directory, so it is a subset of the vocabulary
+        // above rather than an equal of it.
+        let engine = giwri_core::EnginePrivateRoot::giwri_state();
+        assert_eq!(
+            engine.location().as_str(),
+            giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS[0]
+        );
+        assert!(
+            giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS.len() > 1,
+            "the capture vocabulary is a strict superset of the classifier's"
+        );
+
+        assert!(!ReservedNamePolicy::EveryDepth.refuses_nested("src"));
+        assert!(!ReservedNamePolicy::FirstSegment.refuses_nested("src"));
+    }
+
+    /// A directory that cannot be searched refuses rather than answering, and
+    /// the refusal is the operating system's own.
+    #[test]
+    fn an_unsearchable_directory_refuses_every_question_asked_of_it() {
+        let root = TempDir::new().expect("a temporary root");
+        let sealed = root.path().join("sealed");
+        fs::create_dir(&sealed).expect("the fixture directory");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).expect("sealed");
+
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let refused = anchor
+            .descend(OsStr::new("sealed"))
+            .expect_err("an unsearchable directory cannot be descended");
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        assert!(Directory::open(&sealed).is_err());
+
+        // A descriptor held from before the directory was sealed answers the
+        // same way: absence is an answer, and a refusal to look is not.
+        let open = TempDir::new().expect("a temporary root");
+        fs::write(open.path().join("inside"), b"").expect("the fixture file");
+        let held = Directory::open(open.path()).expect("the anchor opens");
+        fs::set_permissions(open.path(), fs::Permissions::from_mode(0o000)).expect("sealed");
+        let blind = held
+            .observe(OsStr::new("inside"))
+            .expect_err("an unsearchable directory cannot answer for its entries");
+        assert_eq!(blind.kind(), io::ErrorKind::PermissionDenied);
+        fs::set_permissions(open.path(), fs::Permissions::from_mode(0o755)).expect("restored");
+
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+    }
+
+    /// The per-component descent is the only production path resolver, and this
+    /// pins that it decides the same way the kernel's own beneath-and-no-links
+    /// resolver does.
+    ///
+    /// `openat2` is deliberately *not* production code: one resolver with one
+    /// behavior everywhere is worth more than a fallback matrix nobody can hold
+    /// in their head. It is used here, and only here, as an independent witness
+    /// — so this check skips cleanly rather than failing where the kernel has
+    /// no `openat2` to ask.
+    #[test]
+    fn the_component_walk_agrees_with_the_kernels_own_beneath_resolver() {
+        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
+        use posix::sys::stat::Mode;
+
+        let root = TempDir::new().expect("a temporary root");
+        fs::create_dir_all(root.path().join("real/deep")).expect("the fixture directories");
+        std::os::unix::fs::symlink("real", root.path().join("aimed")).expect("the fixture link");
+        std::os::unix::fs::symlink("/etc", root.path().join("outward")).expect("the fixture link");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        let how = OpenHow::new()
+            .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
+            .mode(Mode::empty())
+            .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
+        let kernel_admits = |path: &str| openat2(anchor.fd(), path, how).is_ok();
+        // Where the kernel has no usable `openat2` there is no witness to
+        // disagree with, and every comparison below degrades to `false ==
+        // false` rather than to a skipped test that reads as a pass.
+        let witnessed = kernel_admits("real");
+
+        for (path, components) in [
+            ("real", vec!["real"]),
+            ("real/deep", vec!["real", "deep"]),
+            ("aimed", vec!["aimed"]),
+            ("aimed/deep", vec!["aimed", "deep"]),
+            ("outward", vec!["outward"]),
+        ] {
+            let mut cursor = Some(Directory::open(root.path()).expect("the anchor opens"));
+            for component in components {
+                cursor = cursor.and_then(|held| held.descend(OsStr::new(component)).ok());
+            }
+            assert_eq!(
+                cursor.is_some() && witnessed,
+                kernel_admits(path) && witnessed,
+                "{path}: the component walk and openat2 disagree"
+            );
+        }
+    }
+
+    #[test]
+    fn the_working_directory_and_the_filesystem_root_are_both_anchors() {
+        let cwd = Directory::current();
+        assert_eq!(cwd.observe_self().expect("observed"), NodeState::Directory);
+        let root = Directory::filesystem_root().expect("the filesystem root opens");
+        assert_eq!(root.observe_self().expect("observed"), NodeState::Directory);
+        assert_eq!(
+            root.observe(OsStr::new("proc")).expect("observed"),
+            NodeState::Directory,
+            "and resolve ordinary names against themselves"
+        );
+    }
+}

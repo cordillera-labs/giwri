@@ -195,6 +195,7 @@
 
 mod activation;
 mod ambiguous;
+mod anchored_walk;
 mod bootstrap_runtime;
 mod capture;
 mod capture_walk;
@@ -303,11 +304,17 @@ pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
+pub use anchored_walk::{Created, Directory, FileCreation, Node, NodeState, ReservedNamePolicy};
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
-pub use capture::{CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture};
-pub use capture_walk::{CaptureBoundary, CaptureError, preserve_root};
+pub use capture::{
+    CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture, capture_within,
+};
+pub use capture_walk::{
+    Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_root,
+    preserve_subtree,
+};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, CleanupOutcome, EnvelopeScope,
     EnvelopeSummary, EvidenceRetention, ExecutionRecordError, HarvestEvidenceError,
@@ -340,9 +347,8 @@ pub use process_environment::{
     InvocationEnvironmentSelection, secret_path_variable,
 };
 pub use publish::{
-    Collision, DestinationEvidence, NodeState, PublicationMode, PublishAttempt,
-    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_safe,
-    publish_safe_file,
+    Collision, DestinationEvidence, PublicationMode, PublishAttempt, PublishAttemptOutcome,
+    PublishFailure, PublishOutcome, Refusal, publish_safe, publish_safe_file,
 };
 
 pub use record_encoding::RecordDecodeError;

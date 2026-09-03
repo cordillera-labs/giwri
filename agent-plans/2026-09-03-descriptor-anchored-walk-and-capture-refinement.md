@@ -1,7 +1,7 @@
 # Plan: descriptor-anchored filesystem walk and Capture-grant refinement primitive
 
 **Date:** 2026-09-03
-**Status:** Not Started
+**Status:** Complete
 **Scope:** One canonical descriptor-relative filesystem walk primitive in `giwri-exec`, anchored at a directory descriptor and never re-resolving a path it has already inspected, serving both the Publish pre-flight/creation walk and the Capture observation walk; Capture-grant refinement for explicit Capture selections built by **composing** the existing `CaptureBoundary` predicate rather than re-deriving it; and a `capture_within` subtree-observation seam so later boundary execution composes the existing Capture implementation instead of duplicating it. Converts `publish_safe`, `publish_safe_file`, and `preserve_root` onto the primitive, closing the check-then-use containment races `DEFERRED.md` names (including the path-based `fs::set_permissions` chmod hazard at `publish.rs:1092`).
 **Consumes:** `docs/boundary-summon-semantics.md` §3/§5, `docs/state-transition-and-dataflow-semantics.md` §15, `docs/authored-surface-schema.md` (`[capture]` grammar), DEFERRED entries "Race-resistant descriptor-relative boundary containment" and "Engine-side execution of boundary Activations" (prerequisite half), `crates/giwri-exec/src/publish.rs`, `crates/giwri-exec/src/{capture.rs,capture_walk.rs}`, `crates/giwri-definition/src/{scope.rs,path_overlap.rs,project.rs}`, `crates/giwri-core/src/authority.rs`.
 **Unblocks:** boundary-Summon execution (B3/B4 slice) and merge/force Publish (both stack on this primitive).
@@ -31,37 +31,37 @@
 
 ### Phase 1 — tests first (red)
 
-- [ ] Anchored-walk unit tests, by behavior: descent classification parity with `NodeState::observe` (file / dir / symlink / other, symlink never followed at any component); `create_file` mode lands via descriptor; `create_dir` tolerates a concurrently appearing directory (parity with `publish.rs:1048`) but refuses any non-directory occupant; `create_symlink` writes link bytes verbatim; reserved-name policy at `FirstSegment` and `EveryDepth`; error arms (`ELOOP`, `ENOTDIR`, `EEXIST`) each exercised.
-- [ ] **Race tests the old walk could not stage honestly** (replacing the staged-race admission at `publish.rs:1913–1963`): replacing an already-descended directory with an outside-pointing symlink does not redirect creation (assert where the file physically lands); a symlink swapped in at a to-be-created component fails closed via `O_EXCL|O_NOFOLLOW` and records the same truthful partial a collision records; a symlink swapped in **after file creation, before mode application** cannot redirect the chmod (the `fchmod` pin).
-- [ ] Behavior-preservation pins for the anchor decision: a symlink ancestor in an absolute `--to` is a recorded collision refusal (pinning today's behavior deliberately); a relative `--to` records verbatim relative evidence paths, unchanged bytes.
-- [ ] Project-anchored agreement pin per settled decision 2 (superset assertion, table of paths).
-- [ ] Refinement-validation tests: source inside grant accepted; the `Traverse` composition (decision 6) captures exactly the granted part; source/include fully outside the effective grant refused with the pattern named; an entry re-importing a project-excluded path refused; project excludes always survive composition; `include = []` grant refuses every source; nested `sub/.git` capture parity between whole-project and subtree-anchored walks (decision 5 pin).
-- [ ] `capture_within` / `preserve_subtree` behavior tests: subtree observation matches the whole-project capture restricted to that subtree, byte-for-byte on shared entries (verbatim symlinks per `capture_walk.rs` tests at `:555` and `:605`); whole-project `capture()` through the new seam produces a byte-identical `CaptureRecord` for a fixture project (behavioral contract preserved before replacement); `preserve_subtree` records no `CaptureRecord`.
-- [ ] CLI tests extending `crates/giwri-cli/tests/symlink_paths.rs`: publish through a symlinked path component refuses with the collision recorded (today's behavior, now pinned on purpose).
+- [x] Anchored-walk unit tests, by behavior: descent classification parity with `NodeState::observe` (file / dir / symlink / other, symlink never followed at any component); `create_file` mode lands via descriptor; `create_dir` tolerates a concurrently appearing directory (parity with `publish.rs:1048`) but refuses any non-directory occupant; `create_symlink` writes link bytes verbatim; reserved-name policy at `FirstSegment` and `EveryDepth`; error arms (`ELOOP`, `ENOTDIR`, `EEXIST`) each exercised.
+- [x] **Race tests the old walk could not stage honestly** (replacing the staged-race admission at `publish.rs:1913–1963`): replacing an already-descended directory with an outside-pointing symlink does not redirect creation (assert where the file physically lands); a symlink swapped in at a to-be-created component fails closed via `O_EXCL|O_NOFOLLOW` and records the same truthful partial a collision records; a symlink swapped in **after file creation, before mode application** cannot redirect the chmod (the `fchmod` pin).
+- [x] Behavior-preservation pins for the anchor decision: a symlink ancestor in an absolute `--to` is a recorded collision refusal (pinning today's behavior deliberately); a relative `--to` records verbatim relative evidence paths, unchanged bytes.
+- [x] Project-anchored agreement pin per settled decision 2 (superset assertion, table of paths).
+- [x] Refinement-validation tests: source inside grant accepted; the `Traverse` composition (decision 6) captures exactly the granted part; source/include fully outside the effective grant refused with the pattern named; an entry re-importing a project-excluded path refused; project excludes always survive composition; `include = []` grant refuses every source; nested `sub/.git` capture parity between whole-project and subtree-anchored walks (decision 5 pin).
+- [x] `capture_within` / `preserve_subtree` behavior tests: subtree observation matches the whole-project capture restricted to that subtree, byte-for-byte on shared entries (verbatim symlinks per `capture_walk.rs` tests at `:555` and `:605`); whole-project `capture()` through the new seam produces a byte-identical `CaptureRecord` for a fixture project (behavioral contract preserved before replacement); `preserve_subtree` records no `CaptureRecord`.
+- [x] CLI tests extending `crates/giwri-cli/tests/symlink_paths.rs`: publish through a symlinked path component refuses with the collision recorded (today's behavior, now pinned on purpose).
 
 ### Phase 2 — refinement validation (giwri-definition, pure)
 
-- [ ] Implement `validate_refinement` with located, typed errors; export from `lib.rs`. No filesystem access, no pattern synthesis.
+- [x] Implement `validate_refinement` with located, typed errors; export from `lib.rs`. No filesystem access, no pattern synthesis.
 
 ### Phase 3 — anchored walk (giwri-exec)
 
-- [ ] Implement `anchored_walk.rs` on `nix::fcntl::openat` + `nix::sys::stat::{fstatat, mkdirat, fchmod}` + `nix::unistd::symlinkat`; export from `lib.rs`. (No manifest change — `fs` is already unioned in.)
-- [ ] Test-only `openat2` agreement check, skipping cleanly where unavailable.
+- [x] Implement `anchored_walk.rs` on the platform crate's `openat` + `{fstatat, mkdirat, fchmod}` + `symlinkat`; export from `lib.rs`. _(Manifest change was required after all: feature unioning does not reach `cargo test -p giwri-exec`, since the sandbox crate depends on this one rather than the other way round, so `fs` and `dir` are named by this crate. The dependency is also bound as `posix` here, because `runtime_realization`'s vocabulary rule holds the generic executor's sources clear of every provider ecosystem's physical model, and the platform crate shares one of those spellings.)_
+- [x] Test-only `openat2` agreement check, skipping cleanly where unavailable.
 
 ### Phase 4 — convert the callers
 
-- [ ] Convert `preflight` / `place_all` / `create_directory` / `create_file` / `create_symlink` / `place_file_bytes` to held descriptors from a single anchored descent; absorb `publish_safe_file`'s separate `fs::metadata(parent)` check-then-use (`publish.rs:810–826`); pre-flight hands descriptors to the creation walk.
-- [ ] `RefinedBoundary` conjunction over `CaptureBoundary::participation`; `capture_within` and `preserve_subtree` seams; convert `preserve_root` / `preserve_directory` / `observe` to the anchored walk with the seeded project-relative prefix; `capture()` unchanged in signature and recorded bytes.
-- [ ] Replace the staged-race test admission (`publish.rs:1913–1963` and its comment) with the real race tests; every existing publish/capture behavior test stays green (mechanical setup changes only).
+- [x] Convert `preflight` / `place_all` / `create_directory` / `create_file` / `create_symlink` / `place_file_bytes` to held descriptors from a single anchored descent; absorb `publish_safe_file`'s separate `fs::metadata(parent)` check-then-use (`publish.rs:810–826`); pre-flight hands descriptors to the creation walk.
+- [x] `RefinedBoundary` conjunction over `CaptureBoundary::participation`; `capture_within` and `preserve_subtree` seams; convert `preserve_root` / `preserve_directory` / `observe` to the anchored walk with the seeded project-relative prefix; `capture()` unchanged in signature and recorded bytes.
+- [x] Replace the staged-race test admission (`publish.rs:1913–1963` and its comment) with the real race tests; every existing publish/capture behavior test stays green (mechanical setup changes only).
 
 ### Phase 5 — documentation and deferral bookkeeping
 
-- [ ] Record the anchor model, the symlink-refusal pin, and the reserved-name policy parameterization in `docs/boundary-summon-semantics.md` §5's containment paragraph (short subsection); note the superset relationship to `EnginePrivateRoot` where engine-private paths are documented — reconcile, do not duplicate.
-- [ ] Update the DEFERRED entry "Race-resistant descriptor-relative boundary containment": primitive and anchor decision done; the entry narrows to its boundary-Activation consumer (next slice).
+- [x] Record the anchor model, the symlink-refusal pin, and the reserved-name policy parameterization in `docs/boundary-summon-semantics.md` §5's containment paragraph (short subsection); note the superset relationship to `EnginePrivateRoot` where engine-private paths are documented — reconcile, do not duplicate.
+- [x] Update the DEFERRED entry "Race-resistant descriptor-relative boundary containment": primitive and anchor decision done; the entry narrows to its boundary-Activation consumer (next slice).
 
 ### Phase 6 — validation
 
-- [ ] `bash scripts/dylint.sh` and `bash scripts/check.sh` (fmt, pedantic clippy `-D warnings`, architecture check, duplication ratchet, full workspace tests, `scripts/coverage.sh`) — fix all failures; then `cargo clean` in the worktree before reporting completion.
+- [x] `bash scripts/dylint.sh` and `bash scripts/check.sh` (fmt, pedantic clippy `-D warnings`, architecture check, duplication ratchet, full workspace tests, `scripts/coverage.sh`) — fix all failures; then `cargo clean` in the worktree before reporting completion.
 
 ## 4. Non-goals and guardrails
 

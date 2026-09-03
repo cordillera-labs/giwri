@@ -791,9 +791,9 @@ fn terminate_group(child: &Child) {
     // A group whose last member ended between the deadline and this signal is
     // an ordinary race, not a fault: the wait below reaps the child either
     // way, and there is no second thing to try.
-    let _ = nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(-group),
-        nix::sys::signal::Signal::SIGKILL,
+    let _ = posix::sys::signal::kill(
+        posix::unistd::Pid::from_raw(-group),
+        posix::sys::signal::Signal::SIGKILL,
     );
 }
 

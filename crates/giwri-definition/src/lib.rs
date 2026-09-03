@@ -20,6 +20,7 @@
 mod authored_duration;
 mod authority_envelope;
 mod canonical_json;
+mod capture_refinement;
 mod document;
 mod document_identity;
 mod document_normalization;
@@ -46,6 +47,7 @@ pub use authority_envelope::{
     SELECTION_SOURCES, authority_envelope, principal_ref_value,
 };
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
+pub use capture_refinement::{RefinementError, validate_refinement};
 pub use document::{
     DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
 };

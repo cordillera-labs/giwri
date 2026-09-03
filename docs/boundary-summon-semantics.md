@@ -155,6 +155,18 @@ Publish is therefore a **dataflow sink**, not a graph-theoretic leaf. A later no
 
 V1 Publish destinations are project-root-relative. `.giwri`, `.git`, CAS/registry state, and other engine-reserved paths are invalid destinations. Runtime containment checks must be race-resistant: validation of path spelling is not a substitute for an execution mechanism that prevents a mutable symlink/path race from escaping the authorized root.
 
+### 5.1 The descriptor-anchored walk, and what it settles
+
+Both boundary crossings resolve paths through one primitive: an **anchor**, which is a directory the engine holds open, and a descent that resolves exactly one component at a time against the descriptor it is holding. Nothing the walk has inspected is ever resolved again — the descriptor a descent produced is the descriptor the creation writes through, and a file's mode is applied to the descriptor the exclusive creation returned. That is the execution mechanism the paragraph above requires; path spelling remains the static half.
+
+Three consequences are settled rather than incidental:
+
+**The anchor for a standalone `giwri publish --to`.** An absolute destination is anchored at the filesystem root and a relative one at the process working directory — the two anchors the operating system itself uses, so the destination a person types means what it has always meant, and the recorded destination evidence stays byte-identical to what they wrote. There is no separate "resolve the deepest existing ancestor" step: that point is simply where the walk stops descending held descriptors and starts creating relative to the last one. For an engine-executed boundary Summon the anchor is the project root instead, with the same discipline below it.
+
+**A symbolic link anywhere along a Publish destination — an ancestor included — is a recorded collision refusal, not a path Publish resolves through.** This is deliberate rather than a limitation of the mechanism. Publish coexists with what is already at a destination; a link is something already there, and following one would let whatever a link points at decide where an effect lands. The refusal is recorded as an ordinary collision, so "GIWRI declined to publish through your symlink" is a historical fact rather than an error somebody has to reproduce.
+
+**The engine-reserved names are one vocabulary applied at a stated depth.** The names themselves are the authored Capture vocabulary and are not restated anywhere: a project-relative node whose first segment is reserved has no `CapturePattern` spelling at all, which is the same rejection that stops an author from listing one. What a walk chooses is only *where* that applies — at the first segment for a project-anchored walk, which is the whole-project Capture behavior and leaves a nested `sub/.git` as ordinary content; or at every depth for an operator-anchored walk whose anchor may sit above a project, where a nested engine-private directory is some other project's state rather than content. The engine-private-root classifier (`EnginePrivateRoot::classifies`, which knows only `.giwri`) is a strict subset of that vocabulary, not an equal of it; where the two meet, the wider capture vocabulary governs.
+
 ---
 
 ## 6. Safe Publish and `publish_ambiguous`

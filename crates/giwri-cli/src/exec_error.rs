@@ -65,6 +65,9 @@ pub enum ExecErrorKind {
     /// symlink, not root-owned, or writable by an unprivileged user — so it is
     /// refused as a tamper indicator rather than trusted to isolate a payload.
     SandboxHelperUnauthenticated(String),
+    /// An explicit Capture selection would observe content the project's own
+    /// Capture grant does not authorize.
+    CaptureRefinement(String),
     /// The mutable project root could not be observed truthfully.
     CaptureObservation(String),
     /// A Capture observation could not be canonicalized.
@@ -216,6 +219,7 @@ impl fmt::Display for ExecErrorKind {
             | Self::ExecutionRuntimeUnavailable(message)
             | Self::ExecutionAuthorization(message)
             | Self::ExecutionUnobserved(message)
+            | Self::CaptureRefinement(message)
             | Self::CaptureObservation(message)
             | Self::CaptureEncoding(message)
             | Self::CaptureStorage(message)
@@ -443,6 +447,7 @@ mod tests {
     #[test]
     fn every_boundary_crossing_exec_error_kind_has_a_stable_message() {
         let cases: Vec<(ExecErrorKind, &str)> = vec![
+            (ExecErrorKind::CaptureRefinement("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureObservation("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::CaptureStorage("bad".to_owned()), "bad"),
@@ -577,6 +582,7 @@ mod tests {
             ExecErrorKind::ExecutionUnobserved("bad".to_owned()),
             ExecErrorKind::EventStream("bad".to_owned()),
             ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
+            ExecErrorKind::CaptureRefinement("bad".to_owned()),
             ExecErrorKind::CaptureObservation("bad".to_owned()),
             ExecErrorKind::CaptureEncoding("bad".to_owned()),
             ExecErrorKind::CaptureStorage("bad".to_owned()),

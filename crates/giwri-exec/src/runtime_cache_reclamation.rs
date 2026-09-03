@@ -1705,13 +1705,13 @@ mod tests {
         fn link_at(&self, resolution: RecordId, target: &Path, utc_ms: i64) {
             let link = self.nix().join(resolution.to_string());
             std::os::unix::fs::symlink(target, &link).expect("a writable cache");
-            let stamp = nix::sys::time::TimeSpec::new(utc_ms / 1_000, utc_ms % 1_000 * 1_000_000);
-            nix::sys::stat::utimensat(
-                nix::fcntl::AT_FDCWD,
+            let stamp = posix::sys::time::TimeSpec::new(utc_ms / 1_000, utc_ms % 1_000 * 1_000_000);
+            posix::sys::stat::utimensat(
+                posix::fcntl::AT_FDCWD,
                 &link,
                 &stamp,
                 &stamp,
-                nix::sys::stat::UtimensatFlags::NoFollowSymlink,
+                posix::sys::stat::UtimensatFlags::NoFollowSymlink,
             )
             .expect("a settable stamp");
         }

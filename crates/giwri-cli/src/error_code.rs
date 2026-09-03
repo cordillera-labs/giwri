@@ -204,6 +204,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::EventStream(_) => "event_stream_unwritable",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
         ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
+        ExecErrorKind::CaptureRefinement(_) => "capture_refinement_refused",
         ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
         ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
         ExecErrorKind::CaptureStorage(_) => "capture_storage_failed",
@@ -1023,6 +1024,10 @@ mod tests {
             (
                 ExecErrorKind::SandboxHelperUnauthenticated(String::new()),
                 "sandbox_helper_unauthenticated",
+            ),
+            (
+                ExecErrorKind::CaptureRefinement(String::new()),
+                "capture_refinement_refused",
             ),
             (
                 ExecErrorKind::CaptureObservation(String::new()),

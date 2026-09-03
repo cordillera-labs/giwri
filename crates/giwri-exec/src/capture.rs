@@ -60,14 +60,18 @@
 //! Chronicle's Quill moves by an explicit selection that is a separate record
 //! family, and this one has no opinion about it.
 
-use crate::capture_walk::{CaptureBoundary, CaptureError, preserve_root};
+use crate::anchored_walk::ReservedNamePolicy;
+use crate::capture_walk::{
+    CaptureBoundary, CaptureError, RefinedBoundary, preserve_root, preserve_subtree,
+};
 use crate::git_provenance::{GitProvenance, observe_git};
 use crate::record_encoding::{body, member};
 use giwri_core::{
     AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
 };
 use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, CaptureWarning, ProjectConfig, authority_envelope,
+    AuthorityEnvelopeError, CanonicalJson, Capture, CaptureSummon, CaptureWarning, ProjectConfig,
+    RefinementError, authority_envelope, validate_refinement,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -300,6 +304,9 @@ impl CaptureOutcome {
 /// Why a Capture did not complete.
 #[derive(Debug)]
 pub enum CaptureFailure {
+    /// An explicit selection would observe content the project's own Capture
+    /// grant does not authorize. Refused before anything is observed at all.
+    Refinement(RefinementError),
     /// The mutable root could not be observed truthfully.
     Observation(CaptureError),
     /// The observation could not be canonicalized.
@@ -311,6 +318,7 @@ pub enum CaptureFailure {
 impl fmt::Display for CaptureFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Refinement(error) => error.fmt(f),
             Self::Observation(error) => error.fmt(f),
             Self::Encoding(error) => error.fmt(f),
             Self::Storage(error) => error.fmt(f),
@@ -321,10 +329,17 @@ impl fmt::Display for CaptureFailure {
 impl std::error::Error for CaptureFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Refinement(error) => Some(error),
             Self::Observation(error) => Some(error),
             Self::Encoding(error) => Some(error),
             Self::Storage(error) => Some(error),
         }
+    }
+}
+
+impl From<RefinementError> for CaptureFailure {
+    fn from(error: RefinementError) -> Self {
+        Self::Refinement(error)
     }
 }
 
@@ -378,10 +393,113 @@ where
     // It never decides what participates: `giwri.toml` alone does that.
     let git = observe_git(root);
     let tree = preserve_root(content, root, CaptureBoundary::new(&config.capture))?;
+    record_observation(
+        root,
+        config,
+        git,
+        tree.digest(),
+        authority,
+        content,
+        registry,
+    )
+}
 
+/// Captures the subtree `selection` names beneath the mutable project state at
+/// `root`, under the project grant refined by that selection, and records one
+/// ordinary observation of it.
+///
+/// This is the engine-side half of an explicit Capture boundary Summon, and it
+/// is [`capture`] with a narrower boundary rather than a second Capture. The
+/// selection's `include`/`exclude` entries stay project-relative — nothing is
+/// re-based onto the subtree — and the effective boundary is the conjunction of
+/// the project's grant and the selection's own, so a selection can only ever
+/// observe less than the project already authorizes.
+///
+/// The recorded [`CaptureRecord`] is the ordinary shape, with the ordinary
+/// [`SourceRootEvidence`]: the project configuration exists here, and the
+/// authored boundary a reader wants to see is the project's. A caller with no
+/// project configuration to speak for — merge and force Publish, preserving a
+/// destination's pre-state — wants
+/// [`crate::preserve_subtree`], which records nothing.
+///
+/// # Errors
+///
+/// Returns [`CaptureFailure::Refinement`] when the selection would widen past
+/// the project grant — refused before the filesystem is touched at all — and
+/// otherwise the same failures as [`capture`].
+pub fn capture_within<P, R>(
+    root: &Path,
+    config: &ProjectConfig,
+    selection: &CaptureSummon,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<CaptureOutcome, CaptureFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    validate_refinement(
+        &config.capture,
+        &selection.source,
+        &selection.include,
+        &selection.exclude,
+    )?;
+
+    // An authored selection with no `include` means the whole named subtree,
+    // which is the source's own scope. That is not the definition layer's
+    // "explicitly empty" — a boundary Summon that captured nothing would be a
+    // Summon with nothing to say — so the source stands in for the entries the
+    // author did not need to write.
+    let selected = Capture {
+        include: Some(if selection.include.is_empty() {
+            vec![selection.source.clone()]
+        } else {
+            selection.include.clone()
+        }),
+        exclude: selection.exclude.clone(),
+    };
+
+    let git = observe_git(root);
+    let tree = preserve_subtree(
+        content,
+        &root.join(selection.source.path().as_str()),
+        &selection.source,
+        RefinedBoundary::new(&config.capture, &selected),
+        ReservedNamePolicy::FirstSegment,
+    )?;
+    record_observation(
+        root,
+        config,
+        git,
+        tree.digest(),
+        authority,
+        content,
+        registry,
+    )
+}
+
+/// Records one observation of `tree`, whichever boundary produced it.
+///
+/// This is the whole of "Capture inherently composes preservation and
+/// recording", and it is one function so that a whole-project Capture and a
+/// subtree Capture cannot drift into two record shapes.
+fn record_observation<P, R>(
+    root: &Path,
+    config: &ProjectConfig,
+    git: Option<GitProvenance>,
+    tree: ContentDigest,
+    authority: AuthorityContext,
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<CaptureOutcome, CaptureFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
     let record = CaptureRecord::new(
         CaptureObservationId::generate(),
-        tree.digest(),
+        tree,
         SourceRootEvidence::new(root, config),
         git,
         authority,
@@ -564,6 +682,176 @@ mod tests {
         assert_eq!(first.record().source(), second.record().source());
         assert_ne!(first.record().source(), other_root.record().source());
         assert!(verify(&store, &registry).is_clean());
+    }
+
+    fn pattern(value: &str) -> giwri_definition::CapturePattern {
+        giwri_definition::CapturePattern::new(value).expect("a portable scope")
+    }
+
+    /// The subtree seam records an ordinary Capture observation: the same record
+    /// family, the same source evidence, and a tree that is exactly the subtree
+    /// a whole-project Capture preserved under that node.
+    #[test]
+    fn capture_within_records_an_ordinary_observation_of_exactly_that_subtree() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let whole = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the whole-project Capture completes");
+        let under_src = *store
+            .load_tree(&whole.tree())
+            .expect("loads")
+            .lookup("src")
+            .expect("present")
+            .child();
+
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the subtree Capture completes");
+
+        assert_eq!(
+            within.tree(),
+            under_src,
+            "an empty selection include means the whole named subtree"
+        );
+        assert_eq!(
+            within.record().source(),
+            whole.record().source(),
+            "the evidence is the project's own, in the ordinary shape"
+        );
+        assert_ne!(within.record().observation(), whole.record().observation());
+        assert_eq!(
+            registry.len(),
+            2,
+            "two distinct observations, one record family"
+        );
+        assert!(verify(&store, &registry).is_clean());
+
+        // And a narrower selection observes less, never more.
+        let narrowed = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: vec![pattern("src/lib.rs")],
+                exclude: vec![pattern("src/lib.rs")],
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the subtree Capture completes");
+        assert!(
+            store
+                .load_tree(&narrowed.tree())
+                .expect("loads")
+                .entries()
+                .is_empty(),
+            "an exclude refines the include it sits on"
+        );
+    }
+
+    /// A selection that would widen past the project's grant is refused before
+    /// the filesystem is touched: no observation, no record, no residue.
+    #[test]
+    fn a_widening_selection_is_refused_before_anything_is_observed() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let refused = capture_within(
+            root.path(),
+            &config("[capture]\ninclude = [\"src\"]\n"),
+            &CaptureSummon {
+                source: pattern("README.md"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("the source lies outside the grant");
+        assert_eq!(failure(&refused), "refinement");
+        assert!(refused.to_string().contains("README.md"));
+        assert!(std::error::Error::source(&refused).is_some());
+        assert!(format!("{refused:?}").contains("Refinement"));
+        assert!(registry.is_empty(), "nothing was recorded");
+        assert!(
+            !store
+                .contains(&giwri_core::ContentDigest::compute(
+                    giwri_core::DigestDomain::FileContent,
+                    b"readme\n",
+                ))
+                .expect("reads"),
+            "and nothing was preserved"
+        );
+    }
+
+    /// A selection the grant authorizes but the filesystem does not hold is an
+    /// observation refusal, not a silently empty tree.
+    #[test]
+    fn a_subtree_that_is_not_there_is_refused_rather_than_observed_as_empty() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let refused = capture_within(
+            root.path(),
+            &config(""),
+            &CaptureSummon {
+                source: pattern("absent"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("there is no such subtree");
+        assert_eq!(failure(&refused), "observation");
+        assert!(refused.to_string().contains("absent"));
+        assert!(registry.is_empty(), "nothing was recorded");
+    }
+
+    /// The preservation-only seam is preservation only: it hands back durable
+    /// content and reaches no registry at all, because source evidence shaped
+    /// like a project's would be a false statement about where the content came
+    /// from.
+    #[test]
+    fn preserve_subtree_preserves_without_recording_anything() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let selection = giwri_definition::Capture {
+            include: Some(vec![pattern("src")]),
+            exclude: Vec::new(),
+        };
+
+        let preserved = crate::preserve_subtree(
+            &store,
+            &root.path().join("src"),
+            &pattern("src"),
+            crate::RefinedBoundary::new(&config.capture, &selection),
+            ReservedNamePolicy::FirstSegment,
+        )
+        .expect("the subtree preserves");
+
+        assert!(store.contains(&preserved.digest()).expect("reads"));
+        assert!(registry.is_empty(), "no observation was recorded");
     }
 
     /// Invariant 4 under interruption: the observation is admitted only after
@@ -819,10 +1107,11 @@ mod tests {
         assert!(registry.is_empty(), "nothing was recorded");
     }
 
-    /// Which of the three ways a Capture can fail this is, as one comparable
-    /// value so a mismatch says what actually happened.
+    /// Which of the ways a Capture can fail this is, as one comparable value so
+    /// a mismatch says what actually happened.
     fn failure(error: &CaptureFailure) -> &'static str {
         match error {
+            CaptureFailure::Refinement(_) => "refinement",
             CaptureFailure::Observation(_) => "observation",
             CaptureFailure::Encoding(_) => "encoding",
             CaptureFailure::Storage(_) => "storage",

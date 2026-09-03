@@ -77,6 +77,7 @@
 //! than paths. There is no link, no shared inode, and no route from a published
 //! file back into engine-authoritative storage.
 
+use crate::anchored_walk::{Created, Directory, FileCreation, NodeState};
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::record_encoding::{body, member};
 use giwri_core::{
@@ -88,13 +89,11 @@ use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreErrorKind,
 };
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::fs;
 use std::io;
-use std::io::Write as _;
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The mode a published ordinary file carries.
 const PUBLISHED_MODE: u32 = 0o644;
@@ -125,73 +124,6 @@ impl PublicationMode {
 }
 
 impl fmt::Display for PublicationMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.keyword())
-    }
-}
-
-/// What stood at a destination path when the attempt looked at it.
-///
-/// One vocabulary serves both the destination's pre-state and each collision's
-/// occupant, because they are the same observation asked at different paths.
-/// The distinctions are exactly the ones safe Publish decides on: whether a
-/// path is free, whether it is a directory the attempt may add entries beside,
-/// and — when it is neither — what is in the way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NodeState {
-    /// Nothing is there.
-    Absent,
-    /// A directory.
-    Directory,
-    /// A regular file.
-    File,
-    /// A symbolic link, never followed.
-    Symlink,
-    /// Something else entirely — a socket, a fifo, a device node. Publish has
-    /// no way to coexist with one and no authority to remove it.
-    Other,
-}
-
-impl NodeState {
-    /// The stable keyword this state records as.
-    #[must_use]
-    pub const fn keyword(self) -> &'static str {
-        match self {
-            Self::Absent => "absent",
-            Self::Directory => "directory",
-            Self::File => "file",
-            Self::Symlink => "symlink",
-            Self::Other => "other",
-        }
-    }
-
-    /// What is at `path`, without following a link at the final component.
-    ///
-    /// # Errors
-    ///
-    /// Returns the operating system's refusal when the path exists in some
-    /// sense but cannot be inspected. Absence is an answer, not a refusal.
-    fn observe(path: &Path) -> io::Result<Self> {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) => {
-                let file_type = metadata.file_type();
-                Ok(if file_type.is_dir() {
-                    Self::Directory
-                } else if file_type.is_file() {
-                    Self::File
-                } else if file_type.is_symlink() {
-                    Self::Symlink
-                } else {
-                    Self::Other
-                })
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::Absent),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-impl fmt::Display for NodeState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.keyword())
     }
@@ -703,12 +635,6 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    // Observed first, so the recorded pre-state describes what the attempt
-    // found rather than what it went on to create.
-    let pre_state = NodeState::observe(destination)
-        .refused_at(destination)
-        .map_err(PublishFailure::Destination)?;
-
     // The whole plan is built, and every value it needs proven available,
     // before one destination path is inspected. A source that cannot be fully
     // produced is an infrastructure failure with no external effect at all.
@@ -716,10 +642,22 @@ where
     plan_tree(content, source_tree, Path::new(""), &mut plan)?;
 
     let ancestors = required_directories(destination);
-    let collisions = preflight(destination, &ancestors, &plan)?;
+    let (anchor, anchored) = anchor_for(destination)
+        .refused_at(destination)
+        .map_err(PublishFailure::Destination)?;
+    let chain = &ancestors[anchored.min(ancestors.len())..];
+    let steps = plan_steps(destination, chain, &plan);
+    let (descent, collisions) = preflight(&anchor, &steps)?;
+
+    // The pre-state is read out of the same descent that inspected everything
+    // else, so the recorded evidence describes what the attempt found rather
+    // than a second, later look at the same name.
+    let pre_state = destination_state(&anchor, &descent, chain.len())
+        .refused_at(destination)
+        .map_err(PublishFailure::Destination)?;
 
     let outcome = if collisions.is_empty() {
-        apply(content, cache, destination, &ancestors, &plan)
+        apply(content, cache, &anchor, &steps, descent)
     } else {
         PublishAttemptOutcome::RefusedCollision { collisions }
     };
@@ -806,37 +744,79 @@ where
             needed: DigestDomain::FileContent,
         });
     }
-    let parent = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty());
-    if let Some(parent) = parent {
-        let metadata = fs::metadata(parent).map_err(|error| {
-            PublishFailure::Destination(Refusal {
-                path: parent.to_path_buf(),
-                message: error.to_string(),
-            })
-        })?;
-        if !metadata.is_dir() {
+    // The parent chain is descended rather than looked up: the same no-follow
+    // walk the tree shape uses, stopping one node short of the destination
+    // because a bare file synthesizes no directories. That is what absorbs the
+    // old separate `metadata(parent)` check-then-use — the descriptor this
+    // descent ends on is the descriptor the creation writes through.
+    let ancestors = required_directories(destination);
+    let (anchor, anchored) = anchor_for(destination)
+        .refused_at(destination)
+        .map_err(PublishFailure::Destination)?;
+    let chain = &ancestors[anchored.min(ancestors.len())..];
+    let (parents, leaf) = chain.split_at(chain.len().saturating_sub(1));
+    let steps = plan_steps(destination, chain, &[]);
+
+    let mut open: Vec<Option<Directory>> = steps.iter().map(|_| None).collect();
+    for (index, ancestor) in parents.iter().enumerate() {
+        let parent = descriptor(&anchor, &steps, &mut open, steps[index].parent, ancestor)
+            .map_err(PublishFailure::Destination)?;
+        let found = parent
+            .observe(&steps[index].name)
+            .refused_at(ancestor)
+            .map_err(PublishFailure::Destination)?;
+        if found != NodeState::Directory {
             return Err(PublishFailure::Destination(Refusal {
-                path: parent.to_path_buf(),
-                message: "destination parent is not a directory".to_owned(),
+                path: ancestor.clone(),
+                message: if found == NodeState::Absent {
+                    "destination parent does not exist".to_owned()
+                } else {
+                    "destination parent is not a directory".to_owned()
+                },
             }));
         }
     }
 
     // Observed first, so the recorded pre-state describes what the attempt
     // found rather than what it went on to create.
-    let pre_state = NodeState::observe(destination)
-        .refused_at(destination)
-        .map_err(PublishFailure::Destination)?;
+    let (parent, name) = match leaf.first() {
+        Some(destination_path) => {
+            let index = steps.len() - 1;
+            let parent = descriptor(
+                &anchor,
+                &steps,
+                &mut open,
+                steps[index].parent,
+                destination_path,
+            )
+            .map_err(PublishFailure::Destination)?;
+            (parent, Some(steps[index].name.clone()))
+        }
+        // The destination is the anchor itself — publishing to `/`. There is no
+        // parent pre-flight to run and no name to create.
+        None => (&anchor, None),
+    };
+    let pre_state = match &name {
+        Some(name) => parent.observe(name),
+        None => parent.observe_self(),
+    }
+    .refused_at(destination)
+    .map_err(PublishFailure::Destination)?;
 
-    let outcome = if pre_state == NodeState::Absent {
+    let outcome = if let (NodeState::Absent, Some(name)) = (pre_state, name.as_ref()) {
         // Loaded only now: cheap inspection precedes the expensive read, so
         // an occupied destination is refused without paying the source's
         // load and verification — the refusal needs no bytes.
         let bytes = content.load(&source).map_err(PublishFailure::Source)?;
         let mut created = Vec::new();
-        match place_file_bytes(&bytes, false, destination, &mut created) {
+        match place_file_bytes(
+            parent,
+            name,
+            &bytes,
+            PUBLISHED_MODE,
+            destination,
+            &mut created,
+        ) {
             Ok(()) => PublishAttemptOutcome::Created { created },
             Err(refusal) => PublishAttemptOutcome::Partial { created, refusal },
         }
@@ -945,67 +925,234 @@ fn required_directories(destination: &Path) -> Vec<PathBuf> {
     directories
 }
 
-/// Every destination path the attempt would have had to overwrite.
+/// One node the attempt must reach or create, named relative to its parent.
 ///
-/// An existing directory where a directory is planned is not one: the attempt
-/// coexists with it. Everything else is.
-///
-/// A path beneath a planned directory that already collided is not inspected
-/// again. Its own answer would only cascade from the ancestor's — and on a
-/// filesystem it would not be an answer at all, since resolving a path through
-/// a non-directory is a refusal rather than an absence. The obstruction is
-/// reported once, where it actually is.
-fn preflight(
-    destination: &Path,
-    ancestors: &[PathBuf],
-    plan: &[PlannedEntry],
-) -> Result<Vec<Collision>, PublishFailure> {
-    let mut collisions = Vec::new();
-    let mut obstructed: Vec<PathBuf> = Vec::new();
-    let planned = plan
-        .iter()
-        .map(|entry| (destination.join(&entry.path), entry.node.needed()));
-
-    for (path, needed) in ancestors
-        .iter()
-        .map(|path| (path.clone(), NodeState::Directory))
-        .chain(planned)
-    {
-        if obstructed.iter().any(|prefix| path.starts_with(prefix)) {
-            continue;
-        }
-        let found = NodeState::observe(&path)
-            .refused_at(&path)
-            .map_err(PublishFailure::Destination)?;
-        match found {
-            NodeState::Absent => {}
-            NodeState::Directory if needed == NodeState::Directory => {}
-            occupied => {
-                if needed == NodeState::Directory {
-                    obstructed.push(path.clone());
-                }
-                collisions.push(Collision {
-                    path,
-                    found: occupied,
-                    needed,
-                });
-            }
-        }
-    }
-    Ok(collisions)
+/// A step never carries a path the walk resolves. It carries the one component
+/// the kernel is asked for, the step whose held descriptor that component is
+/// asked of, and — separately, for the record alone — the path the caller
+/// spelled. Evidence therefore stays byte-identical to the destination the
+/// caller wrote while resolution stops being a path lookup at all.
+#[derive(Debug)]
+struct Step {
+    /// The path this attempt records for the node, exactly as spelled.
+    recorded: PathBuf,
+    /// The single component naming the node inside its parent.
+    name: OsString,
+    /// The step holding this node's parent, or `None` for a child of the anchor.
+    parent: Option<usize>,
+    /// What the source requires here, and the value it is made of.
+    node: PlannedNode,
 }
 
-/// Creates every planned path exclusively, stopping at the first refusal and
-/// keeping what it already created.
+/// What the pre-flight found at one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    /// A directory the attempt may descend and add entries beside.
+    Directory,
+    /// Nothing is there, so nothing beneath it is either.
+    Absent,
+    /// Either this node collided, or something above it did. Nothing beneath is
+    /// inspected: on a filesystem its own answer would not be an answer at all,
+    /// since resolving through a non-directory is a refusal rather than an
+    /// absence. The obstruction is reported once, where it actually is.
+    Obstructed,
+}
+
+/// The descriptors the pre-flight opened, indexed by step, and what it found.
+///
+/// This is the whole of the race-closing: the creation walk writes through
+/// these held descriptors rather than re-resolving the paths the pre-flight
+/// inspected, so a component replaced between the two still refers to the
+/// directory that was inspected.
+struct Descent {
+    open: Vec<Option<Directory>>,
+    presence: Vec<Presence>,
+    /// What each step was observed to be, or `None` where an obstruction above
+    /// it meant it was never inspected.
+    found: Vec<Option<NodeState>>,
+}
+
+/// The anchor a destination is resolved from, and how many of its ancestors the
+/// anchor already accounts for.
+///
+/// An absolute destination is resolved from `/` and a relative one from the
+/// process working directory — exactly the two anchors the operating system
+/// itself uses, so a standalone `giwri publish --to` means what it has always
+/// meant. The anchor is not descended into: it is where descent starts.
+fn anchor_for(destination: &Path) -> io::Result<(Directory, usize)> {
+    if destination.is_absolute() {
+        // `/` is the first of `required_directories`' ancestors and is the
+        // anchor rather than a step, so it is skipped.
+        Ok((Directory::filesystem_root()?, 1))
+    } else {
+        Ok((Directory::current(), 0))
+    }
+}
+
+/// The single component `path` ends in, or `None` when `path` is a root that
+/// names no component at all.
+fn final_component(path: &Path) -> Option<OsString> {
+    match path.components().next_back()? {
+        Component::RootDir | Component::Prefix(_) => None,
+        named => Some(named.as_os_str().to_os_string()),
+    }
+}
+
+/// The ancestor chain and the plan, as one parents-before-children step list.
+///
+/// Ancestors form a chain from the anchor down to the destination; every
+/// planned entry hangs off the destination or off a planned directory above it,
+/// which the tree's own canonical order guarantees has already been listed.
+fn plan_steps(destination: &Path, ancestors: &[PathBuf], plan: &[PlannedEntry]) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut deepest = None;
+    for ancestor in ancestors {
+        let Some(name) = final_component(ancestor) else {
+            continue;
+        };
+        steps.push(Step {
+            recorded: ancestor.clone(),
+            name,
+            parent: deepest,
+            node: PlannedNode::Directory,
+        });
+        deepest = Some(steps.len() - 1);
+    }
+
+    let mut directories: BTreeMap<PathBuf, Option<usize>> = BTreeMap::new();
+    directories.insert(PathBuf::new(), deepest);
+    for entry in plan {
+        // Both lookups are total for a plan `plan_tree` built: a tree entry
+        // name is never empty, and a planned entry's parent directory is always
+        // listed before it in the tree's own canonical order.
+        let within = entry
+            .path
+            .parent()
+            .map_or_else(PathBuf::new, Path::to_path_buf);
+        let parent = directories.get(&within).copied().flatten();
+        steps.push(Step {
+            recorded: destination.join(&entry.path),
+            name: final_component(&entry.path).unwrap_or_default(),
+            parent,
+            node: entry.node.clone(),
+        });
+        if entry.node.needed() == NodeState::Directory {
+            directories.insert(entry.path.clone(), Some(steps.len() - 1));
+        }
+    }
+    steps
+}
+
+/// The descriptor for step `index`, opened now if the walk has not needed it
+/// before.
+///
+/// The blame for a refusal is the *child* the descriptor was wanted for, which
+/// is where a path-based walk would have met the same refusal: a directory that
+/// cannot be searched is discovered by asking about something inside it.
+///
+/// A step is only ever opened after it was observed to be a directory, and
+/// observing it required its own parent to be open, so the parent descriptor
+/// this reaches for is always already held.
+fn descriptor<'a>(
+    anchor: &'a Directory,
+    steps: &[Step],
+    open: &'a mut [Option<Directory>],
+    index: Option<usize>,
+    blame: &Path,
+) -> Result<&'a Directory, Refusal> {
+    let Some(index) = index else {
+        return Ok(anchor);
+    };
+    if open[index].is_none() {
+        let parent = match steps[index].parent {
+            None => anchor,
+            Some(above) => open[above]
+                .as_ref()
+                .expect("a node observed as a directory had its parent open"),
+        };
+        open[index] = Some(parent.descend(&steps[index].name).refused_at(blame)?);
+    }
+    Ok(open[index]
+        .as_ref()
+        .expect("the descriptor was just opened"))
+}
+
+/// Every destination path the attempt would have had to overwrite, and the
+/// descriptors it opened on the way.
+///
+/// An existing directory where a directory is planned is not a collision: the
+/// attempt coexists with it. Everything else is.
+fn preflight(
+    anchor: &Directory,
+    steps: &[Step],
+) -> Result<(Descent, Vec<Collision>), PublishFailure> {
+    let mut open: Vec<Option<Directory>> = steps.iter().map(|_| None).collect();
+    let mut presence = vec![Presence::Obstructed; steps.len()];
+    let mut found = vec![None; steps.len()];
+    let mut collisions = Vec::new();
+
+    for (index, step) in steps.iter().enumerate() {
+        if step
+            .parent
+            .is_some_and(|above| presence[above] != Presence::Directory)
+        {
+            continue;
+        }
+        let parent = descriptor(anchor, steps, &mut open, step.parent, &step.recorded)
+            .map_err(PublishFailure::Destination)?;
+        let observed = parent
+            .observe(&step.name)
+            .refused_at(&step.recorded)
+            .map_err(PublishFailure::Destination)?;
+        found[index] = Some(observed);
+        match observed {
+            NodeState::Absent => presence[index] = Presence::Absent,
+            NodeState::Directory if step.node.needed() == NodeState::Directory => {
+                presence[index] = Presence::Directory;
+            }
+            occupied => collisions.push(Collision {
+                path: step.recorded.clone(),
+                found: occupied,
+                needed: step.node.needed(),
+            }),
+        }
+    }
+    Ok((
+        Descent {
+            open,
+            presence,
+            found,
+        },
+        collisions,
+    ))
+}
+
+/// What stood at the destination itself, as the pre-flight saw it.
+///
+/// The destination is the deepest ancestor step, unless the chain is empty —
+/// which happens exactly when the destination *is* the anchor, as publishing to
+/// `/` does. A destination the walk never reached, because something above it
+/// obstructed the descent, holds nothing: a name that does not resolve names
+/// nothing that could be overwritten.
+fn destination_state(anchor: &Directory, descent: &Descent, chain: usize) -> io::Result<NodeState> {
+    match chain.checked_sub(1) {
+        None => anchor.observe_self(),
+        Some(deepest) => Ok(descent.found[deepest].unwrap_or(NodeState::Absent)),
+    }
+}
+
+/// Creates every planned path exclusively through the descriptors the
+/// pre-flight held, stopping at the first refusal and keeping what it already
+/// created.
 fn apply<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     cache: &MaterializationCache,
-    destination: &Path,
-    ancestors: &[PathBuf],
-    plan: &[PlannedEntry],
+    anchor: &Directory,
+    steps: &[Step],
+    descent: Descent,
 ) -> PublishAttemptOutcome {
     let mut created = Vec::new();
-    match place_all(content, cache, destination, ancestors, plan, &mut created) {
+    match place_all(content, cache, anchor, steps, descent, &mut created) {
         Ok(()) => PublishAttemptOutcome::Created { created },
         Err(refusal) => PublishAttemptOutcome::Partial { created, refusal },
     }
@@ -1014,111 +1161,83 @@ fn apply<P: PhysicalObjectStore>(
 fn place_all<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     cache: &MaterializationCache,
-    destination: &Path,
-    ancestors: &[PathBuf],
-    plan: &[PlannedEntry],
+    anchor: &Directory,
+    steps: &[Step],
+    descent: Descent,
     created: &mut Vec<PathBuf>,
 ) -> Result<(), Refusal> {
-    for directory in ancestors {
-        create_directory(directory, created)?;
-    }
-    for entry in plan {
-        let host = destination.join(&entry.path);
-        match &entry.node {
-            PlannedNode::Directory => create_directory(&host, created)?,
+    let Descent {
+        mut open,
+        presence,
+        found: _,
+    } = descent;
+    for (index, step) in steps.iter().enumerate() {
+        // The pre-flight cleared every path, so a directory it already found is
+        // coexistence and needs no creation — only its descriptor, which it is
+        // already holding.
+        if presence[index] == Presence::Directory {
+            continue;
+        }
+        let parent = descriptor(anchor, steps, &mut open, step.parent, &step.recorded)?;
+        match &step.node {
+            PlannedNode::Directory => {
+                if parent
+                    .create_directory(&step.name)
+                    .refused_at(&step.recorded)?
+                    == Created::Fresh
+                {
+                    created.push(step.recorded.clone());
+                }
+                // Held now, because whatever the tree puts beneath it is
+                // created through this descriptor rather than through the name
+                // it was reached by.
+                open[index] = Some(parent.descend(&step.name).refused_at(&step.recorded)?);
+            }
             PlannedNode::File {
-                content: digest,
+                content: value,
                 executable,
-            } => create_file(content, cache, digest, *executable, &host, created)?,
+            } => {
+                let bytes = cache.content(content, value).refused_at(&step.recorded)?;
+                let mode = if *executable {
+                    PUBLISHED_EXECUTABLE_MODE
+                } else {
+                    PUBLISHED_MODE
+                };
+                place_file_bytes(parent, &step.name, &bytes, mode, &step.recorded, created)?;
+            }
             PlannedNode::Symlink { target } => {
-                create_symlink(content, cache, target, &host, created)?;
+                let bytes = cache.content(content, target).refused_at(&step.recorded)?;
+                parent
+                    .create_symlink(&step.name, &bytes)
+                    .refused_at(&step.recorded)?;
+                created.push(step.recorded.clone());
             }
         }
     }
     Ok(())
 }
 
-/// Creates `host` as a directory, tolerating one that is already a directory.
+/// The exclusive creation of one file, shared with bare-file Publish.
 ///
-/// An existing directory is coexistence and is not recorded as created, since
-/// this attempt did not create it. Anything else already at `host` is a
-/// refusal: the pre-flight cleared this path, so an occupant now means reality
-/// changed underneath it, and safe Publish resolves that in the destination's
-/// favour every time.
-fn create_directory(host: &Path, created: &mut Vec<PathBuf>) -> Result<(), Refusal> {
-    match fs::create_dir(host) {
-        Ok(()) => {
-            created.push(host.to_path_buf());
-            Ok(())
-        }
-        Err(error)
-            if error.kind() == io::ErrorKind::AlreadyExists
-                && NodeState::observe(host).ok() == Some(NodeState::Directory) =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(error).refused_at(host),
-    }
-}
-
-/// Creates `host` as an ordinary file holding `digest`'s bytes.
-///
-/// `create_new` is the exclusivity: the kernel refuses when anything is already
-/// there, so no destination file is ever truncated by an attempt that merely
-/// believed the path was free. The mode is set explicitly, so the published
-/// file carries the one bit the tree records and nothing inherited from a
-/// process umask.
-fn create_file<P: PhysicalObjectStore>(
-    content: &ContentStore<P>,
-    cache: &MaterializationCache,
-    digest: &ContentDigest,
-    executable: bool,
-    host: &Path,
-    created: &mut Vec<PathBuf>,
-) -> Result<(), Refusal> {
-    let bytes = cache.content(content, digest).refused_at(host)?;
-    place_file_bytes(&bytes, executable, host, created)
-}
-
-/// The byte-level half of file creation, shared with bare-file Publish: the
-/// exclusive `create_new` open, the write, and the explicit mode.
+/// A refusal that already brought the path into existence still records it as
+/// created: safe Publish never rolls back, and a file whose bytes did not all
+/// land is a truthful partial rather than something to hide.
 fn place_file_bytes(
+    parent: &Directory,
+    name: &OsStr,
     bytes: &[u8],
-    executable: bool,
-    host: &Path,
+    mode: u32,
+    recorded: &Path,
     created: &mut Vec<PathBuf>,
 ) -> Result<(), Refusal> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(host)
-        .refused_at(host)?;
-    created.push(host.to_path_buf());
-    file.write_all(bytes).refused_at(host)?;
-    let mode = if executable {
-        PUBLISHED_EXECUTABLE_MODE
-    } else {
-        PUBLISHED_MODE
-    };
-    fs::set_permissions(host, fs::Permissions::from_mode(mode)).refused_at(host)
-}
-
-/// Creates `host` as a symbolic link holding the recorded target bytes.
-///
-/// The target is written verbatim and never resolved, so a dangling or absolute
-/// link publishes as the link the tree recorded rather than as an error or as
-/// whatever it happens to point at. `symlink` is exclusive by definition.
-fn create_symlink<P: PhysicalObjectStore>(
-    content: &ContentStore<P>,
-    cache: &MaterializationCache,
-    target: &ContentDigest,
-    host: &Path,
-    created: &mut Vec<PathBuf>,
-) -> Result<(), Refusal> {
-    let bytes = cache.content(content, target).refused_at(host)?;
-    std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&bytes), host).refused_at(host)?;
-    created.push(host.to_path_buf());
-    Ok(())
+    let placed = parent.create_file(name, bytes, mode);
+    if placed.as_ref().err().is_none_or(FileCreation::created) {
+        created.push(recorded.to_path_buf());
+    }
+    placed.map_err(|refusal| Refusal {
+        path: recorded.to_path_buf(),
+        message: refusal.error().to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -1138,7 +1257,10 @@ mod tests {
         RegistryFailPoint, verify,
     };
     use std::collections::BTreeMap;
+    use std::fs;
+    use std::os::unix::ffi::OsStringExt as _;
     use std::os::unix::fs::MetadataExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::sync::Arc;
     use tempfile::TempDir;
 
@@ -1206,16 +1328,14 @@ mod tests {
         directory: &Path,
         found: &mut BTreeMap<PathBuf, (NodeState, u32, Vec<u8>)>,
     ) {
+        let held = Directory::open(directory).expect("the directory opens");
         for entry in fs::read_dir(directory).expect("the directory reads") {
             let path = entry.expect("the entry reads").path();
-            let state = NodeState::observe(&path).expect("the entry is observable");
+            let name = path.file_name().expect("an entry has a name");
+            let state = held.observe(name).expect("the entry is observable");
             let metadata = fs::symlink_metadata(&path).expect("the entry stats");
             let payload = match state {
-                NodeState::Symlink => fs::read_link(&path)
-                    .expect("the link reads")
-                    .as_os_str()
-                    .as_bytes()
-                    .to_vec(),
+                NodeState::Symlink => held.read_symlink(name).expect("the link reads").into_vec(),
                 NodeState::File => fs::read(&path).expect("the file reads"),
                 _ => Vec::new(),
             };
@@ -1908,41 +2028,378 @@ mod tests {
         fs::set_permissions(&occupied, fs::Permissions::from_mode(0o755)).expect("restored");
     }
 
-    /// The pre-flight's answer is never trusted at the moment of writing.
-    /// Creation is exclusive, so an occupant that appeared after the inspection
-    /// — the only way a concurrent external writer can reach these paths — is
-    /// refused rather than overwritten. Each primitive is asked directly,
-    /// because a race is exactly what a whole-operation fixture cannot stage.
+    /// The anchor decision, pinned as a value rather than as a side effect: a
+    /// relative destination is resolved from the working directory and records
+    /// exactly the path the caller spelled, and an absolute one is resolved
+    /// from `/`, which is the anchor rather than a node the walk creates.
+    #[test]
+    fn the_anchor_is_the_working_directory_or_the_root_and_evidence_stays_verbatim() {
+        let (relative, skipped) = anchor_for(Path::new("out/deep")).expect("the anchor opens");
+        assert_eq!(skipped, 0, "a relative destination skips no ancestor");
+        assert!(format!("{relative:?}").contains("working directory"));
+
+        let ancestors = required_directories(Path::new("out/deep"));
+        let plan = [
+            PlannedEntry {
+                path: PathBuf::from("leaf"),
+                node: PlannedNode::Directory,
+            },
+            PlannedEntry {
+                path: PathBuf::from("leaf/inner"),
+                node: PlannedNode::Symlink {
+                    target: ContentDigest::compute(DigestDomain::FileContent, b"t"),
+                },
+            },
+        ];
+        let steps = plan_steps(Path::new("out/deep"), &ancestors, &plan);
+        assert_eq!(
+            steps
+                .iter()
+                .map(|step| step.recorded.clone())
+                .collect::<Vec<_>>(),
+            [
+                PathBuf::from("out"),
+                PathBuf::from("out/deep"),
+                PathBuf::from("out/deep/leaf"),
+                PathBuf::from("out/deep/leaf/inner"),
+            ],
+            "every recorded path is the caller's own spelling"
+        );
+        assert_eq!(
+            steps
+                .iter()
+                .map(|step| step.name.clone())
+                .collect::<Vec<_>>(),
+            ["out", "deep", "leaf", "inner"],
+            "while resolution is one component at a time"
+        );
+        assert_eq!(
+            steps.iter().map(|step| step.parent).collect::<Vec<_>>(),
+            [None, Some(0), Some(1), Some(2)]
+        );
+
+        let (absolute, skipped) = anchor_for(Path::new("/a/b")).expect("the anchor opens");
+        assert_eq!(skipped, 1, "the root ancestor is the anchor, not a step");
+        assert!(format!("{absolute:?}").contains("held descriptor"));
+        let ancestors = required_directories(Path::new("/a/b"));
+        let steps = plan_steps(Path::new("/a/b"), &ancestors, &[]);
+        assert_eq!(
+            steps
+                .iter()
+                .map(|step| step.recorded.clone())
+                .collect::<Vec<_>>(),
+            [PathBuf::from("/a"), PathBuf::from("/a/b")],
+            "and `/` names no component to descend"
+        );
+        assert_eq!(final_component(Path::new("")), None);
+        assert_eq!(final_component(Path::new("/")), None);
+        assert_eq!(final_component(Path::new("..")), Some("..".into()));
+    }
+
+    /// Today's behavior, pinned deliberately: a symbolic link anywhere along the
+    /// destination — an ancestor included — is a recorded collision refusal
+    /// rather than a path the attempt resolves through. The descriptor walk
+    /// keeps it that way, and now keeps it without a window.
+    #[test]
+    fn a_symlink_ancestor_is_a_recorded_collision_rather_than_a_resolution() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let tree = source(&store, root.path());
+        let real = workspace.path().join("real");
+        fs::create_dir(&real).expect("the fixture directory");
+        let link = workspace.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("the fixture link");
+
+        let published = publish_safe(
+            &tree,
+            &link.join("out"),
+            authority(),
+            &store,
+            &cache(workspace.path()),
+            &registry,
+        )
+        .expect("the refusal is recorded rather than raised");
+
+        assert_eq!(published.outcome().keyword(), "refused_collision");
+        let collisions = published.outcome().collisions();
+        assert_eq!(collisions.len(), 1, "reported once, where it actually is");
+        assert_eq!(collisions[0].path(), link.as_path());
+        assert_eq!(collisions[0].found(), NodeState::Symlink);
+        assert_eq!(collisions[0].needed(), NodeState::Directory);
+        assert!(
+            fs::read_dir(&real)
+                .expect("the real directory reads")
+                .next()
+                .is_none(),
+            "and nothing was published through the link"
+        );
+        assert_eq!(published.finalized().len(), 1);
+    }
+
+    /// A value the cache cannot produce stops the attempt at the path it was
+    /// bound for, keeping the paths it did create and recording a truthful
+    /// partial rather than leaving an empty file there.
+    #[test]
+    fn an_unproducible_value_refuses_at_the_path_it_was_bound_for() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let tree = source(&store, root.path());
+
+        // The expansion tier cannot write, so every value is unavailable at the
+        // moment of placement even though the store holds all of them.
+        let sealed = workspace.path().join("sealed");
+        fs::create_dir(&sealed).expect("the fixture directory");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).expect("sealed");
+        let destination = workspace.path().join("out");
+
+        let published = publish_safe(
+            &tree,
+            &destination,
+            authority(),
+            &store,
+            &cache(&sealed),
+            &registry,
+        )
+        .expect("the attempt is recorded");
+
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+        assert_eq!(published.outcome().keyword(), "partial");
+        let refusal = published.outcome().refusal().expect("a partial names one");
+        assert_eq!(refusal.path(), destination.join("README.md"));
+        assert!(!refusal.message().is_empty());
+        assert_eq!(
+            published.outcome().created(),
+            [destination.as_path()],
+            "the directory it did create is claimed, and nothing else is"
+        );
+        assert!(!destination.join("README.md").exists());
+        assert!(verify(&store, &registry).is_clean());
+    }
+
+    /// The destination's own pre-state comes out of the same descent that
+    /// inspected everything else — including the two edges: an anchor that *is*
+    /// the destination, and a destination the walk never reached because
+    /// something above it obstructed the descent.
+    #[test]
+    fn the_destination_pre_state_is_read_out_of_the_descent_that_found_it() {
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let anchor = Directory::open(workspace.path()).expect("the anchor opens");
+
+        let empty = Descent {
+            open: Vec::new(),
+            presence: Vec::new(),
+            found: Vec::new(),
+        };
+        assert_eq!(
+            destination_state(&anchor, &empty, 0).expect("the anchor answers for itself"),
+            NodeState::Directory,
+            "a destination that is its own anchor is asked of the anchor"
+        );
+
+        let unreached = Descent {
+            open: vec![None],
+            presence: vec![Presence::Obstructed],
+            found: vec![None],
+        };
+        assert_eq!(
+            destination_state(&anchor, &unreached, 1).expect("answers"),
+            NodeState::Absent,
+            "a name that does not resolve names nothing that could be overwritten"
+        );
+    }
+
+    /// The pre-flight's answer is never trusted at the moment of writing, and
+    /// — now that the walk holds descriptors rather than paths — the races that
+    /// matter can actually be staged rather than admitted to be unstageable.
+    ///
+    /// A directory already descended is *held*. Replacing it afterwards with a
+    /// symbolic link pointing anywhere the racer likes cannot redirect what the
+    /// walk goes on to create there, because the walk is no longer resolving
+    /// that name at all. The assertion is physical: the file lands inside the
+    /// directory the walk descended, and the racer's target stays empty.
+    #[test]
+    fn a_component_replaced_after_it_was_descended_cannot_redirect_creation() {
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let inside = workspace.path().join("inside");
+        let elsewhere = workspace.path().join("elsewhere");
+        fs::create_dir(&inside).expect("the fixture directory");
+        fs::create_dir(&elsewhere).expect("the racer's target");
+
+        let anchor = Directory::open(workspace.path()).expect("the anchor opens");
+        let held = anchor
+            .descend(OsStr::new("inside"))
+            .expect("the walk descends and holds it");
+
+        // The racer swaps the descended component for a link aimed outside.
+        // The directory itself survives under another name, which is what makes
+        // the held descriptor's target observable from the test.
+        let moved = workspace.path().join("moved");
+        fs::rename(&inside, &moved).expect("the racer moves it aside");
+        std::os::unix::fs::symlink(&elsewhere, &inside).expect("the racer aims it away");
+
+        let mut created = Vec::new();
+        place_file_bytes(
+            &held,
+            OsStr::new("landed"),
+            b"ours\n",
+            PUBLISHED_MODE,
+            &inside.join("landed"),
+            &mut created,
+        )
+        .expect("the held descriptor still writes where it always pointed");
+
+        assert!(
+            !elsewhere.join("landed").exists(),
+            "the racer's target received nothing"
+        );
+        assert_eq!(
+            fs::read(moved.join("landed")).expect("reads"),
+            b"ours\n",
+            "and the bytes are in the directory the walk descended"
+        );
+        assert_eq!(
+            created,
+            [inside.join("landed")],
+            "while the evidence path stays the one the caller spelled"
+        );
+    }
+
+    /// A component the racer replaces *before* the walk reaches it — a
+    /// to-be-created node, which no descriptor can yet be held for — fails
+    /// closed instead. `O_EXCL | O_NOFOLLOW` refuses it, and the attempt keeps
+    /// the same truthful partial a collision would have kept.
+    #[test]
+    fn a_symlink_swapped_in_at_a_to_be_created_node_fails_closed() {
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let elsewhere = workspace.path().join("elsewhere");
+        fs::create_dir(&elsewhere).expect("the racer's target");
+        let anchor = Directory::open(workspace.path()).expect("the anchor opens");
+
+        // The pre-flight found `aimed` absent; the racer got there first.
+        std::os::unix::fs::symlink(elsewhere.join("captured"), workspace.path().join("aimed"))
+            .expect("the racer aims a link at a path it wants written");
+
+        let mut created = Vec::new();
+        let refused = place_file_bytes(
+            &anchor,
+            OsStr::new("aimed"),
+            b"ours\n",
+            PUBLISHED_MODE,
+            &workspace.path().join("aimed"),
+            &mut created,
+        )
+        .expect_err("exclusive, no-follow creation refuses an occupant");
+        assert_eq!(refused.path(), workspace.path().join("aimed"));
+        assert!(created.is_empty(), "a refused creation created nothing");
+        assert!(
+            !elsewhere.join("captured").exists(),
+            "and wrote nothing through the racer's link"
+        );
+
+        // The same refusal for the other two creation primitives.
+        assert_eq!(
+            anchor
+                .create_directory(OsStr::new("aimed"))
+                .expect_err("a link is not a directory to coexist with")
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            anchor
+                .create_symlink(OsStr::new("aimed"), b"ours")
+                .expect_err("a link creation is exclusive by definition")
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+    }
+
+    /// The narrowest window of all: between the exclusive creation of a file
+    /// and the application of its mode. A path-based `chmod` there would follow
+    /// whatever the name means by then; `fchmod` on the creation descriptor
+    /// cannot, so the mode lands on the file that was created and the racer's
+    /// file keeps the mode it had.
+    #[test]
+    fn a_link_swapped_in_after_creation_cannot_receive_the_mode() {
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let decoy = workspace.path().join("decoy");
+        fs::write(&decoy, b"theirs\n").expect("the racer's file");
+        fs::set_permissions(&decoy, fs::Permissions::from_mode(0o600)).expect("the racer's mode");
+        let anchor = Directory::open(workspace.path()).expect("the anchor opens");
+
+        // Create exclusively, then let the racer replace the name with a link
+        // aimed at its own file before the mode would have been applied by
+        // name. `create_file` has already applied it to the descriptor.
+        let mut created = Vec::new();
+        place_file_bytes(
+            &anchor,
+            OsStr::new("published"),
+            b"#!/bin/sh\n",
+            PUBLISHED_EXECUTABLE_MODE,
+            &workspace.path().join("published"),
+            &mut created,
+        )
+        .expect("created");
+        let published = workspace.path().join("published");
+        let landed = fs::symlink_metadata(&published)
+            .expect("stats")
+            .permissions()
+            .mode()
+            & 0o777;
+        fs::remove_file(&published).expect("the racer removes it");
+        std::os::unix::fs::symlink(&decoy, &published).expect("the racer aims it away");
+
+        assert_eq!(
+            landed, PUBLISHED_EXECUTABLE_MODE,
+            "the mode landed at creation"
+        );
+        assert_eq!(
+            fs::symlink_metadata(&decoy)
+                .expect("stats")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
+            "and the racer's file was never chmodded"
+        );
+    }
+
+    /// Coexistence and refusal, asked of the creation primitives directly.
     #[test]
     fn exclusive_creation_refuses_an_occupant_the_pre_flight_cleared() {
-        let store = store();
         let workspace = TempDir::new().expect("a temporary workspace");
-        let cache = cache(workspace.path());
-        let payload = store
-            .preserve(DigestDomain::FileContent, b"ours\n")
-            .expect("preserved");
         let occupied = workspace.path().join("occupied");
         fs::write(&occupied, b"theirs\n").expect("the racer got there first");
+        let anchor = Directory::open(workspace.path()).expect("the anchor opens");
         let mut created = Vec::new();
 
-        let directory = create_directory(&occupied, &mut created)
-            .expect_err("a file is not a directory to coexist with");
-        assert_eq!(directory.path(), occupied);
-
-        let file = create_file(
-            &store,
-            &cache,
-            &payload.digest(),
-            false,
+        assert_eq!(
+            anchor
+                .create_directory(OsStr::new("occupied"))
+                .expect_err("a file is not a directory to coexist with")
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let file = place_file_bytes(
+            &anchor,
+            OsStr::new("occupied"),
+            b"ours\n",
+            PUBLISHED_MODE,
             &occupied,
             &mut created,
         )
-        .expect_err("create_new refuses an occupied path");
+        .expect_err("exclusive creation refuses an occupied path");
         assert_eq!(file.path(), occupied);
-
-        let link = create_symlink(&store, &cache, &payload.digest(), &occupied, &mut created)
-            .expect_err("symlink refuses an occupied path");
-        assert_eq!(link.path(), occupied);
+        assert_eq!(
+            anchor
+                .create_symlink(OsStr::new("occupied"), b"ours")
+                .expect_err("symlink refuses an occupied path")
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
 
         assert!(created.is_empty(), "a refused creation created nothing");
         assert_eq!(
@@ -1953,48 +2410,43 @@ mod tests {
 
         // A directory that is genuinely a directory is coexistence, and is not
         // claimed as created.
-        let existing = workspace.path().join("existing");
-        fs::create_dir(&existing).expect("the fixture directory");
-        create_directory(&existing, &mut created).expect("an existing directory coexists");
-        assert!(created.is_empty());
+        fs::create_dir(workspace.path().join("existing")).expect("the fixture directory");
+        assert_eq!(
+            anchor
+                .create_directory(OsStr::new("existing"))
+                .expect("an existing directory coexists"),
+            Created::AlreadyPresent
+        );
     }
 
-    /// A value the cache cannot produce stops the creation at the path it was
+    /// A value the cache cannot produce stops the attempt at the path it was
     /// bound for, rather than leaving an empty file there.
     #[test]
     fn an_unproducible_value_refuses_its_own_creation() {
         let store = store();
+        let registry = MemoryRecordRegistry::new();
         let workspace = TempDir::new().expect("a temporary workspace");
         let cache = cache(workspace.path());
         let never = ContentDigest::compute(DigestDomain::FileContent, b"never preserved");
-        let host = workspace.path().join("nowhere");
-        let mut created = Vec::new();
+        let destination = workspace.path().join("out");
 
-        let file = create_file(&store, &cache, &never, true, &host, &mut created)
-            .expect_err("the value is unavailable");
-        assert!(file.message().contains("could not be retrieved"));
-        let link = create_symlink(&store, &cache, &never, &host, &mut created)
-            .expect_err("the target bytes are unavailable");
-        assert_eq!(link.path(), host);
-        assert!(created.is_empty());
-        assert!(!host.exists());
-
-        // And a link whose parent does not exist is refused by the operating
-        // system rather than by the cache.
-        let available = store
-            .preserve(DigestDomain::FileContent, b"target")
-            .expect("preserved");
-        let unreachable = workspace.path().join("no-such-directory").join("link");
-        let refused = create_symlink(
-            &store,
-            &cache,
-            &available.digest(),
-            &unreachable,
-            &mut created,
-        )
-        .expect_err("the parent does not exist");
-        assert_eq!(refused.path(), unreachable);
-        assert!(created.is_empty());
+        // A tree naming a value the store never received: the plan proves every
+        // leaf available before one path is inspected, so this is refused as a
+        // source failure with the destination untouched.
+        let record = TreeRecord::new(vec![
+            TreeEntry::new("leaf", TreeEntryKind::File, never).expect("a valid entry"),
+        ])
+        .expect("a valid record");
+        let bytes = record.encode();
+        let tree = store
+            .preserve(DigestDomain::Tree, &bytes)
+            .expect("the tree body preserves")
+            .digest();
+        let refused = publish_safe(&tree, &destination, authority(), &store, &cache, &registry)
+            .expect_err("the leaf value is unavailable");
+        assert_eq!(failure(&refused), "source");
+        assert!(!destination.exists(), "nothing was created");
+        assert!(registry.is_empty(), "no attempt was recorded");
     }
 
     /// An immutable source that cannot be fully produced is an infrastructure
