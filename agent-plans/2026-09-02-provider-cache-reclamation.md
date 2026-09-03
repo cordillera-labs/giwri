@@ -289,6 +289,43 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
 - [x] Operator docs incl. per-host threshold guidance.
 
 ### Phase 7 — validation
-- [ ] `bash scripts/dylint.sh`; `bash scripts/check.sh` (architecture checks, duplication ≤ baseline+0.05, fmt, pedantic clippy `-D warnings`, full workspace tests, coverage 100% line/function, ≥99% region). Fix all failures.
+- [x] `bash scripts/dylint.sh`; `bash scripts/check.sh` (architecture checks, duplication ≤ baseline+0.05, fmt, pedantic clippy `-D warnings`, full workspace tests, coverage 100% line/function, ≥99% region). Fix all failures.
+
+  **Both green, 2026-09-03.** `bash scripts/dylint.sh` finished with no lint
+  diagnostic. `bash scripts/check.sh` exited 0:
+
+  ```text
+  GIWRI architecture-check tests passed.
+  GIWRI architecture check passed.
+  GIWRI duplication judge tests passed.
+  duplication: production 0.77% (474 lines), test 1958 lines, total 1.89% (198 clones)  ceiling 1.5% of 61207 production lines
+  steady against the 0.81% baseline.
+  TOTAL  110193  766  99.30%   5969  0  100.00%   67107  3  100.00%   0  0  -
+  Line gate passed: zero uncovered lines in the lcov export.
+  ```
+
+  Functions 100% (5969/5969), regions 99.30% against the documented 99% gate,
+  and the lcov export reports zero uncovered lines. `cargo fmt --all --check`
+  and `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  are clean, and the whole workspace test suite passes.
+
+  Three findings the gate produced are worth recording, because two are real
+  defects rather than coverage bookkeeping:
+  1. **A staged entry was removed by following its own symlink.**
+     `StagedReclamation::remove` decided between `remove_dir_all` and
+     `remove_file` with `Path::is_dir`, which follows links — so a Nix root,
+     whose target is a store directory, took the directory branch. It now asks
+     `symlink_metadata`: a link is unlinked, and only a real directory is
+     descended. Releasing a hold must never be able to reach the realization.
+  2. **A staged entry was renamed to one name and deleted by another.**
+     `staging_beside` was called twice per entry and the sequence counter
+     advanced between them, so every release renamed correctly and then failed
+     to find what it had renamed. The name is minted once now.
+  3. Everything else was genuinely untested behaviour, now covered: the
+     removal-refused path after a successful rename, each of the four record
+     families the scan can fail to read, the plural unreadable-body wording,
+     an entry an earlier invocation staged, an in-flight transfer beneath the
+     held roots, a non-directory beneath the materializations, a group whose
+     holders are not in age order, and the entry ordering itself.
 - [ ] Nix half on the Nix host against a **disposable store** (never a host GC): several Wakings pinning one output, apply, `--gc --print-roots` shows the links gone, collect the disposable store, next Waking re-realizes to the identical output path. Record the measurement here.
 - [ ] OCI half against the hermetic fixture registry: release, re-materialize, blobs-absent re-pull, registry-gone refusal. Record it here.

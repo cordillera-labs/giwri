@@ -365,6 +365,45 @@ mod tests {
         assert!(payload["entries"][0]["idle_ms"].is_null());
     }
 
+    /// Recorded history the substrate cannot read stops both forms, through
+    /// the real open path rather than through a constructed error.
+    #[test]
+    fn a_history_the_substrate_cannot_read_refuses_in_both_forms() {
+        use giwri_store::{RecordRegistry as _, RecordTransaction as _};
+
+        let root = project();
+        {
+            let observation = DurabilityObservation::unobserved();
+            let (content, index) =
+                open_content_substrate(root.path(), &observation).expect("the substrate opens");
+            let registry = DurableRecordRegistry::observed_by_with_content_index(
+                content.clone(),
+                observation,
+                index.as_ref(),
+            );
+            let preserved = content
+                .preserve(giwri_core::DigestDomain::Waking, b"{\"schema\":1}")
+                .expect("an available store");
+            let mut transaction = registry.begin().expect("an open registry");
+            transaction
+                .admit(
+                    giwri_core::RecordId::generate(giwri_core::RecordKind::Waking),
+                    preserved,
+                )
+                .expect("a fresh identity");
+            transaction.finalize().expect("the admission is durable");
+        }
+        // The body is gone from under the registry that still names it, which
+        // is a history no scan may read past.
+        fs::remove_dir_all(engine_state(root.path()).join("store").join("objects"))
+            .expect("the engine state is ours");
+
+        for form in [Form::Plan, Form::Apply] {
+            let error = run(false, root.path(), form, 7).expect_err("the history is unreadable");
+            assert_eq!(code(&error), "reclaim_history_unreadable");
+        }
+    }
+
     /// The project's one exclusive registry handle, held elsewhere, is its own
     /// refusal rather than a generic unwritable substrate.
     #[test]

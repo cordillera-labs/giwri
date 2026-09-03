@@ -1815,9 +1815,13 @@ mod tests {
     fn an_entry_that_is_not_a_symlink_is_held_and_reported() {
         let project = Project::new();
         std::fs::write(project.nix().join("stray"), b"not a root").expect("a writable cache");
+        // Beside a perfectly ordinary one, so this is a report of several
+        // entries rather than of this one alone.
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
 
-        let entry = project
-            .plan(week())
+        let report = project.plan(week());
+        let entry = report
             .entry("stray")
             .expect("the stray entry is reported")
             .clone();
@@ -1825,6 +1829,13 @@ mod tests {
         assert_eq!(entry.disposition(), Disposition::Held);
         assert!(entry.held_for(UNEXPECTED_ENTRY), "{:?}", entry.reasons());
         assert!(project.nix().join("stray").exists());
+
+        let keys: Vec<&str> = report.entries().iter().map(ReclamationEntry::key).collect();
+        assert_eq!(
+            keys,
+            vec![output.display().to_string().as_str(), "stray"],
+            "entries are reported in one stated order"
+        );
     }
 
     /// A record this build cannot read is evidence it cannot rule out.
@@ -2475,6 +2486,9 @@ mod tests {
         materialized(&dated, MANIFEST);
         oci_holder(&dated, MANIFEST, "example.test/base:3", 90);
         oci_holder(&dated, MANIFEST, "example.test/base:3", 60);
+        // Older than the youngest already seen: a holder never ages a group
+        // backwards.
+        oci_holder(&dated, MANIFEST, "example.test/base:3", 80);
 
         let entry = dated
             .plan(week())
@@ -2494,6 +2508,9 @@ mod tests {
             MANIFEST,
             "example.test/base:3",
         );
+        // And a datable holder behind an undatable one does not restore an
+        // age the group has already lost.
+        oci_holder(&undatable, MANIFEST, "example.test/base:3", 70);
 
         let entry = undatable
             .plan(week())
