@@ -53,10 +53,11 @@ use giwri_definition::{
 };
 use giwri_exec::{
     ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
-    ExecutionFailure, Executor, ImmutableValue, MaterializationCache, MaterializationSource,
-    PredecessorValue, PublishFailure, Resolution, RoutedInput, TerminalDisposition, Traversal,
-    TraversalError, ViewSpec, record_boundary_terminal, record_input_conflict,
-    record_resolved_inputs, resolve_inputs, safe_publish_disposition, traverse,
+    BoundaryCrossing, BoundaryFailure, ExecutionFailure, Executor, ImmutableValue,
+    MaterializationCache, MaterializationSource, PredecessorValue, PublishFailure, Resolution,
+    RoutedInput, TerminalDisposition, Traversal, TraversalError, ViewSpec,
+    record_boundary_terminal, record_input_conflict, record_resolved_inputs, resolve_inputs,
+    safe_publish_disposition, traverse,
 };
 use giwri_protocol::{EventEnvelope, MachineWarning};
 use giwri_sandbox::{
@@ -535,6 +536,35 @@ struct BoundaryProgress {
     ambiguous: bool,
 }
 
+/// What one engine-side crossing reached, and — when it did not resolve — the
+/// detail that has to outlive the process for anyone to say what happened.
+///
+/// The disposition is what governs the frontier; `failure` is annotation
+/// recorded beside it, so a crossing that resolved carries none and a history
+/// written before this record family existed still resumes identically.
+struct Crossed {
+    disposition: Disposition,
+    progress: BoundaryProgress,
+    failure: Option<CrossingFailure>,
+}
+
+/// One crossing's durable failure detail, before it is given an identity and a
+/// provenance envelope.
+///
+/// The crossing itself is not stated here: the dispatcher knows which of the
+/// two it dispatched, and a crosser that restated it would be a second place
+/// for the two to disagree.
+struct CrossingFailure {
+    /// The authored source pattern or destination path it was aimed at.
+    location: String,
+    /// The refusal, as it was reported to the operator.
+    refusal: String,
+    /// Every destination path established before the crossing stopped —
+    /// `docs/boundary-summon-semantics.md` §6's progress facts, and empty for
+    /// every crossing that established nothing.
+    established: Vec<std::path::PathBuf>,
+}
+
 /// What one Activation's decision reached, and what stood behind it.
 #[derive(Debug)]
 struct Decided {
@@ -867,10 +897,21 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         activation: ActivationId,
         boundary: &BoundarySummon,
     ) -> Result<Decided, ExecError> {
-        let (disposition, progress) = match boundary {
-            BoundarySummon::Capture(capture) => self.cross_capture(name, activation, capture),
-            BoundarySummon::Publish(publish) => self.cross_publish(name, activation, publish),
+        let (crossing, crossed) = match boundary {
+            BoundarySummon::Capture(capture) => (
+                BoundaryCrossing::Capture,
+                self.cross_capture(name, activation, capture),
+            ),
+            BoundarySummon::Publish(publish) => (
+                BoundaryCrossing::Publish,
+                self.cross_publish(name, activation, publish),
+            ),
         };
+        let Crossed {
+            disposition,
+            progress,
+            failure,
+        } = crossed;
 
         // Every boundary disposition but a resolved Capture is recorded as an
         // ordinary `TerminalDisposition`. A resolved Capture is not: its
@@ -887,12 +928,33 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 activation,
                 disposition,
             );
-            record_boundary_terminal(self.content, self.registry, &terminal).map_err(|error| {
-                ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::BoundaryTerminal(error.to_string()),
+            // A crossing that did not resolve records its detail beside the
+            // disposition, in the one transaction: the disposition still
+            // governs the frontier, and the detail is what lets `why boundary`
+            // say which crossing, aimed where, refused how, having established
+            // what — after the process that knew it is gone.
+            let detail = failure.map(|detail| {
+                BoundaryFailure::new(
+                    RecordId::generate(RecordKind::BoundaryFailure),
+                    activation,
+                    crossing,
+                    detail.location,
+                    detail.refusal,
+                    detail.established,
+                    crate::provenance::boundary_authority(
+                        self.continuation,
+                        activation,
+                        self.executor_instance,
+                    ),
                 )
-            })?;
+            });
+            record_boundary_terminal(self.content, self.registry, detail.as_ref(), &terminal)
+                .map_err(|error| {
+                    ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::BoundaryTerminal(error.to_string()),
+                    )
+                })?;
         }
 
         self.boundaries.insert(name.clone(), progress);
@@ -915,14 +977,25 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         name: &Name,
         activation: ActivationId,
         capture: &CaptureSummon,
-    ) -> (Disposition, BoundaryProgress) {
+    ) -> Crossed {
         let none = BoundaryProgress {
             created: 0,
             ambiguous: false,
         };
+        // A Capture that did not observe established nothing: it either refused
+        // before touching the filesystem or produced no immutable value, and in
+        // neither case is there a path at a destination for anyone to route on.
         let failed = |engine: &mut Self, reason: String| {
-            engine.diagnostics.insert(name.clone(), reason);
-            (Disposition::ExecutionFailed, none)
+            engine.diagnostics.insert(name.clone(), reason.clone());
+            Crossed {
+                disposition: Disposition::ExecutionFailed,
+                progress: none,
+                failure: Some(CrossingFailure {
+                    location: capture.source.to_authored(),
+                    refusal: reason,
+                    established: Vec::new(),
+                }),
+            }
         };
 
         // §4: the Summon produces exactly one immutable slot "matching the
@@ -972,7 +1045,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         tree: outcome.tree(),
                     },
                 );
-                (Disposition::Resolved, none)
+                Crossed {
+                    disposition: Disposition::Resolved,
+                    progress: none,
+                    failure: None,
+                }
             }
             Err(failure) => failed(self, failure.to_string()),
         }
@@ -985,7 +1062,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         name: &Name,
         activation: ActivationId,
         publish: &PublishSummon,
-    ) -> (Disposition, BoundaryProgress) {
+    ) -> Crossed {
         let none = BoundaryProgress {
             created: 0,
             ambiguous: false,
@@ -1024,20 +1101,32 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             )
         };
 
+        // The authored destination, not the host path composed above: the
+        // spelling an operator can look up in the definition is the same on
+        // every machine that runs the graph.
+        let aimed = publish.destination.to_authored();
         match applied {
             Ok(outcome) => {
                 let disposition = safe_publish_disposition(outcome.outcome());
-                if disposition != Disposition::Resolved {
+                let failure = (disposition != Disposition::Resolved).then(|| {
                     self.diagnostics
                         .insert(name.clone(), outcome.outcome().to_string());
-                }
-                (
+                    CrossingFailure {
+                        location: aimed,
+                        refusal: outcome.outcome().to_string(),
+                        // §6's progress facts: exactly what an ambiguous
+                        // Publish did establish before it lost certainty.
+                        established: outcome.outcome().created().to_vec(),
+                    }
+                });
+                Crossed {
                     disposition,
-                    BoundaryProgress {
+                    progress: BoundaryProgress {
                         created: outcome.outcome().created().len(),
                         ambiguous: disposition == Disposition::PublishAmbiguous,
                     },
-                )
+                    failure,
+                }
             }
             // Every `PublishFailure` is established before the destination is
             // touched — an unproducible source, a source of the wrong kind, an
@@ -1045,9 +1134,17 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             // preserve the attempt. §6: `execution_failed` is exactly the
             // disposition for a failure with no uncertain external mutation.
             Err(failure) => {
-                self.diagnostics
-                    .insert(name.clone(), publish_failure_reason(&failure));
-                (Disposition::ExecutionFailed, none)
+                let refusal = publish_failure_reason(&failure);
+                self.diagnostics.insert(name.clone(), refusal.clone());
+                Crossed {
+                    disposition: Disposition::ExecutionFailed,
+                    progress: none,
+                    failure: Some(CrossingFailure {
+                        location: aimed,
+                        refusal,
+                        established: Vec::new(),
+                    }),
+                }
             }
         }
     }

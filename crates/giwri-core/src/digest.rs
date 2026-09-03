@@ -102,10 +102,17 @@ pub enum DigestDomain {
     /// Publishing the same tree twice writes two bodies, because an attempt is
     /// an effect observation rather than a property of the tree.
     PublishAttempt,
+    /// Canonical `BoundaryFailure` record bodies: the durable detail of one
+    /// engine-side boundary crossing that did not resolve — which crossing it
+    /// was, where it was aimed, the refusal it met, and whatever it had already
+    /// established at the destination. Distinct from
+    /// [`Self::TerminalDisposition`], whose body states the Activation's fate
+    /// and deliberately nothing about how it was reached.
+    BoundaryFailure,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -133,6 +140,7 @@ impl DigestDomain {
         Self::TerminalDisposition,
         Self::Capture,
         Self::PublishAttempt,
+        Self::BoundaryFailure,
     ];
 
     #[must_use]
@@ -165,6 +173,7 @@ impl DigestDomain {
             Self::TerminalDisposition => "terminal-disposition",
             Self::Capture => "capture",
             Self::PublishAttempt => "publish-attempt",
+            Self::BoundaryFailure => "boundary-failure",
         }
     }
 
@@ -203,6 +212,7 @@ impl DigestDomain {
             Self::TerminalDisposition => "giwri:v1:terminal-disposition",
             Self::Capture => "giwri:v1:capture",
             Self::PublishAttempt => "giwri:v1:publish-attempt",
+            Self::BoundaryFailure => "giwri:v1:boundary-failure",
         }
     }
 }
@@ -561,6 +571,7 @@ mod tests {
             (DigestDomain::TerminalDisposition, "terminal-disposition"),
             (DigestDomain::Capture, "capture"),
             (DigestDomain::PublishAttempt, "publish-attempt"),
+            (DigestDomain::BoundaryFailure, "boundary-failure"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {
