@@ -55,9 +55,9 @@
 
 use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 use posix::dir::Dir;
-use posix::fcntl::{AT_FDCWD, OFlag, openat, readlinkat};
+use posix::fcntl::{AT_FDCWD, OFlag, RenameFlags, openat, readlinkat, renameat2};
 use posix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
-use posix::unistd::symlinkat;
+use posix::unistd::{UnlinkatFlags, symlinkat, unlinkat};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
@@ -202,6 +202,12 @@ impl Node {
 
 /// The owner-execute bit, the only mode information a tree record carries.
 const OWNER_EXECUTE: u32 = 0o100;
+
+/// Every access bit a node carries, the three permission triads and the three
+/// set-user/set-group/sticky bits above them. The whole of what a chmod says
+/// and the whole of what a mode read reports, kept apart from the kind bits
+/// `stat` returns in the same word.
+pub const ACCESS_BITS: u32 = 0o7777;
 
 /// How far a file creation got before the operating system refused it.
 ///
@@ -516,6 +522,68 @@ impl Directory {
     /// link or cannot be read.
     pub fn read_symlink(&self, name: &OsStr) -> io::Result<OsString> {
         Ok(readlinkat(self.fd(), name)?)
+    }
+
+    /// The access bits `name` currently carries, read without following a
+    /// link.
+    ///
+    /// This is the *read* half of the read-merge-reapply
+    /// `docs/portable-tree-and-effect-semantics.md` §2.4 requires of every
+    /// mode that writes over an existing node: the host's declared access
+    /// state has to be known before a replacement can preserve the parts of
+    /// it GIWRI has no opinion about.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when `name` cannot be stated.
+    pub fn access_bits(&self, name: &OsStr) -> io::Result<u32> {
+        Ok(self.stat(name)?.st_mode & ACCESS_BITS)
+    }
+
+    /// Renames `from` to `to` inside this one directory.
+    ///
+    /// Both names are resolved against the held descriptor, so a rename is the
+    /// same no-re-resolution statement every other operation here is.
+    ///
+    /// It is always `RENAME_NOREPLACE`, and there is deliberately no way to ask
+    /// for anything else. A boundary crossing that renames over an occupied
+    /// path destroys whatever was there without ever having looked at it, which
+    /// is precisely the data loss the preservation law forbids — so the
+    /// exclusivity is a property of the operation rather than a choice a caller
+    /// makes and could forget to make.
+    ///
+    /// # Errors
+    ///
+    /// Returns `EEXIST` when `to` is occupied, `ENOENT` when `from` is not
+    /// there, `EXDEV` when the two names somehow name different filesystems,
+    /// and whatever else the operating system refuses with.
+    pub fn rename_within(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        renameat2(
+            self.fd(),
+            from,
+            self.fd(),
+            to,
+            RenameFlags::RENAME_NOREPLACE,
+        )?;
+        Ok(())
+    }
+
+    /// Removes `name`, as a directory when `directory` and as anything else
+    /// otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ENOTEMPTY` for a directory that still holds entries, `ENOENT`
+    /// for a name that is already gone, and whatever else the operating system
+    /// refuses with.
+    pub fn remove(&self, name: &OsStr, directory: bool) -> io::Result<()> {
+        let flag = if directory {
+            UnlinkatFlags::RemoveDir
+        } else {
+            UnlinkatFlags::NoRemoveDir
+        };
+        unlinkat(self.fd(), name, flag)?;
+        Ok(())
     }
 
     /// Every entry name in this directory, without `.` and `..`.

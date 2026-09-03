@@ -344,16 +344,32 @@ pub fn preserve_root<P: PhysicalObjectStore, B: Boundary + Copy>(
     root: &Path,
     boundary: B,
 ) -> Result<Preserved, CaptureError> {
+    preserve_anchored(store, root, boundary, ReservedNamePolicy::FirstSegment)
+}
+
+/// [`preserve_root`] with the reserved-name policy chosen by the caller.
+///
+/// A project-anchored walk is [`preserve_root`] and needs no second spelling.
+/// An **operator-anchored** walk — one whose root is an arbitrary destination
+/// that may sit above projects rather than at one — needs
+/// [`ReservedNamePolicy::EveryDepth`], so that preserving a destination which
+/// happens to contain a whole project never reads that project's
+/// engine-private storage. Both are this one walk under different policies
+/// rather than two walks, which is what keeps the refusal list stated once.
+///
+/// Like [`preserve_subtree`] it preserves and returns; it records nothing.
+///
+/// # Errors
+///
+/// The same refusals [`preserve_root`] returns.
+pub fn preserve_anchored<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    root: &Path,
+    boundary: B,
+    policy: ReservedNamePolicy,
+) -> Result<Preserved, CaptureError> {
     let anchor = Directory::open(root).map_err(unreadable(root))?;
-    preserve_directory(
-        store,
-        &anchor,
-        root,
-        "",
-        boundary,
-        ReservedNamePolicy::FirstSegment,
-    )
-    .map(|subtree| subtree.preserved)
+    preserve_directory(store, &anchor, root, "", boundary, policy).map(|subtree| subtree.preserved)
 }
 
 /// Walks the subtree at `prefix` beneath `root`, preserving every observed
