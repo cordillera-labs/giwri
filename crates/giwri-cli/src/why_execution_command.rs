@@ -4098,9 +4098,15 @@ mod tests {
             .unwrap()
             .to_owned();
         let destination = TempDir::new().unwrap();
-        let (published, sound) =
-            crate::publish_command::run(true, root.path(), &tree, &destination.path().join("out"))
-                .unwrap();
+        let (published, sound) = crate::publish_command::run(
+            true,
+            root.path(),
+            &tree,
+            &destination.path().join("out"),
+            giwri_exec::PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         assert!(sound, "{published}");
 
         let recorded = reopen(root.path());

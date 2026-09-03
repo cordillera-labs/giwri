@@ -155,8 +155,13 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
         Command::Init => return dispatch_init(&cli, out, err),
         Command::Capture => return dispatch_capture(&cli, out, err),
-        Command::Publish { content_ref, to } => {
-            return dispatch_publish(&cli, content_ref, to, out, err);
+        Command::Publish {
+            content_ref,
+            to,
+            mode,
+            base,
+        } => {
+            return dispatch_publish(&cli, content_ref, to, *mode, base.as_deref(), out, err);
         }
         Command::Reclaim {
             target: crate::cli::ReclaimTarget::RuntimeCache { form },
@@ -526,6 +531,8 @@ fn dispatch_publish(
     cli: &Cli,
     content_ref: &str,
     to: &Path,
+    mode: crate::cli::PublicationModeArgument,
+    base: Option<&str>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -533,7 +540,7 @@ fn dispatch_publish(
         Ok(root) => root,
         Err(reported) => return reported,
     };
-    match crate::publish_command::run(cli.json, &project_root, content_ref, to) {
+    match crate::publish_command::run(cli.json, &project_root, content_ref, to, mode.into(), base) {
         Ok((rendered, sound)) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })

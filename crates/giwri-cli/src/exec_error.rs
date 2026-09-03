@@ -88,6 +88,16 @@ pub enum ExecErrorKind {
     PublishEncoding(String),
     /// A Publish attempt could not become durable or authoritative.
     PublishStorage(String),
+    /// The destination was mutated and the observation of that mutation could
+    /// not be made durable. The effect is real and unrecorded, which is an
+    /// ambiguity rather than a plain storage failure: no recovery can tell it
+    /// apart from an attempt that never wrote anything unless the refusal says
+    /// so.
+    PublishUnrecorded(String),
+    /// `publish` was given a flag combination no publication mode admits — a
+    /// `--base` where the mode has nothing to reconcile against, or a merge
+    /// with no base to reconcile from.
+    PublishModeUsage(String),
     /// `publish` was asked to apply preserved content of a kind it does not
     /// publish. Safe Publish consumes one immutable file or tree; the refusal
     /// lands before any destination mutation and names the kind that was
@@ -245,6 +255,8 @@ impl fmt::Display for ExecErrorKind {
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
             | Self::PublishStorage(message)
+            | Self::PublishUnrecorded(message)
+            | Self::PublishModeUsage(message)
             // Both reclamation refusals below are the library's own already
             // -explanatory prose, so they render the same way for the same
             // reason: this module adds nothing beyond `ExecError`'s location.
@@ -482,6 +494,8 @@ mod tests {
             (ExecErrorKind::PublishDestination("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishEncoding("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishStorage("bad".to_owned()), "bad"),
+            (ExecErrorKind::PublishUnrecorded("bad".to_owned()), "bad"),
+            (ExecErrorKind::PublishModeUsage("bad".to_owned()), "bad"),
             (
                 ExecErrorKind::UnpublishableContentKind(
                     "'aa' resolved to record content".to_owned(),
@@ -626,6 +640,8 @@ mod tests {
             ExecErrorKind::PublishDestination("bad".to_owned()),
             ExecErrorKind::PublishEncoding("bad".to_owned()),
             ExecErrorKind::PublishStorage("bad".to_owned()),
+            ExecErrorKind::PublishUnrecorded("bad".to_owned()),
+            ExecErrorKind::PublishModeUsage("bad".to_owned()),
             ExecErrorKind::UnpublishableContentKind("bad".to_owned()),
             ExecErrorKind::MalformedContentRef("bad".to_owned()),
             ExecErrorKind::MalformedObservationId {

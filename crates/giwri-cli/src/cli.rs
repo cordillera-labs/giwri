@@ -135,14 +135,54 @@ pub enum Command {
     /// durably recorded observation.
     Capture,
     /// Apply an already-preserved immutable file or tree to an external
-    /// mutable filesystem in safe, create-only mode.
+    /// mutable filesystem.
     Publish {
         /// The content to publish, as a bare 64-hex id or a canonical digest.
         content_ref: String,
         /// The external destination to publish to.
         #[arg(long = "to")]
         to: PathBuf,
+        /// How to treat destination state that is already there: `safe`
+        /// creates what is absent and refuses every collision, `merge`
+        /// reconciles three ways against `--base`, and `force` applies the
+        /// target over conflicting managed state.
+        #[arg(long = "mode", default_value = "safe")]
+        mode: PublicationModeArgument,
+        /// The common base, as a bare 64-hex id or a canonical digest.
+        /// Required by `merge`, where it is the state both sides came from.
+        /// Optional for `force`, where it is the deletion authority and
+        /// nothing else: without one, force deletes nothing.
+        #[arg(long = "base")]
+        base: Option<String>,
     },
+}
+
+/// The publication mode a `publish` invocation asks for.
+///
+/// A separate spelling from `giwri_exec::PublicationMode` because this one is
+/// the *operator surface* — it is what `--mode` accepts and what `--help`
+/// prints — and the two are kept in agreement by one total conversion rather
+/// than by a derive that would make a rename of either silently rename the
+/// other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum PublicationModeArgument {
+    /// Create-only: create what is absent, refuse every collision, overwrite
+    /// and delete nothing.
+    Safe,
+    /// Three-way reconciliation against an explicit common base.
+    Merge,
+    /// Apply the target over conflicting managed state, preservation-first.
+    Force,
+}
+
+impl From<PublicationModeArgument> for giwri_exec::PublicationMode {
+    fn from(argument: PublicationModeArgument) -> Self {
+        match argument {
+            PublicationModeArgument::Safe => Self::Safe,
+            PublicationModeArgument::Merge => Self::Merge,
+            PublicationModeArgument::Force => Self::Force,
+        }
+    }
 }
 
 /// What a `reclaim` invocation is asking to release.
@@ -785,7 +825,43 @@ mod tests {
             Command::Publish {
                 content_ref: "tree:blake3:ab".to_owned(),
                 to: PathBuf::from("out"),
+                mode: PublicationModeArgument::Safe,
+                base: None,
             }
+        );
+    }
+
+    /// The default is the mode it has always been, and the two displacing
+    /// modes are reachable only by naming them. A mode this build does not
+    /// implement is refused by the parser rather than read as the default.
+    #[test]
+    fn publish_defaults_to_safe_and_names_the_two_displacing_modes() {
+        let parsed = |arguments: &[&str]| Cli::try_parse_from(arguments).map(|cli| cli.command);
+        for (mode, expected, base) in [
+            ("merge", PublicationModeArgument::Merge, Some("f0")),
+            ("force", PublicationModeArgument::Force, Some("f0")),
+            ("force", PublicationModeArgument::Force, None),
+        ] {
+            let mut arguments = vec!["giwri", "publish", "ab", "--to", "out", "--mode", mode];
+            if let Some(base) = base {
+                arguments.extend(["--base", base]);
+            }
+            assert_eq!(
+                parsed(&arguments).unwrap(),
+                Command::Publish {
+                    content_ref: "ab".to_owned(),
+                    to: PathBuf::from("out"),
+                    mode: expected,
+                    base: base.map(ToOwned::to_owned),
+                }
+            );
+        }
+        assert!(
+            parsed(&[
+                "giwri", "publish", "ab", "--to", "out", "--mode", "reckless"
+            ])
+            .is_err(),
+            "a mode this build does not implement is not read as the default"
         );
     }
 }

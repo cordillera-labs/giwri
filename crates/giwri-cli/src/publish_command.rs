@@ -1,9 +1,17 @@
-//! `giwri publish <content-ref> --to <path>`: safe, create-only Publish of an
-//! already-preserved immutable file or tree to an external mutable filesystem.
+//! `giwri publish <content-ref> --to <path> [--mode {safe|merge|force}]
+//! [--base <content-ref>]`: Publish of an already-preserved immutable file or
+//! tree to an external mutable filesystem.
 //!
 //! Operator references may be the concise 64-hex form or a canonical digest.
 //! Resolution verifies immutable storage and repairs the rebuildable content
 //! index before the authoritative `PublishAttempt` registry is opened.
+//!
+//! The default is unchanged and always will be: `safe` creates what is absent
+//! and refuses every collision. The two displacing modes are opt-in by name,
+//! and `--base` means one thing in each of them — in `merge` it is the common
+//! ancestor the three-way resolution runs against and is required, and in
+//! `force` it is the *deletion authority* and is optional, because force
+//! without a base deletes nothing at all.
 
 use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate;
@@ -11,7 +19,8 @@ use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::provenance::invocation_authority;
 use giwri_core::ContentRef;
 use giwri_exec::{
-    MaterializationCache, PublishAttemptOutcome, PublishFailure, publish_safe, publish_safe_file,
+    Displacement, MaterializationCache, PublicationMode, PublishAttemptOutcome, PublishFailure,
+    publish_force, publish_merge, publish_safe, publish_safe_file,
 };
 use giwri_store::{ContentKind, DurabilityObservation, DurableRecordRegistry, resolve_content_ref};
 use serde::{Deserialize, Serialize};
@@ -24,26 +33,68 @@ pub struct PublishPayload {
     pub created: Vec<String>,
     pub collisions: Vec<String>,
     pub refusal: Option<String>,
+    /// Every path whose prior content was replaced. Its prior content is in
+    /// `preserved_pre_state`.
+    #[serde(default)]
+    pub replaced: Vec<String>,
+    /// Every managed path removed. Only ever non-empty with an explicit base.
+    #[serde(default)]
+    pub removed: Vec<String>,
+    /// Every abandoned staging path from an earlier publish here that this one
+    /// swept on the way, reported rather than passed over in silence.
+    #[serde(default)]
+    pub swept: Vec<String>,
+    /// Every path the three-way resolution could not settle.
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    /// Every path whose displaced node is still intact beside it under a
+    /// staging name, because the rollback would have had to write over
+    /// something to put it back.
+    #[serde(default)]
+    pub displaced: Vec<String>,
+    /// The immutable tree holding exactly what the destination held before the
+    /// attempt. Publishing it back is how a forced choice is undone.
+    #[serde(default)]
+    pub preserved_pre_state: Option<String>,
+    /// The immutable tree a successful three-way resolution produced.
+    #[serde(default)]
+    pub merged_result: Option<String>,
 }
 
-fn attempt_payload(outcome: &PublishAttemptOutcome) -> PublishPayload {
+fn rendered(paths: &[std::path::PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect()
+}
+
+fn attempt_payload(attempt: &giwri_exec::PublishAttempt) -> PublishPayload {
+    let outcome = attempt.outcome();
     PublishPayload {
         outcome: outcome.keyword().to_owned(),
-        created: outcome
-            .created()
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect(),
+        created: rendered(outcome.created()),
         collisions: outcome
             .collisions()
             .iter()
             .map(ToString::to_string)
             .collect(),
         refusal: outcome.refusal().map(ToString::to_string),
+        replaced: rendered(outcome.replaced()),
+        removed: rendered(outcome.removed()),
+        swept: rendered(outcome.swept()),
+        conflicts: outcome
+            .conflicts()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        displaced: rendered(outcome.displaced()),
+        preserved_pre_state: attempt.preserved_pre_state().map(|tree| tree.to_string()),
+        merged_result: attempt.merged_result().map(|tree| tree.to_string()),
     }
 }
 
 fn summary_line(payload: &PublishPayload) -> String {
+    let refusal = || payload.refusal.clone().unwrap_or_default();
     match payload.outcome.as_str() {
         "created" => format!("published: created {} path(s)", payload.created.len()),
         "refused_collision" => format!(
@@ -51,12 +102,53 @@ fn summary_line(payload: &PublishPayload) -> String {
             payload.collisions.len(),
             indented(&payload.collisions)
         ),
+        "applied" => format!(
+            "published: created {}, replaced {}, removed {} path(s){}",
+            payload.created.len(),
+            payload.replaced.len(),
+            payload.removed.len(),
+            preserved_note(payload)
+        ),
+        "merge_conflicted" => format!(
+            "conflicted: {} path(s) neither side can settle, and the destination was not \
+             touched:\n{}",
+            payload.conflicts.len(),
+            indented(&payload.conflicts)
+        ),
+        "reverted" => format!(
+            "reverted: the destination holds exactly what it held before, and nothing was \
+             published: {}",
+            refusal()
+        ),
+        "ambiguous" => format!(
+            "ambiguous: {}{}\nNothing is retried automatically. The destination's prior state \
+             is recoverable by publishing the preserved pre-state back{}.",
+            refusal(),
+            if payload.displaced.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nStill intact beside their paths under a staging name:\n{}",
+                    indented(&payload.displaced)
+                )
+            },
+            preserved_note(payload)
+        ),
         _ => format!(
             "partial after {} path(s): {}",
             payload.created.len(),
-            payload.refusal.as_deref().unwrap_or("")
+            refusal()
         ),
     }
+}
+
+/// The recoverable pre-state, named where a reader needs it and nowhere else.
+fn preserved_note(payload: &PublishPayload) -> String {
+    payload
+        .preserved_pre_state
+        .as_ref()
+        .map(|tree| format!("; the prior destination state is preserved as {tree}"))
+        .unwrap_or_default()
 }
 
 fn indented(lines: &[String]) -> String {
@@ -76,6 +168,12 @@ fn publish_failure(location: &str, error: PublishFailure) -> GiwriError {
         PublishFailure::Destination(error) => ExecErrorKind::PublishDestination(error.to_string()),
         PublishFailure::Encoding(error) => ExecErrorKind::PublishEncoding(error.to_string()),
         PublishFailure::Storage(error) => ExecErrorKind::PublishStorage(error.to_string()),
+        PublishFailure::Unrecorded { .. } => ExecErrorKind::PublishUnrecorded(error.to_string()),
+        // Unreachable through this command — `Requested::read` refuses a merge
+        // with no base before anything is resolved — and stated anyway, because
+        // a library refusal this command cannot produce is still a library
+        // refusal an operator must be able to read.
+        PublishFailure::MissingBase => ExecErrorKind::PublishModeUsage(error.to_string()),
     };
     GiwriError::from(ExecError::new(location.to_owned(), kind))
 }
@@ -92,42 +190,148 @@ enum Publishable {
 /// rename or restructure breaks this check at compile time instead of
 /// letting a stringly comparison drift from the keyword rendering.
 fn is_sound(outcome: &PublishAttemptOutcome) -> bool {
-    matches!(outcome, PublishAttemptOutcome::Created { .. })
+    matches!(
+        outcome,
+        PublishAttemptOutcome::Created { .. } | PublishAttemptOutcome::Applied { .. }
+    )
 }
 
-/// Runs `giwri publish <content-ref> --to <destination>` and returns the rendered
-/// report plus whether it reflects a successful (`created`) completion.
+/// The publication mode and the operand that goes with it, once the flag
+/// combination has been read as one of the three things it can mean.
+///
+/// Reading it once, here, is what keeps every later step unable to be asked a
+/// question the flags never answered — a merge with no base, or a base handed
+/// to a mode that has nothing to reconcile against.
+enum Requested {
+    Safe,
+    Merge(String),
+    Force(Option<String>),
+}
+
+impl Requested {
+    /// The mode `mode` and `base` together name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecErrorKind::PublishModeUsage`] for a `--base` given to
+    /// `safe`, which has nothing to reconcile against and nothing to delete,
+    /// and for a `merge` with no base: the common ancestor is never inferred,
+    /// because a merge run against a guessed base is a merge nobody authorized.
+    fn read(mode: PublicationMode, base: Option<&str>) -> Result<Self, GiwriError> {
+        let usage = |message: &str| {
+            GiwriError::from(ExecError::new(
+                "--mode",
+                ExecErrorKind::PublishModeUsage(message.to_owned()),
+            ))
+        };
+        match (mode, base) {
+            (PublicationMode::Safe, None) => Ok(Self::Safe),
+            (PublicationMode::Safe, Some(_)) => Err(usage(
+                "safe Publish creates what is absent and refuses every collision, so it has \
+                 nothing to reconcile against and nothing to delete: '--base' means nothing here",
+            )),
+            (PublicationMode::Merge, None) => Err(usage(
+                "merge Publish reconciles three states and the common one is never inferred: \
+                 pass '--base <content-ref>'",
+            )),
+            (PublicationMode::Merge, Some(base)) => Ok(Self::Merge(base.to_owned())),
+            (PublicationMode::Force, base) => Ok(Self::Force(base.map(ToOwned::to_owned))),
+        }
+    }
+}
+
+/// Performs the one publication `requested` and `publishable` together name.
+///
+/// The dispatch is a total match over the two decisions already made, so no arm
+/// here has to claim a combination is impossible.
 ///
 /// # Errors
 ///
-/// Returns [`GiwriError`] when `content_ref` is malformed, cannot be resolved to
-/// verified immutable content, names a kind other than file/tree, or the Publish
+/// Whatever the publication itself refuses with.
+fn apply<P, R>(
+    requested: &Requested,
+    publishable: Publishable,
+    displacement: Displacement<'_>,
+    content: &giwri_store::ContentStore<P>,
+    registry: &R,
+) -> Result<giwri_exec::PublishOutcome, PublishFailure>
+where
+    P: giwri_store::PhysicalObjectStore,
+    R: giwri_store::RecordRegistry,
+{
+    let cache = MaterializationCache::under(displacement.project_root);
+    match (requested, publishable) {
+        (Requested::Safe, Publishable::Tree) => publish_safe(
+            displacement.source_tree,
+            displacement.destination,
+            invocation_authority(),
+            content,
+            &cache,
+            registry,
+        ),
+        (Requested::Safe, Publishable::File) => publish_safe_file(
+            *displacement.source_tree,
+            displacement.destination,
+            invocation_authority(),
+            content,
+            registry,
+        ),
+        (Requested::Merge(_), _) => publish_merge(
+            displacement,
+            invocation_authority(),
+            content,
+            &cache,
+            registry,
+        ),
+        (Requested::Force(_), _) => publish_force(
+            displacement,
+            invocation_authority(),
+            content,
+            &cache,
+            registry,
+        ),
+    }
+}
+
+/// Runs `giwri publish <content-ref> --to <destination>` and returns the rendered
+/// report plus whether it reflects a successful completion.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when `content_ref` or `base` is malformed, cannot be
+/// resolved to verified immutable content, names a kind the requested mode does
+/// not publish, when the flag combination names no mode, or when the Publish
 /// attempt fails before reaching any outcome.
 pub fn run(
     json: bool,
     project_root: &Path,
     content_ref: &str,
     destination: &Path,
+    mode: PublicationMode,
+    base: Option<&str>,
 ) -> Result<(String, bool), GiwriError> {
-    let reference: ContentRef = content_ref
-        .parse()
-        .map_err(|error: giwri_core::DigestError| {
-            GiwriError::from(ExecError::new(
-                "<content-ref>",
-                ExecErrorKind::MalformedContentRef(error.to_string()),
-            ))
-        })?;
-
+    let requested = Requested::read(mode, base)?;
     let observation = DurabilityObservation::unobserved();
     let (content, index) = open_content_substrate(project_root, &observation)?;
 
-    let descriptor =
-        resolve_content_ref(content.as_ref(), index.as_ref(), reference).map_err(|error| {
+    let resolve = |reference: &str| -> Result<_, GiwriError> {
+        let parsed: ContentRef = reference
+            .parse()
+            .map_err(|error: giwri_core::DigestError| {
+                GiwriError::from(ExecError::new(
+                    "<content-ref>",
+                    ExecErrorKind::MalformedContentRef(error.to_string()),
+                ))
+            })?;
+        resolve_content_ref(content.as_ref(), index.as_ref(), parsed).map_err(|error| {
             GiwriError::from(ExecError::new(
-                content_ref,
+                reference,
                 ExecErrorKind::PublishSource(error.to_string()),
             ))
-        })?;
+        })
+    };
+
+    let descriptor = resolve(content_ref)?;
 
     // Dispatch is decided before the authoritative registry opens: the two
     // publishable shapes are the only values that survive the decision, and a
@@ -146,45 +350,52 @@ pub fn run(
         }
     };
 
+    // A displacing mode reaches a *tree* at the destination: it plans over a
+    // path-keyed projection, and a bare file value carries no paths to plan
+    // over. Refused here, before the registry opens and before the destination
+    // is inspected, naming what would have to be published instead.
+    if !matches!(requested, Requested::Safe) && matches!(publishable, Publishable::File) {
+        return Err(GiwriError::from(ExecError::new(
+            content_ref,
+            ExecErrorKind::UnpublishableContentKind(format!(
+                "'{content_ref}' resolved to file content and {mode} Publish applies one \
+                 immutable tree over a destination directory"
+            )),
+        )));
+    }
+
+    let based = match &requested {
+        Requested::Safe => None,
+        Requested::Merge(base) => Some(resolve(base)?.digest()),
+        Requested::Force(base) => base
+            .as_deref()
+            .map(resolve)
+            .transpose()?
+            .map(|it| it.digest()),
+    };
+
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
         index.as_ref(),
     );
+    let source = descriptor.digest();
+    let outcome = apply(
+        &requested,
+        publishable,
+        Displacement {
+            source_tree: &source,
+            base: based.as_ref(),
+            destination,
+            project_root,
+        },
+        content.as_ref(),
+        &registry,
+    )
+    .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
 
-    let (rendered_payload, sound) = match publishable {
-        Publishable::Tree => {
-            let cache = MaterializationCache::under(project_root);
-            let outcome = publish_safe(
-                &descriptor.digest(),
-                destination,
-                invocation_authority(),
-                content.as_ref(),
-                &cache,
-                &registry,
-            )
-            .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
-            (
-                attempt_payload(outcome.outcome()),
-                is_sound(outcome.outcome()),
-            )
-        }
-        Publishable::File => {
-            let outcome = publish_safe_file(
-                descriptor.digest(),
-                destination,
-                invocation_authority(),
-                content.as_ref(),
-                &registry,
-            )
-            .map_err(|error| publish_failure(&destination.display().to_string(), error))?;
-            (
-                attempt_payload(outcome.outcome()),
-                is_sound(outcome.outcome()),
-            )
-        }
-    };
-
+    let rendered_payload = attempt_payload(outcome.record());
+    let sound = is_sound(outcome.outcome());
     Ok((
         crate::execute::render_success(json, Vec::new(), rendered_payload.clone(), |_| {
             summary_line(&rendered_payload)
@@ -276,6 +487,381 @@ mod tests {
         ));
     }
 
+    /// A project whose engine root exists, holding one file, and the tree it
+    /// captures — the operands every displacing-mode test here is about.
+    fn published(bytes: &str) -> (TempDir, ContentDigest) {
+        let source = TempDir::new().unwrap();
+        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        fs::write(source.path().join("file.txt"), bytes).unwrap();
+        let tree = captured_tree(source.path());
+        (source, tree)
+    }
+
+    /// The flag combinations no publication mode admits, refused before
+    /// anything is resolved and before the destination is inspected.
+    #[test]
+    fn a_flag_combination_no_mode_admits_is_refused_before_anything_is_resolved() {
+        let (source, tree) = published("hello\n");
+        let destination = TempDir::new().unwrap();
+        let target = destination.path().join("out");
+
+        for (mode, base, expected) in [
+            (
+                PublicationMode::Safe,
+                Some("ab"),
+                "nothing to reconcile against",
+            ),
+            (PublicationMode::Merge, None, "pass '--base <content-ref>'"),
+        ] {
+            let error = run(false, source.path(), &tree.to_string(), &target, mode, base)
+                .expect_err("the combination names no mode");
+            assert_eq!(crate::error_code::code(&error), "publish_mode_usage");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        assert!(!target.exists(), "the destination was never reached");
+    }
+
+    /// A displacing mode plans over a path-keyed projection, and a bare file
+    /// value carries no paths to plan over. Refused by name, before the
+    /// registry opens and before the destination is inspected.
+    #[test]
+    fn a_bare_file_value_is_refused_by_a_displacing_mode_naming_what_it_needs() {
+        let source = TempDir::new().unwrap();
+        fs::write(source.path().join("giwri.toml"), "").unwrap();
+        let file = preserved_file(source.path(), b"just bytes\n");
+        let destination = TempDir::new().unwrap();
+
+        let error = run(
+            false,
+            source.path(),
+            &file.to_string(),
+            destination.path(),
+            PublicationMode::Force,
+            None,
+        )
+        .expect_err("force applies one immutable tree");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unpublishable_content_kind"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("force Publish applies one immutable tree"),
+            "{error}"
+        );
+    }
+
+    /// A base that does not resolve is refused the same way the source is, and
+    /// with the same code: it is the same question asked of a second operand.
+    #[test]
+    fn a_base_that_does_not_resolve_is_refused_before_the_destination() {
+        let (source, tree) = published("hello\n");
+        let destination = TempDir::new().unwrap();
+
+        let error = run(
+            false,
+            source.path(),
+            &tree.to_string(),
+            destination.path(),
+            PublicationMode::Merge,
+            Some("not-a-content-ref!"),
+        )
+        .expect_err("the base names nothing");
+        assert_eq!(crate::error_code::code(&error), "malformed_content_ref");
+    }
+
+    /// Force reports what it created, replaced and removed, names the preserved
+    /// pre-state a reader would need to undo it, and exits successful.
+    #[test]
+    fn force_reports_what_it_did_and_names_the_state_that_undoes_it() {
+        let (source, tree) = published("published\n");
+        let destination = TempDir::new().unwrap();
+        fs::write(destination.path().join("file.txt"), "local\n").unwrap();
+        fs::write(destination.path().join("mine.txt"), "disjoint\n").unwrap();
+
+        let (rendered, sound) = run(
+            false,
+            source.path(),
+            &tree.to_string(),
+            destination.path(),
+            PublicationMode::Force,
+            None,
+        )
+        .unwrap();
+        assert!(sound, "{rendered}");
+        assert!(
+            rendered.starts_with("published: created 1, replaced 1, removed 0 path(s)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("the prior destination state is preserved as tree:"),
+            "the report names what undoes it: {rendered}"
+        );
+        assert_eq!(
+            fs::read(destination.path().join("file.txt")).unwrap(),
+            b"published\n"
+        );
+        assert_eq!(
+            fs::read(destination.path().join("mine.txt")).unwrap(),
+            b"disjoint\n",
+            "and a destination-only file is not in the transition"
+        );
+    }
+
+    /// Force with an explicit base is the only way to reach the operator's
+    /// deletion authority, and the report says what it removed.
+    #[test]
+    fn force_with_a_base_reports_the_managed_path_it_removed() {
+        let (source, base) = published("base\n");
+        fs::remove_file(source.path().join("file.txt")).unwrap();
+        fs::write(source.path().join("other.txt"), "target\n").unwrap();
+        let target = captured_tree(source.path());
+
+        let destination = TempDir::new().unwrap();
+        fs::write(destination.path().join("file.txt"), "base\n").unwrap();
+        fs::write(destination.path().join("mine.txt"), "disjoint\n").unwrap();
+
+        let (rendered, sound) = run(
+            true,
+            source.path(),
+            &target.to_string(),
+            destination.path(),
+            PublicationMode::Force,
+            Some(&base.to_string()),
+        )
+        .unwrap();
+        assert!(sound, "{rendered}");
+        let payload: PublishPayload = serde_json::from_str(&rendered)
+            .map(|envelope: serde_json::Value| {
+                serde_json::from_value(envelope["payload"].clone()).unwrap()
+            })
+            .unwrap();
+        assert_eq!(payload.outcome, "applied");
+        assert_eq!(payload.removed.len(), 1, "{payload:?}");
+        assert!(payload.removed[0].ends_with("file.txt"), "{payload:?}");
+        assert!(!destination.path().join("file.txt").exists());
+        assert!(
+            destination.path().join("mine.txt").exists(),
+            "a destination-only file is outside the managed transition"
+        );
+    }
+
+    /// A merge conflict is an unsound outcome: the destination is untouched,
+    /// the conflicting paths are listed, and the exit is a failure.
+    #[test]
+    fn a_merge_conflict_reports_every_path_and_exits_unsound() {
+        let (source, base) = published("base\n");
+        fs::write(source.path().join("file.txt"), "target\n").unwrap();
+        let target = captured_tree(source.path());
+
+        let destination = TempDir::new().unwrap();
+        fs::write(destination.path().join("file.txt"), "local\n").unwrap();
+
+        let (rendered, sound) = run(
+            true,
+            source.path(),
+            &target.to_string(),
+            destination.path(),
+            PublicationMode::Merge,
+            Some(&base.to_string()),
+        )
+        .unwrap();
+        assert!(!sound, "{rendered}");
+        let payload: PublishPayload = serde_json::from_str(&rendered)
+            .map(|envelope: serde_json::Value| {
+                serde_json::from_value(envelope["payload"].clone()).unwrap()
+            })
+            .unwrap();
+        assert_eq!(payload.outcome, "merge_conflicted");
+        assert_eq!(payload.conflicts.len(), 1);
+        assert!(payload.conflicts[0].starts_with("file.txt:"), "{payload:?}");
+        assert!(payload.preserved_pre_state.is_some());
+        assert!(payload.merged_result.is_none());
+        assert_eq!(
+            fs::read(destination.path().join("file.txt")).unwrap(),
+            b"local\n",
+            "a conflict mutates nothing"
+        );
+
+        // And the human rendering says the same thing.
+        let (human, _) = run(
+            false,
+            source.path(),
+            &target.to_string(),
+            destination.path(),
+            PublicationMode::Merge,
+            Some(&base.to_string()),
+        )
+        .unwrap();
+        assert!(human.starts_with("conflicted: 1 path(s)"), "{human}");
+        assert!(human.contains("the destination was not touched"), "{human}");
+    }
+
+    /// A merge that resolves records `R18` and reports it, and a destination
+    /// that only the target moved takes the target's state.
+    #[test]
+    fn a_resolved_merge_records_and_reports_the_merged_tree() {
+        let (source, base) = published("base\n");
+        fs::write(source.path().join("file.txt"), "target\n").unwrap();
+        let target = captured_tree(source.path());
+
+        let destination = TempDir::new().unwrap();
+        fs::write(destination.path().join("file.txt"), "base\n").unwrap();
+
+        let (rendered, sound) = run(
+            true,
+            source.path(),
+            &target.to_string(),
+            destination.path(),
+            PublicationMode::Merge,
+            Some(&base.to_string()),
+        )
+        .unwrap();
+        assert!(sound, "{rendered}");
+        let payload: PublishPayload = serde_json::from_str(&rendered)
+            .map(|envelope: serde_json::Value| {
+                serde_json::from_value(envelope["payload"].clone()).unwrap()
+            })
+            .unwrap();
+        assert_eq!(payload.outcome, "applied");
+        assert_eq!(payload.replaced.len(), 1);
+        assert!(payload.merged_result.is_some(), "{payload:?}");
+        assert_eq!(
+            fs::read(destination.path().join("file.txt")).unwrap(),
+            b"target\n"
+        );
+    }
+
+    /// Every `PublishFailure` the library can hand this command has a stable
+    /// operator code, the two the command's own guards make unreachable
+    /// included. A refusal a build cannot produce today is still a refusal an
+    /// operator must be able to read if a later one does.
+    #[test]
+    fn every_publish_failure_maps_to_a_stable_operator_code() {
+        use giwri_exec::PublishAttemptOutcome;
+        use giwri_store::{StoreError, StoreErrorKind};
+
+        let rows = [
+            (
+                PublishFailure::Unrecorded {
+                    outcome: Box::new(PublishAttemptOutcome::Created {
+                        created: vec![std::path::PathBuf::from("out")],
+                    }),
+                    reason: Box::new(PublishFailure::Storage(StoreError::new(
+                        "out",
+                        StoreErrorKind::MissingContent,
+                    ))),
+                },
+                "publish_unrecorded_effect",
+            ),
+            (PublishFailure::MissingBase, "publish_mode_usage"),
+        ];
+        for (failure, expected) in rows {
+            let rendered = failure.to_string();
+            let error = publish_failure("out", failure);
+            assert_eq!(crate::error_code::code(&error), expected, "{rendered}");
+            assert!(error.to_string().contains(&rendered), "{rendered}");
+        }
+    }
+
+    /// The operator's `--mode` spelling and the engine's publication mode are
+    /// kept in agreement by one total conversion rather than by a derive.
+    #[test]
+    fn every_operator_mode_spelling_names_the_publication_mode_it_reads_as() {
+        for (argument, mode) in [
+            (
+                crate::cli::PublicationModeArgument::Safe,
+                PublicationMode::Safe,
+            ),
+            (
+                crate::cli::PublicationModeArgument::Merge,
+                PublicationMode::Merge,
+            ),
+            (
+                crate::cli::PublicationModeArgument::Force,
+                PublicationMode::Force,
+            ),
+        ] {
+            let read: PublicationMode = argument.into();
+            assert_eq!(read, mode, "{argument:?} reads as {mode}");
+        }
+    }
+
+    /// The destination-is-engine-state refusal reaches the operator with the
+    /// code every other Publish destination refusal wears.
+    #[test]
+    fn publishing_over_the_projects_own_engine_root_is_refused() {
+        let (source, tree) = published("hello\n");
+        let error = run(
+            false,
+            source.path(),
+            &tree.to_string(),
+            &source.path().join(".giwri"),
+            PublicationMode::Force,
+            None,
+        )
+        .expect_err("engine state is not a destination");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "publish_destination_failed"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("is the project's engine-private root"),
+            "{error}"
+        );
+    }
+
+    /// Every summary the renderer can produce says something, including the
+    /// two the ordinary filesystem cannot be made to produce here.
+    #[test]
+    fn every_outcome_keyword_renders_a_summary_that_says_what_happened() {
+        let base = PublishPayload {
+            outcome: String::new(),
+            created: vec!["out/a".to_owned()],
+            collisions: vec!["out/a: occupied".to_owned()],
+            refusal: Some("out/a: refused".to_owned()),
+            replaced: vec!["out/b".to_owned()],
+            removed: vec!["out/c".to_owned()],
+            swept: vec!["out/staging".to_owned()],
+            conflicts: vec!["out/d: both moved".to_owned()],
+            displaced: Vec::new(),
+            preserved_pre_state: None,
+            merged_result: None,
+        };
+        for (keyword, expected) in [
+            ("created", "published: created 1 path(s)"),
+            ("refused_collision", "refused: 1 collision(s)"),
+            ("applied", "published: created 1, replaced 1, removed 1"),
+            ("merge_conflicted", "conflicted: 1 path(s)"),
+            ("reverted", "reverted: the destination holds exactly"),
+            ("ambiguous", "ambiguous: out/a: refused"),
+            ("partial", "partial after 1 path(s)"),
+        ] {
+            let payload = PublishPayload {
+                outcome: keyword.to_owned(),
+                ..base.clone()
+            };
+            let line = summary_line(&payload);
+            assert!(line.starts_with(expected), "for {keyword}: {line}");
+        }
+
+        // An ambiguous outcome that stranded a displaced node names it and
+        // says how the prior state is recovered.
+        let stranded = PublishPayload {
+            outcome: "ambiguous".to_owned(),
+            displaced: vec!["out/e".to_owned()],
+            preserved_pre_state: Some("tree:blake3:ab".to_owned()),
+            ..base
+        };
+        let line = summary_line(&stranded);
+        assert!(line.contains("Still intact beside their paths"), "{line}");
+        assert!(line.contains("Nothing is retried automatically"), "{line}");
+        assert!(line.contains("preserved as tree:blake3:ab"), "{line}");
+    }
+
     #[test]
     fn tree_publish_accepts_bare_content_id_and_keeps_existing_behavior() {
         let source = TempDir::new().unwrap();
@@ -286,7 +872,15 @@ mod tests {
 
         let destination = TempDir::new().unwrap();
         let target = destination.path().join("out");
-        let (rendered, sound) = run(false, source.path(), &bare, &target).unwrap();
+        let (rendered, sound) = run(
+            false,
+            source.path(),
+            &bare,
+            &target,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         assert!(rendered.starts_with("published: created"), "{rendered}");
         assert!(sound);
         assert_eq!(fs::read(target.join("file.txt")).unwrap(), b"hello\n");
@@ -301,8 +895,15 @@ mod tests {
 
         let destination = TempDir::new().unwrap();
         fs::write(destination.path().join("file.txt"), "occupied\n").unwrap();
-        let (rendered, sound) =
-            run(false, source.path(), &tree.to_string(), destination.path()).unwrap();
+        let (rendered, sound) = run(
+            false,
+            source.path(),
+            &tree.to_string(),
+            destination.path(),
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         assert!(
             rendered.starts_with("refused: 1 collision(s):"),
             "{rendered}"
@@ -323,8 +924,15 @@ mod tests {
         let mut permissions = fs::metadata(destination.path()).unwrap().permissions();
         permissions.set_mode(0o555);
         fs::set_permissions(destination.path(), permissions.clone()).unwrap();
-        let (rendered, sound) =
-            run(false, source.path(), &tree.to_string(), destination.path()).unwrap();
+        let (rendered, sound) = run(
+            false,
+            source.path(),
+            &tree.to_string(),
+            destination.path(),
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         permissions.set_mode(0o755);
         fs::set_permissions(destination.path(), permissions).unwrap();
         assert!(
@@ -347,7 +955,15 @@ mod tests {
         permissions.set_mode(0o000);
         fs::set_permissions(blocked.path(), permissions.clone()).unwrap();
         let unreachable = blocked.path().join("nested").join("out");
-        let error = run(true, source.path(), &tree.to_string(), &unreachable).unwrap_err();
+        let error = run(
+            true,
+            source.path(),
+            &tree.to_string(),
+            &unreachable,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
         permissions.set_mode(0o755);
         fs::set_permissions(blocked.path(), permissions).unwrap();
         assert_eq!(
@@ -371,7 +987,15 @@ mod tests {
         fs::set_permissions(source.path(), permissions.clone()).unwrap();
         let destination = TempDir::new().unwrap();
         let target = destination.path().join("out");
-        let error = run(true, source.path(), &tree.to_string(), &target).unwrap_err();
+        let error = run(
+            true,
+            source.path(),
+            &tree.to_string(),
+            &target,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
         permissions.set_mode(0o755);
         fs::set_permissions(source.path(), permissions).unwrap();
         assert_eq!(
@@ -404,7 +1028,15 @@ mod tests {
         fs::set_permissions(&store_directory, permissions.clone()).unwrap();
         let destination = TempDir::new().unwrap();
         let target = destination.path().join("out");
-        let error = run(true, source.path(), &tree.to_string(), &target).unwrap_err();
+        let error = run(
+            true,
+            source.path(),
+            &tree.to_string(),
+            &target,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
         permissions.set_mode(0o755);
         fs::set_permissions(&store_directory, permissions).unwrap();
         assert_eq!(
@@ -419,7 +1051,15 @@ mod tests {
         let digest = preserved_file(project.path(), b"round evidence\n");
         let bare = render_content_id(digest.bytes());
         let destination = project.path().join("round.json");
-        let (rendered, sound) = run(true, project.path(), &bare, &destination).unwrap();
+        let (rendered, sound) = run(
+            true,
+            project.path(),
+            &bare,
+            &destination,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(value["payload"]["outcome"], "created");
         assert_eq!(value["payload"]["created"].as_array().unwrap().len(), 1);
@@ -450,7 +1090,15 @@ mod tests {
 
         let destination = TempDir::new().unwrap();
         let target = destination.path().join("out");
-        let (report, sound) = run(false, source.path(), &bare, &target).unwrap();
+        let (report, sound) = run(
+            false,
+            source.path(),
+            &bare,
+            &target,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         assert!(sound, "{report}");
         assert_eq!(fs::read(target.join("file.txt")).unwrap(), b"hello\n");
     }
@@ -460,7 +1108,15 @@ mod tests {
         let project = TempDir::new().unwrap();
         let digest = preserved_file(project.path(), b"canonical\n");
         let destination = project.path().join("canonical.txt");
-        let (_, sound) = run(true, project.path(), &digest.to_string(), &destination).unwrap();
+        let (_, sound) = run(
+            true,
+            project.path(),
+            &digest.to_string(),
+            &destination,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         assert!(sound);
         assert_eq!(fs::read(&destination).unwrap(), b"canonical\n");
     }
@@ -471,8 +1127,15 @@ mod tests {
         let digest = preserved_file(project.path(), b"new\n");
         let destination = project.path().join("round.json");
         fs::write(&destination, b"old\n").unwrap();
-        let (rendered, sound) =
-            run(true, project.path(), &digest.to_string(), &destination).unwrap();
+        let (rendered, sound) = run(
+            true,
+            project.path(),
+            &digest.to_string(),
+            &destination,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(value["payload"]["outcome"], "refused_collision");
         assert_eq!(fs::read(&destination).unwrap(), b"old\n");
@@ -488,7 +1151,15 @@ mod tests {
             .unwrap()
             .digest();
         let destination = project.path().join("must-not-exist");
-        let error = run(true, project.path(), &digest.to_string(), &destination).unwrap_err();
+        let error = run(
+            true,
+            project.path(),
+            &digest.to_string(),
+            &destination,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
         assert!(!destination.exists());
         assert_eq!(
             crate::error_code::code(&error),
@@ -515,7 +1186,15 @@ mod tests {
         fs::write(store_directory.join("objects"), b"a file, not a directory").unwrap();
 
         let destination = project.path().join("must-not-exist");
-        let error = run(true, project.path(), &"0".repeat(64), &destination).unwrap_err();
+        let error = run(
+            true,
+            project.path(),
+            &"0".repeat(64),
+            &destination,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
 
         assert!(!destination.exists());
         assert_eq!(
@@ -534,7 +1213,15 @@ mod tests {
         fs::write(&blocker, b"a file where the parent must be\n").unwrap();
 
         let beneath = blocker.join("out");
-        let error = run(true, project.path(), &digest.to_string(), &beneath).unwrap_err();
+        let error = run(
+            true,
+            project.path(),
+            &digest.to_string(),
+            &beneath,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
 
         assert_eq!(
             fs::read(&blocker).unwrap(),
@@ -552,7 +1239,15 @@ mod tests {
     fn an_unresolvable_content_ref_is_a_located_source_error() {
         let project = TempDir::new().unwrap();
         let destination = project.path().join("must-not-exist");
-        let error = run(true, project.path(), &"0".repeat(64), &destination).unwrap_err();
+        let error = run(
+            true,
+            project.path(),
+            &"0".repeat(64),
+            &destination,
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
         assert!(!destination.exists());
         assert_eq!(crate::error_code::code(&error), "publish_source_failed");
     }
@@ -560,7 +1255,15 @@ mod tests {
     #[test]
     fn malformed_content_ref_is_located() {
         let project = TempDir::new().unwrap();
-        let error = run(true, project.path(), "not-a-digest", project.path()).unwrap_err();
+        let error = run(
+            true,
+            project.path(),
+            "not-a-digest",
+            project.path(),
+            PublicationMode::Safe,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(crate::error_code::code(&error), "malformed_content_ref");
     }
 }
