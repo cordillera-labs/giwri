@@ -363,6 +363,11 @@ where
 }
 
 /// The principal reference one `principal`-shaped member states.
+///
+/// # Errors
+///
+/// Returns the reader's refusal when the member is absent, malformed, or
+/// contains an unknown principal kind or invalid stable identity.
 pub fn read_principal_reference<R: EnvelopeReader>(
     reader: &mut R,
     name: &str,

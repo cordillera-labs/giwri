@@ -2279,7 +2279,6 @@ mod tests {
             .entry_names()
             .expect("the working-directory anchor lists")
             .into_iter()
-            .map(std::ffi::OsString::from)
             .collect::<Vec<_>>();
         listed.sort_unstable();
         let mut expected = fs::read_dir(".")

@@ -85,12 +85,6 @@ const DESCEND: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_NOFOLLOW)
     .union(OFlag::O_CLOEXEC);
 
-/// The flags a listing is taken with, for the one anchor that has no
-/// descriptor to duplicate.
-const LIST: OFlag = OFlag::O_RDONLY
-    .union(OFlag::O_DIRECTORY)
-    .union(OFlag::O_CLOEXEC);
-
 /// At which depths a walk refuses the engine-reserved names.
 ///
 /// The names themselves are [`ENGINE_RESERVED_CAPTURE_SEGMENTS`] and are not

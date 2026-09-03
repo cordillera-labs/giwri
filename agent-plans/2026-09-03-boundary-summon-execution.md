@@ -80,6 +80,12 @@
 
 - [x] `bash scripts/dylint.sh` and `bash scripts/check.sh` (fmt, pedantic clippy `-D warnings`, architecture check, duplication ratchet, full workspace tests, `scripts/coverage.sh`) — fix all failures; `cargo clean` in the worktree before reporting completion.
 
+### Phase 8 — PR #65 BSI-F1 restart truthfulness
+
+- [x] Add restart-shaped red tests for failed Capture and failed Publish boundary Activations: after reopening the substrate, `why boundary` must identify a terminal-only boundary failure rather than claim no boundary crossing occurred.
+- [x] Render the terminal-only boundary-failure view from the existing terminal fact, explicitly stating its disposition and that durable failure detail is not recorded; do not widen `TerminalDisposition` or add a record family.
+- [x] Run the full repository gate and mark this plan complete.
+
 ## 4. Non-goals and guardrails
 
 - No reuse planning, timeout, retry, sandbox, or Runtime machinery may reach a boundary Summon; the decider must not grow a "just in case" path.

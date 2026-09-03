@@ -638,6 +638,10 @@ where
 /// This is the whole of "Capture inherently composes preservation and
 /// recording", and it is one function so that a whole-project Capture and a
 /// subtree Capture cannot drift into two record shapes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the observed boundary fact's independent inputs stay explicit, so whole-root and refined Capture callers share one recording path"
+)]
 fn record_observation<P, R>(
     root: &Path,
     config: &ProjectConfig,

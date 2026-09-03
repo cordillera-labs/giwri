@@ -943,7 +943,7 @@ mod tests {
     use crate::history_fixture::{authority, identity_at, rich_authority, uuid_at};
     use giwri_core::RecordId;
     use giwri_core::{ClockQuality, ObservationTimestamp, PrincipalKind};
-    use giwri_definition::{CLOCK_QUALITIES, INTERFACES, SELECTION_SOURCES};
+    use giwri_definition::{CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS, SELECTION_SOURCES};
 
     fn read(bytes: &[u8]) -> HistoryResult<BodyReader> {
         BodyReader::body("grimoire:one", bytes)
