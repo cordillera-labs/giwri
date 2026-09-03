@@ -196,6 +196,13 @@ pub(crate) struct NodeIdentity {
     state: NodeState,
     device: u64,
     inode: u64,
+    /// Status-change time, seconds and nanoseconds. A device and inode pair
+    /// alone is not proof of sameness: a node removed and recreated in the
+    /// window can be handed the freed inode straight back, and a rollback
+    /// trusting the pair would then delete a stranger's file as its own. The
+    /// change time moves on every such recreation, so carrying it makes the
+    /// reused-inode impostor distinguishable.
+    changed: (i64, i64),
 }
 
 impl Node {
@@ -375,6 +382,7 @@ impl Directory {
                 state: NodeState::of(&status),
                 device: status.st_dev,
                 inode: status.st_ino,
+                changed: (status.st_ctime, status.st_ctime_nsec),
             })),
             Err(posix::errno::Errno::ENOENT | posix::errno::Errno::ENOTDIR) => Ok(None),
             Err(errno) => Err(errno.into()),
@@ -656,6 +664,38 @@ mod tests {
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
     use tempfile::TempDir;
+
+    /// Identity answers absence as `None`, and carries any other refusal as
+    /// the refusal it is.
+    #[test]
+    fn identity_answers_absence_and_carries_refusals() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        assert_eq!(
+            anchor
+                .identity(OsStr::new("never"))
+                .expect("absence is an answer"),
+            None
+        );
+
+        fs::create_dir(root.path().join("sealed")).expect("the fixture directory");
+        fs::write(root.path().join("sealed/inside"), b"x").expect("the fixture file");
+        let held = anchor.descend(OsStr::new("sealed")).expect("descends");
+        fs::set_permissions(
+            root.path().join("sealed"),
+            fs::Permissions::from_mode(0o000),
+        )
+        .expect("sealed");
+        let refused = held
+            .identity(OsStr::new("inside"))
+            .expect_err("a refusal is carried");
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        fs::set_permissions(
+            root.path().join("sealed"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("restored");
+    }
 
     /// The inspect-to-read race, staged at its seam: what `inspect` classified
     /// as a file may be a FIFO by the time the read opens it. A blocking open

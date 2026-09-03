@@ -670,7 +670,12 @@ enum Step {
         at: PathBuf,
         name: OsString,
         directory: bool,
-        identity: NodeIdentity,
+        /// The value the leaf holds — its proof of ownership at rollback,
+        /// compared by content rather than by a device/inode pair a remove
+        /// and recreate can hand straight back. A directory carries none:
+        /// it rolls back with a non-recursive remove that refuses anything
+        /// left inside it.
+        holds: Option<(ContentDigest, bool)>,
     },
     /// A node that was already there, renamed aside to `staged`.
     Displaced {
@@ -680,6 +685,11 @@ enum Step {
         recorded: PathBuf,
         directory: bool,
         identity: NodeIdentity,
+        /// The value the preserved occupant held, for leaves — settlement's
+        /// proof of ownership by content rather than by an identity a
+        /// same-tick recreation can be handed straight back. A directory
+        /// carries none and keeps its identity witness.
+        held_value: Option<(ContentDigest, bool)>,
     },
 }
 
@@ -764,7 +774,7 @@ impl Apply<'_> {
     /// A failure anywhere in the first two stages rolls the whole thing back.
     /// A failure in the third does not: everything the caller asked for is
     /// already true at the destination, and the residue that is left is
-    /// reported and swept by the next publish here.
+    /// reported by the next publish here and left for the operator.
     ///
     /// # Errors
     ///
@@ -811,7 +821,7 @@ impl Apply<'_> {
             let Some(node) = current.get(path) else {
                 continue;
             };
-            self.displace(path, Some(node), *node == PlannedNode::Directory, ops)?;
+            self.displace(path, node, *node == PlannedNode::Directory, ops)?;
             self.removed.push(self.recorded(path));
         }
         Ok(())
@@ -864,24 +874,18 @@ impl Apply<'_> {
         // A directory where a directory is intended never reaches here: the
         // apply skips a path whose observed node already equals the intended
         // one, and that is the whole of "left exactly as found".
-        if found.is_some() {
+        if let Some(found) = found {
             self.displace(path, found, false, ops)?;
         }
         let recorded = self.recorded(path);
         let (directory, name) = (directory_of(path), name_of(path));
         let held = self.open(&directory)?;
         held.create_directory(&name).refused_at(&recorded)?;
-        let identity = held.identity(&name).refused_at(&recorded)?.ok_or_else(|| {
-            Refusal::at(
-                recorded.clone(),
-                "the directory this attempt created disappeared".to_owned(),
-            )
-        })?;
         self.done.push(Step::Placed {
             at: directory,
             name,
             directory: true,
-            identity,
+            holds: None,
         });
         if found.is_some() {
             self.replaced.push(recorded);
@@ -926,8 +930,8 @@ impl Apply<'_> {
         // it is going, so the destination path is free for exactly one rename
         // and the node that used to hold it is intact under a staging name the
         // whole time. Nothing is unlinked here.
-        if found.is_some() {
-            self.displace(path, found, found == Some(&PlannedNode::Directory), ops)?;
+        if let Some(found) = found {
+            self.displace(path, found, *found == PlannedNode::Directory, ops)?;
         }
         let staged = staging_name(&name, "incoming");
         let mode = host.map_or_else(
@@ -946,38 +950,26 @@ impl Apply<'_> {
                 recorded: &recorded,
             },
         )?;
-        let staged_identity = self
-            .open(&directory)?
-            .identity(&staged)
-            .refused_at(&recorded)?
-            .ok_or_else(|| {
-                Refusal::at(recorded.clone(), "the staged leaf disappeared".to_owned())
-            })?;
         self.done.push(Step::Placed {
             at: directory.clone(),
             name: staged.clone(),
             directory: false,
-            identity: staged_identity,
+            holds: Some((*value, symlink)),
         });
         let anchored = self.open(&directory)?;
         ops.rename(anchored, &staged, &name).refused_at(&recorded)?;
-        let identity = anchored
-            .identity(&name)
-            .refused_at(&recorded)?
-            .ok_or_else(|| {
-                Refusal::at(
-                    recorded.clone(),
-                    "the leaf this attempt placed disappeared".to_owned(),
-                )
-            })?;
         // The staging name is gone and the destination name is this attempt's
-        // now, so the undo list stops naming the one and names the other.
+        // now, so the undo list stops naming the one and names the other. No
+        // descriptor is asked about the placed node after the rename: a stat
+        // taken then describes whatever stands at the name by that moment —
+        // exactly the racer's window — so ownership is proven at rollback by
+        // the value itself instead.
         self.done.pop();
         self.done.push(Step::Placed {
             at: directory,
             name,
             directory: false,
-            identity,
+            holds: Some((*value, symlink)),
         });
         if found.is_some() {
             self.replaced.push(recorded);
@@ -1023,7 +1015,7 @@ impl Apply<'_> {
     fn displace(
         &mut self,
         path: &Path,
-        expected: Option<&PlannedNode>,
+        expected: &PlannedNode,
         directory: bool,
         ops: &dyn Mutations,
     ) -> Result<(), Refusal> {
@@ -1036,17 +1028,15 @@ impl Apply<'_> {
         let staged = staging_name(&name, "displaced");
         let held = self.open(&within)?;
         ops.before_displace(held, &name);
-        if let Some(expected) = expected {
-            let observed = observed_node(held, &name).refused_at(&recorded)?;
-            if &observed != expected {
-                return Err(Refusal::at(
-                    recorded.clone(),
-                    format!(
-                        "its preserved occupant was replaced before displacement (found {})",
-                        described(&observed)
-                    ),
-                ));
-            }
+        let observed = observed_node(held, &name).refused_at(&recorded)?;
+        if &observed != expected {
+            return Err(Refusal::at(
+                recorded.clone(),
+                format!(
+                    "its preserved occupant was replaced before displacement (found {})",
+                    described(&observed)
+                ),
+            ));
         }
         ops.rename(held, &name, &staged).refused_at(&recorded)?;
         let identity = held
@@ -1058,6 +1048,11 @@ impl Apply<'_> {
                     "the displaced node disappeared before it could be proved".to_owned(),
                 )
             })?;
+        let held_value = match expected {
+            PlannedNode::Directory => None,
+            PlannedNode::File { content, .. } => Some((*content, false)),
+            PlannedNode::Symlink { target } => Some((*target, true)),
+        };
         self.done.push(Step::Displaced {
             at: within,
             name,
@@ -1065,6 +1060,7 @@ impl Apply<'_> {
             recorded,
             directory,
             identity,
+            held_value,
         });
         Ok(())
     }
@@ -1084,11 +1080,18 @@ impl Apply<'_> {
                 directory,
                 identity,
                 recorded,
+                held_value,
                 ..
             } = step
             {
                 let held = self.held.get(&at).unwrap_or(self.root);
-                if held.identity(&staged).ok().flatten() != Some(identity) {
+                let proved = match &held_value {
+                    Some((value, symlink)) => holds_exactly(held, &staged, value, *symlink),
+                    // A displaced directory has no single value to hold; its
+                    // witness stays the recorded identity.
+                    None => held.identity(&staged).ok().flatten() == Some(identity),
+                };
+                if !proved {
                     unresolved.push(Refusal::at(
                         recorded,
                         "the displaced node was replaced before settlement; it was left in place"
@@ -1137,10 +1140,18 @@ impl Apply<'_> {
                     at,
                     name,
                     directory,
-                    identity,
+                    holds,
                 } => {
                     let held = self.held.get(&at).unwrap_or(self.root);
-                    if held.identity(&name).ok().flatten() != Some(identity) {
+                    let owned = match &holds {
+                        // A directory's proof is the removal itself: it was
+                        // created empty, its placed children were undone
+                        // first, and the non-recursive remove below refuses
+                        // anything someone else has put inside since.
+                        None => true,
+                        Some((value, symlink)) => holds_exactly(held, &name, value, *symlink),
+                    };
+                    if !owned {
                         rollback.push(Refusal::at(
                             self.recorded(&at.join(&name)),
                             "the node this attempt placed was replaced before rollback; it was left in place".to_owned(),
@@ -1148,7 +1159,7 @@ impl Apply<'_> {
                         continue;
                     }
                     let removal = if directory {
-                        remove_subtree(held, &name, ops)
+                        ops.remove(held, &name, true)
                     } else {
                         ops.remove(held, &name, false)
                     };
@@ -1317,6 +1328,21 @@ fn name_of(path: &Path) -> OsString {
 ///
 /// A recursive walk cannot prove that every descendant still belongs to this
 /// attempt, so an occupied directory is deliberately retained as residue.
+/// Whether the node at `name` holds exactly `value` — read through the held
+/// descriptor and compared by content, because a device/inode pair (or its
+/// change time, under a coarse file clock) can be handed straight back to a
+/// same-tick recreation. Content is the one witness a swap cannot carry over,
+/// and a byte-identical occupant is semantically lossless to remove.
+fn holds_exactly(held: &Directory, name: &OsStr, value: &ContentDigest, symlink: bool) -> bool {
+    let read = if symlink {
+        held.read_symlink(name)
+            .map(std::os::unix::ffi::OsStringExt::into_vec)
+    } else {
+        held.read_file(name)
+    };
+    read.is_ok_and(|bytes| &ContentDigest::compute(value.domain(), &bytes) == value)
+}
+
 fn remove_subtree(within: &Directory, name: &OsStr, ops: &dyn Mutations) -> io::Result<()> {
     ops.remove(within, name, within.observe(name)? == NodeState::Directory)
 }
@@ -1584,7 +1610,7 @@ mod tests {
         assert_eq!(
             staging_owner(OsStr::new(".giwri-publish.not-a-process.x")),
             None,
-            "a name that states no readable owner has none, and is swept"
+            "a name that states no readable owner has none, and is still only reported"
         );
         assert!(
             first.to_string_lossy().ends_with("one.txt"),
