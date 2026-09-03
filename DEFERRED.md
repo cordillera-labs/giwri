@@ -24,9 +24,10 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Durable failure detail for boundary Activations (2026-09-03)
 - **Deferred from:** PR #65 BSI-F1.
-- **What remains:** Decide and add durable schema for Capture/Publish failure detail.
-- **Why deferred:** Failed boundary Activations currently retain only their terminal disposition; the author reserves the record-shape decision.
-- **Status:** Pending
+- **What remains:** Nothing.
+- **Why deferred:** Failed boundary Activations retained only their terminal disposition; the author reserved the record-shape decision.
+- **Completion:** The author chose a new additive record family over widening `TerminalDisposition`, which would have re-encoded an existing family's bytes. `BoundaryFailure` (`crates/giwri-exec/src/boundary_failure.rs`) states the crossing, the authored location it was aimed at, the typed refusal, the destination paths established before it stopped, and the full authority envelope; the boundary dispatcher records one beside the disposition in the same transaction, and `why boundary` renders those facts after a restart. Recovery is unchanged — the terminal still governs the frontier — and a history recorded before the family existed keeps its truthful minimal answer. Full context in `agent-plans/2026-09-03-boundary-failure-record.md`.
+- **Status:** Completed
 
 ## Unconfined helper classification contradiction (2026-09-03)
 - **Deferred from:** PR #65 BSIE-S1; confirmed pre-existing by `3624294`.

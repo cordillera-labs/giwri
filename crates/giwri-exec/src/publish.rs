@@ -79,7 +79,9 @@
 
 use crate::anchored_walk::{Created, Directory, FileCreation, NodeState};
 use crate::materialization_cache::{CacheError, MaterializationCache};
-use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body, member, parsed, path_array, paths,
+};
 use giwri_core::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
@@ -361,24 +363,9 @@ impl PublishAttemptOutcome {
 
     /// The outcome one recorded object states.
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
-        let created = |member: &'static str| -> Result<Vec<PathBuf>, RecordDecodeError> {
-            reader
-                .array(member)?
-                .iter()
-                .map(|entry| {
-                    entry
-                        .text()
-                        .map(PathBuf::from)
-                        .ok_or(RecordDecodeError::UnexpectedShape {
-                            member: member.to_owned(),
-                            expected: "an array of strings",
-                        })
-                })
-                .collect()
-        };
         match reader.text("kind")? {
             "created" => Ok(Self::Created {
-                created: created("created")?,
+                created: path_array(reader, "created")?,
             }),
             "refused_collision" => Ok(Self::RefusedCollision {
                 collisions: reader
@@ -388,7 +375,7 @@ impl PublishAttemptOutcome {
                     .collect::<Result<Vec<_>, _>>()?,
             }),
             "partial" => Ok(Self::Partial {
-                created: created("created")?,
+                created: path_array(reader, "created")?,
                 refusal: reader.object("refusal", Refusal::decode)?,
             }),
             other => Err(RecordDecodeError::UnreadableValue {
@@ -411,14 +398,6 @@ impl fmt::Display for PublishAttemptOutcome {
             }
         }
     }
-}
-
-fn paths(paths: &[PathBuf]) -> CanonicalJson {
-    CanonicalJson::array(
-        paths
-            .iter()
-            .map(|path| CanonicalJson::string(path.to_string_lossy())),
-    )
 }
 
 /// Where an attempt published to, and what was there beforehand.

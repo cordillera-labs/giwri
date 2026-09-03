@@ -1349,9 +1349,10 @@ mod tests {
                     activation,
                     disposition,
                 );
-                crate::input_conflict::record_boundary_terminal(
+                crate::boundary_failure::record_boundary_terminal(
                     open.content(),
                     open.registry(),
+                    None,
                     &terminal,
                 )
                 .expect("the disposition finalizes");

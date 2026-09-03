@@ -197,6 +197,7 @@ mod activation;
 mod ambiguous;
 mod anchored_walk;
 mod bootstrap_runtime;
+mod boundary_failure;
 mod capture;
 mod capture_walk;
 mod exec_records;
@@ -308,6 +309,9 @@ pub use anchored_walk::{Created, Directory, FileCreation, Node, NodeState, Reser
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
+pub use boundary_failure::{
+    BoundaryCrossing, BoundaryFailure, BoundaryFailureError, record_boundary_terminal,
+};
 pub use capture::{
     CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture, capture_within,
 };
@@ -331,8 +335,7 @@ pub use harvest::{
 };
 pub use input_conflict::{
     ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
-    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_boundary_terminal,
-    record_input_conflict,
+    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
 };
 pub use input_resolution::{
     InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,

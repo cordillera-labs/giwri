@@ -83,12 +83,12 @@
 ### Phase 8 — PR #65 BSI-F1 restart truthfulness
 
 - [x] Add restart-shaped red tests for failed Capture and failed Publish boundary Activations: after reopening the substrate, `why boundary` must identify a terminal-only boundary failure rather than claim no boundary crossing occurred.
-- [x] Render the terminal-only boundary-failure view from the existing terminal fact, explicitly stating its disposition and that durable failure detail is not recorded; do not widen `TerminalDisposition` or add a record family.
+- [x] Render the terminal-only boundary-failure view from the existing terminal fact, explicitly stating its disposition and that durable failure detail is not recorded; do not widen `TerminalDisposition` or add a record family. _(Superseded 2026-09-03 by `agent-plans/2026-09-03-boundary-failure-record.md`, which the author authorized: the detail is now recorded as the additive `BoundaryFailure` family. The prohibition it states still holds for `TerminalDisposition`, whose bytes are unchanged, and this view remains exactly the answer for a history recorded before that family existed.)_
 - [x] Run the full repository gate and mark this plan complete.
 
 ## 4. Non-goals and guardrails
 
 - No reuse planning, timeout, retry, sandbox, or Runtime machinery may reach a boundary Summon; the decider must not grow a "just in case" path.
 - `publish_ambiguous` is never minted for a pre-mutation refusal and never triggers a second Publish.
-- No new record family and no re-encoding of any existing family: `TerminalDisposition`, `PublishAttempt`, `CaptureRecord`, `ActivationResolution` bodies are byte-stable; association rides the cause.
+- No re-encoding of any existing family: `TerminalDisposition`, `PublishAttempt`, `CaptureRecord`, `ActivationResolution` bodies are byte-stable; association rides the cause. _(The "no new record family" half of this guardrail was lifted by the author for `agent-plans/2026-09-03-boundary-failure-record.md`; the byte-stability half is what it was protecting, and that is preserved — an additive family changes no existing bytes.)_
 - The GatherPopulation schema-1 encoding is untouched; boundary Summons are prohibited as expansion templates by this slice's validation.

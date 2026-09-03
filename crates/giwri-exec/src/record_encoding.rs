@@ -40,6 +40,7 @@ use giwri_definition::{
 };
 use std::cell::RefCell;
 use std::fmt;
+use std::path::PathBuf;
 
 /// One named member of a canonical record body.
 pub(crate) fn member(name: &str, value: CanonicalJson) -> (String, CanonicalJson) {
@@ -439,6 +440,41 @@ impl EnvelopeReader for BodyReader<'_> {
 /// The one place bytes become a record body value.
 pub(crate) fn parsed(bytes: &[u8]) -> Result<CanonicalJson, RecordDecodeError> {
     Ok(CanonicalJson::parse(bytes)?)
+}
+
+/// A list of filesystem paths, as a canonical array of strings.
+///
+/// More than one family states paths it touched — what a Publish attempt
+/// created, and what a boundary failure established before it stopped — and
+/// they must spell them identically: two encodings of one list would be two
+/// answers to "which paths", differing on the first non-UTF-8 name either of
+/// them met.
+pub(crate) fn paths(paths: &[PathBuf]) -> CanonicalJson {
+    CanonicalJson::array(
+        paths
+            .iter()
+            .map(|path| CanonicalJson::string(path.to_string_lossy())),
+    )
+}
+
+/// The list of filesystem paths one member states, inverting [`paths`].
+pub(crate) fn path_array(
+    reader: &BodyReader<'_>,
+    member: &'static str,
+) -> Result<Vec<PathBuf>, RecordDecodeError> {
+    reader
+        .array(member)?
+        .iter()
+        .map(|entry| {
+            entry
+                .text()
+                .map(PathBuf::from)
+                .ok_or(RecordDecodeError::UnexpectedShape {
+                    member: member.to_owned(),
+                    expected: "an array of strings",
+                })
+        })
+        .collect()
 }
 
 /// A wall-clock observation as the timing model states it.

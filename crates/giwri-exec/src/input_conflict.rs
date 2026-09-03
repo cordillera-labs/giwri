@@ -516,31 +516,6 @@ where
     .map_err(ConflictGroupOutcome::from)
 }
 
-/// Records one Activation's terminal disposition with no Waking and no
-/// evidence body — the shape a boundary Activation reaches.
-///
-/// A boundary Capture or Publish is decided in the engine, before and without
-/// any Waking, exactly as an input conflict is; what it does *not* have is a
-/// second body determining the disposition. So it shares the recording
-/// sequence rather than restating it: preserve first, admit second, finalize
-/// once, with the same durability boundary an interruption is read against.
-///
-/// # Errors
-///
-/// Returns [`InputResolutionError`] when the disposition could not be
-/// preserved or admitted.
-pub fn record_boundary_terminal<P, R>(
-    content: &ContentStore<P>,
-    registry: &R,
-    disposition: &TerminalDisposition,
-) -> Result<Finalized, InputResolutionError>
-where
-    P: PhysicalObjectStore,
-    R: RecordRegistry,
-{
-    record_disposition(content, registry, None, disposition)
-}
-
 /// The one preserve-then-admit sequence every Waking-free terminal disposition
 /// is recorded through, with the evidence body that determines it when one
 /// exists.
@@ -551,7 +526,7 @@ where
 /// which it could be created, and a group is either wholly visible or wholly
 /// absent. Two spellings of that sequence would be two chances to get the
 /// order wrong for one of the two callers.
-fn record_disposition<P, R>(
+pub(crate) fn record_disposition<P, R>(
     content: &ContentStore<P>,
     registry: &R,
     evidence: Option<&(RecordId, DigestDomain, Vec<u8>)>,
