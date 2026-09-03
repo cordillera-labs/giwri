@@ -1,7 +1,7 @@
 # Plan: Operator-invoked reclamation of provider cache residency
 
 **Date:** 2026-09-02
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Give the operator an explicit `giwri reclaim runtime-cache` surface (plan/apply split) that releases provider-held realization *content* — engine-held Nix GC root links, grouped by the store output each link names, and OCI materialized roots — for entries structurally safe to release and older than an operator-chosen idle threshold (`--idle-days`, default 7, `0` refused). Durable records are untouched. Reconstructibility is **reference-level by owner decision (2026-09-03)**: the record retains the authored reference and the provider-native identity, which under typical circumstances re-realizes the same environment; bit-identical re-realization is not required, and indefinite content retention is not default behaviour. The plan output annotates each entry's reconstruction class (`digest-pinned` for OCI `@sha256:` references; `reference` otherwise) as information, never a gate. No timer, no daemon, no configuration surface. An early, deliberately narrow slice of M3's reclamation line by owner decision; the verb is scoped (`runtime-cache`) so M3's later CAS-wide reclamation never repurposes a bare `giwri reclaim`.
 **Consumes:** M2.3's out-link roots under `nix-held-roots/<resolution-id>`; M2.2's `roots/<flattened-manifest>` materializations; the production lifecycle in `waking.rs` (fresh `RuntimeResolution` and root per Waking; no cross-Waking reuse path in production); the per-project registry and its exclusive redb handle; `instance_recovery`'s incomplete-Waking computation (to be exported as a shared primitive).
 **Unblocks:** Rewriting `FUTURE_SCALING_CONCERNS.md`'s roots entry; narrowing `DEFERRED.md`'s roots entry to record retention (Cremation's); a tolerant per-operation enumeration the rest of M3 reclamation will also need; recorded paths toward OCI blob reclamation and orphan-residue handling.
@@ -327,5 +327,92 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
      an entry an earlier invocation staged, an in-flight transfer beneath the
      held roots, a non-directory beneath the materializations, a group whose
      holders are not in age order, and the entry ordering itself.
-- [ ] Nix half on the Nix host against a **disposable store** (never a host GC): several Wakings pinning one output, apply, `--gc --print-roots` shows the links gone, collect the disposable store, next Waking re-realizes to the identical output path. Record the measurement here.
-- [ ] OCI half against the hermetic fixture registry: release, re-materialize, blobs-absent re-pull, registry-gone refusal. Record it here.
+- [x] Nix half on the Nix host against a **disposable store** (never a host GC): several Wakings pinning one output, apply, `--gc --print-roots` shows the links gone, collect the disposable store, next Waking re-realizes to the identical output path. Record the measurement here.
+
+  **Measured on `zebes`, Nix 2.35.2, 2026-09-03**, entirely against a
+  disposable chroot store at `/tmp/reclaim-probe-store` with engine-held roots
+  at `/tmp/reclaim-probe-roots`. Every `nix-store` invocation carried
+  `--store /tmp/reclaim-probe-store`; **no unqualified collection was run**,
+  and `nix-store --gc --print-roots` on the host store afterwards names nothing
+  from the probe. Both temporary trees were removed at the end.
+
+  The probe realizes `nixpkgs#hello` three times through the frozen invocation
+  (`nix build --store <disposable> --out-link <root> --print-out-paths
+  --no-write-lock-file -- nixpkgs#hello`), each into its own root named by a
+  distinct operation id — the shape three Wakings against one installable
+  produce.
+
+  1. **Several roots, one output.** All three links `readlink` to the identical
+     path, which is the grouping key §1.2 makes authoritative:
+
+     ```text
+     0199aa00-0000-7000-8000-000000000001 -> /nix/store/wzr035k31pmpn2caabq8qwv1npg571z9-hello-2.12.3
+     0199aa00-0000-7000-8000-000000000002 -> /nix/store/wzr035k31pmpn2caabq8qwv1npg571z9-hello-2.12.3
+     0199aa00-0000-7000-8000-000000000003 -> /nix/store/wzr035k31pmpn2caabq8qwv1npg571z9-hello-2.12.3
+     ```
+
+  2. **The store's own roots name all three.** `nix-store --store <disposable>
+     --gc --print-roots` reported each engine-held link by path, mapping to that
+     one output — so releasing any one of them alone would have freed nothing,
+     which is exactly why the unit of release is the output rather than the
+     link.
+
+     ```text
+     "/tmp/reclaim-probe-roots/0199aa00-…-0001" -> /nix/store/wzr035k…-hello-2.12.3
+     "/tmp/reclaim-probe-roots/0199aa00-…-0002" -> /nix/store/wzr035k…-hello-2.12.3
+     "/tmp/reclaim-probe-roots/0199aa00-…-0003" -> /nix/store/wzr035k…-hello-2.12.3
+     ```
+
+  3. **Release removes the group, and the roots go with it.** Removing the three
+     links — which is what `apply` does after its renames — left
+     `--gc --print-roots` naming no engine-held root at all.
+
+  4. **The host then reclaims, on its own schedule.** Collecting the disposable
+     store took it from **773 entries to 1** (the store's own `.links`
+     directory). That is the measurement behind §1.4's rule that no report field
+     claims bytes freed: the release unpinned 772 store entries and freed
+     nothing by itself; the host's collection freed them.
+
+  5. **The next operation re-realizes to the identical output and re-roots.**
+     A fourth operation against the same installable printed
+     `/nix/store/wzr035k31pmpn2caabq8qwv1npg571z9-hello-2.12.3` — byte-identical
+     to the released one — and its root points there, with no reconciliation
+     step anywhere. Reference-level reconstructibility, doing in practice what
+     §1.1 settles in principle.
+- [x] OCI half against the hermetic fixture registry: release, re-materialize, blobs-absent re-pull, registry-gone refusal. Record it here.
+
+  **Measured, 2026-09-03**, by
+  `crates/giwri-exec/src/hermetic_conformance.rs`'s
+  `a_released_materialization_is_rebuilt_from_cached_blobs_and_repulled_when_they_are_not`,
+  which runs in the ordinary gate rather than by hand: it is a real
+  `oci-client` speaking the real distribution protocol over a loopback socket
+  to `crate::hermetic_registry_fixture`, not a mock of the adapter.
+
+  The sequence it measures, in order:
+  1. A real `resolve_runtime` against the fixture registry materializes
+     `roots/<flattened manifest>` and populates `blobs/`.
+  2. `stage_reclamation`/`remove`, with the operation's own authorization a year
+     stale and no Waking ever naming its result, releases exactly one entry.
+     The materialized tree is gone and every verified layer blob is still
+     there — the `blobs/` assertion is the load-bearing one, because a sweep
+     that took the blobs would turn every later re-materialization into a
+     network fetch.
+  3. Re-materializing from the still-cached blobs yields the **identical**
+     realization identity (the platform manifest digest), with no repair step.
+  4. With `roots/` *and* `blobs/` both removed, the same reference re-pulls from
+     the registry and again yields the identical identity.
+  5. A reference whose registry is no longer listening refuses with
+     `oci_registry_unreachable` rather than approximating — the same refusal
+     `a_registry_that_never_answered_is_distinguished_from_one_that_refused`
+     already measures, asked here after a release so that "released" and
+     "never obtainable again" are told apart rather than conflated.
+
+  Its Nix sibling,
+  `hermetic_store_conformance.rs`'s
+  `a_released_root_is_written_again_by_the_next_ordinary_realization`, measures
+  the same shape through the production `resolve_runtime` path: the root exists
+  and points at the printed output, apply releases it, no durable record moves,
+  and the next ordinary authoritative operation re-realizes to the same output
+  and roots it again. That one drives a scripted Nix, so what it measures is
+  GIWRI's own behaviour; what Nix does under the same discipline is the host
+  measurement above it.
