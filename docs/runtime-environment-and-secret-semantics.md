@@ -744,24 +744,35 @@ The kernel itself remains executor-supplied rather than part of an ordinary user
 
 Runtime selection does not change the graph's immutable-value dataflow model.
 
-Producer observation and consumer delivery are separate adapters around immutable semantic values. A value may eventually be observed from stdout and delivered to a downstream process through stdin without becoming a workspace file, while both processes execute under independently selected Runtimes.
+Producer observation and consumer delivery are adapters around immutable semantic values. A value may be captured from stdout, finalized as immutable GIWRI data, carried through ordinary graph dataflow, and later materialized to another process through stdin while the two processes execute under independently selected Runtimes.
 
-There is still no live pipe/channel edge between Summons:
+The immutable-value boundary is mandatory:
 
 ```text
-producer process output
+producer stdout / stderr
         |
         v
-preserved immutable semantic value
+capture + terminal finalization
         |
         v
-consumer input adapter
+immutable GIWRI value
+        |
+        v
+ordinary graph binding
+        |
+        v
+immutable GIWRI value
+        |
+        v
+stdin adapter
         |
         v
 consumer process
 ```
 
-Runtime describes executable machinery and ambient authority, not the semantic identity of graph values.
+There is no live pipe/channel edge between Summons, and live STDIO is never authoritative or resumable GIWRI state. Runtime describes executable machinery and ambient authority; it does not weaken this process-I/O boundary.
+
+The normative rules for successful, failed, and ambiguous STDIO capture live in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) and [`control-execution-semantics.md`](control-execution-semantics.md).
 
 ---
 

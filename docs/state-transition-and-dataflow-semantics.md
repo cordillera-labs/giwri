@@ -144,6 +144,51 @@ This distinction is essential for parallel branch execution: many branch states 
 
 An input binding contributes a deterministic materialization projection at its declared target. Several bindings may name overlapping scopes without introducing priority or merge semantics. They are compatible exactly when every process-visible node in their overlap is described identically by all projections. Exact same-target/same-value convergence is the trivial case; a broad tree and a narrower file/tree value can also agree when the narrower value is already exactly the corresponding state inside the broad tree. If the projections require different content, different node kinds, or presence versus absence at any common path, they conflict.
 
+### 3.1 Process I/O crosses the graph only through immutable values
+
+A command Waking uses ordinary process standard I/O internally, but STDIO is not a second graph-dataflow model.
+
+> **STDIO crosses the GIWRI execution boundary only through immutable values. Live streams are never graph values, graph edges, authoritative state, or resumable state.**
+
+The adapters are deliberately one-way across the process boundary:
+
+```text
+immutable semantic value
+        |
+        v
+stdin adapter
+        |
+        v
+ephemeral process stdin
+
+ephemeral process stdout / stderr
+        |
+        v
+engine-owned capture
+        |
+        v
+terminal finalization
+        |
+        v
+immutable semantic value or retained evidence
+```
+
+The resulting rules are:
+
+- a declared immutable value may be materialized as ephemeral process stdin;
+- stdout and stderr may be captured while a Waking runs, but captured bytes are provisional execution evidence while the process is live;
+- after a **known successful terminal outcome**, a declared completed capture may be preserved as an immutable semantic value and selected into a declared output slot according to the Summon's contract;
+- after a **known execution or contract failure**, a declared capture may be preserved as immutable retained failure evidence;
+- if a Waking becomes **ambiguous** before an authoritative terminal result exists, any partial capture that survived may be preserved only as diagnostic evidence. It cannot establish success, populate successful output slots, prove that an external effect did or did not occur, resolve effect ambiguity, or otherwise advance graph state.
+
+There is no live inter-Waking pipe or channel edge. GIWRI does not define cross-node backpressure, stream fan-out, consumer offsets, partial-stream checkpointing, or restart semantics for connected processes. An implementation may observe or display bytes while a Waking is running, but that observation is not authoritative execution state.
+
+GIWRI also does not resume an arbitrary process in the middle of a Waking. Recovery occurs at durable graph boundaries: a later policy decision may authorize another Waking, reconcile an ambiguous attempt, or choose another declared control path. A new Waking starts from its Activation's exact immutable resolved inputs rather than from a process-memory image, descriptor set, pipe cursor, or partially consumed stream.
+
+> **GIWRI resumes workflows, not processes.**
+
+See [`control-execution-semantics.md`](control-execution-semantics.md) for how successful, failed, and ambiguous Wakings terminalize or recover, and [`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md) for why Runtime selection is orthogonal to these adapters.
+
 ---
 
 ## 4. Summon, Activation, Waking, and result roles

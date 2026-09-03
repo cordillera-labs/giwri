@@ -231,6 +231,8 @@ The CAS may contain enormous numbers of immutable branch states produced concurr
 
 > **Data flows through the graph by immutable value reference.**
 
+Process STDIO follows the same law. Declared immutable values may be materialized as stdin, and captured stdout/stderr may be finalized into immutable values at known terminal boundaries. Live inter-Waking stream dataflow and mid-Waking process resume are explicit non-goals; live streams are never authoritative GIWRI state.
+
 Each Activation receives an immutable resolved input set selected from its realized causal predecessors and other declared sources before reuse planning or physical execution. The same process-visible path may therefore contain different immutable content in different activations:
 
 ```text

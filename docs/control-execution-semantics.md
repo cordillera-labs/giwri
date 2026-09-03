@@ -109,6 +109,24 @@ A cache/reuse decision never chooses which inputs an Activation receives, and a 
 
 ---
 
+## Process I/O is provisional until terminalization
+
+A command Waking may receive stdin from a declared immutable value and may capture stdout and stderr. These are process-boundary adapters around immutable graph values, not another source of authoritative execution state.
+
+While the Waking is live, captured STDIO bytes are provisional observations. They do not resolve an Activation, satisfy an output slot, determine retry safety, or become a resume cursor.
+
+For a **known successful** Waking, declared completed stdout/stderr captures may be preserved as immutable semantic values before the terminal facts that name them are recorded. Those values may then participate in the Waking result and eventual `ActivationResolution` through ordinary declared output slots.
+
+For a **known failed** Waking, declared captures may instead be preserved as retained immutable failure evidence according to terminal persistence policy. As with other retained Waking evidence, their existence does not automatically make them downstream semantic input.
+
+A Waking with no authoritative `WakingResult` remains ambiguous regardless of what partial stdout or stderr happens to have survived. Such partial capture may be kept as diagnostic evidence for failure logs and later analysis, but it cannot establish that the command completed, populate successful output slots, prove or disprove an external effect, or alter the effective `ambiguous_retry` decision.
+
+Recovery never attempts to continue the old process from captured I/O or other ephemeral process state. If policy permits another physical attempt, it is a new Waking of the same Activation and receives the Activation's exact immutable resolved input set from the beginning.
+
+The normative graph-dataflow boundary, including the explicit non-goals of live inter-Waking pipes and mid-Waking process resume, is defined in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md).
+
+---
+
 ## Waking results and Activation resolutions are distinct
 
 A `WakingResult` records the retained terminal facts from one physical attempt.
