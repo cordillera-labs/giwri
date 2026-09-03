@@ -1,7 +1,7 @@
 # Plan: Descriptor-anchor runtime cache reclamation
 
 **Date:** 2026-09-03
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Route runtime-cache reclamation scanning, staging, restoration, deletion, and freshness observations through the existing descriptor-anchored walk, preventing parent-component symlink swaps without changing reclamation policy.
 **Does not implement:** Changes to reclamation eligibility, grouping, hold/release semantics, registry behavior, or cache layout.
 
@@ -19,4 +19,4 @@
 ## 3. Validation and delivery
 
 - [x] Run formatting and the required dylint and aggregate checks; address failures and confirm coverage thresholds.
-- [ ] Create logical signed-off commits, clean only this worktree's Cargo artifacts, push the branch, and open the requested draft PR.
+- [x] Create logical signed-off commits, clean only this worktree's Cargo artifacts, push the branch, and open the requested draft PR.
