@@ -18,6 +18,17 @@ jobs:
         run: |
           bash ./scripts/architecture-check.test.sh
           bash ./scripts/architecture-check.sh
+      - name: Duplication ratchet (report-only)
+        # Report-only for now, per docs/engineering-rules.md's posture on
+        # heuristics: the check earns blocking authority in a follow-up
+        # carrying the evidence package that section requires. The witness
+        # test runs immediately before the check itself, mirroring the
+        # architecture-check pair above — a check whose witness test does not
+        # run in CI can silently stop recognizing its target.
+        continue-on-error: true
+        run: |
+          bash ./scripts/duplication.test.sh
+          bash ./scripts/duplication.sh
       - name: Install Rust toolchain
         run: |
           command -v rustup >/dev/null 2>&1 || \

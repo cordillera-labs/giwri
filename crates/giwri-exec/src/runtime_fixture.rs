@@ -281,3 +281,110 @@ pub(crate) fn refusal(code: &str) -> ProviderRefusal {
         ProviderFacts::stating([(name("attempted"), text("example.test/base@sha256:..."))]),
     )
 }
+
+// ---------------------------------------------------------------------------
+// The generic Waking-specification path, shared by every conformance module
+// that measures a realization through it. Linux-gated because `crate::waking`
+// is: a sandbox specification is a thing only a Linux build composes.
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "linux")]
+use crate::activation::ActivationPlan;
+#[cfg(target_os = "linux")]
+use crate::execution_view::ExecutionView;
+#[cfg(target_os = "linux")]
+use crate::process_environment::EffectiveEnvironment;
+#[cfg(target_os = "linux")]
+use crate::view_assembly::ViewSpec;
+#[cfg(target_os = "linux")]
+use crate::waking::{runtime_projections, sandbox_spec};
+#[cfg(target_os = "linux")]
+use giwri_core::{ActivationId, ExecutionContinuationId, RecordId, RecordKind};
+#[cfg(target_os = "linux")]
+use giwri_sandbox::{SandboxSpec, SecretDelivery as SandboxSecretDelivery};
+#[cfg(target_os = "linux")]
+use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::path::Path;
+
+/// The provider-default contribution one realization states, as the map
+/// `crate::waking`'s own private composition builds from it.
+#[cfg(target_os = "linux")]
+pub(crate) fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
+    realization
+        .environment()
+        .iter()
+        .map(|contribution| {
+            (
+                contribution.name().as_str().to_owned(),
+                contribution.value().as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The exact specification a Waking of `summon_name` would run under, over
+/// `realization`, delivering nothing.
+#[cfg(target_os = "linux")]
+pub(crate) fn spec_for(
+    graph: &ValidatedRitual,
+    summon_name: &Name,
+    root: &Path,
+    realization: &dyn RuntimeRealization,
+    environment: &EffectiveEnvironment,
+) -> SandboxSpec {
+    spec_delivering(
+        graph,
+        summon_name,
+        root,
+        realization,
+        environment,
+        SandboxSecretDelivery::none(),
+    )
+}
+
+/// The same specification, delivering `secrets`.
+///
+/// Composed from the production functions the executor itself calls, in the
+/// order it calls them, rather than from a restatement of them: this is
+/// `crate::waking::sandbox_spec` over `crate::waking::runtime_projections`,
+/// reached directly because a fixture provider cannot be routed to through
+/// `select_provider`.
+///
+/// It lives here rather than beside either adapter's own conformance because
+/// it is the generic path both of them are measured through, and one shared
+/// spelling of it is the only way "the identical generic lifecycle" can mean
+/// anything (Milestone 2.3 N5).
+#[cfg(target_os = "linux")]
+pub(crate) fn spec_delivering(
+    graph: &ValidatedRitual,
+    summon_name: &Name,
+    root: &Path,
+    realization: &dyn RuntimeRealization,
+    environment: &EffectiveEnvironment,
+    secrets: SandboxSecretDelivery,
+) -> SandboxSpec {
+    let summon = graph
+        .ritual()
+        .summons
+        .get(summon_name)
+        .expect("the summon is declared");
+    let runtime = effective_runtime(graph, summon_name).expect("declared Summon");
+    let plan = ActivationPlan::of_summon(
+        ActivationId::generate(),
+        ExecutionContinuationId::generate(),
+        summon_name.clone(),
+        summon,
+        runtime.definition(),
+        RecordId::generate(RecordKind::ResolvedInputSet),
+        ViewSpec::new(Vec::new()),
+    );
+    sandbox_spec(
+        &ExecutionView::new(root.to_path_buf(), Vec::new(), Vec::new()),
+        &plan,
+        root.join("sandbox"),
+        runtime_projections(realization),
+        environment,
+        secrets,
+    )
+}

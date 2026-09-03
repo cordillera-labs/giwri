@@ -56,6 +56,20 @@
 //! second half of that sentence unconditionally, so a passing granted case
 //! cannot be explained by ambient trust.
 //!
+//! # And the same two laws over a realization with no root filesystem
+//!
+//! M2.3 N4 asks §12 of the Nix plan for the same proof, over the physical
+//! model that milestone exists to keep honest: a closure of store members
+//! projected at their native absolute paths, with no rootfs and therefore no
+//! `/etc` for anything to be found in unaided. The store-shaped specimen at
+//! the end of this file measures it. Its trust anchor lives in a projected
+//! store member and is named by the realization's own environment; its
+//! executables are reached through the `PATH` a Nix realization contributes;
+//! and name resolution, which a closure has nothing to supply, has no ambient
+//! answer at all. The contrast between the two specimens is the measurement:
+//! neither payload receives one byte of this host's trust or configuration,
+//! and what differs is only where each realization keeps what it supplies.
+//!
 //! # Host-aware, which is not the same as optional
 //!
 //! Four tests here need no kernel and always run: the source scan, the
@@ -64,8 +78,12 @@
 //! two that need a real sandbox ask [`kernel_sandbox`] first and skip with a
 //! printed reason, exactly as `tests/kernel_isolation.rs` does. The skip helper
 //! is restated rather than shared because an integration test is its own
-//! binary and the two files have no other common ground; both remain readable
-//! alone.
+//! binary and restating a four-line probe keeps this file readable alone. What
+//! the two files do share is `tests/support/store_realization.rs`, and that
+//! module's own documentation says why the trade goes the other way there: a
+//! store-shaped realization is a physical construction that has to match Nix's
+//! shape in both suites, and two spellings of it could drift apart while both
+//! suites still passed.
 //!
 //! Run with `--nocapture` to see which cases skipped and why.
 #![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
@@ -88,6 +106,18 @@ use std::time::Duration;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
+
+// The store-shaped realization N4's laws are measured over, shared with
+// `tests/kernel_isolation.rs` because it is a physical construction that has
+// to match Nix's shape in both suites or neither measurement means anything.
+// Declared with `#[path]` because an integration test is its own crate root
+// and `tests/support/` is not a test binary of its own.
+#[path = "support/store_realization.rs"]
+mod store_realization;
+
+use store_realization::{
+    C_LIBRARY_MEMBER, StoreClosure, dynamic_dependencies, member_at, reproduce,
+};
 
 /// The helper this test binary was built alongside, which is the artifact under
 /// test.
@@ -730,39 +760,9 @@ impl Realization {
 /// makes an ordinary TLS client find it without being told to.
 const TRUST_FILE: &str = "ca-certificates.crt";
 
-/// The absolute paths `program` is dynamically linked against, or `None` when
-/// this host cannot answer.
-fn dynamic_dependencies(program: &Path) -> Option<Vec<PathBuf>> {
-    let output = std::process::Command::new("ldd")
-        .arg(program)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut paths = Vec::new();
-    for line in text.lines() {
-        let candidate = line.rsplit(" => ").next().unwrap_or(line);
-        let candidate = candidate.split(" (").next().unwrap_or(candidate).trim();
-        let path = Path::new(candidate);
-        if path.is_absolute() && path.is_file() {
-            paths.push(path.to_path_buf());
-        }
-    }
-    (!paths.is_empty()).then_some(paths)
-}
-
-/// Reproduces one host file inside the realization at `target`, with its mode,
-/// because a loader that is not executable is not a loader.
+/// Reproduces one host file inside the realization at `target`.
 fn copy_into(root: &Path, held: &Path, target: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let destination = root.join(target.strip_prefix("/").unwrap_or(target));
-    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
-    std::fs::copy(held, &destination).unwrap();
-    let mode = std::fs::metadata(held).unwrap().permissions().mode();
-    std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(mode)).unwrap();
+    reproduce(held, &root.join(target.strip_prefix("/").unwrap_or(target)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1005,5 +1005,383 @@ fn denied_networking_cannot_reach_the_endpoint_granted_networking_reached() {
     assert!(
         !said.contains("O5 TLS-OK"),
         "and no TLS exchange completed, with any anchor: {said}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// M2.3 N4 — the same two laws over a realization that has no root filesystem
+// ---------------------------------------------------------------------------
+
+/// The three store members the Nix-shaped specimen's closure holds: the
+/// executable environment, the C library its loader lives in, and the trust
+/// anchor. Named the way Nix names outputs, because the point of the specimen
+/// is that these are the *native absolute paths* the projection binds at.
+const STORE_ENVIRONMENT: &str = "5v1k9c3n7q2w8e4r-giwri-network-env-1.0";
+const STORE_TRUST: &str = "c7t2y9u4i1o6p3a8-ca-certificates-3.101";
+
+/// Where the trust member keeps its anchor, inside the member. It is not
+/// `/etc/ssl/certs`: a store-shaped realization has no `/etc` to put one in,
+/// which is exactly why the environment below has to name the file.
+const STORE_TRUST_PATH: &str = "etc/ssl/certs/ca-certificates.crt";
+
+/// A Nix-shaped realization of the conformance workload: a closure of three
+/// store members and nothing else at all — no root filesystem, no `/etc`, and
+/// no host userspace.
+///
+/// It stands in for the same thing [`Realization`] does, one physical model
+/// over: `giwri_exec`'s Nix provider states a realized output and the closure
+/// Nix reports for it, and GIWRI binds each member read-only at the absolute
+/// path Nix named it by. What is assembled here is that *shape*, from this
+/// host's own files, with GIWRI stating on the command line the loader and
+/// library path a `patchelf`-ed Nix binary would carry in its own ELF header.
+/// Nothing here claims Nix built anything.
+///
+/// The two facilities a network workload needs arrive the way a store-shaped
+/// realization can actually supply them, which is the whole reason this
+/// specimen exists beside the rootfs one:
+///
+/// ```text
+/// executables     PATH into <output>/bin      the provider's own contribution
+/// trust anchors   SSL_CERT_FILE into a member the realization's environment
+/// resolver state  nothing                      a closure has no /etc to hold one
+/// ```
+struct StoreRealization {
+    closure: StoreClosure,
+    /// The workload's own file name, which is what `<output>/bin` holds.
+    workload: String,
+}
+
+impl StoreRealization {
+    /// The realization, or `None` with a printed reason when this host cannot
+    /// say what its own binaries are linked against.
+    fn assemble(case: &str, ca_pem: &str) -> Option<Self> {
+        let workload = std::env::current_exe().unwrap();
+        // Placed relative to the store this executor holds, which is where the
+        // members physically are; `member_at` is where they are *seen*, and the
+        // two are deliberately different paths.
+        let closure = StoreClosure::assembled(case, &workload)?;
+        closure.place(&Path::new(STORE_ENVIRONMENT).join("bin"), &workload);
+        closure.write(
+            &Path::new(STORE_TRUST).join(STORE_TRUST_PATH),
+            ca_pem.as_bytes(),
+        );
+
+        Some(Self {
+            closure,
+            workload: workload.file_name().unwrap().to_string_lossy().into_owned(),
+        })
+    }
+
+    /// Where this executor holds the store.
+    fn held(&self) -> &Path {
+        self.closure.held()
+    }
+
+    /// The stated closure, projected read-only member by member. The store
+    /// directory itself is never among them.
+    fn projections(&self) -> Vec<RuntimeProjection> {
+        self.closure
+            .projections(&[STORE_ENVIRONMENT, C_LIBRARY_MEMBER, STORE_TRUST])
+    }
+
+    /// The absolute path the executable environment's `bin` has, which is what
+    /// `giwri_exec`'s Nix realization contributes to `PATH`.
+    fn executables() -> PathBuf {
+        member_at(STORE_ENVIRONMENT).join("bin")
+    }
+
+    /// The anchor's path inside the projected closure.
+    fn anchor() -> PathBuf {
+        member_at(STORE_TRUST).join(STORE_TRUST_PATH)
+    }
+
+    /// The command that starts the payload: one member's loader, told to find
+    /// its libraries in that member, running the executable environment's own
+    /// workload in its role.
+    fn command(&self) -> Vec<String> {
+        self.closure.command(
+            &Self::executables().join(&self.workload),
+            &[
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+                "the_payload_role_runs_the_workload_when_a_harness_directs_it",
+            ],
+        )
+    }
+
+    /// The whole non-secret environment such a payload is told: the provider's
+    /// `PATH` contribution, the realization's own trust anchor, and the two
+    /// variables that direct the workload role.
+    ///
+    /// `SSL_CERT_FILE` is not GIWRI's: it stands for what a Nix wrapper or the
+    /// Runtime's authored `env` supplies, and naming it is the only way a
+    /// closure's anchor can be found, since the location an ordinary TLS
+    /// client would look in unaided — `/etc/ssl/certs` — does not exist in a
+    /// root that no rootfs was projected into. What GIWRI contributes is
+    /// `PATH` and nothing else; it never names a host trust path.
+    fn told(authority: &str) -> std::collections::BTreeMap<String, String> {
+        std::collections::BTreeMap::from([
+            (ROLE_VARIABLE.to_owned(), "workload".to_owned()),
+            (AUTHORITY_VARIABLE.to_owned(), authority.to_owned()),
+            ("PATH".to_owned(), Self::executables().display().to_string()),
+            (
+                "SSL_CERT_FILE".to_owned(),
+                Self::anchor().display().to_string(),
+            ),
+        ])
+    }
+}
+
+impl Fixture {
+    /// The store-shaped specimen: the closure is the only userspace, no host
+    /// scope is granted, and the payload is this very binary in its workload
+    /// role, started across two store members.
+    fn store_specimen(
+        &self,
+        realization: &StoreRealization,
+        authority: &str,
+        capabilities: &[Capability],
+    ) -> SandboxSpec {
+        SandboxSpec::new(
+            self.at("root"),
+            realization.command(),
+            Duration::from_secs(60),
+        )
+        .projecting(realization.projections())
+        .reaching(NetworkAuthority::of_capabilities(capabilities))
+        .told(StoreRealization::told(authority))
+        .routing(
+            OutputRouting::File(self.at("stdout")),
+            OutputRouting::File(self.at("stderr")),
+        )
+    }
+}
+
+/// The store-shaped fixture is a fixture on every host, for the same reason
+/// the rootfs one is: a closure that had quietly stopped carrying the
+/// workload's loader, or its anchor, must look like breakage rather than like
+/// a skip.
+#[test]
+fn the_store_shaped_fixture_realization_is_a_closure_and_not_a_root_filesystem() {
+    let case = "m2.3 store-shaped fixture realization";
+    let authority = Authority::mint();
+    let Some(realization) = StoreRealization::assemble(case, &authority.ca_pem) else {
+        return;
+    };
+    let store = realization.held();
+
+    let mut members: Vec<String> = std::fs::read_dir(store)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    members.sort();
+    assert_eq!(
+        members,
+        [STORE_ENVIRONMENT, C_LIBRARY_MEMBER, STORE_TRUST],
+        "the realization is three store members, and there is no root filesystem \
+         anywhere in it: {members:?}"
+    );
+
+    let workload = store
+        .join(STORE_ENVIRONMENT)
+        .join("bin")
+        .join(&realization.workload);
+    assert!(
+        workload.is_file(),
+        "the workload is in the executable member"
+    );
+    assert!(
+        std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&workload).unwrap()) & 0o111 != 0,
+        "and it is executable, which a copy that lost its mode would not be"
+    );
+    for dependency in dynamic_dependencies(&workload).unwrap() {
+        assert!(
+            store
+                .join(C_LIBRARY_MEMBER)
+                .join("lib")
+                .join(dependency.file_name().unwrap())
+                .is_file(),
+            "every library the workload names is in the C library member: {}",
+            dependency.display()
+        );
+    }
+    let trust = std::fs::read_to_string(store.join(STORE_TRUST).join(STORE_TRUST_PATH)).unwrap();
+    assert_eq!(
+        CertificateDer::pem_slice_iter(trust.as_bytes()).count(),
+        1,
+        "holding exactly one anchor, so a payload reporting one anchor reported this"
+    );
+
+    // And the environment such a payload is told is the provider's `PATH`
+    // contribution plus what names the anchor — never a host trust path.
+    let told = StoreRealization::told("127.0.0.1:1");
+    assert_eq!(
+        told["PATH"],
+        StoreRealization::executables().display().to_string()
+    );
+    assert!(told["SSL_CERT_FILE"].starts_with("/nix/store/"));
+    assert!(
+        realization
+            .projections()
+            .iter()
+            .all(|projection| projection.target().parent() == Some(Path::new("/nix/store"))),
+        "every projection is a store member, and none is the store"
+    );
+}
+
+/// §12's first half over a store-shaped realization: granted network, a real
+/// TLS exchange, and trust anchored in a projected closure member.
+///
+/// The contrast with
+/// [`granted_networking_resolves_a_name_and_validates_tls_from_the_projected_trust_store`]
+/// is the milestone's own thesis in one pair of tests. Neither payload
+/// receives one byte of ambient host trust or configuration; what differs is
+/// where the realization *keeps* what it supplies. The rootfs one has an
+/// `/etc/ssl/certs` an ordinary client finds unaided. This one has no `/etc`
+/// at all — its anchor is in a store member, named by the realization's own
+/// environment — and the client validates against exactly that one anchor.
+#[test]
+fn a_store_shaped_realization_validates_tls_against_an_anchor_in_its_own_closure() {
+    let case = "m2.3 granted TLS over a closure";
+    let Some(sandbox) = kernel_sandbox(case) else {
+        return;
+    };
+    let endpoint = Endpoint::start();
+    let Some(realization) = StoreRealization::assemble(case, &endpoint.ca_pem) else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture.store_specimen(
+        &realization,
+        &endpoint.authority_by_address(),
+        &[Capability::Network],
+    );
+    assert_eq!(spec.network(), NetworkAuthority::Granted);
+
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "the workload ran to completion: {} {}",
+        fixture.said(),
+        fixture.complained()
+    );
+    let said = fixture.said();
+
+    assert!(
+        said.contains("O5 ETC \n") || said.trim_end().ends_with("O5 ETC"),
+        "a projected closure puts no /etc in the root at all: {said}"
+    );
+    assert!(
+        said.lines().any(|line| line.trim() == "O5 RESOLV"),
+        "and no resolver configuration, host-supplied or otherwise: {said}"
+    );
+    assert!(
+        said.contains(&format!("O5 RESOLVED {}", endpoint.address)),
+        "the payload reached the endpoint by address, which needs no resolver: {said}"
+    );
+    assert!(
+        said.contains("O5 TRUST-ROOTS 1"),
+        "against exactly the one anchor the closure ships, so nothing ambient validated \
+         anything: {said}"
+    );
+    assert!(
+        said.contains("O5 TLS-OK giwri-o5-validated"),
+        "and the verified channel carried bytes both ways: {said}"
+    );
+}
+
+/// §12's second half, against the identical closure and the identical
+/// endpoint: only the authority differs, and the difference is total.
+#[test]
+fn a_store_shaped_realization_denied_network_reaches_nothing_at_all() {
+    let case = "m2.3 denied network over a closure";
+    let Some(sandbox) = kernel_sandbox(case) else {
+        return;
+    };
+    let endpoint = Endpoint::start();
+    let Some(realization) = StoreRealization::assemble(case, &endpoint.ca_pem) else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture.store_specimen(&realization, &endpoint.authority_by_address(), &[]);
+    assert_eq!(spec.network(), NetworkAuthority::Denied);
+
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "the workload ran to completion: {} {}",
+        fixture.said(),
+        fixture.complained()
+    );
+    let said = fixture.said();
+
+    assert!(
+        said.contains("O5 UNREACHABLE connect"),
+        "the endpoint the granted case validated against is unreachable here: {said}"
+    );
+    assert!(
+        !said.contains("O5 TLS-OK"),
+        "nothing was validated over a network that is not there: {said}"
+    );
+    let interfaces = said
+        .lines()
+        .find_map(|line| line.strip_prefix("O5 INTERFACES "))
+        .unwrap_or_default();
+    assert_eq!(
+        interfaces.split_whitespace().collect::<Vec<_>>(),
+        ["lo"],
+        "a denied Waking's whole network is a loopback interface that is down: {said}"
+    );
+}
+
+/// What a store-shaped realization does *not* supply, measured rather than
+/// assumed: name resolution.
+///
+/// A closure is store paths. `getaddrinfo` reads `/etc/nsswitch.conf`,
+/// `/etc/hosts`, and `/etc/resolv.conf`, and a realization made of store paths
+/// has none of them — so a payload resolving a name gets no answer, with
+/// network authority fully granted and the endpoint listening. That is the
+/// correct outcome rather than a defect: GIWRI never copies this host's
+/// resolver state inward, and §7 leaves supplying resolver facilities to the
+/// provider. The rootfs-shaped case resolves the very same name, from its own
+/// `/etc/hosts`, which is what makes this a property of the realization's
+/// physical model rather than of the sandbox.
+///
+/// `DEFERRED.md` records what a Nix-backed workload that must resolve names
+/// needs, and why V1 does not manufacture it.
+#[test]
+fn a_store_shaped_realization_supplies_no_ambient_name_resolution() {
+    let case = "m2.3 name resolution over a closure";
+    let Some(sandbox) = kernel_sandbox(case) else {
+        return;
+    };
+    let endpoint = Endpoint::start();
+    let Some(realization) = StoreRealization::assemble(case, &endpoint.ca_pem) else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture.store_specimen(
+        &realization,
+        &endpoint.authority_by_name(),
+        &[Capability::Network],
+    );
+
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "the workload ran to completion: {} {}",
+        fixture.said(),
+        fixture.complained()
+    );
+    let said = fixture.said();
+
+    assert!(
+        said.contains("O5 UNREACHABLE resolve"),
+        "a name has no answer inside a realization that carries no resolver state: {said}"
+    );
+    assert!(
+        !said.contains("O5 RESOLVED"),
+        "and nothing resolved it on this host's behalf either: {said}"
     );
 }

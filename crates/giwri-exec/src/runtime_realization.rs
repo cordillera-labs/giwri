@@ -935,7 +935,11 @@ mod tests {
     #[test]
     fn provider_ecosystem_vocabulary_stays_out_of_the_generic_executor() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let (scanned, occurrences) = excluded_vocabulary(&source);
+        let exempt: Vec<&str> = PROVIDER_ADAPTER_FILES
+            .iter()
+            .map(|(adapter, _)| *adapter)
+            .collect();
+        let (scanned, occurrences) = excluded_vocabulary(&source, &EXECUTOR_VOCABULARY, &exempt);
 
         assert!(scanned >= 20, "the crate's sources were actually scanned");
         assert!(
@@ -944,18 +948,27 @@ mod tests {
         );
 
         // The exemption is narrow by construction, not merely by the constant
-        // being short today: the adapter module genuinely contains the
-        // vocabulary this scan forbids everywhere else, so an exemption that
-        // silently stopped applying — a rename, a moved file — would make the
-        // assertion above fail loudly rather than the exemption quietly
-        // widening.
-        for adapter in PROVIDER_ADAPTER_FILES {
+        // being short today: each exempted module genuinely speaks the one
+        // ecosystem it is exempted for, named file by file rather than as a
+        // disjunction over both. A single ecosystem's vocabulary draining out
+        // of a file — a rename, a moved file, an adapter quietly turning
+        // generic — fails here loudly rather than being covered by whatever
+        // the other ecosystem happens to say in the same source.
+        //
+        // The expectation is checked against identifiers, not raw text: "oci"
+        // is a substring of "associated", so a text search would be satisfied
+        // by ordinary English and would assert nothing at all.
+        for (adapter, expected) in PROVIDER_ADAPTER_FILES {
             let adapter_text = std::fs::read_to_string(source.join(adapter))
                 .expect("every exempted provider adapter module exists in this crate's sources");
-            assert!(
-                adapter_text.contains("oci"),
-                "the exemption is only interesting if {adapter} uses what it exempts"
-            );
+            let spoken: Vec<String> = adapter_text.lines().flat_map(identifier_segments).collect();
+            for keyword in expected {
+                assert!(
+                    spoken.iter().any(|segment| segment == keyword),
+                    "the exemption is only interesting if {adapter} names {keyword} in an \
+                     identifier"
+                );
+            }
         }
 
         // The scanner is the load-bearing half of this test, so it is aimed at
@@ -973,7 +986,8 @@ mod tests {
         )
         .expect("a source file");
 
-        let (scanned, occurrences) = excluded_vocabulary(elsewhere.path());
+        let (scanned, occurrences) =
+            excluded_vocabulary(elsewhere.path(), &EXECUTOR_VOCABULARY, &exempt);
         assert_eq!(scanned, 1, "only Rust sources are the API surface");
         assert_eq!(occurrences.len(), 2, "{occurrences:?}");
         assert!(occurrences[0].ends_with("offender.rs:1: 'oci'"));
@@ -1013,39 +1027,147 @@ mod tests {
         );
     }
 
+    /// The same rule, aimed at the crate a realization is actually *projected
+    /// into* (Milestone 2.3 N5).
+    ///
+    /// `crate::runtime_realization` keeps a provider ecosystem out of the
+    /// executor's vocabulary; this keeps one root filesystem out of the
+    /// sandbox's. `giwri-sandbox` is where a realization stops being a
+    /// description and becomes mount topology, so it is the one other place
+    /// "runtime realization" could quietly have become "container rootfs" —
+    /// M2.3 §2's whole thesis. It has no dependency on this crate and knows
+    /// nothing about providers, which is exactly the property being pinned:
+    /// what it receives is a set of `source -> target` projections, and a
+    /// realization stating one tree at `/` and one stating a closure member by
+    /// member reach the identical code.
+    ///
+    /// The list is narrower than [`EXECUTOR_VOCABULARY`] on purpose, and each
+    /// omission is a word that genuinely means something else there rather
+    /// than a concession:
+    ///
+    /// - `nix` is the `nix` crate, which is how that crate reaches `mount`,
+    ///   `unshare`, `pivot_root`, and `waitpid`. Excluding it would ban the
+    ///   syscall wrapper, not a provider ecosystem.
+    /// - `image` is the payload's own executable image — `Sandbox::image`,
+    ///   the path a launch failure names — which is POSIX vocabulary older
+    ///   than any container format.
+    /// - `layer`, `closure`, and `manifest` are ordinary English there: a
+    ///   fallback layer in the helper's path resolution, a Rust closure, a
+    ///   list of what a helper was told.
+    ///
+    /// What is left — `rootfs`, `oci`, `whiteout` — has no meaning in that
+    /// crate other than one packaging ecosystem's physical model, so any
+    /// occurrence at all is the creep this test exists to catch. There is no
+    /// exemption list, because no file in that crate has any business speaking
+    /// it.
+    #[test]
+    fn one_root_filesystem_is_not_the_sandboxs_vocabulary_either() {
+        const SANDBOX_VOCABULARY: [&str; 3] = ["rootfs", "oci", "whiteout"];
+
+        let sandbox = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("giwri-sandbox");
+        let mut scanned = 0;
+        for tree in ["src", "tests"] {
+            let (read, occurrences) =
+                excluded_vocabulary(&sandbox.join(tree), &SANDBOX_VOCABULARY, &[]);
+            assert!(
+                occurrences.is_empty(),
+                "one packaging ecosystem's physical model reached the sandbox: {occurrences:?}"
+            );
+            scanned += read;
+        }
+        assert!(
+            scanned >= 10,
+            "the sandbox crate's sources were actually scanned, not silently missed"
+        );
+
+        // A rule that quietly saw nothing would pass forever, so the narrowed
+        // list is aimed at the shape it exists to catch — and at the shape it
+        // deliberately lets through, which is the half worth stating: a
+        // sandbox reaching a syscall through the `nix` crate is not a sandbox
+        // that learned about a packaging ecosystem.
+        let elsewhere = tempfile::tempdir().expect("a temporary directory");
+        std::fs::write(
+            elsewhere.path().join("crept.rs"),
+            "fn unpack_rootfs(descriptor: &OciDigest) {}\nuse nix::mount::mount;\n",
+        )
+        .expect("a source file");
+        let (read, occurrences) =
+            excluded_vocabulary(elsewhere.path(), &SANDBOX_VOCABULARY, &["spared.rs"]);
+        assert_eq!(read, 1);
+        assert_eq!(occurrences.len(), 2, "{occurrences:?}");
+        assert!(occurrences[0].ends_with("crept.rs:1: 'rootfs'"));
+        assert!(occurrences[1].ends_with("crept.rs:1: 'oci'"));
+
+        // And the exemption parameter really does spare a file, which is what
+        // lets the executor's own scan above hold a longer list.
+        std::fs::rename(
+            elsewhere.path().join("crept.rs"),
+            elsewhere.path().join("spared.rs"),
+        )
+        .expect("a renamed source file");
+        assert_eq!(
+            excluded_vocabulary(elsewhere.path(), &SANDBOX_VOCABULARY, &["spared.rs"]),
+            (0, Vec::new())
+        );
+    }
+
     /// Provider adapter modules whose whole point is to speak one ecosystem's
     /// vocabulary. `crate::hermetic_provider` is the one place this crate
     /// selects among providers by name — see that module's own doc comment —
-    /// and the modules beside it are the adapter's own interior: the
-    /// resolution path, the cache it owns, the registry its tests run
-    /// against, those tests, and the M2.2 O6 least-authority specimen that
-    /// exercises the adapter under real provider realization. All are exempt
-    /// from this scan by design rather than by oversight, and this constant
-    /// is the one place that exemption is stated.
+    /// and the modules beside it are the two adapters' own interiors: each
+    /// one's resolution path, the cache or tooling seam it owns, the fixture
+    /// its tests answer from, those tests, and each ecosystem's least-authority
+    /// specimen under real provider realization — M2.2 O6's over a registry,
+    /// and M2.3 N6's over a store. All are exempt from this scan by design rather than by
+    /// oversight, and this constant is the one place that exemption is
+    /// stated.
     ///
-    /// Every name here is checked below to genuinely contain the vocabulary it
-    /// exempts, so an exemption that silently stopped applying — a rename, a
-    /// moved file — fails this test loudly rather than widening quietly.
-    const PROVIDER_ADAPTER_FILES: [&str; 6] = [
-        "hermetic_blob_cache.rs",
-        "hermetic_conformance.rs",
-        "hermetic_least_authority_conformance.rs",
-        "hermetic_provider.rs",
-        "hermetic_registry_fixture.rs",
-        "hermetic_resolution.rs",
+    /// Each name carries the ecosystem vocabulary that file is exempted for,
+    /// and every one of those expectations is checked below against the file's
+    /// own identifiers. The expectation is per file rather than a disjunction
+    /// over both ecosystems on purpose: an OCI adapter that stopped naming OCI
+    /// must fail here, and a stray mention of the other ecosystem must not
+    /// rescue it. `hermetic_provider.rs` is the one module that legitimately
+    /// speaks both, because selecting among providers by name is exactly what
+    /// it does, so it states both and must keep both.
+    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 12] = [
+        ("hermetic_blob_cache.rs", &["oci"]),
+        ("hermetic_conformance.rs", &["oci"]),
+        ("hermetic_least_authority_conformance.rs", &["oci"]),
+        ("hermetic_provider.rs", &["oci", "nix"]),
+        ("hermetic_registry_fixture.rs", &["oci"]),
+        ("hermetic_resolution.rs", &["oci"]),
+        ("hermetic_store_conformance.rs", &["nix"]),
+        ("hermetic_store_fixture.rs", &["nix"]),
+        ("hermetic_store_least_authority_conformance.rs", &["nix"]),
+        ("hermetic_store_resolution.rs", &["nix"]),
+        ("hermetic_store_tooling.rs", &["nix"]),
+        ("provider_neutrality_conformance.rs", &["oci", "nix"]),
+    ];
+
+    /// The vocabulary this crate is held to.
+    ///
+    /// "registry" is deliberately not excluded: `RecordRegistry` is this
+    /// crate's own generic storage vocabulary throughout, unrelated to an OCI
+    /// registry, and excluding the word would flag load-bearing generic code
+    /// rather than provider-ecosystem creep.
+    const EXECUTOR_VOCABULARY: [&str; 8] = [
+        "rootfs", "oci", "image", "layer", "closure", "nix", "whiteout", "manifest",
     ];
 
     /// Every identifier under `root` that names one provider ecosystem's
     /// physical model, with the number of Rust sources actually read.
-    fn excluded_vocabulary(root: &Path) -> (usize, Vec<String>) {
-        // "registry" is deliberately not excluded: `RecordRegistry` is this
-        // crate's own generic storage vocabulary throughout, unrelated to an
-        // OCI registry, and excluding the word would flag load-bearing
-        // generic code rather than provider-ecosystem creep.
-        const EXCLUDED: [&str; 8] = [
-            "rootfs", "oci", "image", "layer", "closure", "nix", "whiteout", "manifest",
-        ];
-
+    ///
+    /// `excluded` is the vocabulary the scanned tree is held to and `exempt`
+    /// the file names allowed to speak it, because the two trees this is aimed
+    /// at are held to different lists for reasons stated where each is scanned.
+    fn excluded_vocabulary(
+        root: &Path,
+        excluded: &[&str],
+        exempt: &[&str],
+    ) -> (usize, Vec<String>) {
         let mut occurrences = Vec::new();
         let mut scanned = 0_usize;
         let mut pending = vec![root.to_path_buf()];
@@ -1062,7 +1184,7 @@ mod tests {
                 if path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| PROVIDER_ADAPTER_FILES.contains(&name))
+                    .is_some_and(|name| exempt.contains(&name))
                 {
                     continue;
                 }
@@ -1070,7 +1192,7 @@ mod tests {
                 let text = std::fs::read_to_string(&path).expect("a readable source file");
                 for (number, line) in text.lines().enumerate() {
                     for segment in identifier_segments(line) {
-                        if EXCLUDED.contains(&segment.as_str()) {
+                        if excluded.contains(&segment.as_str()) {
                             occurrences.push(format!(
                                 "{}:{}: '{segment}'",
                                 path.display(),

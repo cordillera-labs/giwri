@@ -42,6 +42,18 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+// The store-shaped realization M2.3 §8 is measured over, shared with
+// `tests/network_conformance.rs` because it is a physical construction that
+// has to match Nix's shape in both suites or neither measurement means
+// anything. Declared with `#[path]` because an integration test is its own
+// crate root and `tests/support/` is not a test binary of its own.
+#[path = "support/store_realization.rs"]
+mod store_realization;
+
+use store_realization::{
+    C_LIBRARY_MEMBER, StoreClosure, dynamic_dependencies, member_at, reproduce,
+};
+
 /// The helper this test binary was built alongside, which is the artifact under
 /// test.
 const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
@@ -872,39 +884,9 @@ impl Realization {
     }
 }
 
-/// The absolute paths `program` is dynamically linked against, or `None` when
-/// this host cannot answer.
-fn dynamic_dependencies(program: &Path) -> Option<Vec<PathBuf>> {
-    let output = std::process::Command::new("ldd")
-        .arg(program)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut paths = Vec::new();
-    for line in text.lines() {
-        let candidate = line.rsplit(" => ").next().unwrap_or(line);
-        let candidate = candidate.split(" (").next().unwrap_or(candidate).trim();
-        let path = Path::new(candidate);
-        if path.is_absolute() && path.is_file() {
-            paths.push(path.to_path_buf());
-        }
-    }
-    (!paths.is_empty()).then_some(paths)
-}
-
-/// Reproduces one host file inside the realization at the same absolute path,
-/// with its mode, because a loader that is not executable is not a loader.
+/// Reproduces one host file inside the realization at the same absolute path.
 fn copy_into(root: &Path, held: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let target = root.join(held.strip_prefix("/").unwrap());
-    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-    std::fs::copy(held, &target).unwrap();
-    let mode = std::fs::metadata(held).unwrap().permissions().mode();
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+    reproduce(held, &root.join(held.strip_prefix("/").unwrap()));
 }
 
 /// The whole of §9's composition: the realization's userspace, the declared
@@ -1151,5 +1133,317 @@ fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_withou
                     && *step == SetupStep::RuntimeProjection
         ),
         "a realization that cannot be projected is a named staging failure: {error}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// M2.3 §8 — a realization that is not a root filesystem, projected member by
+// member at the absolute paths its own contents were built to look for
+// ---------------------------------------------------------------------------
+
+/// A materialized Nix-shaped realization: a store holding several immutable
+/// members, of which a stated closure is only some.
+///
+/// [`StoreClosure`] is the construction — this host's `/bin/sh` in the
+/// executable member, the loader and libraries it needs in
+/// [`C_LIBRARY_MEMBER`], each seen at its own native absolute path. What §8
+/// adds here is the third member: it sits on the same store, is part of no
+/// closure this Waking resolved, and is what makes "unrelated store paths are
+/// absent" something a test can observe rather than assume.
+struct StoreRealization {
+    closure: StoreClosure,
+}
+
+/// The member holding the executable this specimen's payload is.
+const EXECUTABLE_MEMBER: &str = "8vq5r0k7m3n1p9s6-shell-0.5.12";
+
+/// The member on the store that no closure names.
+const UNRELATED_MEMBER: &str = "z9q8w7e6r5t4y3u2-unrelated-package-1.0";
+
+impl StoreRealization {
+    /// The realization, or `None` with a printed reason when this host cannot
+    /// say what its own shell is dynamically linked against.
+    fn assemble(criterion: &str) -> Option<Self> {
+        let closure = StoreClosure::assembled(criterion, Path::new("/bin/sh"))?;
+        closure.place(
+            &Path::new(EXECUTABLE_MEMBER).join("bin"),
+            Path::new("/bin/sh"),
+        );
+        // On the store, in the closure of nothing this Waking resolved.
+        closure.write(
+            &Path::new(UNRELATED_MEMBER).join("marker"),
+            b"another package on this executor's store\n",
+        );
+        Some(Self { closure })
+    }
+
+    /// Where this executor holds the store.
+    fn held(&self) -> &Path {
+        self.closure.held()
+    }
+
+    /// The stated runtime closure, projected read-only member by member.
+    fn projections(&self) -> Vec<RuntimeProjection> {
+        self.closure
+            .projections(&[C_LIBRARY_MEMBER, EXECUTABLE_MEMBER])
+    }
+
+    /// The command that starts the payload: one member's loader, told to find
+    /// its libraries in that member, running another member's executable.
+    fn command(&self, script: &str) -> Vec<String> {
+        self.closure.command(
+            &member_at(EXECUTABLE_MEMBER).join("bin").join("sh"),
+            &["-c", script],
+        )
+    }
+}
+
+/// The whole of §8's composition for a store-shaped realization: the closure,
+/// member by member, read-only, at its native absolute paths; GIWRI's own
+/// facilities; the declared view; and nothing else. No host scope is granted —
+/// the payload's loader, its libraries, and its shell either come out of the
+/// projected closure or the payload never starts.
+fn realized_from_store(
+    fixture: &Fixture,
+    realization: &StoreRealization,
+    script: &str,
+) -> SandboxSpec {
+    SandboxSpec::new(
+        fixture.at("root"),
+        realization.command(script),
+        Duration::from_secs(30),
+    )
+    .projecting(realization.projections())
+    .granting(vec![
+        ScopeGrant::new(
+            ViewPath::new("/in").unwrap(),
+            fixture.at("in"),
+            Writability::ReadOnly,
+        ),
+        ScopeGrant::new(
+            ViewPath::new("/out").unwrap(),
+            fixture.at("out"),
+            Writability::Writable,
+        ),
+    ])
+    .routing(
+        OutputRouting::File(fixture.at("stdout")),
+        OutputRouting::File(fixture.at("stderr")),
+    )
+}
+
+/// §8's first acceptance case, and the one this whole milestone turns on: an
+/// ordinary dynamically linked executable runs from a realization that has no
+/// root filesystem at all, resolving its loader and its libraries across two
+/// store members at the exact absolute paths those members are named by.
+///
+/// That the payload exits at all is the measurement. Nothing was mounted at
+/// `/`, no host `/lib64` was granted, and the loader named on the command line
+/// is a `/nix/store/…` path that exists only because the closure was projected
+/// there. The rest of the assertions say what else is true while that is true:
+/// `/nix/store` holds exactly the closure and nothing else, the members are
+/// read-only, and the skeleton directory the members resolve through is
+/// unwritable — not by a rule invented for it, but because Landlock grants
+/// write authority over nothing but the facilities and the declared writable
+/// scopes.
+#[test]
+fn a_dynamically_linked_payload_resolves_across_store_members_at_their_native_paths() {
+    let Some(sandbox) = kernel_sandbox("m2.3 store projection") else {
+        return;
+    };
+    let Some(realization) = StoreRealization::assemble("m2.3 store projection") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let member = member_at(EXECUTABLE_MEMBER);
+
+    let spec = realized_from_store(
+        &fixture,
+        &realization,
+        &format!(
+            "for entry in /*; do echo \"root $entry\"; done; \
+             for entry in /nix/store/*; do echo \"member $entry\"; done; \
+             test -x {member}/bin/sh && echo 'the executable is where it says it is'; \
+             echo tampered > {member}/bin/sh || echo 'edit refused'; \
+             echo added > {member}/added || echo 'create refused'; \
+             echo added > /nix/store/added || echo 'skeleton refused'; \
+             echo added > /nix/added || echo 'skeleton parent refused'; \
+             exit 0",
+            member = member.display()
+        ),
+    );
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "the payload never started: {}",
+        fixture.complained()
+    );
+
+    let said = fixture.said();
+    let roots: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("root "))
+        .collect();
+    assert_eq!(
+        roots,
+        ["/dev", "/in", "/nix", "/out", "/proc", "/tmp"],
+        "the root holds the store's skeleton, the facilities, and the declared view: {said}"
+    );
+    let members: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("member "))
+        .collect();
+    assert_eq!(
+        members,
+        [
+            member_at(EXECUTABLE_MEMBER).to_str().unwrap(),
+            member_at(C_LIBRARY_MEMBER).to_str().unwrap(),
+        ],
+        "the store holds exactly the projected closure: {said}"
+    );
+    assert!(
+        said.contains("the executable is where it says it is"),
+        "{said}"
+    );
+    for refusal in [
+        "edit refused",
+        "create refused",
+        "skeleton refused",
+        "skeleton parent refused",
+    ] {
+        assert!(said.contains(refusal), "{refusal} was not: {said}");
+    }
+
+    // And the engine-private store this executor shares between Wakings is
+    // byte-for-byte what it was.
+    assert!(
+        realization
+            .held()
+            .join(EXECUTABLE_MEMBER)
+            .join("bin")
+            .join("sh")
+            .metadata()
+            .unwrap()
+            .len()
+            > 0
+    );
+    assert!(
+        !realization
+            .held()
+            .join(EXECUTABLE_MEMBER)
+            .join("added")
+            .exists(),
+        "a payload added to the shared store"
+    );
+}
+
+/// §8's second acceptance case: what the payload cannot see.
+///
+/// Two absences, and they are different claims. There is no host userspace —
+/// no `/usr`, no `/bin`, no `/lib64`, no `/etc` — which is the same law M2.2
+/// measured with a rootfs-shaped realization, restated for a realization that
+/// never had a root filesystem to begin with. And there is no unrelated store
+/// path: a package sitting on this executor's own store, beside the closure
+/// members and readable by the engine, is not in the closure and therefore is
+/// not there. The host-side assertion at the end is what keeps that from
+/// passing because the fixture forgot to create it.
+#[test]
+fn unrelated_store_paths_and_host_userspace_are_absent_from_the_private_root() {
+    let Some(sandbox) = kernel_sandbox("m2.3 store invisibility") else {
+        return;
+    };
+    let Some(realization) = StoreRealization::assemble("m2.3 store invisibility") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let unrelated = member_at(UNRELATED_MEMBER);
+    let spec = realized_from_store(
+        &fixture,
+        &realization,
+        &format!(
+            "for path in /usr /bin /sbin /lib /lib64 /etc /home /root /var {unrelated} \
+             {unrelated}/marker; do \
+             test -e \"$path\" && echo \"REACHED $path\"; done; \
+             echo 'the payload looked'; exit 0",
+            unrelated = unrelated.display()
+        ),
+    );
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "the payload never started: {}",
+        fixture.complained()
+    );
+
+    let said = fixture.said();
+    assert!(said.contains("the payload looked"), "{said}");
+    assert!(
+        !said.contains("REACHED"),
+        "the payload reached something the closure never named: {said}"
+    );
+    assert!(
+        realization
+            .held()
+            .join(UNRELATED_MEMBER)
+            .join("marker")
+            .is_file(),
+        "the unrelated package really is on this executor's store, so its absence \
+         inside the sandbox is a projection decision rather than a fixture omission"
+    );
+}
+
+/// §8's last two acceptance clauses: ordinary workflow state is exactly as
+/// writable as it was, and the Runtime's projections contribute nothing that
+/// could be harvested.
+///
+/// The second half is structural rather than filtered — harvest walks the
+/// execution view's persistence-eligible scopes, and a Runtime projection is
+/// not a scope and has no harvest root, which
+/// `giwri_exec::hermetic_store_conformance` pins at the composition seam. What
+/// a kernel can add is the physical fact underneath it: the projected closure
+/// produces no writable state at all, so there is nothing there for any later
+/// policy to have to exclude. What the declared view holds afterwards is what
+/// the payload put in it.
+#[test]
+fn workflow_state_stays_writable_over_a_projected_closure_that_leaves_nothing_to_harvest() {
+    let Some(sandbox) = kernel_sandbox("m2.3 workflow state over a store") else {
+        return;
+    };
+    let Some(realization) = StoreRealization::assemble("m2.3 workflow state over a store") else {
+        return;
+    };
+    let fixture = Fixture::new();
+
+    let spec = realized_from_store(
+        &fixture,
+        &realization,
+        "read declared < /in/input.txt; echo \"read $declared\"; \
+         echo written > /out/made.txt && echo 'wrote'; \
+         echo edited > /in/input.txt || echo 'the read scope is still read-only'; \
+         exit 0",
+    );
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "the payload never started: {}",
+        fixture.complained()
+    );
+
+    let said = fixture.said();
+    assert!(said.contains("read declared"), "{said}");
+    assert!(said.contains("wrote"), "{said}");
+    assert!(
+        said.contains("the read scope is still read-only"),
+        "a projected closure did not change what a read scope grants: {said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("out").join("made.txt")).unwrap(),
+        "written\n",
+        "the harvestable scope holds what the payload wrote, over a store-shaped realization"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("in").join("input.txt")).unwrap(),
+        "declared\n"
     );
 }

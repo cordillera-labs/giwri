@@ -488,7 +488,7 @@ fn registry_credentials_configured_for_resolution_never_reach_any_surface() {
     // Every durable byte this specimen wrote: the `RuntimeResolution` and
     // `RuntimeResolutionResult` records, and the Waking-domain admission the
     // secret authority required.
-    scan_tree(&root.path().join("content"), &scan);
+    crate::durable_scan::scan_durable_tree(&root.path().join("content"), &scan);
 
     // The rendered forms of every value the composition holds: the
     // specification a payload would run under, and the process it is told.
@@ -504,23 +504,6 @@ fn registry_credentials_configured_for_resolution_never_reach_any_surface() {
         "the composed secret delivery",
         format!("{:?}", spec.secrets()).as_bytes(),
     );
-}
-
-/// Applies `scan` to the bytes of every file beneath `root`, exactly as
-/// `crate::secret_resolution`'s own R5 scan does: a durable claim is checked
-/// against what actually reached the filesystem.
-fn scan_tree(root: &Path, scan: &impl Fn(&str, &[u8])) {
-    for entry in std::fs::read_dir(root).expect("a readable directory") {
-        let path = entry.expect("a readable entry").path();
-        if path.is_dir() {
-            scan_tree(&path, scan);
-        } else {
-            scan(
-                &format!("the durable file {}", path.display()),
-                &std::fs::read(&path).expect("a readable file"),
-            );
-        }
-    }
 }
 
 /// Every actual ambient-host-credential usage pattern found in the OCI

@@ -298,6 +298,35 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // A second provider tag under that same `source` moves the Ritual surface:
+    // `source = { nix = "<installable>" }` (Milestone 2.3 N1) joins the `oci`
+    // tag the row above admitted, and joining it is all it does — the outer
+    // table, the `oci` tag, and every Runtime that declares neither are
+    // untouched. So it is again a backward-compatible addition and the
+    // authored constant advances by patch. A Runtime declaring no `nix` tag
+    // records exactly the members it recorded before this row, and the overlay
+    // and project surfaces are untouched, so both versions deliberately stay
+    // where they were.
+    (
+        "0.2.4",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 2,
+                patch: 4,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+            },
+        },
+    ),
     // Boundary Summons replace path-shaped `effect` bindings with explicit
     // engine-side Capture/Publish transitions. This is a breaking Ritual-only
     // surface change, so the pre-1.0 authored minor advances while the project
@@ -822,6 +851,26 @@ mod tests {
                     }
                 ),
                 (
+                    "0.2.4",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 2,
+                            patch: 4
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 1,
+                            patch: 0
+                        },
+                    }
+                ),
+                (
                     "0.3.0",
                     DomainSchemas {
                         ritual: SchemaVersion {
@@ -849,10 +898,11 @@ mod tests {
         // two domains and leaves the third where it was, the second moves only
         // the Ritual surface and leaves both others where they were, and the
         // third — the R4 `env` addition — fourth — the R5 `secrets`
-        // addition — and fifth — the Milestone 2.2 O1 `source` addition — do
-        // the same.
-        assert_eq!(SCHEMA_TABLE.len(), 7);
-        let (first, second, third, fourth, fifth, sixth, seventh) = (
+        // addition — fifth — the Milestone 2.2 O1 `source` addition — and
+        // sixth — the Milestone 2.3 N1 second provider tag — do the same, and
+        // the seventh — boundary Summons — moves only the Ritual surface.
+        assert_eq!(SCHEMA_TABLE.len(), 8);
+        let (first, second, third, fourth, fifth, sixth, seventh, eighth) = (
             SCHEMA_TABLE[0].1,
             SCHEMA_TABLE[1].1,
             SCHEMA_TABLE[2].1,
@@ -860,6 +910,7 @@ mod tests {
             SCHEMA_TABLE[4].1,
             SCHEMA_TABLE[5].1,
             SCHEMA_TABLE[6].1,
+            SCHEMA_TABLE[7].1,
         );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
@@ -905,11 +956,20 @@ mod tests {
         );
         assert_ne!(
             sixth.ritual, seventh.ritual,
-            "Boundary Summons move only the Ritual surface"
+            "a second provider tag under that same source moves the Ritual surface"
         );
         assert_eq!(
             (sixth.fault_overlay, sixth.project),
             (seventh.fault_overlay, seventh.project),
+            "and, again, moves neither of the domains it does not touch"
+        );
+        assert_ne!(
+            seventh.ritual, eighth.ritual,
+            "boundary Summons move the Ritual surface"
+        );
+        assert_eq!(
+            (seventh.fault_overlay, seventh.project),
+            (eighth.fault_overlay, eighth.project),
             "and preserve the overlay and project domain versions"
         );
         assert_eq!(
@@ -973,7 +1033,7 @@ mod tests {
             SCHEMA_TABLE.iter().any(|(version, _)| *version == "0.0.1"),
             "the precondition of the next assertion: history retains the row"
         );
-        for version in ["0.0.0", "0.0.1", "0.0.2", "0.2.2", "1.0.0"] {
+        for version in ["0.0.0", "0.0.1", "0.0.2", "0.2.2", "0.2.3", "1.0.0"] {
             let rejected = RitualDocument::parse(&authored(version)).err().unwrap();
             assert_eq!(
                 (version, rejected.kind()),

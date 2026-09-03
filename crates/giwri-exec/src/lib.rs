@@ -228,6 +228,14 @@ mod hermetic_blob_cache;
 mod hermetic_provider;
 #[cfg(target_os = "linux")]
 mod hermetic_resolution;
+// The second provider adapter's interior: where its composed command-line
+// tooling is found and invoked, and what one authored source becomes when it
+// is. Named for the immutable store the ecosystem realizes into rather than
+// for the ecosystem, because the module list is generic executor surface.
+#[cfg(target_os = "linux")]
+mod hermetic_store_resolution;
+#[cfg(target_os = "linux")]
+mod hermetic_store_tooling;
 #[cfg(target_os = "linux")]
 mod waking;
 
@@ -240,8 +248,30 @@ mod hermetic_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_registry_fixture;
 
+// The scripted tooling the second provider adapter's tests answer from, and
+// the M2.3 N2 laws measured through it. Both are named in
+// `runtime_realization`'s exemption allowlist for the same reason the OCI
+// pair are.
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_store_conformance;
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_store_fixture;
+
+// The M2.3 N5 proof: one generic driver, both real adapters, and the laws that
+// keep the two ecosystems apart. It names both deliberately, for the same
+// reason `hermetic_provider` does, and is named in `runtime_realization`'s
+// exemption allowlist accordingly.
+#[cfg(all(test, target_os = "linux"))]
+mod provider_neutrality_conformance;
+
 #[cfg(test)]
 mod dataflow_fixture;
+
+// The one walk every "no durable byte holds this" claim in this crate reads
+// its evidence through, so the guard against a scan that read nothing is
+// stated once rather than remembered four times.
+#[cfg(test)]
+mod durable_scan;
 
 #[cfg(test)]
 mod runtime_fixture;
@@ -257,6 +287,13 @@ mod runtime_conformance;
 // allowlist) rather than after the provider ecosystem it exercises.
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_least_authority_conformance;
+
+// The M2.3 N6 counterpart: the same separation over Nix-sourced Runtimes, plus
+// the containment law that is Nix's own — a cache credential the engine's `nix`
+// child really read reaches no payload surface. Named beside the store
+// adapter's own interior (`runtime_realization`'s exemption allowlist).
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_store_least_authority_conformance;
 
 pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,

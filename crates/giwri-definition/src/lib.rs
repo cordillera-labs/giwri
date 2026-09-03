@@ -77,8 +77,8 @@ pub use ritual::{
 };
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use runtime_source::{
-    OciDigest, OciImmutability, OciReference, OciReferenceError, OciRuntimeSource, OciTag,
-    RuntimeSource,
+    NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
+    OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,
 };
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,

@@ -168,6 +168,22 @@ The platform-manifest digest is not a byte-for-byte digest of an extracted root 
 **Migration path:**
 Add an executor-local derived tree-integrity digest/manifest, verified immutable-filesystem mechanism, or a provider/cache implementation whose published realization is mechanically immutable. A shared cache may use copy-on-write snapshots or a content-addressed extracted-tree representation. This hardening verifies physical materialization only: it must **not** replace the provider-native OCI platform-manifest identity recorded in `RuntimeResolutionResult`, and it must not change the per-Waking provenance model.
 
+## Nix Held Roots: One Root per Authoritative Realization, Never Released → Result-Lifetime Root Reclamation
+
+**Current approach:**
+The Nix provider builds every realization with `--out-link` into engine-private storage, at a path keyed by the durable operation that authorized it. Nix registers that link as an indirect garbage-collection root, so the realized output and its whole runtime closure survive `nix-collect-garbage` for as long as the engine keeps the link. Nothing releases a link in V1.
+
+**Why this was chosen:**
+An unrooted realization is one the host may collect between the invocations that record it and the projection that uses it, which turns a successful build into a `nix_closure_unstated` refusal or hands a Waking a closure member that is no longer there. Rooting is the only mechanism Nix offers for saying "not this one", and preservation-first is the same stance the rest of GIWRI takes toward what its history explains. A root is one symlink; what it retains is store space Nix would otherwise have reclaimed.
+
+**Trigger conditions:**
+- Store growth on an executor is dominated by closures no live result still names — measured as the difference between what `nix-store --gc --print-dead` would reclaim with the engine's roots present and with them absent.
+- The count of engine-held links on one executor reaches a scale where enumerating or auditing them is itself awkward (order 10^5).
+- An executor is shared, so one project's held roots hold store space another project's work needs.
+
+**Migration path:**
+Release a held root exactly when the durable `RuntimeResolutionResult` it belongs to is reclaimed — which is retention, residency, and Cremation, none of which V1 answers (`DEFERRED.md`, "Release of engine-held Nix garbage-collection roots"). The invariant that must survive: a root is dropped only after the result naming that output is, so no retained history ever names a store path the host is free to collect. Never released on a timer, on a count, or on the mere absence of a recent Waking — a result explains every Waking that used it, and those outlive the last one.
+
 ---
 
 ## General rule for future entries

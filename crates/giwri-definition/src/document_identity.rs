@@ -353,8 +353,8 @@ mod tests {
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
     ///
-    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, and `0.3.0` bumps were
-    /// such decisions, and
+    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, `0.2.3`, `0.2.4`, and
+    /// `0.3.0` bumps were such decisions, and
     /// their shape is visible here: the definition text changed each time (the
     /// document declares a new constant) and the normalized Ritual changed
     /// each time (its row moved the `ritual` domain version, which is inside

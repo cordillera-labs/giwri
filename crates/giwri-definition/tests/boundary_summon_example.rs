@@ -13,7 +13,10 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
     let summons = &document.ritual.summons;
 
     let build = &summons[&name("build-report")];
-    assert!(build.boundary.is_none(), "ordinary work remains a command Summon");
+    assert!(
+        build.boundary.is_none(),
+        "ordinary work remains a command Summon"
+    );
     assert_eq!(build.inputs.len(), 1);
     assert_eq!(
         build.inputs[0].source.slot_ref().to_string(),
@@ -33,10 +36,16 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
     assert_eq!(reobserve.slots[&name("snapshot")].kind, SlotKind::Tree);
 
     let vigil = &summons[&name("vigil-report")];
-    assert!(vigil.boundary.is_none(), "the Vigil remains ordinary graph work");
+    assert!(
+        vigil.boundary.is_none(),
+        "the Vigil remains ordinary graph work"
+    );
     assert_eq!(vigil.after, vec![name("reobserve-source")]);
     assert_eq!(vigil.inputs.len(), 1);
-    assert_eq!(vigil.inputs[0].source.slot_ref().to_string(), "build-report.report");
+    assert_eq!(
+        vigil.inputs[0].source.slot_ref().to_string(),
+        "build-report.report"
+    );
 
     let publish = &summons[&name("publish-report")];
     let Some(BoundarySummon::Publish(boundary)) = publish.boundary.as_ref() else {
@@ -45,6 +54,12 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
     assert_eq!(boundary.from.to_string(), "build-report.report");
     assert_eq!(boundary.destination.to_authored(), "published/report.txt");
     assert_eq!(publish.after, vec![name("vigil-report")]);
-    assert!(publish.slots.is_empty(), "Publish is a no-value-slot dataflow sink");
-    assert!(publish.command.is_empty(), "Publish launches no command payload");
+    assert!(
+        publish.slots.is_empty(),
+        "Publish is a no-value-slot dataflow sink"
+    );
+    assert!(
+        publish.command.is_empty(),
+        "Publish launches no command payload"
+    );
 }

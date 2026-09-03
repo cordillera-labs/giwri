@@ -469,7 +469,7 @@ pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> Canonica
         .collect();
     push_unless_empty(&mut members, "secret", canonical_set(secrets));
     // `source` is execution-relevant and non-secret (Milestone 2.2 O1): which
-    // provider realizes this Runtime, and that provider's own reference, is
+    // provider realizes this Runtime, and that provider's own source value, is
     // exactly the kind of environment-contract fact `capabilities`, `env`,
     // and `secrets` already are. Absence is absence, matching every other
     // omitted member this record digests.
@@ -479,6 +479,19 @@ pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> Canonica
     CanonicalJson::object_of_distinct_members(members)
 }
 
+/// One declared `source`, recorded under the provider tag it was authored
+/// with.
+///
+/// Each provider's member is that provider's own vocabulary and nothing else:
+/// the record never states a shape both providers share, because they share
+/// none. An OCI reference decomposes into the components this crate parsed it
+/// into; a Nix installable is one preserved string, because that is the whole
+/// of what the authored surface holds (`crate::runtime_source`, module doc).
+/// The tag is therefore load-bearing rather than decorative — two Runtimes
+/// whose sources differ only in which tag they were authored under record
+/// different bytes and so have different identities, which is the answer
+/// Milestone 2.3 needs: an OCI userspace and a Nix closure are two execution
+/// environments, never two spellings of one.
 fn runtime_source_record(source: &crate::runtime_source::RuntimeSource) -> CanonicalJson {
     match source {
         crate::runtime_source::RuntimeSource::Oci(oci) => {
@@ -496,6 +509,12 @@ fn runtime_source_record(source: &crate::runtime_source::RuntimeSource) -> Canon
             CanonicalJson::object_of_distinct_members(vec![member(
                 "oci",
                 CanonicalJson::object_of_distinct_members(members),
+            )])
+        }
+        crate::runtime_source::RuntimeSource::Nix(nix) => {
+            CanonicalJson::object_of_distinct_members(vec![member(
+                "nix",
+                CanonicalJson::string(nix.installable()),
             )])
         }
     }
@@ -919,7 +938,9 @@ mod tests {
     /// therefore deliberately changes every normalized-Ritual identity.
     ///
     /// The overlay bytes below are the byte-identity claim itself: they are the
-    /// same literal this test pinned before the Runtime bump, unedited.
+    /// same literal this test pinned before the Runtime bump, before the
+    /// second provider tag joined `source`, and before boundary Summons moved
+    /// the Ritual surface, unedited across all three.
     #[test]
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use crate::document::SCHEMA_VERSION;
@@ -1032,6 +1053,52 @@ mod tests {
         assert!(
             !empty.contains("secret"),
             "an empty requirement list is an absent collection like every other: {empty}"
+        );
+    }
+
+    /// A declared `source` records the provider tag it was authored under and
+    /// that provider's own vocabulary beneath it. The two tags share no shape,
+    /// and nothing here invents one for them: an OCI reference is recorded as
+    /// the components this crate parsed it into, and a Nix installable as the
+    /// one string the authored surface holds.
+    #[test]
+    fn a_runtime_source_records_its_provider_tag_and_that_provider_vocabulary() {
+        let sourced = |declaration: &str| {
+            ritual_record(&format!(
+                concat!(
+                    "giwri_schema = \"0.3.0\"\n",
+                    "[ritual]\n",
+                    "default-runtime = \"local\"\n",
+                    "name = \"minimal\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.runtime.local]\n",
+                    "source = {{ {declaration} }}\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                declaration = declaration
+            ))
+        };
+
+        let digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let oci = sourced(&format!("oci = \"example.test/base:v1@{digest}\""));
+        assert!(
+            oci.contains(&format!(
+                r#""source":{{"oci":{{"digest":"{digest}","repository":"example.test/base","tag":"v1"}}}}"#
+            )),
+            "{oci}"
+        );
+
+        let nix = sourced("nix = \"./runtime#offline\"");
+        assert!(
+            nix.contains(r#""source":{"nix":"./runtime#offline"}"#),
+            "the installable is preserved exactly, undecomposed: {nix}"
+        );
+
+        assert_eq!(
+            ritual_record(MINIMAL).matches("source").count(),
+            0,
+            "a Runtime declaring no source records no member for one"
         );
     }
 

@@ -1,6 +1,6 @@
 # Execution sandbox isolation
 
-**Status:** **normative.** The isolation contract below is frozen. The Linux mechanism is implemented in `crates/giwri-sandbox` (M2 slice S12); it was selected by the bounded S11 spike, whose measured evidence is recorded in [`../agent-plans/2026-08-27-m2-sandbox-spike-report.md`](../agent-plans/2026-08-27-m2-sandbox-spike-report.md). Milestone 2.1 added the ephemeral secret facility and moved the helper protocol to version 2; Milestone 2.2 added Runtime-realization projection as a version-2 request field and measured the network model against a real hermetic realization. Neither reopened the frozen behaviour.  
+**Status:** **normative.** The isolation contract below is frozen. The Linux mechanism is implemented in `crates/giwri-sandbox` (M2 slice S12); it was selected by the bounded S11 spike, whose measured evidence is recorded in [`../agent-plans/2026-08-27-m2-sandbox-spike-report.md`](../agent-plans/2026-08-27-m2-sandbox-spike-report.md). Milestone 2.1 added the ephemeral secret facility and moved the helper protocol to version 2; Milestone 2.2 added Runtime-realization projection as a version-2 request field and measured the network model against a real hermetic realization; Milestone 2.3 measured the same projection field carrying a package-store closure, member by member, and added no mechanism to do it. None of the three reopened the frozen behaviour.  
 **Scope:** kernel-level process isolation for Waking execution; the frozen behaviour, the selected mechanism, and the boundary between them  
 **Non-goals:** choosing exact seccomp allowlists, designing GPU/accelerator partitioning, macOS-native isolation, remote execution sandboxing, or duplicating the execution-view materialization model frozen in [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md)
 
@@ -150,7 +150,17 @@ top-level entries — `/bin`, `/etc`, `/lib`, `/usr` — each bound read-only, w
 top-level symlink reproduced *as a symlink* rather than bound, since `mount(2)`
 resolves its arguments and would attach whatever the link names. A provider whose
 userspace is not root-filesystem-shaped states its own targets and they are bound
-where it said. A realization that projects nothing — the bootstrap one, whose
+where it said. A package-store provider states one projection per member of the
+closure it realized, each at the member's own absolute path, because that is
+where every binary in that closure was built to look for its neighbours; the
+store directory itself is never a target, since binding it would carry every
+unrelated package on the executor into every Waking. The intermediate
+directories such members resolve through — `/nix/store` for a closure of
+`/nix/store/…` paths — are created as ordinary directories in the private
+root's own tmpfs while the mount points are made, and are unwritable for the
+same reason the rest of the private root is: the Landlock ruleset grants write
+authority over GIWRI's own facilities and the declared writable scopes and over
+nothing else. A realization that projects nothing — the bootstrap one, whose
 userspace is ambient host state — yields the specification the sandbox has always
 been given.
 
@@ -247,8 +257,9 @@ the realization's projected userspace, the materialized filesystem scopes, and
 GIWRI's own `/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among the
 facilities GIWRI reserves, so there is no path by which GIWRI could supply one. A
 Waking that needs to resolve names or validate certificates gets those facilities
-from provider-supplied userspace — which is exactly the M2.2 law that the OCI
-provider supplies executable userspace and GIWRI supplies authority.
+from provider-supplied userspace — which is exactly the law Milestone 2.2
+landed and Milestone 2.3 measured again against a second ecosystem: the provider
+supplies executable userspace and GIWRI supplies authority.
 
 The practical reading for an author: a Runtime whose image ships no CA bundle
 will fail TLS verification inside the sandbox even with `network` granted, and
@@ -277,6 +288,24 @@ from the projected userspace; a resolver of GIWRI's own could not strengthen it,
 because `resolv.conf` names a server only on port 53, which an unprivileged test
 process cannot bind. A specimen that resolves over a socket it owns waits on the
 graduated network grant.
+
+**A store-shaped realization supplies no resolver at all today**, and the law
+above is why. Milestone 2.3 measured it in the same file's store-shaped cases
+(`a_store_shaped_realization_supplies_no_ambient_name_resolution`) against a real
+kernel: a payload running from a projected Nix closure, with `network` granted
+and the endpoint listening, reaches that endpoint by address and completes a TLS
+exchange against an anchor held in one of its own projected store members — and
+cannot resolve a name. `getaddrinfo` answers `Temporary failure in name
+resolution`, and the private root's `/etc` is empty. A closure is store paths at
+their native absolute locations and carries no `/etc`, while libc reads
+`/etc/nsswitch.conf`, `/etc/hosts`, and `/etc/resolv.conf` at compiled-in
+absolute paths that no store path can be. Manufacturing an `/etc` for the
+payload would be the synthetic root filesystem that provider deliberately does
+not build, and copying this host's is precisely what the law above forbids. So
+nothing here claims a Nix-backed payload resolves names: it reaches endpoints by
+address, or resolves by a means of its own that does not go through NSS.
+`DEFERRED.md` carries the provider-supplied resolver facility and what each
+candidate for it would cost.
 
 ### Availability is established by launching, and unavailability is refusal
 
