@@ -501,7 +501,7 @@ A Publish boundary Summon has no value slots: it is a dataflow sink. It may stil
 
 ## 13. Publication modes
 
-The architecture defines safe/create-only, merge, and force as semantic publication modes. The initial `0.3.0` **boundary-Summon authored surface exposes only safe/create-only Publish and therefore has no `mode` key**. Merge/force remain standalone/future semantics and may join the Ritual surface additively once implemented rather than being accepted as knowingly unexecutable authoring.
+The architecture defines safe/create-only, merge, and force as semantic publication modes. All three are implemented. The `0.3.0` **boundary-Summon authored surface exposes only safe/create-only Publish and therefore has no `mode` key**: merge and force are standalone operations (`giwri publish <ref> --to <path> --mode {merge|force} [--base <ref>]`) and may join the Ritual surface additively rather than being accepted as knowingly unexecutable authoring.
 
 ### 13.1 Safe/create-only Publish
 
@@ -545,6 +545,21 @@ three-way merge(R0, R17, RW)
 
 The exact file-level merge implementation is not frozen. It may delegate to mature tooling where appropriate. What is frozen is that merge computation happens against preserved immutable operands, the merged result becomes immutable GIWRI state **before** external mutation, and the graph author is not responsible for wiring a Capture predecessor to make this safe.
 
+The V1 algorithm is **whole-file three-way resolution**, and the base `R0` is **explicit and required** — never inferred, because a merge run against a guessed common ancestor is a merge nobody authorized. Per path, over the three operands and nothing else:
+
+| target vs destination | target vs base | destination vs base | result |
+| --- | --- | --- | --- |
+| equal | — | — | nothing to do |
+| differ | equal | — | the destination's own change stands |
+| differ | differ | equal | the target's change lands |
+| differ | differ | differ | **conflict** |
+
+A kind disagreement (a file where a directory is needed, a symlink where a file is) falls out of the same comparison. A resolution that would place a leaf where another resolved path needs a parent directory is not a state a filesystem can hold, and conflicts at the path underneath.
+
+Intra-file merging is **open**: V1 does not reconcile inside a file, so a file both sides changed to different content is a conflict rather than a hunk-wise reconciliation. A conflict mutates nothing — the destination is exactly as it was found, and all three operands are preserved.
+
+The merged result `R18` is preserved before the first destination byte moves, so it exists whatever becomes of the mutation that follows (§16).
+
 ### 13.3 Force Publish
 
 Force Publish explicitly bypasses reconciliation and applies the selected immutable state over conflicting managed destination state.
@@ -568,7 +583,9 @@ internal Capture/preserve RW / record Capture
 apply R17 to managed destination state
 ```
 
-A user may later Publish `RW` again if the forced choice was wrong.
+A user may later Publish `RW` again if the forced choice was wrong. The `PublishAttempt` names `RW` in its `preserved_pre_state` member, so the state that undoes a forced choice is recorded rather than reconstructed.
+
+Force's deletion authority is `--base` and nothing else (§14). Without one, force replaces conflicting managed paths and deletes **nothing**: there is no recorded statement that any path was managed and is now gone, so inferring a deletion would be inventing one. With one, the managed transition set is the base's paths together with the target's.
 
 Future merge/force Publish remains engine-side and therefore does not itself reopen Waking filesystem authority or Waking supplementary-group/credential provenance.
 
@@ -608,7 +625,7 @@ For a Publish mode that can overwrite or delete existing state, the semantic pro
 2. destination pre-state is captured/preserved **inside the Publish transition**;
 3. any novel displaced bytes become recoverable immutable content before GIWRI destroys the live reference to them;
 4. replacement is prepared/applied;
-5. resulting managed projection is verified where practical;
+5. resulting managed projection is verified where practical — the implementation re-observes every managed path through the descriptors the apply held and compares kind, executable bit, and content against what was intended, so a node something else changed between the rename and the verification is caught rather than reported as published;
 6. Publish outcome/progress is recorded as provenance.
 
 Safe/create-only Publish is intentionally outside steps 2–3 because it never overwrites or deletes existing state: collision is refusal before the colliding state is mutated, so there is no displaced pre-state to preserve.

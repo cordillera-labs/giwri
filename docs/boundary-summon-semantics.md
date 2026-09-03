@@ -29,7 +29,7 @@ In particular, this document deliberately resolves these previously open or supe
 - The preservation-first destination-prestate requirement in `state-transition-and-dataflow-semantics.md` applies to Publish modes that may overwrite/delete state. Safe/create-only Publish has no displaced pre-state and therefore performs no ceremonial preservation Capture.
 - `authored-surface-schema.md` remains correct that `giwri.toml` is the single authority for project Capture boundaries and that `project.capture` is instance-initial immutable state. This document makes the consequences explicit: project `[capture]` is the **maximum grant**, explicit Capture Summons only refine it, and the initial Capture occurs at GraphInstance admission rather than first reference.
 - The generic terminal-disposition vocabulary is widened by the accepted boundary architecture with `publish_ambiguous`, scoped to Publish boundary Activations. This does **not** silently modify the frozen `GatherPopulation` schema-1 encoding: whether boundary Summons may be expansion templates must be settled before that independent record family can carry the new disposition.
-- Future merge/force Publish remains engine-side. It does not reopen Waking filesystem authority or Waking supplementary-group/credential provenance merely because Publish gains destructive modes.
+- Merge/force Publish remains engine-side. It does not reopen Waking filesystem authority or Waking supplementary-group/credential provenance merely because Publish gains destructive modes.
 
 This precedence rule is intentionally narrow: it reconciles only the Capture/Publish boundary decisions above and does not reopen unrelated graph, persistence, tree-codec, or Waking semantics in the referenced documents.
 
@@ -139,7 +139,7 @@ A Publish Summon applies one immutable value to a mutable project destination th
 publish = { from = "build.artifacts", destination = "dist/" }
 ```
 
-The `0.3.0` boundary-Summon surface initially exposes **safe/create-only Publish only**. There is no authored `mode` key while `safe` is the only executable mode. Future merge/force support may add an explicit mode field additively when those semantics are implemented rather than accepting Rituals that are known in advance to be unexecutable.
+The `0.3.0` boundary-Summon surface exposes **safe/create-only Publish only**. There is no authored `mode` key: merge and force are implemented as standalone CLI operations (`giwri publish --mode`), and an authored mode field may be added additively when the authoring, provenance, and disposition questions a destructive boundary Summon raises have their own answers. Until then a Ritual cannot express a mode the boundary would have to refuse.
 
 A Publish Summon:
 
@@ -214,18 +214,18 @@ Collision refusal is unchanged for a file source: an occupied destination is est
 
 ---
 
-## 7. Future merge/force Publish owns its preservation Capture
+## 7. Merge/force Publish owns its preservation
 
 The existing preservation-first law remains unchanged:
 
 > **GIWRI must not irreversibly overwrite or delete mutable state under its control until the exact displaced state is recoverable through recorded immutable GIWRI content or equivalent preservation staging that will be recorded before becoming disposable.**
 
-For future destructive Publish modes, this is an invariant of **Publish itself**, not an authored graph precondition that users must remember to wire.
+For the destructive Publish modes, this is an invariant of **Publish itself**, not an authored graph precondition that users must remember to wire.
 
 Conceptually:
 
 ```text
-future merge Publish
+merge Publish
     source immutable value
         |
     internal Capture of current destination
@@ -236,7 +236,7 @@ future merge Publish
         |
     mutate destination
 
-future force Publish
+force Publish
     source immutable value
         |
     internal Capture of displaced destination state
@@ -246,7 +246,11 @@ future force Publish
     mutate destination
 ```
 
-The preservation Capture is a real durable Capture observation and is causally associated with the `PublishAttempt`, but it is not an authored Capture Summon and does not create a graph value edge unless a future explicit interface deliberately exposes one.
+The preserved pre-state is real durable immutable GIWRI content and is causally associated with the `PublishAttempt`, but it is not an authored Capture Summon and does not create a graph value edge unless a future explicit interface deliberately exposes one.
+
+The **full Capture-observation form** of that preservation — a `CaptureRecord` with source-root evidence beside it — is scoped to a future authored boundary mode operating inside project Capture authority. A standalone destination-anchored preservation records **no `CaptureRecord`**: source-root evidence structurally carries project-configuration facts, and an arbitrary destination on somebody's filesystem has none, so recording one would be a false statement about where the content came from. What is recorded instead is the preserved pre-state tree in the CAS and a digested `preserved_pre_state` member on the `PublishAttempt` that names it — which is exactly what §15 of [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) asks for: the displaced state recoverable through recorded immutable GIWRI content.
+
+The preservation is also **grant-independent**. The project's authored `[capture]` boundary governs what a Capture of the *project* takes; it has no authority to make a file at somebody else's destination unrecoverable. Preservation is the data-loss law, and the data-loss law is absolute.
 
 If preservation cannot be completed, destructive mutation must not begin.
 
@@ -311,6 +315,6 @@ The architecture is satisfied when:
 - the initial boundary-Summon surface implements safe/create-only Publish without pre-state Capture;
 - collision refusal that made no external mutation is `execution_failed`;
 - uncertain partial external mutation is `publish_ambiguous` and is never automatically replayed as another Publish;
-- future merge/force Publish performs and records its own preservation Capture before destructive mutation rather than relying on an authored predecessor;
+- merge/force Publish performs and records its own preservation before destructive mutation rather than relying on an authored predecessor;
 - `.giwri` / `.git` and other reserved state cannot be Capture/Publish targets;
 - boundary operations are engine-side and do not create Waking host-filesystem authority or Waking credential provenance.

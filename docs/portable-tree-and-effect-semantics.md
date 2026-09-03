@@ -53,16 +53,18 @@ This is the same shape as safe Publish's all-or-nothing collision refusal (`stat
 
 ### 2.4 On mutation, codecs adjust only the bits their flags govern
 
-When Publish writes over an **existing** destination node — which only the deferred `--merge` and `--force` modes do; safe Publish never mutates — GIWRI owns exactly the access state its flags speak to, and the host owns everything else.
+When Publish writes over an **existing** destination node — which only the `--merge` and `--force` modes do; safe Publish never mutates — GIWRI owns exactly the access state its flags speak to, and the host owns everything else.
 
 - Host state that is **narrower than or equal to** what the flags require is preserved unchanged. A destination file at `0750` that receives a non-private executable update stays `0750`: the host has already declared a narrower audience, and GIWRI has no opinion about group and other bits.
 - Host state that **contradicts** a flag is corrected on the governed bits only. The same `0750` file receiving a non-executable update becomes `0640`; receiving a private update it becomes `0700`. The correction touches only the bits the flag names.
 - A flag's absence is a value, not a silence. "Not executable" clears owner-execute on a destination that has it; otherwise a stale `+x` would survive a Publish that deliberately removed it and the flag would stop meaning anything.
 - Ownership is never touched. The engine has no authority to change it, and a node it cannot write fails to write, which the attempt records.
 
-This law has an implementation consequence the merge and force designs must carry: preservation-first replacement (§15 of the state-transition document) will ordinarily create a new node and rename it into place, which loses the old node's access state. The codec must therefore read the existing state first, merge it with the flags under the rules above, and apply the result to the replacement before the rename. The same holds for an ACL-bearing filesystem: read, merge, re-apply.
+This law has an implementation consequence the merge and force designs carry: preservation-first replacement (§15 of the state-transition document) creates a new node and renames it into place, which would lose the old node's access state. The codec therefore reads the existing state first, merges it with the flags under the rules above, and applies the result to the replacement **before** the rename. The same holds for an ACL-bearing filesystem: read, merge, re-apply.
 
-`--merge` and `--force` remain engine-side Publish semantics. Their eventual implementation does **not** reopen the Waking host-filesystem boundary merely because they operate on existing external nodes.
+The V1 flag vocabulary is one bit — executable — so the arithmetic is: executable sets owner-execute and leaves group and other exactly as the host declared them; not-executable clears every execute bit, since an owner who may not execute a file above a group that may states nothing anybody meant. An existing **directory** is left as found: a tree records no flag about one. A **symbolic link** carries no access state to merge. A node this process may not read the mode of, or may not chmod, is a recorded refusal — never a `chown`.
+
+`--merge` and `--force` remain engine-side Publish semantics. Their implementation does **not** reopen the Waking host-filesystem boundary merely because they operate on existing external nodes.
 
 ## 3. The V1 flag set and its POSIX codec
 
