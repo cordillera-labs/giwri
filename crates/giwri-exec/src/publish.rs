@@ -93,6 +93,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 
 /// The mode a published ordinary file carries.
@@ -641,6 +642,7 @@ where
     let mut plan = Vec::new();
     plan_tree(content, source_tree, Path::new(""), &mut plan)?;
 
+    refuse_dot_segments(destination)?;
     let ancestors = required_directories(destination);
     let (anchor, anchored) = anchor_for(destination)
         .refused_at(destination)
@@ -749,6 +751,7 @@ where
     // because a bare file synthesizes no directories. That is what absorbs the
     // old separate `metadata(parent)` check-then-use — the descriptor this
     // descent ends on is the descriptor the creation writes through.
+    refuse_dot_segments(destination)?;
     let ancestors = required_directories(destination);
     let (anchor, anchored) = anchor_for(destination)
         .refused_at(destination)
@@ -907,6 +910,30 @@ fn require_available<P: PhysicalObjectStore>(
         digest.to_string(),
         StoreErrorKind::MissingContent,
     )))
+}
+
+/// Refuses a destination that spells a `.` or `..` segment.
+///
+/// The anchored walk resolves one component at a time against a held
+/// descriptor, and `..` asked of a descriptor means that directory's *parent*
+/// — a step that leaves the inspected chain and defeats the walk's
+/// no-re-resolution guarantee. A lexical `.` segment likewise makes the
+/// spelled path and the descended chain different statements about the same
+/// destination. Both are spelling questions, so both are refused before
+/// anything external is observed, and the refusal is recorded evidence-shaped
+/// like every other destination refusal.
+fn refuse_dot_segments(destination: &Path) -> Result<(), PublishFailure> {
+    let spelled = destination.as_os_str().as_bytes();
+    if spelled
+        .split(|byte| *byte == b'/')
+        .any(|segment| segment == b"." || segment == b"..")
+    {
+        return Err(PublishFailure::Destination(Refusal {
+            path: destination.to_path_buf(),
+            message: "destination spells a `.` or `..` segment".to_owned(),
+        }));
+    }
+    Ok(())
 }
 
 /// The destination root and every ancestor of it, outermost first.
@@ -1590,6 +1617,55 @@ mod tests {
                     && refusal.message().contains("not a directory")),
             "a non-directory parent is a destination failure: {error}"
         );
+    }
+
+    /// A destination spelling a `.` or `..` segment is refused before anything
+    /// external is observed: `..` asked of a held descriptor names that
+    /// directory's *parent*, so a component renamed mid-attempt could send the
+    /// walk outside the chain the pre-flight inspected.
+    #[test]
+    fn a_dot_or_dotdot_segment_in_the_destination_is_refused_unobserved() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let project = project();
+        let source = source(&store, project.path());
+        let workspace = TempDir::new().expect("a temporary workspace");
+        fs::create_dir(workspace.path().join("dir")).expect("the fixture directory");
+
+        for spelled in ["dir/../out", "./out", ".."] {
+            let destination = workspace.path().join(spelled);
+            let error = publish_safe(
+                &source,
+                &destination,
+                authority(),
+                &store,
+                &cache(project.path()),
+                &registry,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&error, PublishFailure::Destination(refusal)
+                    if refusal.path() == destination.as_path()
+                        && refusal.message().contains("segment")),
+                "{spelled} is a spelling refusal: {error}"
+            );
+        }
+        assert!(!workspace.path().join("out").exists());
+
+        let file_source = store
+            .preserve(DigestDomain::FileContent, b"bytes\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let error = publish_safe_file(
+            file_source,
+            &workspace.path().join("dir/../out"),
+            authority(),
+            &store,
+            &registry,
+        )
+        .unwrap_err();
+        assert!(matches!(error, PublishFailure::Destination(_)));
+        assert!(!workspace.path().join("out").exists());
     }
 
     /// A destination with no parent has no parent pre-flight to run: the

@@ -56,7 +56,7 @@
 use giwri_definition::ENGINE_RESERVED_CAPTURE_SEGMENTS;
 use posix::dir::Dir;
 use posix::fcntl::{AT_FDCWD, OFlag, openat, readlinkat};
-use posix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstatat, mkdirat};
+use posix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
 use posix::unistd::symlinkat;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -474,19 +474,35 @@ impl Directory {
         Ok(())
     }
 
-    /// Reads `name`'s bytes, refusing to read through a link.
+    /// Reads `name`'s bytes, refusing to read through a link and refusing to
+    /// read anything but a regular file.
+    ///
+    /// The open is `O_NONBLOCK` and the descriptor it returns is inspected
+    /// before it is read. An earlier [`Directory::inspect`] answers what was
+    /// there *then*; a FIFO swapped in between would otherwise block the open
+    /// until a writer appeared, turning a concurrent replacement into an
+    /// indefinite hang instead of a refusal. A regular file ignores
+    /// `O_NONBLOCK`, so the ordinary read is unaffected.
     ///
     /// # Errors
     ///
-    /// Returns `ELOOP` when `name` is a symbolic link, and whatever else the
-    /// operating system refuses the open or the read with.
+    /// Returns `ELOOP` when `name` is a symbolic link, an `InvalidInput`
+    /// refusal when the opened object is not a regular file, and whatever else
+    /// the operating system refuses the open or the read with.
     pub fn read_file(&self, name: &OsStr) -> io::Result<Vec<u8>> {
         let fd = openat(
             self.fd(),
             name,
-            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
             Mode::empty(),
         )?;
+        let status = fstat(&fd)?;
+        if SFlag::from_bits_truncate(status.st_mode) & SFlag::S_IFMT != SFlag::S_IFREG {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the opened object is not a regular file",
+            ));
+        }
         let mut bytes = Vec::new();
         File::from(fd).read_to_end(&mut bytes)?;
         Ok(bytes)
@@ -547,6 +563,29 @@ mod tests {
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
     use tempfile::TempDir;
+
+    /// The inspect-to-read race, staged at its seam: what `inspect` classified
+    /// as a file may be a FIFO by the time the read opens it. A blocking open
+    /// would wait for a writer forever; the non-blocking open plus the
+    /// descriptor check turn the replacement into a refusal.
+    #[test]
+    fn reading_a_node_swapped_to_a_fifo_is_a_refusal_rather_than_a_hang() {
+        let root = TempDir::new().expect("a temporary root");
+        posix::unistd::mkfifo(
+            &root.path().join("swapped"),
+            posix::sys::stat::Mode::from_bits_truncate(0o644),
+        )
+        .expect("the fixture fifo");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let error = anchor
+            .read_file(OsStr::new("swapped"))
+            .expect_err("a fifo where a file was inspected is a refusal");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(
+            error.to_string().contains("not a regular file"),
+            "the refusal names the mismatch: {error}"
+        );
+    }
 
     #[test]
     fn descent_classifies_every_node_kind_the_path_walk_can_meet() {
