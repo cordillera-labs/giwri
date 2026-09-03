@@ -82,7 +82,8 @@ rustc_session::declare_lint! {
     /// ### What it does
     ///
     /// Flags a `SecretValue` or `DeliveredSecret` type when it derives `Clone`,
-    /// or directly stores a growable `String`.
+    /// or directly stores a growable `String` or `OsString`, however that type
+    /// is spelled.
     ///
     /// ### Why is this bad?
     ///
@@ -107,7 +108,7 @@ rustc_session::declare_lint! {
     /// ```
     pub SECRET_VALUE_HYGIENE,
     Deny,
-    "a secret value type that derives Clone or stores a growable String"
+    "a secret value type that derives Clone or stores a growable string buffer"
 }
 
 rustc_session::declare_lint! {
@@ -378,19 +379,28 @@ impl<'tcx> LateLintPass<'tcx> for GiwriLints {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
         if let ItemKind::Struct(_, _, variant) = item.kind
             && is_secret_value_type(cx.tcx.item_name(item.owner_id.def_id).as_str())
+            // The field's resolved type, not the spelling the author chose
+            // for it. A snippet comparison against "String" reads a type
+            // alias, a fully-qualified `std::string::String`, or a `use`
+            // rename as something else and lets the growable buffer through
+            // — review finding SHL-F1. `is_owned_string_ty` is the same
+            // resolution the Clone arm below and `is_empty_string_value`
+            // already use.
             && variant.fields().iter().any(|field| {
-                cx.tcx
-                    .sess
-                    .source_map()
-                    .span_to_snippet(field.ty.span)
-                    .is_ok_and(|spelling| spelling.trim() == "String")
+                is_owned_string_ty(
+                    cx,
+                    cx.tcx
+                        .type_of(field.def_id)
+                        .instantiate_identity()
+                        .skip_norm_wip(),
+                )
             })
         {
             span_lint_and_help(
                 cx,
                 SECRET_VALUE_HYGIENE,
                 item.span,
-                "a secret value type stores a growable String",
+                "a secret value type stores a growable string buffer",
                 None,
                 "use a non-Clone exact-capacity zeroizing buffer, or state a reviewed exception beside the type",
             );
