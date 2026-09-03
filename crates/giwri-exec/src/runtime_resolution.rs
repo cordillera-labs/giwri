@@ -256,15 +256,16 @@ impl RuntimeResolution {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            runtime: reader.named("runtime", |runtime| Name::new(runtime).ok())?,
-            definition: reader.named("runtime_definition", |digest| digest.parse().ok())?,
-            provider: reader.named("provider", |provider| Name::new(provider).ok())?,
-            continuation: reader.named("continuation", |id| id.parse().ok())?,
-            executor: reader.named("executor", |id| id.parse().ok())?,
-            authorized_at: decode_timestamp(&reader.object("authorized_at")?)?,
+        BodyReader::of_record(&body, |reader| {
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                runtime: reader.named("runtime", |runtime| Name::new(runtime).ok())?,
+                definition: reader.named("runtime_definition", |digest| digest.parse().ok())?,
+                provider: reader.named("provider", |provider| Name::new(provider).ok())?,
+                continuation: reader.named("continuation", |id| id.parse().ok())?,
+                executor: reader.named("executor", |id| id.parse().ok())?,
+                authorized_at: reader.object("authorized_at", decode_timestamp)?,
+            })
         })
     }
 }
@@ -395,26 +396,27 @@ impl RuntimeResolutionResult {
     /// is refused rather than repaired.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        let outcome = match reader.text("outcome")? {
-            "resolved" => ResolutionOutcome::Resolved(RealizationFacts::decode(
-                &reader.object("realization")?,
-            )?),
-            "failed" => {
-                ResolutionOutcome::Failed(ProviderRefusal::decode(&reader.object("failure")?)?)
-            }
-            other => {
-                return Err(RecordDecodeError::UnreadableValue {
-                    member: "outcome".to_owned(),
-                    value: other.to_owned(),
-                });
-            }
-        };
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            resolution: reader.named("resolution", |id| id.parse().ok())?,
-            outcome,
-            observed_at: decode_timestamp(&reader.object("observed_at")?)?,
+        BodyReader::of_record(&body, |reader| {
+            let outcome = match reader.text("outcome")? {
+                "resolved" => ResolutionOutcome::Resolved(
+                    reader.object("realization", RealizationFacts::decode)?,
+                ),
+                "failed" => {
+                    ResolutionOutcome::Failed(reader.object("failure", ProviderRefusal::decode)?)
+                }
+                other => {
+                    return Err(RecordDecodeError::UnreadableValue {
+                        member: "outcome".to_owned(),
+                        value: other.to_owned(),
+                    });
+                }
+            };
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                resolution: reader.named("resolution", |id| id.parse().ok())?,
+                outcome,
+                observed_at: reader.object("observed_at", decode_timestamp)?,
+            })
         })
     }
 }

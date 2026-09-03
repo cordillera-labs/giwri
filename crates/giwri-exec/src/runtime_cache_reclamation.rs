@@ -2446,7 +2446,7 @@ mod tests {
 
         let report = project.apply(week());
 
-        assert_eq!(report.counted(Disposition::Released), 1);
+        assert_eq!(report.counted(Disposition::Released), 1, "{report:?}");
         assert!(!root.exists(), "the materialized tree is gone");
         assert!(
             blobs.join("sha256-0f").exists(),

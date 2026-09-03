@@ -40,10 +40,11 @@ pub struct PublishPayload {
     /// Every managed path removed. Only ever non-empty with an explicit base.
     #[serde(default)]
     pub removed: Vec<String>,
-    /// Every abandoned staging path from an earlier publish here that this one
-    /// swept on the way, reported rather than passed over in silence.
+    /// Every staging-shaped occupant found at the destination, reported for
+    /// the operator and left in place rather than removed on the strength of
+    /// a name.
     #[serde(default)]
-    pub swept: Vec<String>,
+    pub residue: Vec<String>,
     /// Every path the three-way resolution could not settle.
     #[serde(default)]
     pub conflicts: Vec<String>,
@@ -81,7 +82,7 @@ fn attempt_payload(attempt: &giwri_exec::PublishAttempt) -> PublishPayload {
         refusal: outcome.refusal().map(ToString::to_string),
         replaced: rendered(outcome.replaced()),
         removed: rendered(outcome.removed()),
-        swept: rendered(outcome.swept()),
+        residue: rendered(outcome.residue()),
         conflicts: outcome
             .conflicts()
             .iter()
@@ -825,7 +826,7 @@ mod tests {
             refusal: Some("out/a: refused".to_owned()),
             replaced: vec!["out/b".to_owned()],
             removed: vec!["out/c".to_owned()],
-            swept: vec!["out/staging".to_owned()],
+            residue: vec!["out/staging".to_owned()],
             conflicts: vec!["out/d: both moved".to_owned()],
             displaced: Vec::new(),
             preserved_pre_state: None,

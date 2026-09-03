@@ -30,7 +30,8 @@
 //! Publish a separate effect observation with its own identity. So a Waking's
 //! explanation describes what was preserved and recorded, never what was
 //! published — whether or not the same values were later published is a
-//! question about `PublishAttempt` records, which this command does not read.
+//! question about `PublishAttempt` records, which `why boundary` reads
+//! separately.
 //!
 //! *Unknown is not failed.* A Waking with no `WakingResult` is potentially
 //! executed. It is rendered as exactly that, with the effective
@@ -41,11 +42,12 @@ use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_core::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_core::{AuthorityContext, InvocationCause};
+use giwri_definition::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_exec::{
     ActivationResolutionFacts, CaptureRecord, ExecutionFrontier, InputConflictFact, ProviderFacts,
     PublishAttempt, RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput,
-    ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, Waking, WakingResultEvidence,
-    reconstruct, recorded_family, relation_keyword,
+    ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, TerminalDisposition, Waking,
+    WakingResultEvidence, reconstruct, recorded_family, relation_keyword,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
@@ -496,6 +498,9 @@ pub struct Recorded {
     captures: Vec<CaptureRecord>,
     /// Every recorded Publish attempt, likewise.
     attempts: Vec<PublishAttempt>,
+    /// Terminal dispositions are deliberately minimal, but a failed boundary
+    /// crossing has no `CaptureRecord` or `PublishAttempt` to carry its identity.
+    terminals: Vec<TerminalDisposition>,
     frontier: ExecutionFrontier,
 }
 
@@ -584,6 +589,8 @@ impl Recorded {
         // one family this surface happens to ask about.
         let captures = reads.family(RecordKind::Capture, CaptureRecord::decode)?;
         let attempts = reads.family(RecordKind::PublishAttempt, PublishAttempt::decode)?;
+        let terminals =
+            reads.family(RecordKind::TerminalDisposition, TerminalDisposition::decode)?;
         Ok(Self {
             wakings,
             evidence,
@@ -594,6 +601,7 @@ impl Recorded {
             runtime_resolution_results,
             captures,
             attempts,
+            terminals,
             frontier,
         })
     }
@@ -1198,21 +1206,9 @@ fn why_authority(continuation: String, authority: &AuthorityContext) -> WhyAutho
     let used = authority.principal();
     WhyAuthority {
         continuation,
-        principal: giwri_definition::PRINCIPAL_KINDS
-            .iter()
-            .find(|(kind, _)| *kind == used.principal().kind())
-            .map_or("unknown", |(_, spelling)| *spelling)
-            .to_owned(),
-        selection_source: giwri_definition::SELECTION_SOURCES
-            .iter()
-            .find(|(source, _)| *source == used.selection_source())
-            .map_or("unknown", |(_, spelling)| *spelling)
-            .to_owned(),
-        assurance: giwri_definition::ASSURANCES
-            .iter()
-            .find(|(assurance, _)| *assurance == used.assurance())
-            .map_or("asserted", |(_, spelling)| *spelling)
-            .to_owned(),
+        principal: principal_kind_keyword(used.principal().kind()).to_owned(),
+        selection_source: selection_source_keyword(used.selection_source()).to_owned(),
+        assurance: assurance_keyword(used.assurance()).to_owned(),
         executor: authority.executor().map(|executor| executor.to_string()),
     }
 }
@@ -1296,6 +1292,10 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
         });
     }
 
+    if let Some(answer) = terminal_only_boundary_failure(recorded, id, state.keyword()) {
+        return Ok(answer);
+    }
+
     Err(GiwriError::from(ExecError::new(
         RecordedQuestion::Boundary.location(),
         ExecErrorKind::ActivationNotBoundary {
@@ -1305,9 +1305,74 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
     )))
 }
 
+/// Whether a terminal disposition is one the boundary dispatcher mints
+/// without a Waking — the only dispositions a terminal-only boundary answer
+/// may claim.
+const fn boundary_failure_disposition(disposition: giwri_definition::Disposition) -> bool {
+    matches!(
+        disposition,
+        giwri_definition::Disposition::ExecutionFailed
+            | giwri_definition::Disposition::PublishAmbiguous
+    )
+}
+
+/// The explanation a Waking-free failed boundary crossing can still prove.
+///
+/// A failed Capture records no `CaptureRecord`, and a Publish that cannot
+/// reach an outcome records no `PublishAttempt`. Those dispositions are
+/// minted without a Waking only by the boundary dispatcher. Do not mistake
+/// their deliberately minimal durable shape for proof that no boundary
+/// crossing occurred.
+fn terminal_only_boundary_failure(
+    recorded: &Recorded,
+    activation: ActivationId,
+    state: &str,
+) -> Option<WhyBoundary> {
+    if !recorded.attempts_at(activation).is_empty() {
+        return None;
+    }
+    let terminal = recorded.terminals.iter().find(|terminal| {
+        terminal.activation() == activation && boundary_failure_disposition(terminal.disposition())
+    })?;
+    let disposition = terminal.disposition().key();
+    Some(WhyBoundary {
+        activation: activation.to_string(),
+        kind: "boundary".to_owned(),
+        record: terminal.id().to_string(),
+        state: state.to_owned(),
+        outcome: disposition.to_owned(),
+        location: "not recorded".to_owned(),
+        value: "not recorded".to_owned(),
+        created: Vec::new(),
+        ambiguous: terminal.disposition() == giwri_definition::Disposition::PublishAmbiguous,
+        guidance: None,
+        authority: WhyAuthority {
+            continuation: "not recorded".to_owned(),
+            principal: "not recorded".to_owned(),
+            selection_source: "not recorded".to_owned(),
+            assurance: "not recorded".to_owned(),
+            executor: None,
+        },
+        statement: format!(
+            "failed boundary capture/publish Activation; disposition {disposition}; durable failure detail is not recorded"
+        ),
+    })
+}
+
 /// Renders one boundary crossing for a person.
 #[must_use]
 pub fn render_boundary(answer: &WhyBoundary) -> String {
+    if answer.kind == "boundary" {
+        return [
+            format!("activation {}: {}", answer.activation, answer.statement),
+            format!(
+                "  boundary {} recorded as {}, frontier state '{}'",
+                answer.outcome, answer.record, answer.state
+            ),
+            "  no Waking: the engine performed this crossing itself".to_owned(),
+        ]
+        .join("\n");
+    }
     let mut lines = vec![
         format!("activation {}: {}", answer.activation, answer.statement),
         format!(
@@ -4603,6 +4668,79 @@ mod tests {
         );
     }
 
+    /// A failed Capture records only its terminal disposition.  Reopening the
+    /// substrate must still describe it as the boundary Activation it was,
+    /// rather than falsely claiming no boundary crossing occurred.
+    #[test]
+    fn why_boundary_truthfully_explains_a_restarted_failed_capture_without_a_record() {
+        let (root, ritual) = project(CROSSINGS);
+        assert!(
+            !awaken(root.path(), &ritual, &[]),
+            "the absent Capture source fails"
+        );
+
+        let recorded = reopen(root.path());
+        let activation = activation_on(&recorded, "terminal_without_value");
+        let answer = explain_boundary(&recorded, &activation.to_string())
+            .expect("the terminal-only boundary failure answers truthfully");
+        assert_eq!(answer.kind, "boundary");
+        assert_eq!(answer.outcome, "execution_failed");
+        assert_eq!(answer.state, "terminal_without_value");
+        assert!(
+            answer
+                .statement
+                .contains("failed boundary capture/publish Activation")
+        );
+        assert!(
+            answer
+                .statement
+                .contains("durable failure detail is not recorded")
+        );
+        assert!(render_boundary(&answer).contains("execution_failed"));
+    }
+
+    /// A Publish failure before it reaches an outcome has this deliberately
+    /// minimal durable shape: its terminal disposition and no `PublishAttempt`.
+    /// Reopening must not confuse that Waking-free failure with an Activation
+    /// that was never a boundary crossing.
+    #[test]
+    fn why_boundary_truthfully_explains_a_restarted_failed_publish_without_a_record() {
+        let (root, _) = project(CROSSINGS);
+        let activation = ActivationId::generate();
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let terminal = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            activation,
+            giwri_definition::Disposition::ExecutionFailed,
+        );
+        giwri_exec::record_boundary_terminal(content.as_ref(), &registry, &terminal)
+            .expect("a failed Publish records its terminal-only boundary fact");
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        assert!(recorded.attempts_at(activation).is_empty());
+        assert!(recorded.attempts.is_empty());
+        let answer = explain_boundary(&recorded, &activation.to_string())
+            .expect("the terminal-only boundary failure answers truthfully");
+        assert_eq!(answer.kind, "boundary");
+        assert_eq!(answer.outcome, "execution_failed");
+        assert_eq!(answer.state, "terminal_without_value");
+        assert!(
+            answer
+                .statement
+                .contains("failed boundary capture/publish Activation")
+        );
+        assert!(
+            answer
+                .statement
+                .contains("durable failure detail is not recorded")
+        );
+        assert!(render_boundary(&answer).contains("execution_failed"));
+    }
+
     /// An ambiguous Publish carries the one thing an operator cannot infer:
     /// that the destination moved and that nothing may replay it.
     #[test]
@@ -4672,6 +4810,73 @@ mod tests {
 
     /// An Activation that crossed no boundary is refused with the row its
     /// recorded facts actually put it on, rather than answered emptily.
+    /// A repository-backed project reads back through the same decoders: the
+    /// recorded observation's Git provenance survives the reopen.
+    #[test]
+    fn a_repository_backed_project_reopens_with_its_provenance() {
+        let (root, ritual) = project(LINEAR);
+        let initialized = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .expect("git runs");
+        assert!(initialized.success(), "the fixture repository initializes");
+        assert!(awaken(root.path(), &ritual, &[]), "the Ritual resolves");
+
+        let recorded = reopen(root.path());
+        assert!(
+            recorded
+                .captures
+                .iter()
+                .any(|record| record.git().is_some()),
+            "the admission observation carries the repository's provenance"
+        );
+    }
+
+    /// Only the two dispositions the boundary dispatcher mints without a
+    /// Waking may claim a terminal-only boundary answer.
+    #[test]
+    fn only_the_waking_free_dispositions_read_as_boundary_failures() {
+        let mut claimed: Vec<_> = giwri_definition::Disposition::ALL
+            .into_iter()
+            .filter(|disposition| super::boundary_failure_disposition(*disposition))
+            .map(giwri_definition::Disposition::key)
+            .collect();
+        claimed.sort_unstable();
+        assert_eq!(claimed, ["execution_failed", "publish_ambiguous"]);
+    }
+
+    /// The ambiguous half of the terminal-only vocabulary reads back too: a
+    /// boundary Publish whose uncertainty outlived its process still answers
+    /// as the crossing it was.
+    #[test]
+    fn why_boundary_truthfully_explains_a_restarted_ambiguous_publish_without_a_record() {
+        let (root, _) = project(CROSSINGS);
+        let activation = ActivationId::generate();
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let terminal = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            activation,
+            giwri_definition::Disposition::PublishAmbiguous,
+        );
+        giwri_exec::record_boundary_terminal(content.as_ref(), &registry, &terminal)
+            .expect("an ambiguous Publish records its terminal-only boundary fact");
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        let answer = explain_boundary(&recorded, &activation.to_string())
+            .expect("the terminal-only ambiguity answers truthfully");
+        assert_eq!(answer.outcome, "publish_ambiguous");
+        assert!(
+            answer
+                .statement
+                .contains("durable failure detail is not recorded")
+        );
+    }
+
     #[test]
     fn why_boundary_refuses_an_activation_that_crossed_nothing() {
         let (root, ritual) = project(LINEAR);

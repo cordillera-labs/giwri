@@ -38,7 +38,7 @@
 
 ### Phase 1 — tests first (red)
 
-- [x] Decider tests (dataflow fixture, **new** fixtures — existing ones pin exactly one `Capture` record per instance at `awaken_command.rs:2218–2223` and must not be disturbed): a Capture Summon entry performs a fresh observation per Activation (two Activations over a mutated project → two `CaptureRecord`s, content-converging only when bytes are equal); a widening `source`/`include`/`exclude` refuses at the located seam without touching the filesystem; the resolved slot feeds a downstream command Summon through `ValueSource::Capture`; the produced slot kind **matches the captured source kind** (tree vs file — §4's law); `MisattributedSource` pinned.
+- [x] Decider tests (dataflow fixture, **new** fixtures — existing ones pin exactly one `Capture` record per instance at `awaken_command.rs:2218–2223` and must not be disturbed): a Capture Summon entry performs a fresh observation per Activation (two Activations over a mutated project → two `CaptureRecord`s, content-converging only when bytes are equal); a widening `source`/`include`/`exclude` refuses at the located seam without touching the filesystem; the resolved tree slot feeds a downstream command Summon through `ValueSource::Capture`; the implemented tree path and file-source/file-slot refusals are covered. The file-valued path is deferred in `DEFERRED.md`; `MisattributedSource` pinned.
 - [x] Publish decider tests: absent destination → `resolved`, successors route; established collision → `execution_failed`, destination unchanged; staged mid-creation failure → `publish_ambiguous`, progress retained, successors route, no automatic second Publish (invariants 20–22); the disposition-mapping function tested row by row including the defect arm.
 - [x] Provenance tests: boundary `PublishAttempt`/`CaptureRecord` carry `InvocationCause::Boundary` with the right continuation/activation, principal, executor; direct CLI operations still record `Direct`; new pinned-bytes test for a boundary-caused attempt; existing safe-mode pin untouched.
 - [x] Recovery tests: a **resolved** boundary Capture is not re-executed (derived from its record per §2.4); an unresolved one is; boundary `execution_failed` and `publish_ambiguous` terminals round-trip through `TerminalWithoutValue`.
@@ -79,6 +79,12 @@
 ### Phase 7 — validation
 
 - [x] `bash scripts/dylint.sh` and `bash scripts/check.sh` (fmt, pedantic clippy `-D warnings`, architecture check, duplication ratchet, full workspace tests, `scripts/coverage.sh`) — fix all failures; `cargo clean` in the worktree before reporting completion.
+
+### Phase 8 — PR #65 BSI-F1 restart truthfulness
+
+- [x] Add restart-shaped red tests for failed Capture and failed Publish boundary Activations: after reopening the substrate, `why boundary` must identify a terminal-only boundary failure rather than claim no boundary crossing occurred.
+- [x] Render the terminal-only boundary-failure view from the existing terminal fact, explicitly stating its disposition and that durable failure detail is not recorded; do not widen `TerminalDisposition` or add a record family.
+- [x] Run the full repository gate and mark this plan complete.
 
 ## 4. Non-goals and guardrails
 

@@ -84,11 +84,48 @@ pub const INTERFACES: [(Interface, &str); 3] = [
 /// A table missing a variant would return the empty string rather than panic,
 /// which is why each table above is a fixed-size array whose length the compiler
 /// checks against the enumeration it spells.
-fn keyword<T: Copy + PartialEq>(table: &[(T, &'static str)], value: T) -> &'static str {
-    table
-        .iter()
-        .find(|(candidate, _)| *candidate == value)
-        .map_or("", |(_, name)| *name)
+/// Canonical keyword for a principal kind. Exhaustive so adding a core variant
+/// cannot silently serialize as an empty string.
+#[must_use]
+pub const fn principal_kind_keyword(value: PrincipalKind) -> &'static str {
+    match value {
+        PrincipalKind::Human => "human",
+        PrincipalKind::Agent => "agent",
+        PrincipalKind::Service => "service",
+        PrincipalKind::Unknown => "unknown",
+    }
+}
+#[must_use]
+pub const fn clock_quality_keyword(value: ClockQuality) -> &'static str {
+    match value {
+        ClockQuality::Synchronized => "synchronized",
+        ClockQuality::Unsynchronized => "unsynchronized",
+        ClockQuality::Unknown => "unknown",
+    }
+}
+#[must_use]
+pub const fn selection_source_keyword(value: SelectionSource) -> &'static str {
+    match value {
+        SelectionSource::InvocationOverride => "invocation_override",
+        SelectionSource::SessionContext => "session_context",
+        SelectionSource::ConfiguredDefault => "configured_default",
+        SelectionSource::Unknown => "unknown",
+    }
+}
+#[must_use]
+pub const fn assurance_keyword(value: Assurance) -> &'static str {
+    match value {
+        Assurance::Asserted => "asserted",
+        Assurance::Authenticated => "authenticated",
+    }
+}
+#[must_use]
+pub const fn interface_keyword(value: Interface) -> &'static str {
+    match value {
+        Interface::Cli => "cli",
+        Interface::Api => "api",
+        Interface::Other => "other",
+    }
 }
 
 /// Error returned when an authority envelope has no canonical spelling.
@@ -129,7 +166,7 @@ impl std::error::Error for AuthorityEnvelopeError {}
 pub fn principal_ref_value(principal: &PrincipalRef) -> CanonicalJson {
     let mut members = vec![(
         "kind".to_owned(),
-        CanonicalJson::string(keyword(&PRINCIPAL_KINDS, principal.kind())),
+        CanonicalJson::string(principal_kind_keyword(principal.kind())),
     )];
     if let Some(stable_id) = principal.stable_id() {
         members.push((
@@ -158,7 +195,7 @@ pub fn authority_envelope(
     let timestamp = CanonicalJson::object_of_distinct_members(vec![
         (
             "clock".to_owned(),
-            CanonicalJson::string(keyword(&CLOCK_QUALITIES, authority.timestamp().clock())),
+            CanonicalJson::string(clock_quality_keyword(authority.timestamp().clock())),
         ),
         ("utc_ms".to_owned(), reading),
     ]);
@@ -167,7 +204,7 @@ pub fn authority_envelope(
     let principal = CanonicalJson::object_of_distinct_members(vec![
         (
             "assurance".to_owned(),
-            CanonicalJson::string(keyword(&ASSURANCES, used.assurance())),
+            CanonicalJson::string(assurance_keyword(used.assurance())),
         ),
         (
             "principal".to_owned(),
@@ -175,7 +212,7 @@ pub fn authority_envelope(
         ),
         (
             "selection_source".to_owned(),
-            CanonicalJson::string(keyword(&SELECTION_SOURCES, used.selection_source())),
+            CanonicalJson::string(selection_source_keyword(used.selection_source())),
         ),
     ]);
 
@@ -184,7 +221,7 @@ pub fn authority_envelope(
             ("cause".to_owned(), CanonicalJson::string("direct")),
             (
                 "interface".to_owned(),
-                CanonicalJson::string(keyword(&INTERFACES, *interface)),
+                CanonicalJson::string(interface_keyword(*interface)),
             ),
         ]),
         InvocationCause::Workflow {
@@ -326,7 +363,12 @@ where
 }
 
 /// The principal reference one `principal`-shaped member states.
-fn read_principal_reference<R: EnvelopeReader>(
+///
+/// # Errors
+///
+/// Returns the reader's refusal when the member is absent, malformed, or
+/// contains an unknown principal kind or invalid stable identity.
+pub fn read_principal_reference<R: EnvelopeReader>(
     reader: &mut R,
     name: &str,
 ) -> Result<PrincipalRef, R::Error> {
@@ -580,25 +622,20 @@ mod tests {
     #[test]
     fn every_vocabulary_variant_has_a_spelling() {
         for (value, name) in CLOCK_QUALITIES {
-            assert_eq!(keyword(&CLOCK_QUALITIES, value), name);
+            assert_eq!(clock_quality_keyword(value), name);
         }
         for (value, name) in PRINCIPAL_KINDS {
-            assert_eq!(keyword(&PRINCIPAL_KINDS, value), name);
+            assert_eq!(principal_kind_keyword(value), name);
         }
         for (value, name) in SELECTION_SOURCES {
-            assert_eq!(keyword(&SELECTION_SOURCES, value), name);
+            assert_eq!(selection_source_keyword(value), name);
         }
         for (value, name) in ASSURANCES {
-            assert_eq!(keyword(&ASSURANCES, value), name);
+            assert_eq!(assurance_keyword(value), name);
         }
         for (value, name) in INTERFACES {
-            assert_eq!(keyword(&INTERFACES, value), name);
+            assert_eq!(interface_keyword(value), name);
         }
-        assert_eq!(
-            keyword::<Assurance>(&[], Assurance::Asserted),
-            "",
-            "only a table missing its variant can miss, which none of these is"
-        );
     }
 
     #[test]

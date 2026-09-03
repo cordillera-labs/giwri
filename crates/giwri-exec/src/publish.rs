@@ -339,8 +339,8 @@ pub enum PublishAttemptOutcome {
         collisions: Vec<Collision>,
     },
     /// A displacing mode established its whole transition: what it created,
-    /// what it replaced, what it removed, and what abandoned staging residue
-    /// it swept on the way.
+    /// what it replaced, what it removed, and what staging-shaped residue it
+    /// found, reported, and left exactly where it was.
     Applied {
         /// Every path this attempt brought into existence.
         created: Vec<PathBuf>,
@@ -351,10 +351,11 @@ pub enum PublishAttemptOutcome {
         /// Empty unless a base was given: without one there is no recorded
         /// statement that a path was managed and is now gone (§14).
         removed: Vec<PathBuf>,
-        /// Abandoned staging residue from an earlier publish here whose
-        /// process did not survive to clear it, removed and reported rather
-        /// than passed over in silence.
-        swept: Vec<PathBuf>,
+        /// Every staging-shaped occupant found at the destination, reported
+        /// for the operator and never removed: a name is not ownership
+        /// evidence, so nothing this attempt did not itself stage is ever
+        /// deleted on the strength of one.
+        residue: Vec<PathBuf>,
     },
     /// Three-way resolution could not be established from the three operands
     /// alone. The destination is untouched and every operand is preserved.
@@ -465,11 +466,11 @@ impl PublishAttemptOutcome {
         }
     }
 
-    /// Every abandoned staging path this attempt swept on the way.
+    /// Every staging-shaped occupant this attempt reported and left in place.
     #[must_use]
-    pub fn swept(&self) -> &[PathBuf] {
+    pub fn residue(&self) -> &[PathBuf] {
         match self {
-            Self::Applied { swept, .. } => swept,
+            Self::Applied { residue, .. } => residue,
             Self::Created { .. }
             | Self::Partial { .. }
             | Self::RefusedCollision { .. }
@@ -523,8 +524,8 @@ impl PublishAttemptOutcome {
                 created,
                 replaced,
                 removed,
-                swept,
-            } => [created, replaced, removed, swept]
+                residue,
+            } => [created, replaced, removed, residue]
                 .into_iter()
                 .any(|paths| !paths.is_empty()),
         }
@@ -589,12 +590,12 @@ impl PublishAttemptOutcome {
                 created,
                 replaced,
                 removed,
-                swept,
+                residue,
             } => {
                 members.push(member("created", paths(created)));
                 members.push(member("removed", paths(removed)));
                 members.push(member("replaced", paths(replaced)));
-                members.push(member("swept", paths(swept)));
+                members.push(member("residue", paths(residue)));
             }
             Self::MergeConflicted { conflicts } => members.push(member(
                 "conflicts",
@@ -644,35 +645,35 @@ impl PublishAttemptOutcome {
                 collisions: reader
                     .array("collisions")?
                     .iter()
-                    .map(|entry| Collision::decode(&BodyReader::item("collisions", entry)?))
+                    .map(|entry| BodyReader::item("collisions", entry, Collision::decode))
                     .collect::<Result<Vec<_>, _>>()?,
             }),
             "partial" => Ok(Self::Partial {
                 created: created("created")?,
-                refusal: Refusal::decode(&reader.object("refusal")?)?,
+                refusal: reader.object("refusal", Refusal::decode)?,
             }),
             "applied" => Ok(Self::Applied {
                 created: created("created")?,
                 replaced: created("replaced")?,
                 removed: created("removed")?,
-                swept: created("swept")?,
+                residue: created("residue")?,
             }),
             "merge_conflicted" => Ok(Self::MergeConflicted {
                 conflicts: reader
                     .array("conflicts")?
                     .iter()
-                    .map(|entry| decode_conflict(&BodyReader::item("conflicts", entry)?))
+                    .map(|entry| BodyReader::item("conflicts", entry, decode_conflict))
                     .collect::<Result<Vec<_>, _>>()?,
             }),
             "reverted" => Ok(Self::Reverted {
-                refusal: Refusal::decode(&reader.object("refusal")?)?,
+                refusal: reader.object("refusal", Refusal::decode)?,
             }),
             "ambiguous" => Ok(Self::Ambiguous {
-                refusal: Refusal::decode(&reader.object("refusal")?)?,
+                refusal: reader.object("refusal", Refusal::decode)?,
                 unresolved: reader
                     .array("unresolved")?
                     .iter()
-                    .map(|entry| Refusal::decode(&BodyReader::item("unresolved", entry)?))
+                    .map(|entry| BodyReader::item("unresolved", entry, Refusal::decode))
                     .collect::<Result<Vec<_>, _>>()?,
                 displaced: created("displaced")?,
             }),
@@ -949,22 +950,23 @@ impl PublishAttempt {
     /// 7 UUID, which is exactly what [`PublishAttemptId::from_uuid`] requires.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
-        let mut reader = BodyReader::of_record(&parsed_body)?;
-        let id: RecordId = reader.named("id", |id| {
-            id.parse()
-                .ok()
-                .filter(|id: &RecordId| id.kind() == RecordKind::PublishAttempt)
-        })?;
-        Ok(Self {
-            attempt: PublishAttemptId::from_uuid(id.as_uuid())
-                .expect("a record identity is already a version 7 UUID"),
-            source: reader.named("source", |source| source.parse().ok())?,
-            destination: DestinationEvidence::decode(&reader.object("destination")?)?,
-            mode: reader.named("mode", PublicationMode::of_keyword)?,
-            outcome: PublishAttemptOutcome::decode(&reader.object("outcome")?)?,
-            preserved_pre_state: optional_digest(&reader, "preserved_pre_state")?,
-            merged_result: optional_digest(&reader, "merged_result")?,
-            authority: read_authority_envelope(&mut reader, "authority")?,
+        BodyReader::of_record(&parsed_body, |reader| {
+            let id: RecordId = reader.named("id", |id| {
+                id.parse()
+                    .ok()
+                    .filter(|id: &RecordId| id.kind() == RecordKind::PublishAttempt)
+            })?;
+            Ok(Self {
+                attempt: PublishAttemptId::from_uuid(id.as_uuid())
+                    .expect("a record identity is already a version 7 UUID"),
+                source: reader.named("source", |source| source.parse().ok())?,
+                destination: reader.object("destination", DestinationEvidence::decode)?,
+                mode: reader.named("mode", PublicationMode::of_keyword)?,
+                outcome: reader.object("outcome", PublishAttemptOutcome::decode)?,
+                preserved_pre_state: optional_digest(reader, "preserved_pre_state")?,
+                merged_result: optional_digest(reader, "merged_result")?,
+                authority: read_authority_envelope(reader, "authority")?,
+            })
         })
     }
 }
@@ -1724,7 +1726,7 @@ where
                         .collect(),
                     replaced: std::mem::take(&mut apply.replaced),
                     removed: std::mem::take(&mut apply.removed),
-                    swept: residue,
+                    residue,
                 },
                 Some((first, rest)) => PublishAttemptOutcome::Ambiguous {
                     refusal: first.clone(),
@@ -2179,7 +2181,7 @@ fn anchor_for(destination: &Path) -> io::Result<(Directory, usize)> {
         // anchor rather than a step, so it is skipped.
         Ok((Directory::filesystem_root()?, 1))
     } else {
-        Ok((Directory::current(), 0))
+        Ok((Directory::current()?, 0))
     }
 }
 
@@ -3279,7 +3281,22 @@ mod tests {
     fn the_anchor_is_the_working_directory_or_the_root_and_evidence_stays_verbatim() {
         let (relative, skipped) = anchor_for(Path::new("out/deep")).expect("the anchor opens");
         assert_eq!(skipped, 0, "a relative destination skips no ancestor");
-        assert!(format!("{relative:?}").contains("working directory"));
+        // The working-directory anchor is a held descriptor like every other,
+        // so it is identified by what it lists rather than by a marker: the
+        // entries of `.` at the moment the anchor was opened.
+        assert!(format!("{relative:?}").contains("held descriptor"));
+        let mut listed = relative
+            .entry_names()
+            .expect("the working-directory anchor lists")
+            .into_iter()
+            .collect::<Vec<_>>();
+        listed.sort_unstable();
+        let mut expected = fs::read_dir(".")
+            .expect("the working directory reads")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(listed, expected, "the anchor is the working directory");
 
         let ancestors = required_directories(Path::new("out/deep"));
         let plan = [
@@ -4756,6 +4773,8 @@ mod tests {
         MakeExecutable,
         /// Put a file back at the name the rename vacated.
         Refill,
+        /// Remove what landed, so the very next proof finds nothing.
+        Vanish,
     }
 
     /// A rename/unlink seam that can be told exactly where to fail, whether to
@@ -4772,8 +4791,13 @@ mod tests {
         stop_at: Option<usize>,
         after: Option<(usize, After)>,
         errno: i32,
+        occupy_on_stop: bool,
         occupy_restores: std::cell::Cell<bool>,
         refuse_removals: std::cell::Cell<bool>,
+        /// Before performing rename `index`, replace whatever displaced
+        /// staging node stands in the destination — the settlement window's
+        /// concurrent writer.
+        tamper_displaced_before: std::cell::Cell<Option<usize>>,
         swap_at: std::cell::Cell<Option<(PathBuf, PathBuf)>>,
         swap_before_displace: std::cell::Cell<Option<usize>>,
     }
@@ -4785,8 +4809,10 @@ mod tests {
                 stop_at: None,
                 after: None,
                 errno: ENOTEMPTY,
+                occupy_on_stop: false,
                 occupy_restores: std::cell::Cell::new(false),
                 refuse_removals: std::cell::Cell::new(false),
+                tamper_displaced_before: std::cell::Cell::new(None),
                 swap_at: std::cell::Cell::new(None),
                 swap_before_displace: std::cell::Cell::new(None),
             }
@@ -4820,6 +4846,16 @@ mod tests {
             }
         }
 
+        /// Stops at `index` and, from then on, has a concurrent writer take
+        /// every rollback path back just before the restore reaches it.
+        fn stopping_with_occupied_rollback(index: usize) -> Self {
+            Self {
+                stop_at: Some(index),
+                occupy_on_stop: true,
+                ..Self::new()
+            }
+        }
+
         fn swapping_before_displace(index: usize) -> Self {
             Self {
                 swap_before_displace: std::cell::Cell::new(Some(index)),
@@ -4839,6 +4875,20 @@ mod tests {
         fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
             let index = self.seen.get();
             self.seen.set(index + 1);
+            if self.tamper_displaced_before.get() == Some(index) {
+                self.tamper_displaced_before.set(None);
+                let displaced = directory.entry_names().ok().and_then(|names| {
+                    names
+                        .into_iter()
+                        .find(|name| name.to_string_lossy().contains(".displaced."))
+                });
+                if let Some(name) = displaced {
+                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                    let _ = directory.remove(&name, false);
+                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                    let _ = directory.create_file(&name, b"a stranger's node\n", 0o644);
+                }
+            }
             if let Some((path, elsewhere)) = self.swap_at.take() {
                 // A component the walk already descended, renamed away and
                 // replaced by a link to somewhere else entirely. The directory
@@ -4852,7 +4902,9 @@ mod tests {
                 let _ = std::os::unix::fs::symlink(&elsewhere, &path);
             }
             if self.stop_at == Some(index) {
-                self.occupy_restores.set(true);
+                if self.occupy_on_stop {
+                    self.occupy_restores.set(true);
+                }
                 return Err(io::Error::from_raw_os_error(self.errno));
             }
             if self.occupy_restores.get() {
@@ -4887,13 +4939,16 @@ mod tests {
                 let _ = directory.remove(to, false);
                 let _ = directory.create_file(to, b"tampered with\n", 0o644);
             }
+            After::Vanish => {
+                let _ = directory.remove(to, false);
+            }
             After::MakeExecutable => {
                 // This whole function is the outside writer, and an outside
                 // writer's own failures are its own business: every assertion
                 // that follows describes what the destination holds rather than
                 // what this managed to do to it.
                 #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
-                let bytes = directory.read_file(to).unwrap_or_default();
+                let (bytes, _) = directory.read_file(to).unwrap_or_default();
                 let _ = directory.remove(to, false);
                 let _ = directory.create_file(to, &bytes, 0o755);
             }
@@ -4932,7 +4987,7 @@ mod tests {
                 &target,
                 None,
                 &destination,
-                &Scripted::stopping_at(2),
+                &Scripted::stopping_with_occupied_rollback(2),
             )
             .expect("an unestablishable rollback is still an outcome");
         let reported = outcome.outcome();
@@ -5117,15 +5172,18 @@ mod tests {
             .map(ToString::to_string)
             .collect();
         assert!(swept.is_empty(), "a sweep is not a collision");
-        let removed: Vec<_> = applied
+        let mut reported: Vec<_> = applied
             .outcome()
-            .swept()
+            .residue()
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert!(
-            removed.is_empty(),
-            "an unknown occupant is never swept: {removed:?}"
+        reported.sort_unstable();
+        let mut expected = vec![abandoned.clone(), running.clone(), unowned.to_owned()];
+        expected.sort_unstable();
+        assert_eq!(
+            reported, expected,
+            "every staging-shaped occupant is reported, and none is removed"
         );
         for name in [&abandoned, &running, &unowned.to_owned()] {
             assert!(
@@ -5233,7 +5291,7 @@ mod tests {
                     r#""destination":{{"pre_state":"directory","root":"{forced}"}},"#,
                     r#""id":"{id}","mode":"force","#,
                     r#""outcome":{{"created":[],"kind":"applied","removed":[],"#,
-                    r#""replaced":["{forced}/only.txt"],"swept":[]}},"#,
+                    r#""replaced":["{forced}/only.txt"],"residue":[]}},"#,
                     r#""preserved_pre_state":"{preserved}","schema":1,"source":"{target}"}}"#
                 ),
                 envelope = envelope,
@@ -5282,7 +5340,7 @@ mod tests {
                     r#""destination":{{"pre_state":"directory","root":"{resolvable}"}},"#,
                     r#""id":"{id}","merged_result":"{merged_tree}","mode":"merge","#,
                     r#""outcome":{{"created":[],"kind":"applied","removed":[],"#,
-                    r#""replaced":["{resolvable}/only.txt"],"swept":[]}},"#,
+                    r#""replaced":["{resolvable}/only.txt"],"residue":[]}},"#,
                     r#""preserved_pre_state":"{preserved}","schema":1,"source":"{target}"}}"#
                 ),
                 envelope = envelope,
@@ -5320,7 +5378,7 @@ mod tests {
                     created: vec![PathBuf::from("out/new")],
                     replaced: vec![PathBuf::from("out/old")],
                     removed: vec![PathBuf::from("out/gone")],
-                    swept: vec![PathBuf::from("out/.giwri-publish.1.0.displaced.x")],
+                    residue: vec![PathBuf::from("out/.giwri-publish.1.0.displaced.x")],
                 },
                 Disposition::ContractFailed,
                 true,
@@ -5330,7 +5388,7 @@ mod tests {
                     created: Vec::new(),
                     replaced: Vec::new(),
                     removed: Vec::new(),
-                    swept: Vec::new(),
+                    residue: Vec::new(),
                 },
                 Disposition::ContractFailed,
                 false,
@@ -5705,6 +5763,147 @@ mod tests {
         );
     }
 
+    /// A displaced symbolic link is proved at settlement by its own target
+    /// bytes, exactly as a displaced file is proved by its content.
+    #[test]
+    fn a_displaced_symlink_settles_through_its_target_bytes() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("swap", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("swap", Laid::Link("old-target"))]);
+        let applied = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        assert_eq!(applied.outcome().keyword(), "applied");
+        assert_eq!(fs::read(destination.join("swap")).unwrap(), b"target\n");
+        assert!(
+            contents(&destination)
+                .keys()
+                .all(|path| !path.to_string_lossy().contains(".giwri-publish.")),
+            "the displaced link was proved and settled away"
+        );
+    }
+
+    /// Force to a destination that does not exist preserves absence itself:
+    /// there is no pre-state tree to record, the evidence says `absent`, and
+    /// the transition simply creates the root it was aimed at.
+    #[test]
+    fn force_to_an_absent_destination_preserves_absence_itself() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
+        let destination = bench.workspace.path().join("fresh");
+        let applied = bench
+            .force(&target, None, &destination)
+            .expect("the attempt completes");
+        assert_eq!(applied.outcome().keyword(), "applied");
+        assert_eq!(applied.record().preserved_pre_state(), None);
+        assert_eq!(fs::read(destination.join("one.txt")).unwrap(), b"target\n");
+    }
+
+    /// A displaced node that vanishes between its rename and its proof is a
+    /// refusal naming the disappearance, and the attempt rolls back rather
+    /// than pressing on over an unproved displacement.
+    #[test]
+    fn a_displaced_node_that_vanishes_before_proof_is_a_named_refusal() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::after(0, After::Vanish),
+            )
+            .expect("a reverted attempt is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        assert!(
+            reported.refusal().is_some_and(|refusal| refusal
+                .message()
+                .contains("disappeared before it could be proved")),
+            "{reported:?}"
+        );
+        assert!(
+            destination.join("a.txt").symlink_metadata().is_err(),
+            "what the vanisher removed stays removed by the vanisher"
+        );
+    }
+
+    /// A displaced node's staging occupant is proved before settlement removes
+    /// it: one replaced there after the displacement is left in place and
+    /// named, while the destination itself still reaches the intended state.
+    #[test]
+    fn a_displaced_node_replaced_before_settlement_is_left_in_place() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+        let scripted = Scripted::new();
+        scripted.tamper_displaced_before.set(Some(1));
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("an unsettleable attempt is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "ambiguous", "{reported:?}");
+        assert!(
+            reported.refusal().is_some_and(|refusal| refusal
+                .message()
+                .contains("replaced before settlement; it was left in place")),
+            "{reported:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("a.txt")).unwrap(),
+            b"target\n",
+            "the destination reached the intended state regardless"
+        );
+        let held = contents(&destination);
+        assert!(
+            held.iter().any(
+                |(path, entry)| path.to_string_lossy().contains(".displaced.")
+                    && entry.2 == b"a stranger's node\n"
+            ),
+            "the stranger's node stands where it was written: {held:?}"
+        );
+    }
+
+    /// A rolled-back placed symbolic link is proved by its own target bytes:
+    /// the link the attempt placed is removed, and what was displaced comes
+    /// back exactly.
+    #[test]
+    fn a_placed_symlink_rolls_back_through_its_target_bytes() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("a-link", Laid::Link("elsewhere")),
+                ("z.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination("out", &[("z.txt", Laid::File(b"before\n"))]);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::stopping_at(2),
+            )
+            .expect("a reverted attempt is still an outcome");
+        let reported = outcome.outcome();
+        assert_eq!(reported.keyword(), "reverted", "{reported:?}");
+        assert!(
+            destination.join("a-link").symlink_metadata().is_err(),
+            "the placed link was proved and removed"
+        );
+        assert_eq!(fs::read(destination.join("z.txt")).unwrap(), b"before\n");
+    }
+
     /// The projection preserved before mutation is the only occupant GIWRI may
     /// displace. A replacement at the seam remains untouched and makes the
     /// attempt ambiguous rather than reclassifying another writer's node.
@@ -5996,7 +6195,7 @@ mod tests {
                 created: one("out/a"),
                 replaced: one("out/b"),
                 removed: one("out/c"),
-                swept: one("out/d"),
+                residue: one("out/d"),
             },
             PublishAttemptOutcome::MergeConflicted {
                 conflicts: vec![MergeConflict::restored(
@@ -6030,7 +6229,7 @@ mod tests {
                 outcome.created().len(),
                 outcome.replaced().len(),
                 outcome.removed().len(),
-                outcome.swept().len(),
+                outcome.residue().len(),
                 outcome.collisions().len(),
                 outcome.conflicts().len(),
                 outcome.displaced().len(),

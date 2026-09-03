@@ -342,22 +342,23 @@ impl ResolvedInput {
     /// construction rather than restated: a recorded input whose provenance
     /// belongs to the wrong record family for its source class is refused.
     pub(crate) fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
-        let reader = BodyReader::item(member, value)?;
-        let source = reader.named("source", ValueSource::of_keyword)?;
-        let provenance: RecordId = reader.named("provenance", |id| id.parse().ok())?;
-        if provenance.kind() != provenance_kind(source) {
-            return Err(RecordDecodeError::UnexpectedShape {
-                member: "provenance".to_owned(),
-                expected: "a provenance record of the family this source class resolves against",
-            });
-        }
-        Ok(Self {
-            source,
-            provenance,
-            slot: reader.named("slot", |slot| Name::new(slot).ok())?,
-            target: reader.named("target", |target| ViewPath::new(target).ok())?,
-            access: reader.named("access", AccessMode::of_keyword)?,
-            value: ImmutableValue::decode("value", reader.required_member("value")?)?,
+        BodyReader::item(member, value, |reader| {
+            let source = reader.named("source", ValueSource::of_keyword)?;
+            let provenance: RecordId = reader.named("provenance", |id| id.parse().ok())?;
+            if provenance.kind() != provenance_kind(source) {
+                return Err(RecordDecodeError::UnexpectedShape {
+                    member: "provenance".to_owned(),
+                    expected: "a provenance record of the family this source class resolves against",
+                });
+            }
+            Ok(Self {
+                source,
+                provenance,
+                slot: reader.named("slot", |slot| Name::new(slot).ok())?,
+                target: reader.named("target", |target| ViewPath::new(target).ok())?,
+                access: reader.named("access", AccessMode::of_keyword)?,
+                value: ImmutableValue::decode("value", reader.required_member("value")?)?,
+            })
         })
     }
 
@@ -460,15 +461,16 @@ impl ResolvedInputSet {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            inputs: reader
-                .array("inputs")?
-                .iter()
-                .map(|input| ResolvedInput::decode("inputs", input))
-                .collect::<Result<Vec<_>, _>>()?,
+        BodyReader::of_record(&body, |reader| {
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                inputs: reader
+                    .array("inputs")?
+                    .iter()
+                    .map(|input| ResolvedInput::decode("inputs", input))
+                    .collect::<Result<Vec<_>, _>>()?,
+            })
         })
     }
 }

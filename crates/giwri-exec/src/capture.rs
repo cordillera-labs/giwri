@@ -199,8 +199,74 @@ pub struct CaptureRecord {
     observation: CaptureObservationId,
     tree: ContentDigest,
     source: SourceRootEvidence,
+    selection: Option<SelectionEvidence>,
     git: Option<GitProvenance>,
     authority: AuthorityContext,
+}
+
+/// The effective authored selection used by an explicit boundary Capture.
+///
+/// This is absent, rather than an empty object, for a whole-project Capture:
+/// those established records retain their exact canonical bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionEvidence {
+    source: String,
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+impl SelectionEvidence {
+    fn from_summon(summon: &CaptureSummon) -> Self {
+        Self {
+            source: summon.source.to_authored(),
+            include: summon
+                .include
+                .iter()
+                .map(giwri_definition::CapturePattern::to_authored)
+                .collect(),
+            exclude: summon
+                .exclude
+                .iter()
+                .map(giwri_definition::CapturePattern::to_authored)
+                .collect(),
+        }
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            (
+                "exclude".to_owned(),
+                CanonicalJson::array(self.exclude.iter().map(CanonicalJson::string)),
+            ),
+            (
+                "include".to_owned(),
+                CanonicalJson::array(self.include.iter().map(CanonicalJson::string)),
+            ),
+            ("source".to_owned(), CanonicalJson::string(&self.source)),
+        ])
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let strings = |member: &str| -> Result<Vec<String>, RecordDecodeError> {
+            reader
+                .array(member)?
+                .iter()
+                .map(|entry| {
+                    entry.text().map(str::to_owned).ok_or_else(|| {
+                        RecordDecodeError::UnexpectedShape {
+                            member: member.to_owned(),
+                            expected: "an array of strings",
+                        }
+                    })
+                })
+                .collect()
+        };
+        Ok(Self {
+            source: reader.text("source")?.to_owned(),
+            include: strings("include")?,
+            exclude: strings("exclude")?,
+        })
+    }
 }
 
 impl CaptureRecord {
@@ -220,6 +286,7 @@ impl CaptureRecord {
             observation,
             tree,
             source,
+            selection: None,
             git,
             authority,
         }
@@ -260,6 +327,12 @@ impl CaptureRecord {
         &self.source
     }
 
+    /// The boundary Summon's authored selection, for a subtree Capture.
+    #[must_use]
+    pub const fn selection(&self) -> Option<&SelectionEvidence> {
+        self.selection.as_ref()
+    }
+
     /// What Git said, if anything did.
     #[must_use]
     pub const fn git(&self) -> Option<&GitProvenance> {
@@ -288,6 +361,9 @@ impl CaptureRecord {
         if let Some(git) = &self.git {
             members.push(member("git", git.to_canonical_value()));
         }
+        if let Some(selection) = &self.selection {
+            members.push(member("selection", selection.to_canonical_value()));
+        }
         Ok(body(members))
     }
 
@@ -312,23 +388,28 @@ impl CaptureRecord {
     /// requires.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
-        let mut reader = BodyReader::of_record(&parsed_body)?;
-        let id: RecordId = reader.named("id", |id| {
-            id.parse()
-                .ok()
-                .filter(|id: &RecordId| id.kind() == RecordKind::Capture)
-        })?;
-        let observation = CaptureObservationId::from_uuid(id.as_uuid())
-            .expect("a record identity is already a version 7 UUID");
-        Ok(Self {
-            observation,
-            tree: reader.named("tree", |tree| tree.parse().ok())?,
-            source: SourceRootEvidence::decode(&reader.object("source")?)?,
-            git: match reader.optional_member("git") {
-                None => None,
-                Some(_) => Some(GitProvenance::decode(&reader.object("git")?)?),
-            },
-            authority: read_authority_envelope(&mut reader, "authority")?,
+        BodyReader::of_record(&parsed_body, |reader| {
+            let id: RecordId = reader.named("id", |id| {
+                id.parse()
+                    .ok()
+                    .filter(|id: &RecordId| id.kind() == RecordKind::Capture)
+            })?;
+            let observation = CaptureObservationId::from_uuid(id.as_uuid())
+                .expect("a record identity is already a version 7 UUID");
+            Ok(Self {
+                observation,
+                tree: reader.named("tree", |tree| tree.parse().ok())?,
+                source: reader.object("source", SourceRootEvidence::decode)?,
+                selection: match reader.optional_member("selection") {
+                    None => None,
+                    Some(_) => Some(reader.object("selection", SelectionEvidence::decode)?),
+                },
+                git: match reader.optional_member("git") {
+                    None => None,
+                    Some(_) => Some(reader.object("git", GitProvenance::decode)?),
+                },
+                authority: read_authority_envelope(reader, "authority")?,
+            })
         })
     }
 }
@@ -472,6 +553,7 @@ where
         authority,
         content,
         registry,
+        None,
     )
 }
 
@@ -486,9 +568,9 @@ where
 /// the project's grant and the selection's own, so a selection can only ever
 /// observe less than the project already authorizes.
 ///
-/// The recorded [`CaptureRecord`] is the ordinary shape, with the ordinary
-/// [`SourceRootEvidence`]: the project configuration exists here, and the
-/// authored boundary a reader wants to see is the project's. A caller with no
+/// The recorded [`CaptureRecord`] retains the ordinary [`SourceRootEvidence`]
+/// and additionally states the boundary Summon's effective authored selection.
+/// A caller with no
 /// project configuration to speak for — merge and force Publish, preserving a
 /// destination's pre-state — wants
 /// [`crate::preserve_subtree`], which records nothing.
@@ -547,6 +629,7 @@ where
         authority,
         content,
         registry,
+        Some(SelectionEvidence::from_summon(selection)),
     )
 }
 
@@ -555,6 +638,10 @@ where
 /// This is the whole of "Capture inherently composes preservation and
 /// recording", and it is one function so that a whole-project Capture and a
 /// subtree Capture cannot drift into two record shapes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the observed boundary fact's independent inputs stay explicit, so whole-root and refined Capture callers share one recording path"
+)]
 fn record_observation<P, R>(
     root: &Path,
     config: &ProjectConfig,
@@ -563,18 +650,20 @@ fn record_observation<P, R>(
     authority: AuthorityContext,
     content: &ContentStore<P>,
     registry: &R,
+    selection: Option<SelectionEvidence>,
 ) -> Result<CaptureOutcome, CaptureFailure>
 where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    let record = CaptureRecord::new(
+    let mut record = CaptureRecord::new(
         CaptureObservationId::generate(),
         tree,
         SourceRootEvidence::new(root, config),
         git,
         authority,
     );
+    record.selection = selection;
 
     // Preserve the body before the identity that names it can be admitted, and
     // let the registry's own token discipline enforce that the tree it names is
@@ -902,6 +991,14 @@ mod tests {
             "the evidence is the project's own, in the ordinary shape"
         );
         assert_ne!(within.record().observation(), whole.record().observation());
+        assert!(
+            within.record().selection().is_some(),
+            "a subtree observation states its authored selection"
+        );
+        assert!(
+            whole.record().selection().is_none(),
+            "a whole-project observation states none, byte-identically to before"
+        );
         assert_eq!(
             registry.len(),
             2,
@@ -930,6 +1027,74 @@ mod tests {
                 .entries()
                 .is_empty(),
             "an exclude refines the include it sits on"
+        );
+    }
+
+    /// A repository-backed project round-trips its recorded Git provenance:
+    /// the nested head and dirty summaries decode through the same closed-body
+    /// readers every other member uses.
+    #[test]
+    fn a_git_backed_observation_round_trips_its_provenance() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let initialized = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .expect("git runs");
+        assert!(initialized.success(), "the fixture repository initializes");
+
+        let config = config("");
+        let outcome = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the observation completes");
+        assert!(
+            outcome.record().git().is_some(),
+            "the repository was observed"
+        );
+        let bytes = outcome.record().to_canonical_bytes().expect("encodes");
+        assert_eq!(
+            &CaptureRecord::decode(&bytes).expect("decodes"),
+            outcome.record(),
+            "the provenance survives the round trip"
+        );
+    }
+
+    /// A selection member whose arrays hold anything but strings is refused
+    /// naming the member, not silently repaired.
+    #[test]
+    fn a_selection_with_a_non_string_entry_is_refused() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the subtree Capture completes");
+        let spelled = String::from_utf8(
+            within
+                .record()
+                .to_canonical_bytes()
+                .expect("the record encodes"),
+        )
+        .expect("canonical text");
+        let corrupted = spelled.replace("\"include\":[]", "\"include\":[7]");
+        assert_ne!(corrupted, spelled, "the surgery found its member");
+        let refused = CaptureRecord::decode(corrupted.as_bytes())
+            .expect_err("a non-string include entry is refused");
+        assert!(
+            refused.to_string().contains("include"),
+            "the refusal names the member: {refused}"
         );
     }
 
