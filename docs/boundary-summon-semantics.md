@@ -195,6 +195,8 @@ A Publish operation becomes `publish_ambiguous` when external mutation may have 
 - control policy may route diagnosis, Capture, notification, or human-review work;
 - a second Publish must not be triggered automatically from `publish_ambiguous` as a retry/recovery shortcut.
 
+A boundary crossing that does not resolve — a Capture that never observed, a Publish refused before it reached an outcome, and an ambiguous Publish alike — records a `BoundaryFailure` beside its terminal disposition, in one transaction. That record states which crossing it was, the authored source pattern or destination path it was aimed at, the typed refusal, and the destination paths it had established. It is annotation and never control: the terminal disposition remains the fact the frontier is reconstructed from, nothing reads this family to decide anything, and a history recorded without it resumes identically. What it exists for is the operator question after a restart — for an ambiguous Publish, the established paths above are exactly the progress facts control policy routes diagnosis on, and they survive the process that established them.
+
 This is separate from Waking `ambiguous_retry`. No Waking exists, and the uncertainty concerns the mutable destination relative to the Publish intent rather than whether an arbitrary payload process may have exercised external authority.
 
 Safe Publish consumes one immutable **file or tree**; neither the Summon surface of §5 nor the standalone operation is tree-only. Standalone invocation selects the source by `ContentRef` — a bare 64-hex content id or a full canonical digest — and dispatches on the resolved logical kind:
