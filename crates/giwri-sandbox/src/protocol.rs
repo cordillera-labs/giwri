@@ -85,6 +85,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// The protocol revision this build speaks.
 ///
@@ -182,18 +183,42 @@ fn field(line: &str, detail: impl Into<String>) -> ProtocolError {
 
 /// Renders a field so the line structure survives any content.
 fn escape(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
+    let mut escaped = String::with_capacity(escaped_len(value));
+    escape_into(&mut escaped, value);
+    escaped
+}
+
+/// Renders `value` escaped onto the end of `out`.
+///
+/// Secret-bearing fields take this path rather than [`escape`]: it mints no
+/// intermediate `String`, so the only buffer their plaintext ever reaches is
+/// the caller's, which is the buffer that clears itself.
+fn escape_into(out: &mut String, value: &str) {
     for character in value.chars() {
         match character {
-            '\\' => escaped.push_str("\\\\"),
-            ' ' => escaped.push_str("\\s"),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            other => escaped.push(other),
+            '\\' => out.push_str("\\\\"),
+            ' ' => out.push_str("\\s"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
         }
     }
-    escaped
+}
+
+/// The length [`escape_into`] will append for `value`, without escaping it.
+///
+/// The escape table rewrites five characters into two ASCII bytes each and
+/// leaves every other character at its own UTF-8 width, so the rendered length
+/// is exact rather than an estimate. `encode_request` reserves by it.
+fn escaped_len(value: &str) -> usize {
+    value
+        .chars()
+        .map(|character| match character {
+            '\\' | ' ' | '\n' | '\r' | '\t' => 2,
+            other => other.len_utf8(),
+        })
+        .sum()
 }
 
 /// Reads a rendered field back, refusing any escape this protocol never emits.
@@ -338,7 +363,10 @@ fn message(lines: &[String]) -> String {
 ///
 /// Returns [`SandboxError::Refused`] when the specification cannot be realized;
 /// the encoding never invents an authorization the specification did not carry.
-pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, SandboxError> {
+pub fn encode_request(
+    spec: &SandboxSpec,
+    stage: SetupStage,
+) -> Result<Zeroizing<String>, SandboxError> {
     spec.validate()?;
     let mut lines = vec![
         header_line(REQUEST_HEADER),
@@ -380,30 +408,92 @@ pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, S
             escape(&facility.to_authored())
         ));
     }
-    for (name, value) in spec.secrets().files() {
-        lines.push(format!(
-            "secret-file {} {}",
-            escape(name),
-            escape(value.expose_for_delivery())
-        ));
-    }
-    for (name, value) in spec.secrets().environment() {
-        lines.push(format!(
-            "secret-env {} {}",
-            escape(name),
-            escape(value.expose_for_delivery())
-        ));
-    }
-    lines.push(format!(
-        "workdir {}",
-        escape(&spec.working_directory().to_authored())
-    ));
-    lines.push(encode_routing("stdout", spec.stdout()));
-    lines.push(encode_routing("stderr", spec.stderr()));
+    // The secret-bearing lines belong here in the wire order, and they are the
+    // only lines never rendered into a `String` of their own: they are written
+    // straight into the returned buffer below. So the lines that follow them
+    // are rendered now and appended after them.
+    let mut tail = vec![
+        format!(
+            "workdir {}",
+            escape(&spec.working_directory().to_authored())
+        ),
+        encode_routing("stdout", spec.stdout()),
+        encode_routing("stderr", spec.stderr()),
+    ];
     for argument in spec.argv() {
-        lines.push(format!("arg {}", escape(argument)));
+        tail.push(format!("arg {}", escape(argument)));
     }
-    Ok(message(&lines))
+
+    let secrets = spec.secrets();
+    let length = lines
+        .iter()
+        .chain(tail.iter())
+        .map(|line| line.len() + 1)
+        .sum::<usize>()
+        + secret_lines_len(SECRET_FILE_KEYWORD, secrets.files())
+        + secret_lines_len(SECRET_ENV_KEYWORD, secrets.environment());
+    // Reserved exactly, before the first secret byte is written. A `String`
+    // that grew mid-message would copy what it already held into a fresh
+    // allocation and free the old one unscrubbed — the plaintext-behind-a-
+    // freed-pointer leak `Zeroizing` exists to prevent, reintroduced by the
+    // growth itself. No test can observe that the allocator kept the freed
+    // bytes, so the construction removes the question instead of asserting
+    // about it: `escaped_len` predicts the rendered length exactly (proved by
+    // test), nothing after this point can force a reallocation, and every
+    // secret byte written lands in this one buffer, which clears itself on
+    // drop.
+    let mut text = Zeroizing::new(String::with_capacity(length));
+    push_lines(&mut text, &lines);
+    push_secret_lines(&mut text, SECRET_FILE_KEYWORD, secrets.files());
+    push_secret_lines(&mut text, SECRET_ENV_KEYWORD, secrets.environment());
+    push_lines(&mut text, &tail);
+    Ok(text)
+}
+
+/// The keyword an ephemeral secret file is delivered under.
+const SECRET_FILE_KEYWORD: &str = "secret-file";
+
+/// The keyword a told secret environment entry is delivered under.
+const SECRET_ENV_KEYWORD: &str = "secret-env";
+
+/// Appends each already-rendered line, with the newline every line carries.
+fn push_lines(text: &mut String, lines: &[String]) {
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+}
+
+/// The exact length [`push_secret_lines`] will append for `secrets`.
+fn secret_lines_len(keyword: &str, secrets: &BTreeMap<String, DeliveredSecret>) -> usize {
+    secrets
+        .iter()
+        .map(|(name, value)| {
+            // keyword, space, name, space, value, newline.
+            keyword.len() + 2 + escaped_len(name) + escaped_len(value.expose_for_delivery()) + 1
+        })
+        .sum()
+}
+
+/// Renders each delivered secret as its wire line, directly onto `text`.
+///
+/// Every other field is rendered by `format!` into a `String` that is dropped
+/// unscrubbed; a secret rendered that way would leave its plaintext in freed
+/// heap. These lines are assembled a character at a time into the caller's
+/// buffer so that no copy exists to leave behind.
+fn push_secret_lines(
+    text: &mut String,
+    keyword: &str,
+    secrets: &BTreeMap<String, DeliveredSecret>,
+) {
+    for (name, value) in secrets {
+        text.push_str(keyword);
+        text.push(' ');
+        escape_into(text, name);
+        text.push(' ');
+        escape_into(text, value.expose_for_delivery());
+        text.push('\n');
+    }
 }
 
 /// Reads a request back as the stage it addresses and the sandbox it describes.
@@ -698,6 +788,7 @@ pub fn decode_report(text: &str) -> Result<HelperReport, ProtocolError> {
 mod tests {
     use super::*;
     use std::path::Path;
+    use zeroize::ZeroizeOnDrop;
 
     fn path(value: &str) -> ViewPath {
         ViewPath::new(value).unwrap()
@@ -753,7 +844,7 @@ mod tests {
         let text = encode_request(&spec, SetupStage::RootConstruction).unwrap();
         let (stage, decoded) = decode_request(&text).unwrap();
         assert_eq!(stage, SetupStage::RootConstruction);
-        assert_eq!(decoded, spec, "encoded: {text}");
+        assert_eq!(decoded, spec, "encoded: {}", text.as_str());
         assert_eq!(
             decoded.working_directory().to_authored(),
             "/app/out",
@@ -779,6 +870,73 @@ mod tests {
             Path::new("/views/w0/app/out dir"),
             "a space inside a path is escaped rather than splitting the field"
         );
+    }
+
+    #[test]
+    fn delivered_secrets_and_secret_bearing_requests_zeroize_on_drop() {
+        fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+
+        let secret = DeliveredSecret::new("credential");
+        requires_zeroize_on_drop(&secret);
+        let request = encode_request(
+            &full_spec().delivering(
+                SecretDelivery::none().telling(BTreeMap::from([("API_KEY".to_owned(), secret)])),
+            ),
+            SetupStage::RootConstruction,
+        )
+        .unwrap();
+        requires_zeroize_on_drop(&request);
+
+        // What a test can see of the construction discipline: the buffer the
+        // secret was written into is exactly the size that was reserved for
+        // it, so it never grew, so no earlier allocation holding part of the
+        // message was freed on the way. What no test can see is what the
+        // allocator does with freed bytes; that is why the encoding avoids
+        // freeing any buffer that ever held plaintext rather than asserting
+        // about the heap afterwards.
+        assert_eq!(
+            request.len(),
+            request.capacity(),
+            "the request is written into an exactly reserved buffer, never a grown one"
+        );
+    }
+
+    /// The reserved length is the rendered length. If these ever disagree the
+    /// buffer would grow mid-message, so this is the assertion the encoding's
+    /// no-reallocation property rests on.
+    #[test]
+    fn the_predicted_length_of_an_escaped_field_is_what_it_renders() {
+        for value in ["", "plain", "a b\\c\nd\re\tf", "\u{e9}\u{4e2d} \u{1f5dd}"] {
+            assert_eq!(
+                escaped_len(value),
+                escape(value).len(),
+                "escaping {value:?}"
+            );
+        }
+    }
+
+    /// The same prediction, over the whole secret line the encoding appends.
+    #[test]
+    fn the_predicted_length_of_secret_lines_is_what_they_render() {
+        let secrets = BTreeMap::from([
+            ("API_KEY".to_owned(), DeliveredSecret::new("sk live")),
+            (
+                "token \u{e9}".to_owned(),
+                DeliveredSecret::new("p\tt\nok\\en"),
+            ),
+        ]);
+        let mut rendered = String::new();
+        push_secret_lines(&mut rendered, SECRET_ENV_KEYWORD, &secrets);
+
+        assert_eq!(
+            secret_lines_len(SECRET_ENV_KEYWORD, &secrets),
+            rendered.len()
+        );
+        assert_eq!(
+            rendered,
+            "secret-env API_KEY sk\\slive\nsecret-env token\\s\u{e9} p\\tt\\nok\\\\en\n"
+        );
+        assert_eq!(secret_lines_len(SECRET_ENV_KEYWORD, &BTreeMap::new()), 0);
     }
 
     /// The ephemeral secret delivery crosses the boundary whole — a facility, a
@@ -972,7 +1130,9 @@ mod tests {
     }
 
     fn valid_request() -> String {
-        encode_request(&full_spec(), SetupStage::NamespaceCreation).unwrap()
+        encode_request(&full_spec(), SetupStage::NamespaceCreation)
+            .unwrap()
+            .to_string()
     }
 
     #[test]

@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use zeroize::{Zeroize as _, ZeroizeOnDrop, Zeroizing};
 
 /// Whether a bound scope may be written through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -357,22 +358,45 @@ impl fmt::Display for OutputRouting {
 /// The wrapper exists for the same reason `giwri-exec`'s own secret value type
 /// does: a derived `Debug` anywhere above it would otherwise put a credential
 /// into every panic message and every rendered [`SandboxSpec`].
-#[derive(Clone, PartialEq, Eq)]
-pub struct DeliveredSecret(String);
+#[derive(PartialEq, Eq)]
+pub struct DeliveredSecret(Zeroizing<Vec<u8>>);
+
+// Its only field is `Zeroizing`, so dropping this wrapper retains the same
+// volatile clear and compiler fence guarantee.
+impl ZeroizeOnDrop for DeliveredSecret {}
+
+#[cfg_attr(dylint_lib = "giwri_lints", allow(secret_value_hygiene))]
+impl Clone for DeliveredSecret {
+    /// Copies only where a caller explicitly asks to retain a sandbox
+    /// specification for observation; the new buffer receives the same
+    /// zeroize-on-drop protection as the original.
+    fn clone(&self) -> Self {
+        Self::new(self.expose_for_delivery())
+    }
+}
 
 impl DeliveredSecret {
     /// The value `value`, held for delivery and for nothing else.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
+        let mut source = value.into();
+        let mut bytes = Vec::with_capacity(source.len());
+        bytes.extend_from_slice(source.as_bytes());
+        source.zeroize();
+        Self(Zeroizing::new(bytes))
     }
 
     /// The value itself, at the one boundary where it must exist in the clear:
     /// the environment a payload is told, or the bytes of the ephemeral file it
     /// is written into.
+    ///
+    /// # Panics
+    ///
+    /// Never: [`Self::new`] copies only valid UTF-8 and this buffer is not
+    /// mutated before its zeroizing destructor runs.
     #[must_use]
     pub fn expose_for_delivery(&self) -> &str {
-        &self.0
+        std::str::from_utf8(&self.0).expect("a DeliveredSecret always contains UTF-8")
     }
 }
 
@@ -398,6 +422,10 @@ impl fmt::Debug for DeliveredSecret {
 /// the same reason [`DeliveredSecret`] exists: the composed non-secret
 /// environment is a value the engine explains and retains, and a credential
 /// merged into it would be retained with it.
+// The sandbox specification is retained by test-only observers; this carrier
+// remains an explicit, reviewed copying boundary and each copied value still
+// zeroizes on drop.
+#[cfg_attr(dylint_lib = "giwri_lints", allow(secret_value_hygiene))]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SecretDelivery {
     facility: Option<ViewPath>,

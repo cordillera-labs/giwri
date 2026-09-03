@@ -25,6 +25,7 @@ giwri-sandbox = { path = "../giwri-sandbox" }
 # recorded outcome, not a best-effort afterthought). Creation and permissions
 # are GIWRI's; only the unique-name-and-remove mechanism is borrowed.
 tempfile.workspace = true
+zeroize.workspace = true
 
 # The OCI provider adapter, and nothing else in this crate, composes these.
 # They are gated with the adapter module itself (`lib.rs` admits

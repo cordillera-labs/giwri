@@ -71,6 +71,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
+use zeroize::{Zeroize as _, ZeroizeOnDrop, Zeroizing};
 
 /// One resolved secret value, on its way from an engine-private source into
 /// exactly one payload.
@@ -79,14 +80,22 @@ use std::path::PathBuf;
 /// canonical form, and no digest. [`Self::expose_for_delivery`] is the only
 /// exit, and the only two callers it exists for are the environment adapter and
 /// the ephemeral-file adapter.
-#[derive(Clone, PartialEq, Eq)]
-pub struct SecretValue(String);
+#[derive(PartialEq, Eq)]
+pub struct SecretValue(Zeroizing<Vec<u8>>);
+
+// Its only field is `Zeroizing`, so dropping this wrapper retains the same
+// volatile clear and compiler fence guarantee.
+impl ZeroizeOnDrop for SecretValue {}
 
 impl SecretValue {
     /// The value a source resolved.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
+        let mut source = value.into();
+        let mut bytes = Vec::with_capacity(source.len());
+        bytes.extend_from_slice(source.as_bytes());
+        source.zeroize();
+        Self(Zeroizing::new(bytes))
     }
 
     /// The value itself, for the delivery adapter that is about to place it in
@@ -94,9 +103,16 @@ impl SecretValue {
     ///
     /// Nothing else may call this. It is not a getter: reading a secret out of
     /// this type is exactly the act §8.3 forbids everywhere except delivery.
+    ///
+    /// # Panics
+    ///
+    /// Never: [`Self::new`] copies only valid UTF-8 and this buffer is not
+    /// mutated before its zeroizing destructor runs.
     #[must_use]
     pub fn expose_for_delivery(&self) -> &str {
-        &self.0
+        // `new` copies from a valid Rust string and this byte buffer is never
+        // mutated until its zeroizing destructor runs.
+        std::str::from_utf8(&self.0).expect("a SecretValue always contains UTF-8")
     }
 }
 
@@ -597,7 +613,7 @@ pub fn deliver_secrets(
             SecretDelivery::Environment(variable) => {
                 environment.insert(
                     variable.as_str().to_owned(),
-                    value.expose_for_delivery().to_owned(),
+                    Zeroizing::new(value.expose_for_delivery().to_owned()),
                 );
             }
             SecretDelivery::File(file) => {
@@ -736,7 +752,7 @@ impl SandboxDeliveredSecrets {
 /// provenance of both.
 #[derive(Debug)]
 pub struct DeliveredSecrets {
-    environment: BTreeMap<String, String>,
+    environment: BTreeMap<String, Zeroizing<String>>,
     files: BTreeMap<Name, PathBuf>,
     provenance: SecretDeliveryProvenance,
 }
@@ -750,7 +766,7 @@ impl DeliveredSecrets {
     /// *non-secret* environment, and merging secrets into it would put
     /// credentials into a value built to be explained and retained.
     #[must_use]
-    pub const fn process_environment_contribution(&self) -> &BTreeMap<String, String> {
+    pub const fn process_environment_contribution(&self) -> &BTreeMap<String, Zeroizing<String>> {
         &self.environment
     }
 
@@ -1052,6 +1068,16 @@ mod tests {
     };
     use std::fs;
     use tempfile::tempdir;
+    use zeroize::ZeroizeOnDrop;
+
+    #[test]
+    fn secret_values_zeroize_on_drop_and_never_overallocate() {
+        fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+
+        let value = SecretValue::new("credential");
+        requires_zeroize_on_drop(&value);
+        assert_eq!(value.0.capacity(), value.0.len());
+    }
 
     /// The one variable these tests read a fixture credential from. Cargo sets
     /// it for every test binary it runs, so this is a real read of the real
@@ -1402,8 +1428,8 @@ mod tests {
         let delivered = deliver_secrets(resolved, Some(&placement)).expect("both adapters deliver");
 
         assert_eq!(
-            delivered.process_environment_contribution(),
-            &BTreeMap::from([("AGENT_API_KEY".to_owned(), fixture_plaintext())])
+            delivered.process_environment_contribution()["AGENT_API_KEY"].as_str(),
+            fixture_plaintext()
         );
         let file = delivered.files()[&name("github")].clone();
         assert_eq!(file, placement.path().join("github-token"));
@@ -1747,7 +1773,6 @@ mod tests {
         let value = SecretValue::new(plaintext.clone());
         assert_eq!(format!("{value:?}"), "SecretValue(<redacted>)");
         assert_eq!(value.expose_for_delivery(), plaintext);
-        assert_eq!(value.clone(), value);
         for rendered in [
             format!("{provenance:?}"),
             format!("{:?}", delivered.provenance()),
