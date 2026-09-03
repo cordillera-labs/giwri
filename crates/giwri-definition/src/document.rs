@@ -530,7 +530,7 @@ mod tests {
         let ritual = &document.ritual;
         assert_eq!(ritual.name, name("ci-pipeline"));
         assert_eq!(ritual.entries, vec![name("fetch-sources")]);
-        assert_eq!(ritual.summons.len(), 9);
+        assert_eq!(ritual.summons.len(), 12);
         assert_eq!(ritual.expansions.len(), 1);
         assert_eq!(ritual.gathers.len(), 1);
         assert!(ritual.declares_producer(&name("run-scenario")));

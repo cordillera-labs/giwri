@@ -222,11 +222,16 @@ pub fn render_table(payload: &InspectPayload) -> String {
         }
         writeln!(out, "  rank {}: {}{}", summon.rank, summon.name, role).unwrap();
         for slot in &summon.slots {
-            let path = slot
-                .path
-                .as_deref()
-                .expect("a Summon slot always declares a path");
-            writeln!(out, "    slot {} ({}) @ {}", slot.name, slot.kind, path).unwrap();
+            // A boundary Capture's slot is engine-produced and observed through
+            // no private view, so there is no path to point at. The line says
+            // the slot and its kind and stops, rather than inventing a
+            // filesystem location the operator could go looking for.
+            match slot.path.as_deref() {
+                Some(path) => {
+                    writeln!(out, "    slot {} ({}) @ {}", slot.name, slot.kind, path).unwrap();
+                }
+                None => writeln!(out, "    slot {} ({})", slot.name, slot.kind).unwrap(),
+            }
         }
     }
 
@@ -320,7 +325,7 @@ mod tests {
     fn the_worked_examples_payload_lists_every_domain() {
         let payload = inspect_payload(&loaded(WORKED_EXAMPLE));
 
-        assert_eq!(payload.plan.len(), 9, "run-scenario is a template");
+        assert_eq!(payload.plan.len(), 12, "run-scenario is a template");
         let fetch = payload
             .plan
             .iter()
@@ -343,7 +348,7 @@ mod tests {
         assert!(run_scenario.is_template);
         assert!(!run_scenario.is_entry);
 
-        assert_eq!(payload.edges.len(), 9);
+        assert_eq!(payload.edges.len(), 14);
         let evidence_edge = payload
             .edges
             .iter()

@@ -64,10 +64,10 @@ Every implementation slice is red-first. Do not begin B1 or later without explic
 
 ### B1 — authored surface `0.3.0`
 
-- [ ] Write parser/normalization tests first for three-way `command` / `capture` / `publish` exclusivity; boundary-Summon forbidden fields; Capture slot cardinality/kind; Publish no-slots rule; `publish.from`; project-relative paths and reserved-path refusals; explicit Capture refinement of the project `[capture]` grant; absence of a `mode` key; retirement of `binding.kind = "effect"`; and ordinary refusal of `0.2.3` under the `0.3.0` build.
-- [ ] Add the `0.3.0` `SCHEMA_TABLE` row moving only the Ritual domain; remove `BindingKind::Effect` and its canonical case; introduce normalized Capture/Publish Summon kinds; re-pin Ritual-definition fixtures.
-- [ ] Regenerate fixtures/examples/worked example under `0.3.0`, using valid path-scope Capture syntax and a Vigil before safe Publish.
-- [ ] Run the slice gate.
+- [x] Write parser/normalization tests first for three-way `command` / `capture` / `publish` exclusivity; boundary-Summon forbidden fields; Capture slot cardinality/kind; Publish no-slots rule; `publish.from`; project-relative paths and reserved-path refusals; explicit Capture refinement of the project `[capture]` grant; absence of a `mode` key; retirement of `binding.kind = "effect"`; and ordinary refusal of `0.2.3` under the `0.3.0` build.
+- [x] Add the `0.3.0` `SCHEMA_TABLE` row moving only the Ritual domain; remove `BindingKind::Effect` and its canonical case; introduce normalized Capture/Publish Summon kinds; re-pin Ritual-definition fixtures.
+- [x] Regenerate fixtures/examples/worked example under `0.3.0`, using valid path-scope Capture syntax and a Vigil before safe Publish.
+- [x] Run the slice gate.
 
 ### B2 — GraphInstance admission and elaboration
 

@@ -818,6 +818,31 @@ pub enum BoundarySummon {
     Publish(PublishSummon),
 }
 
+impl BoundarySummon {
+    /// The Capture this transition is, or `None` when it publishes instead.
+    ///
+    /// The two boundary directions have nothing in common but their engine
+    /// locality, so a caller almost always wants exactly one of them. Asking
+    /// through an accessor keeps that question a value rather than a match a
+    /// caller has to write a nonsense arm for.
+    #[must_use]
+    pub const fn capture(&self) -> Option<&CaptureSummon> {
+        match self {
+            Self::Capture(capture) => Some(capture),
+            Self::Publish(_) => None,
+        }
+    }
+
+    /// The Publish this transition is, or `None` when it captures instead.
+    #[must_use]
+    pub const fn publish(&self) -> Option<&PublishSummon> {
+        match self {
+            Self::Publish(publish) => Some(publish),
+            Self::Capture(_) => None,
+        }
+    }
+}
+
 /// One authored action: a command, its view, its result contract, and its
 /// activation routing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1312,6 +1337,219 @@ mod tests {
 
     fn kind_of(body: &str) -> DefinitionErrorKind {
         summon(body).err().unwrap().kind().clone()
+    }
+
+    /// Wraps an authored Summon body that declares its own kind, so a
+    /// boundary Summon is not silently given a `command` it must then reject.
+    fn kindless_summon(body: &str) -> std::result::Result<Summon, DefinitionError> {
+        let text = format!("name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n{body}");
+        ritual(&text).map(|parsed| parsed.summons[&name("only")].clone())
+    }
+
+    fn kindless_kind_of(body: &str) -> DefinitionErrorKind {
+        kindless_summon(body).err().unwrap().kind().clone()
+    }
+
+    /// A Capture Summon's refinement lists are ordinary path scopes, parsed
+    /// into the same `CapturePattern` the project grant is written in, so the
+    /// refinement and the grant are comparable rather than two vocabularies.
+    #[test]
+    fn a_capture_summon_parses_its_source_and_both_refinement_lists() {
+        let parsed = kindless_summon(concat!(
+            "capture = { source = \"external-results/\", ",
+            "include = [\"external-results/reports\", \"external-results/logs\"], ",
+            "exclude = [\"external-results/logs/scratch\"] }\n",
+            "slots.snapshot = { kind = \"tree\" }\n"
+        ))
+        .expect("a Capture Summon declaring only Capture keys is admitted");
+
+        let boundary = parsed
+            .boundary()
+            .expect("the `capture` key declares a boundary transition");
+        assert_eq!(
+            boundary.publish(),
+            None,
+            "a Capture is not also the other direction"
+        );
+        let capture = boundary
+            .capture()
+            .expect("the `capture` key selects a Capture boundary Summon");
+        assert_eq!(capture.source.to_authored(), "external-results/");
+        assert_eq!(
+            capture
+                .include
+                .iter()
+                .map(CapturePattern::to_authored)
+                .collect::<Vec<_>>(),
+            vec![
+                "external-results/reports".to_owned(),
+                "external-results/logs".to_owned()
+            ],
+            "authored order is retained here; canonicalization is normalization's job"
+        );
+        assert_eq!(
+            capture
+                .exclude
+                .iter()
+                .map(CapturePattern::to_authored)
+                .collect::<Vec<_>>(),
+            vec!["external-results/logs/scratch".to_owned()]
+        );
+        assert!(
+            parsed.command.is_empty(),
+            "a boundary Summon launches no payload"
+        );
+        assert_eq!(
+            parsed.slots[&name("snapshot")].path,
+            None,
+            "an engine-produced slot has no private-view path to observe it through"
+        );
+    }
+
+    /// A malformed refinement entry is refused at the entry rather than
+    /// silently dropped from the scope algebra.
+    #[test]
+    fn a_capture_refinement_entry_is_a_located_capture_pattern() {
+        assert!(matches!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\", include = [\"/absolute\"] }\n",
+                "slots.snapshot = { kind = \"tree\" }\n"
+            )),
+            DefinitionErrorKind::InvalidCapturePattern(_)
+        ));
+        assert!(matches!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\", exclude = [\"../escape\"] }\n",
+                "slots.snapshot = { kind = \"tree\" }\n"
+            )),
+            DefinitionErrorKind::InvalidCapturePattern(_)
+        ));
+    }
+
+    /// The three Summon kinds are mutually exclusive, and declaring none is
+    /// as much an error as declaring two: a Summon that names no transition
+    /// has no execution meaning to fall back on.
+    #[test]
+    fn the_three_summon_kinds_are_exclusive_and_one_is_required() {
+        assert_eq!(kindless_kind_of(""), DefinitionErrorKind::MissingSummonKind);
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "command = [\"true\"]\n",
+                "capture = { source = \"results/\" }\n"
+            )),
+            DefinitionErrorKind::ConflictingSummonKind
+        );
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "command = [\"true\"]\n",
+                "publish = { from = \"a.b\", destination = \"dist/\" }\n"
+            )),
+            DefinitionErrorKind::ConflictingSummonKind
+        );
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\" }\n",
+                "publish = { from = \"a.b\", destination = \"dist/\" }\n"
+            )),
+            DefinitionErrorKind::ConflictingSummonKind
+        );
+    }
+
+    /// Every command-only key is refused on both boundary kinds. A boundary
+    /// Summon has no Runtime, no sandbox, and no Waking, so a `timeout` or an
+    /// `ambiguous_retry` on one would be an authored instruction nothing could
+    /// ever carry out.
+    #[test]
+    fn both_boundary_kinds_refuse_every_command_only_field() {
+        let capture = "capture = { source = \"results/\" }\nslots.s = { kind = \"tree\" }\n";
+        let publish = "publish = { from = \"a.b\", destination = \"dist/\" }\n";
+        let command_only = [
+            "reuse = \"never\"\n",
+            "ambiguous_retry = \"safe\"\n",
+            "runtime = \"local\"\n",
+            "timeout = \"90s\"\n",
+            "input = [{ from = \"a.b\", target = \"/in\", access = \"read\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+        ];
+        for field in command_only {
+            for kind in [capture, publish] {
+                assert_eq!(
+                    kindless_kind_of(&format!("{kind}{field}")),
+                    DefinitionErrorKind::CommandFieldOnBoundarySummon,
+                    "a boundary Summon cannot declare {field}"
+                );
+            }
+        }
+    }
+
+    /// A Capture Summon resolves exactly one immutable value, and its slot is
+    /// engine-produced: no view path, and never a collection.
+    #[test]
+    fn a_capture_summon_declares_exactly_one_pathless_file_or_tree_slot() {
+        let capture = "capture = { source = \"results/\" }\n";
+        assert_eq!(
+            kindless_kind_of(capture),
+            DefinitionErrorKind::CaptureSlotCardinality,
+            "a Capture with no slot resolves nothing"
+        );
+        assert_eq!(
+            kindless_kind_of(&format!(
+                "{capture}slots.a = {{ kind = \"tree\" }}\nslots.b = {{ kind = \"file\" }}\n"
+            )),
+            DefinitionErrorKind::CaptureSlotCardinality,
+            "one observation resolves one value"
+        );
+        assert_eq!(
+            kindless_kind_of(&format!(
+                "{capture}slots.a = {{ path = \"/snapshot\", kind = \"tree\" }}\n"
+            )),
+            DefinitionErrorKind::CaptureSlotPath
+        );
+        assert_eq!(
+            kindless_kind_of(&format!("{capture}slots.a = {{ kind = \"collection\" }}\n")),
+            DefinitionErrorKind::CaptureSlotKind
+        );
+        for slot_kind in ["file", "tree"] {
+            assert!(
+                kindless_summon(&format!(
+                    "{capture}slots.a = {{ kind = \"{slot_kind}\" }}\n"
+                ))
+                .is_ok(),
+                "a Capture resolves the {slot_kind} kind its source is"
+            );
+        }
+    }
+
+    /// Publish is a dataflow sink: it consumes one immutable value and
+    /// produces none, so any declared slot is an authored value edge that
+    /// could never be satisfied.
+    #[test]
+    fn a_publish_summon_declares_no_value_slots() {
+        let parsed =
+            kindless_summon("publish = { from = \"build.artifacts\", destination = \"dist/\" }\n")
+                .expect("a Publish Summon declaring only Publish keys is admitted");
+        let boundary = parsed
+            .boundary()
+            .expect("the `publish` key declares a boundary transition");
+        assert_eq!(
+            boundary.capture(),
+            None,
+            "a Publish is not also the other direction"
+        );
+        let publish = boundary
+            .publish()
+            .expect("the `publish` key selects a Publish boundary Summon");
+        assert_eq!(publish.from.to_string(), "build.artifacts");
+        assert_eq!(publish.destination.to_authored(), "dist/");
+        assert!(parsed.slots.is_empty());
+
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "publish = { from = \"build.artifacts\", destination = \"dist/\" }\n",
+                "slots.published = { kind = \"tree\" }\n"
+            )),
+            DefinitionErrorKind::PublishHasSlots
+        );
     }
 
     #[test]

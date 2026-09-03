@@ -89,15 +89,15 @@
 
 use crate::canonical_json::CanonicalJson;
 use crate::document_normalization::{
-    PathSpelling, binding_record, canonical_set, expansion_record, gather_record, input_record,
-    member, names, push_keyed_constructs, push_unless_empty, runtime_definition_record,
-    schema_marker, summon_slot_record,
+    PathSpelling, binding_record, canonical_set, capture_summon_record, expansion_record,
+    gather_record, input_record, member, names, publish_summon_record, push_keyed_constructs,
+    push_unless_empty, runtime_definition_record, schema_marker, summon_slot_record,
 };
 use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
 use crate::name::Name;
-use crate::ritual::{Disposition, RuntimeDefinition, Summon};
+use crate::ritual::{BoundarySummon, Disposition, RuntimeDefinition, Summon};
 use giwri_core::{ContentDigest, DigestDomain};
 
 /// The canonical record of the elaborated graph `graph` describes, digested
@@ -132,11 +132,16 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
             // effective Runtime, so indexing states that invariant rather than
             // adding a branch that only restates it.
             let policy = &graph.policies()[name];
-            let runtime = &graph.runtime_selection()[name];
-            let definition = &ritual.runtimes[runtime];
+            // A boundary Summon runs in the engine and selects no Runtime, so
+            // the two maps that are total over *command* Summons are consulted
+            // only for one. Its record is the transition and its routing.
+            let selection = graph.runtime_selection().get(name).map(|runtime| {
+                let definition = &ritual.runtimes[runtime];
+                (runtime, definition)
+            });
             member(
                 name.as_str(),
-                elaborated_summon_record(summon, runtime, definition, policy),
+                elaborated_summon_record(summon, selection, policy),
             )
         })
         .collect();
@@ -174,39 +179,57 @@ pub fn elaborated_graph_digest(graph: &ValidatedRitual) -> ContentDigest {
 
 fn elaborated_summon_record(
     summon: &Summon,
-    runtime: &Name,
-    definition: &RuntimeDefinition,
+    selection: Option<(&Name, &RuntimeDefinition)>,
     policy: &EffectivePolicy,
 ) -> CanonicalJson {
-    let mut members = vec![member(
-        "command",
-        CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
-    )];
+    // A boundary Summon has no command to state, no Runtime to pin, no reuse
+    // substitution to resolve, and no Waking whose ambiguity could be
+    // classified. Recording those keys as filled-in defaults would state
+    // resolutions that were never available, so the record carries the
+    // transition itself and the routing that transition may take.
+    let mut members = match summon.boundary() {
+        Some(BoundarySummon::Capture(capture)) => {
+            vec![member("capture", capture_summon_record(capture))]
+        }
+        Some(BoundarySummon::Publish(publish)) => {
+            vec![member("publish", publish_summon_record(publish))]
+        }
+        None => {
+            let (runtime, definition) =
+                selection.expect("validation gives every command Summon an effective Runtime");
+            let mut members = vec![member(
+                "command",
+                CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
+            )];
+            members.push(member(
+                "reuse",
+                CanonicalJson::string(summon.reuse.unwrap_or_default().keyword()),
+            ));
 
-    members.push(member(
-        "reuse",
-        CanonicalJson::string(summon.reuse.unwrap_or_default().keyword()),
-    ));
+            // The effective policy is always recorded, whether declared or
+            // derived: the elaborated graph is what an instance executes, and
+            // recovery consults one value rather than re-deriving it. Which of
+            // the two produced it is a fact of the authored document, and
+            // stays in the normalized record.
+            members.push(member(
+                "ambiguous_retry",
+                CanonicalJson::string(summon.effective_ambiguous_retry(definition).keyword()),
+            ));
 
-    // The effective policy is always recorded, whether declared or derived:
-    // the elaborated graph is what an instance executes, and recovery consults
-    // one value rather than re-deriving it. Which of the two produced it is a
-    // fact of the authored document, and stays in the normalized record.
-    members.push(member(
-        "ambiguous_retry",
-        CanonicalJson::string(summon.effective_ambiguous_retry(definition).keyword()),
-    ));
-
-    // The pinned Runtime reference sits beside the effective policy whose
-    // derivation consumed it, so that policy stays explainable from the record
-    // without re-resolving a name whose meaning may since have changed.
-    members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
-    if let Some(timeout) = &summon.timeout {
-        members.push(member(
-            "timeout",
-            CanonicalJson::string(timeout.to_string()),
-        ));
-    }
+            // The pinned Runtime reference sits beside the effective policy
+            // whose derivation consumed it, so that policy stays explainable
+            // from the record without re-resolving a name whose meaning may
+            // since have changed.
+            members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
+            if let Some(timeout) = &summon.timeout {
+                members.push(member(
+                    "timeout",
+                    CanonicalJson::string(timeout.to_string()),
+                ));
+            }
+            members
+        }
+    };
 
     // The elaborated record is the resolved graph's identity, so every path is
     // stated as the node it names: `/dist` and `/dist/` are one elaborated

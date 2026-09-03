@@ -458,6 +458,62 @@ mod tests {
         }
     }
 
+    /// The boundary-Summon surface's own refusals, each with the code an
+    /// operator's tooling matches on.
+    #[test]
+    fn every_boundary_summon_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::MissingCommandSlotPath(name("report")),
+                "missing_command_slot_path",
+            ),
+            (
+                DefinitionErrorKind::MissingSummonKind,
+                "missing_summon_kind",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonKind,
+                "conflicting_summon_kind",
+            ),
+            (
+                DefinitionErrorKind::CommandFieldOnBoundarySummon,
+                "command_field_on_boundary_summon",
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotCardinality,
+                "capture_slot_cardinality",
+            ),
+            (DefinitionErrorKind::CaptureSlotPath, "capture_slot_path"),
+            (DefinitionErrorKind::CaptureSlotKind, "capture_slot_kind"),
+            (DefinitionErrorKind::PublishHasSlots, "publish_has_slots"),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The two graph-level refusals boundary Summons add.
+    #[test]
+    fn every_boundary_summon_graph_error_kind_has_a_stable_code() {
+        let cases: &[(GraphErrorKind, &str)] = &[
+            (
+                GraphErrorKind::EvidenceProducerIsNotAWaking(name("snapshot")),
+                "evidence_producer_is_not_a_waking",
+            ),
+            (
+                GraphErrorKind::CollectionCannotBePublished(
+                    giwri_definition::SlotRef::parse("a.b").unwrap(),
+                ),
+                "collection_cannot_be_published",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
     /// The V0.0.1 authored Gather surface's document-shape errors.
     #[test]
     fn every_gather_shape_error_kind_has_a_stable_code() {

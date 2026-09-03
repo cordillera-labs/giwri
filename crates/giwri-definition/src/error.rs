@@ -372,6 +372,62 @@ mod tests {
         }
     }
 
+    /// The kinds that reject a boundary Summon's authored shape.
+    ///
+    /// Boundary Summons are engine-side transitions rather than payload
+    /// launches, so each refusal has to say *which* command-shaped assumption
+    /// does not apply rather than reporting a generic unknown key.
+    #[test]
+    fn every_boundary_summon_error_kind_has_a_stable_message() {
+        let cases = [
+            (
+                DefinitionErrorKind::MissingCommandSlotPath(Name::new("report").unwrap()),
+                concat!(
+                    "command Summon slot 'report' is observed through the private ",
+                    "filesystem and requires a path"
+                ),
+            ),
+            (
+                DefinitionErrorKind::MissingSummonKind,
+                "a Summon declares exactly one of 'command', 'capture', or 'publish'",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonKind,
+                "'command', 'capture', and 'publish' are mutually exclusive Summon kinds",
+            ),
+            (
+                DefinitionErrorKind::CommandFieldOnBoundarySummon,
+                concat!(
+                    "Capture and Publish are engine-side boundary Summons and cannot ",
+                    "declare command-only runtime, retry, timeout, input, or binding fields"
+                ),
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotCardinality,
+                "a Capture Summon declares exactly one immutable file or tree slot",
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotPath,
+                concat!(
+                    "a Capture Summon slot is engine-produced and therefore has no ",
+                    "authored view path"
+                ),
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotKind,
+                "a Capture Summon slot must be 'file' or 'tree', never 'collection'",
+            ),
+            (
+                DefinitionErrorKind::PublishHasSlots,
+                "a Publish Summon is a dataflow sink and declares no value slots",
+            ),
+        ];
+
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
     /// The kinds that reject a project Ritual binding.
     #[test]
     fn every_project_binding_error_kind_has_a_stable_message() {

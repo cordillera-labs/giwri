@@ -129,6 +129,22 @@ binding = [
 ]
 slots.report = { path = "/report.html", kind = "file" }
 
+[ritual.summon.observe-external]
+capture = { source = "external-results/", exclude = ["external-results/scratch"] }
+slots.observations = { kind = "tree" }
+after = ["report"]
+
+[ritual.summon.vigil]
+command = ["scripts/verify-report.sh"]
+input = [
+  { from = "report.report",             target = "/inputs/report.html", access = "read" },
+  { from = "observe-external.observations", target = "/inputs/external/", access = "read" },
+]
+
+[ritual.summon.publish-report]
+publish = { from = "report.report", destination = "published/report.html" }
+after = ["vigil"]
+
 [fault_overlay]
 root_seed  = "b7f2a6e1c9d84f3aa210e5c7b8914d02"
 derivation = "giwri-fault-prng-v1"

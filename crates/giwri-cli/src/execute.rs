@@ -568,7 +568,7 @@ mod tests {
     fn validate_reports_a_human_summary_on_success() {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
-        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stdout.starts_with("valid: 12 summon(s)"));
         assert!(stderr.is_empty());
     }
 
@@ -579,7 +579,7 @@ mod tests {
             run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["protocol_version"], 1);
-        assert_eq!(value["payload"]["summon_count"], 9);
+        assert_eq!(value["payload"]["summon_count"], 12);
         assert!(stderr.is_empty());
     }
 
@@ -730,7 +730,7 @@ mod tests {
                 "and narrows nothing\n"
             )
         );
-        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stdout.starts_with("valid: 12 summon(s)"));
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
@@ -749,7 +749,7 @@ mod tests {
         );
 
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(value["payload"]["summon_count"], 9);
+        assert_eq!(value["payload"]["summon_count"], 12);
         assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
         assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
         assert_eq!(
@@ -913,7 +913,7 @@ mod tests {
             .map(OsString::from)
             .collect();
         let (stdout, stderr) = run_os_args(args_os);
-        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stdout.starts_with("valid: 12 summon(s)"));
         assert!(stderr.is_empty());
     }
 

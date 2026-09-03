@@ -322,7 +322,7 @@ pub(crate) fn canonical_set(items: Vec<CanonicalJson>) -> Vec<CanonicalJson> {
     keyed.into_iter().map(|(_, item)| item).collect()
 }
 
-fn capture_summon_record(capture: &CaptureSummon) -> CanonicalJson {
+pub(crate) fn capture_summon_record(capture: &CaptureSummon) -> CanonicalJson {
     let mut members = vec![member(
         "source",
         CanonicalJson::string(capture.source.to_authored()),
@@ -352,7 +352,7 @@ fn capture_summon_record(capture: &CaptureSummon) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(members)
 }
 
-fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
+pub(crate) fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member("from", CanonicalJson::string(publish.from.to_string())),
         member(
@@ -748,6 +748,90 @@ mod tests {
         assert!(
             !ritual_record(MINIMAL).contains(r#""capabilities""#),
             "an empty capability list is an absent collection like every other"
+        );
+    }
+
+    /// A boundary Summon records the transition it is, under the same key the
+    /// author wrote, and records no `command` — the record says what the
+    /// Summon *is* rather than describing it as a command that happens to be
+    /// empty.
+    ///
+    /// The refinement lists are set-like: authored order is not identity, so
+    /// two Rituals that list one Capture's excludes in different orders are
+    /// one definition and one digest.
+    #[test]
+    fn a_boundary_summon_records_its_transition_rather_than_an_empty_command() {
+        let boundary = |body: &str| {
+            format!(
+                concat!(
+                    "giwri_schema = \"0.3.0\"\n",
+                    "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n",
+                    "slots.out = {{ path = \"/out\", kind = \"file\" }}\n",
+                    "{}"
+                ),
+                body
+            )
+        };
+
+        let captured = ritual_record(&boundary(concat!(
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\", include = [\"results/reports\"], ",
+            "exclude = [\"results/logs\", \"results/cache\"] }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "after = [\"only\"]\n"
+        )));
+        assert!(
+            captured.contains(concat!(
+                r#""snapshot":{"after":["only"],"capture":{"exclude":["results/cache","results/logs"],"#,
+                r#""include":["results/reports"],"source":"results/"},"slots":{"tree":{"kind":"tree"}}}"#
+            )),
+            "the Capture records its source and both refinement lists: {captured}"
+        );
+        assert!(
+            !captured.contains(r#""snapshot":{"after":["only"],"command""#),
+            "a Capture Summon launches nothing and records no command: {captured}"
+        );
+
+        let reordered = ritual_record(&boundary(concat!(
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\", include = [\"results/reports\"], ",
+            "exclude = [\"results/cache\", \"results/logs\"] }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "after = [\"only\"]\n"
+        )));
+        assert_eq!(
+            reordered, captured,
+            "a refinement list is a set, so authored order is not identity"
+        );
+
+        let omitted = ritual_record(&boundary(concat!(
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\" }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "after = [\"only\"]\n"
+        )));
+        assert!(
+            omitted.contains(r#""capture":{"source":"results/"}"#),
+            "an omitted refinement list is absent rather than empty: {omitted}"
+        );
+
+        let published = ritual_record(&boundary(concat!(
+            "[ritual.summon.release]\n",
+            "publish = { from = \"only.out\", destination = \"dist/report.txt\" }\n"
+        )));
+        assert!(
+            published.contains(
+                r#""release":{"publish":{"destination":"dist/report.txt","from":"only.out"}}"#
+            ),
+            "the Publish records exactly its one source and its destination: {published}"
+        );
+        assert!(
+            !published.contains(r#""slots":{},"#),
+            "a sink records no slot table at all: {published}"
         );
     }
 

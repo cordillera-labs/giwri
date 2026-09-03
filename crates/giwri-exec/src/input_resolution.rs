@@ -819,10 +819,25 @@ mod tests {
         )
         .expect("retained evidence of a failed attempt");
 
+        // A Capture Summon's value is authoritative through the Capture
+        // observation that recorded it. There is no Activation resolution
+        // behind an engine-side boundary transition to borrow instead.
+        let captured = PredecessorValue::new(
+            ValueSource::Capture,
+            RecordId::generate(RecordKind::Capture),
+            fixture::name("workspace"),
+            value,
+        )
+        .expect("an explicit Capture Summon's observed value");
+        assert_eq!(captured.source(), ValueSource::Capture);
+        assert_eq!(captured.provenance().kind(), RecordKind::Capture);
+
         // Neither may borrow the other's authority.
         for (source, provenance) in [
             (ValueSource::Resolution, RecordKind::WakingResult),
             (ValueSource::Evidence, RecordKind::ActivationResolution),
+            (ValueSource::Capture, RecordKind::ActivationResolution),
+            (ValueSource::Resolution, RecordKind::Capture),
             // Nor may an input_conflicted Activation supply either class: it
             // has neither an ActivationResolution nor a triggering Waking.
             (ValueSource::Resolution, RecordKind::InputConflict),

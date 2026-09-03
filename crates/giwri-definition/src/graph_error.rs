@@ -331,6 +331,31 @@ mod tests {
         }
     }
 
+    /// The two refusals boundary Summons add: a Waking-evidence edge asked of
+    /// a Summon that creates no Waking, and a collection offered to a Publish
+    /// that accepts one file or tree.
+    #[test]
+    fn every_boundary_summon_reference_has_a_stable_message() {
+        assert_messages(&[
+            (
+                GraphErrorKind::EvidenceProducerIsNotAWaking(name("snapshot")),
+                concat!(
+                    "boundary Summon 'snapshot' creates no Waking and therefore ",
+                    "supplies no Waking evidence"
+                ),
+            ),
+            (
+                GraphErrorKind::CollectionCannotBePublished(
+                    SlotRef::parse("scenarios.population").unwrap(),
+                ),
+                concat!(
+                    "Publish source 'scenarios.population' is a collection; safe ",
+                    "Publish accepts one immutable file or tree value"
+                ),
+            ),
+        ]);
+    }
+
     #[test]
     fn every_unresolvable_reference_has_a_stable_message() {
         let reference = SlotRef::parse("build.artifacts").unwrap();

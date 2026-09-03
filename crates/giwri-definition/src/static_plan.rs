@@ -173,6 +173,9 @@ mod tests {
                 name("diagnose"),
                 name("run-scenario"),
                 name("report"),
+                name("observe-external"),
+                name("vigil"),
+                name("publish-report"),
             ]
         );
 
@@ -184,6 +187,9 @@ mod tests {
                 vec![name("lint"), name("unit-tests")],
                 vec![name("audit-log"), name("diagnose"), name("run-scenario")],
                 vec![name("report")],
+                vec![name("observe-external")],
+                vec![name("vigil")],
+                vec![name("publish-report")],
             ]
         );
     }

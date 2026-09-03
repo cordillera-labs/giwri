@@ -2892,6 +2892,16 @@ mod tests {
         );
         assert_eq!(disposition_keyword(Disposition::Abandoned), "abandoned");
         assert_eq!(disposition_keyword(Disposition::Skipped), "skipped");
+        assert_eq!(
+            disposition_keyword(Disposition::PublishAmbiguous),
+            "publish_ambiguous",
+            "uncertain partial publication is its own terminal outcome, never a Waking's ambiguity"
+        );
+        assert_eq!(
+            Disposition::ALL.map(disposition_keyword).len(),
+            Disposition::ALL.len(),
+            "every declared disposition has a keyword rather than a panicking arm"
+        );
     }
 
     #[test]

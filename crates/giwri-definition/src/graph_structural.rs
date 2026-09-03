@@ -394,27 +394,17 @@ fn resolve_input_references(ritual: &Ritual) -> Result<(), GraphError> {
             })?;
         }
         if let Some(BoundarySummon::Publish(publish)) = summon.boundary() {
+            let location = format!("ritual.summon.{consumer}.publish.from");
+            // The same resolution every `input.from` takes, including the
+            // reserved producer's single slot: Publish reads an ordinary
+            // resolved value and has no reference vocabulary of its own.
             let source = InputSource::Resolution(publish.from.clone());
-            resolve_input(ritual, &source).map_err(|kind| {
-                GraphError::new(format!("ritual.summon.{consumer}.publish.from"), kind)
-            })?;
-            let reference = &publish.from;
-            if reference.producer.is_reserved_producer() {
-                if reference.slot.as_str() != RESERVED_PROJECT_SLOT {
-                    return Err(GraphError::new(
-                        format!("ritual.summon.{consumer}.publish.from"),
-                        GraphErrorKind::UndeclaredProjectSlot(reference.slot.clone()),
-                    ));
-                }
-            } else if let Some(source_summon) = ritual.summons.get(&reference.producer)
-                && source_summon
-                    .slots
-                    .get(&reference.slot)
-                    .is_some_and(|slot| slot.kind == SlotKind::Collection)
-            {
+            resolve_input(ritual, &source)
+                .map_err(|kind| GraphError::new(location.clone(), kind))?;
+            if declared_slot_kind(ritual, &publish.from) == Some(SlotKind::Collection) {
                 return Err(GraphError::new(
-                    format!("ritual.summon.{consumer}.publish.from"),
-                    GraphErrorKind::CollectionCannotBePublished(reference.clone()),
+                    location,
+                    GraphErrorKind::CollectionCannotBePublished(publish.from.clone()),
                 ));
             }
         }
@@ -503,6 +493,28 @@ fn resolve_input(ritual: &Ritual, source: &InputSource) -> Result<(), GraphError
     Err(GraphErrorKind::ExpansionIsNotAValueProducer(
         reference.clone(),
     ))
+}
+
+/// The declared kind of one already-resolved slot reference, wherever the
+/// producer that declares it lives.
+///
+/// Summons and gathers both declare slots, and a caller that consulted only
+/// `ritual.summons` would silently answer `None` for every gather population —
+/// which is exactly the collection a value-shaped rule most needs to see. The
+/// reserved project producer declares no slot table at all; its one slot is a
+/// captured file-or-tree value and is deliberately not a collection.
+fn declared_slot_kind(ritual: &Ritual, reference: &SlotRef) -> Option<SlotKind> {
+    if reference.producer.is_reserved_producer() {
+        return None;
+    }
+    if let Some(summon) = ritual.summons.get(&reference.producer) {
+        return summon.slots.get(&reference.slot).map(|slot| slot.kind);
+    }
+    ritual
+        .gathers
+        .get(&reference.producer)
+        .and_then(|gather| gather.slots.get(&reference.slot))
+        .map(|slot| slot.kind)
 }
 
 fn declares_slot(declared: bool, reference: &SlotRef) -> Result<(), GraphErrorKind> {
@@ -1232,9 +1244,12 @@ mod tests {
                 name("fetch-sources"),
                 name("lint"),
                 name("list-scenarios"),
+                name("observe-external"),
+                name("publish-report"),
                 name("report"),
                 name("run-scenario"),
                 name("unit-tests"),
+                name("vigil"),
             ]
         );
         assert_eq!(graph.entries(), &BTreeSet::from([name("fetch-sources")]));
@@ -1280,10 +1295,15 @@ mod tests {
                 ("fetch-sources", "build", false),
                 ("fetch-sources", "list-scenarios", false),
                 ("lint", "report", false),
+                ("observe-external", "vigil", false),
+                ("report", "observe-external", true),
+                ("report", "publish-report", true),
+                ("report", "vigil", false),
                 ("scenario-results", "report", false),
                 ("unit-tests", "audit-log", true),
                 ("unit-tests", "diagnose", false),
                 ("unit-tests", "report", false),
+                ("vigil", "publish-report", true),
             ],
             "a policy successor that binds no value derives the order-only edge"
         );
@@ -1433,6 +1453,167 @@ mod tests {
             )),
             GraphErrorKind::EvidenceProducerIsNotASummon(name("project")),
             "pinned project state is not the evidence of any Waking"
+        );
+    }
+
+    /// A Publish Summon's `from` is an ordinary resolved-value reference and
+    /// is resolved through the same path every `input.from` takes, so an
+    /// undeclared producer or slot is refused identically — located at
+    /// `publish.from` rather than at an input entry the author never wrote.
+    #[test]
+    fn a_publish_source_resolves_through_the_ordinary_value_path() {
+        let publish = |from: &str| {
+            format!(
+                "entries = [\"a\"]\n\
+                 [ritual.summon.a]\ncommand = [\"true\"]\n\
+                 slots.out = {{ path = \"/out\", kind = \"file\" }}\n\
+                 [ritual.summon.release]\n\
+                 after = [\"a\"]\n\
+                 publish = {{ from = \"{from}\", destination = \"dist/\" }}\n"
+            )
+        };
+
+        let error = validate(&publish("absent.out")).expect_err("an undeclared producer refuses");
+        assert_eq!(error.location(), "ritual.summon.release.publish.from");
+        assert_eq!(
+            error.kind(),
+            &GraphErrorKind::UndeclaredProducer(name("absent"))
+        );
+
+        let error = validate(&publish("a.absent")).expect_err("an undeclared slot refuses");
+        assert_eq!(error.location(), "ritual.summon.release.publish.from");
+        assert_eq!(
+            error.kind(),
+            &GraphErrorKind::UndeclaredSlot(SlotRef::parse("a.absent").unwrap())
+        );
+
+        assert!(
+            validate(&publish("a.out")).is_ok(),
+            "a declared file slot is the ordinary Publish source"
+        );
+        assert!(
+            validate(&publish("project.capture")).is_ok(),
+            "instance-admission project state is publishable like any other immutable value"
+        );
+        assert!(
+            validate(&publish("project.capture").replace("after = [\"a\"]\n", "")).is_err(),
+            "the reserved producer derives no edge, so such a Publish still needs its own ordering"
+        );
+
+        let error = validate(&publish("project.workspace"))
+            .expect_err("the reserved producer offers exactly one slot");
+        assert_eq!(error.location(), "ritual.summon.release.publish.from");
+        assert_eq!(
+            error.kind(),
+            &GraphErrorKind::UndeclaredProjectSlot(name("workspace"))
+        );
+    }
+
+    /// Safe Publish applies one immutable file or tree. A collection is a set
+    /// of values with no single destination shape, so it is refused at
+    /// authoring rather than arbitrated at the boundary.
+    #[test]
+    fn a_collection_is_not_a_publishable_value() {
+        let text = format!(
+            "{EXPANSION}[ritual.summon.release]\n\
+             publish = {{ from = \"results.population\", destination = \"dist/\" }}\n"
+        );
+        let error = validate(&text).expect_err("a gather population is not one value");
+        assert_eq!(error.location(), "ritual.summon.release.publish.from");
+        assert_eq!(
+            error.kind(),
+            &GraphErrorKind::CollectionCannotBePublished(
+                SlotRef::parse("results.population").unwrap()
+            )
+        );
+    }
+
+    /// Evidence is what a failed Waking left behind. A boundary Summon creates
+    /// no Waking at all, so an `evidence-from` naming one is not a recovery
+    /// edge with nothing in it — it is an edge that can never exist.
+    #[test]
+    fn a_boundary_summon_supplies_no_waking_evidence() {
+        let text = concat!(
+            "entries = [\"snapshot\"]\n",
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\" }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "[ritual.summon.diagnose]\n",
+            "command = [\"true\"]\n",
+            "after = [\"snapshot\"]\n",
+            "input = [{ evidence-from = \"snapshot.tree\", target = \"/e/\", access = \"read\" }]\n"
+        );
+        assert_eq!(
+            kind(text),
+            GraphErrorKind::EvidenceProducerIsNotAWaking(name("snapshot"))
+        );
+    }
+
+    /// The derived edge records where a value comes from, and a Capture Summon
+    /// is a third source class beside a Waking's resolution and its retained
+    /// evidence: the value is a Capture observation, and provenance has to say
+    /// so rather than claim an `ActivationResolution` that never existed.
+    #[test]
+    fn a_capture_summons_value_edge_records_the_capture_source_class() {
+        assert_eq!(ValueSource::Capture.keyword(), "capture");
+        assert_eq!(
+            ValueSource::ALL,
+            [
+                ValueSource::Resolution,
+                ValueSource::Capture,
+                ValueSource::Evidence
+            ]
+        );
+
+        let graph = validate(concat!(
+            "entries = [\"snapshot\"]\n",
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\" }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "[ritual.summon.audit]\n",
+            "command = [\"true\"]\n",
+            "input = [{ from = \"snapshot.tree\", target = \"/in/\", access = \"read\" }]\n"
+        ))
+        .expect("an explicit Capture Summon may feed ordinary work");
+
+        let sources: Vec<ValueSource> = graph
+            .edges()
+            .iter()
+            .flat_map(|edge| edge.bindings.iter().map(|binding| binding.source))
+            .collect();
+        assert_eq!(sources, vec![ValueSource::Capture]);
+    }
+
+    /// Publish consumes its source through `publish.from` rather than through
+    /// an `input` entry, so the ordering the graph needs is derived from that
+    /// key: the producer runs before the Publish that applies its value.
+    #[test]
+    fn a_publish_summon_orders_itself_after_the_producer_it_applies() {
+        let graph = validate(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "slots.out = { path = \"/out\", kind = \"file\" }\n",
+            "[ritual.summon.release]\n",
+            "publish = { from = \"a.out\", destination = \"dist/\" }\n"
+        ))
+        .expect("a Publish sink is admitted");
+
+        let routed: Vec<(&str, &str, bool)> = graph
+            .edges()
+            .iter()
+            .map(|edge| {
+                (
+                    edge.producer.as_str(),
+                    edge.consumer.as_str(),
+                    edge.is_order_only(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            routed,
+            [("a", "release", true)],
+            "Publish takes its value outside the private-view dataflow, so the derived edge orders without binding"
         );
     }
 

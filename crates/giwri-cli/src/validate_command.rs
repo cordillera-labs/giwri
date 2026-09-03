@@ -59,8 +59,8 @@ mod tests {
     #[test]
     fn the_worked_examples_payload_reports_every_derived_count() {
         let payload = validate_payload(&loaded(WORKED_EXAMPLE));
-        assert_eq!(payload.summon_count, 9);
-        assert_eq!(payload.edge_count, 9);
+        assert_eq!(payload.summon_count, 12);
+        assert_eq!(payload.edge_count, 14);
         assert_eq!(payload.entries, vec!["fetch-sources".to_owned()]);
         assert!(payload.identity.normalized_fault_overlay.is_some());
 
@@ -68,7 +68,7 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "valid: 9 summon(s), 9 edge(s), 1 entry(ies) -- elaborated-graph {}",
+                "valid: 12 summon(s), 14 edge(s), 1 entry(ies) -- elaborated-graph {}",
                 payload.identity.elaborated_graph
             )
         );
