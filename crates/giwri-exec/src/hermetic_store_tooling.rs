@@ -109,7 +109,7 @@
 //!
 //! [`NixTooling`] is the whole interface the realization path has to Nix:
 //! locate an installation, then run invocations against that one installation
-//! and say what the tool said. [`HostNix`] implements it by resolving the
+//! and say what the tool printed. [`HostNix`] implements it by resolving the
 //! search once and spawning the executables the answer named — so one
 //! realization's build, closure query, and provenance questions cannot be
 //! answered by an installation other than the one whose origin that
@@ -426,32 +426,33 @@ impl fmt::Display for NixInvocation {
 pub(crate) enum NixStatus {
     /// The tool exited zero.
     Succeeded,
-    /// The tool exited non-zero, and said why on its standard error.
+    /// The tool exited non-zero. Why it did is the tool's own to say, and it
+    /// says it on a standard error this transport does not read.
     Failed(i32),
     /// The tool was terminated by a signal. It did not decide anything, so
     /// what it had done so far is unfinished rather than refused.
     Interrupted,
 }
 
-/// What one invocation said.
+/// What one invocation said — which is its exit status and its standard
+/// output, and deliberately nothing else.
+///
+/// There is no field here for what the tool wrote on its standard error, and
+/// that absence is the containment law of the section above expressed as a
+/// type: a refusal detail cannot carry a substituter URL Nix echoed, because
+/// this process never holds one to carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NixAnswer {
     status: NixStatus,
     stdout: String,
-    stderr: String,
 }
 
 impl NixAnswer {
-    /// The answer `status`, with `stdout` and `stderr` as the tool wrote them.
-    pub(crate) fn new(
-        status: NixStatus,
-        stdout: impl Into<String>,
-        stderr: impl Into<String>,
-    ) -> Self {
+    /// The answer `status`, with `stdout` as the tool wrote it.
+    pub(crate) fn new(status: NixStatus, stdout: impl Into<String>) -> Self {
         Self {
             status,
             stdout: stdout.into(),
-            stderr: stderr.into(),
         }
     }
 
@@ -461,16 +462,6 @@ impl NixAnswer {
 
     pub(crate) fn stdout(&self) -> &str {
         &self.stdout
-    }
-
-    /// The last thing the tool said, which is where Nix puts the error it
-    /// stopped on. Progress and warnings precede it and are not a diagnosis.
-    pub(crate) fn last_said(&self) -> &str {
-        self.stderr
-            .lines()
-            .map(str::trim)
-            .rfind(|line| !line.is_empty())
-            .unwrap_or("(the tool said nothing)")
     }
 }
 
@@ -639,7 +630,14 @@ impl LocatedNix for HostInstallation<'_> {
         let mut command = Command::new(executable);
         command
             .args(invocation.arguments())
-            .stdin(std::process::Stdio::null());
+            .stdin(std::process::Stdio::null())
+            // And no standard error either. What Nix writes there is free
+            // text this process would then have to carry somewhere, and the
+            // only place a provider refusal goes is a retained result — so a
+            // substituter URL an ordinary authentication failure echoes,
+            // inline credential and all, would be durable history. Discarding
+            // it at the transport is why no later code can leak it.
+            .stderr(std::process::Stdio::null());
         self.environment.state(&mut command);
         let produced = command.output().map_err(|error| {
             NixUnavailable::new(format!("{} would not run: {error}", executable.display()))
@@ -655,7 +653,6 @@ impl LocatedNix for HostInstallation<'_> {
         Ok(NixAnswer::new(
             status,
             String::from_utf8_lossy(&produced.stdout),
-            String::from_utf8_lossy(&produced.stderr),
         ))
     }
 }
@@ -811,10 +808,15 @@ mod tests {
     }
 
     /// The transport runs a real process: the argument vector this module was
-    /// given, the tool's own standard output and error, and its exit status —
-    /// measured against real executables, because the development host this
-    /// suite runs on has no Nix and a transport nothing exercises is a
-    /// transport nothing checks.
+    /// given, the tool's own standard output, and its exit status — measured
+    /// against real executables, because the development host this suite runs
+    /// on has no Nix and a transport nothing exercises is a transport nothing
+    /// checks.
+    ///
+    /// And what the tool wrote on its standard error is nowhere in the answer,
+    /// which is the structural half of the containment law: a refused
+    /// invocation whose diagnostic named a credential hands this process
+    /// nothing to carry.
     #[test]
     fn the_transport_runs_the_stated_executable_and_reports_what_it_said() {
         let root = temporary();
@@ -835,13 +837,16 @@ mod tests {
             .expect("the tool ran");
         assert_eq!(answered.status(), NixStatus::Succeeded);
         assert_eq!(answered.stdout().trim(), "config show system");
-        assert_eq!(answered.last_said(), "(the tool said nothing)");
 
         let refused = located
             .invoke(&NixInvocation::of(NixTool::NixStore, &["fail"]))
             .expect("the tool ran and refused");
         assert_eq!(refused.status(), NixStatus::Failed(7));
-        assert_eq!(refused.last_said(), "error: refused");
+        assert_eq!(refused.stdout().trim(), "fail");
+        assert!(
+            !format!("{refused:?}").contains("error: refused"),
+            "the transport holds no part of what the tool wrote on its standard error"
+        );
 
         assert_eq!(
             NixInvocation::of(NixTool::Nix, &["build", "--"]).to_string(),
@@ -1030,8 +1035,6 @@ mod tests {
              {unlocatable:?}"
         );
         assert!(format!("{nowhere:?}").contains("HostNix"));
-        assert!(
-            format!("{:?}", NixAnswer::new(NixStatus::Succeeded, "", "")).contains("NixAnswer")
-        );
+        assert!(format!("{:?}", NixAnswer::new(NixStatus::Succeeded, "")).contains("NixAnswer"));
     }
 }

@@ -1118,9 +1118,9 @@ mod tests {
     /// selects among providers by name — see that module's own doc comment —
     /// and the modules beside it are the two adapters' own interiors: each
     /// one's resolution path, the cache or tooling seam it owns, the fixture
-    /// its tests answer from, those tests, and the M2.2 O6 least-authority
-    /// specimen that exercises the OCI adapter under real provider
-    /// realization. All are exempt from this scan by design rather than by
+    /// its tests answer from, those tests, and each ecosystem's least-authority
+    /// specimen under real provider realization — M2.2 O6's over a registry,
+    /// and M2.3 N6's over a store. All are exempt from this scan by design rather than by
     /// oversight, and this constant is the one place that exemption is
     /// stated.
     ///
@@ -1132,7 +1132,7 @@ mod tests {
     /// rescue it. `hermetic_provider.rs` is the one module that legitimately
     /// speaks both, because selecting among providers by name is exactly what
     /// it does, so it states both and must keep both.
-    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 11] = [
+    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 12] = [
         ("hermetic_blob_cache.rs", &["oci"]),
         ("hermetic_conformance.rs", &["oci"]),
         ("hermetic_least_authority_conformance.rs", &["oci"]),
@@ -1141,6 +1141,7 @@ mod tests {
         ("hermetic_resolution.rs", &["oci"]),
         ("hermetic_store_conformance.rs", &["nix"]),
         ("hermetic_store_fixture.rs", &["nix"]),
+        ("hermetic_store_least_authority_conformance.rs", &["nix"]),
         ("hermetic_store_resolution.rs", &["nix"]),
         ("hermetic_store_tooling.rs", &["nix"]),
         ("provider_neutrality_conformance.rs", &["oci", "nix"]),

@@ -31,9 +31,36 @@
 use crate::hermetic_store_tooling::{
     LocatedNix, NixAnswer, NixInvocation, NixStatus, NixTool, NixTooling, NixUnavailable,
 };
+use crate::secret_resolution::SecretAuthority;
+use giwri_core::{RecordId, RecordKind};
+use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry, RecordTransaction};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// The durable authority a fresh Waking-domain admission grants, for the Nix
+/// specimens that need one to ask for a secret at all.
+///
+/// A `SecretAuthority` exists only where a durable admission does, so the
+/// cheapest honest one is still a real preserved object and a real registry
+/// admission — eight lines of ceremony that says nothing about the law any
+/// particular test measures. It is stated once here rather than at each site,
+/// so what a secret test reads is the claim it makes.
+pub(crate) fn authorized_waking<P: PhysicalObjectStore, R: RecordRegistry>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> SecretAuthority {
+    let waking = RecordId::generate(RecordKind::Waking);
+    let preserved = content
+        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
+        .expect("an available store");
+    let mut transaction = registry.begin().expect("an open registry");
+    transaction
+        .admit(waking, preserved)
+        .expect("a fresh identity");
+    let admitted = transaction.finalize().expect("the admission is durable");
+    SecretAuthority::granted(&admitted, waking)
+}
 
 /// What the system string of the measured host was.
 pub(crate) const FIXTURE_SYSTEM: &str = "x86_64-linux";
@@ -46,8 +73,14 @@ pub(crate) const FIXTURE_VERSION: &str = "nix (Nix) 2.35.2";
 enum Realization {
     /// `nix build` prints this, verbatim.
     Prints(String),
-    /// `nix build` exits non-zero, saying this.
-    Fails(String),
+    /// `nix build` exits non-zero.
+    ///
+    /// It carries no text, because there is nowhere for a scripted diagnostic
+    /// to go: `crate::hermetic_store_tooling` reads no standard error at all.
+    /// What a real tool would have written there is measured where it can be
+    /// measured — against a real child, in
+    /// `crate::hermetic_store_least_authority_conformance`.
+    Fails,
     /// `nix build` is terminated by a signal.
     Interrupted,
 }
@@ -157,9 +190,9 @@ impl ScriptedNix {
         self.queue(Realization::Prints(printed.to_owned()));
     }
 
-    /// The next realization fails, with `said` as the last thing Nix says.
-    pub(crate) fn failing(&self, said: &str) {
-        self.queue(Realization::Fails(said.to_owned()));
+    /// The next realization fails.
+    pub(crate) fn failing(&self) {
+        self.queue(Realization::Fails);
     }
 
     /// The next realization is terminated by a signal, mid-work.
@@ -246,25 +279,17 @@ impl ScriptedNix {
                 } else {
                     Some(script.queued.remove(0))
                 };
-                let realization = realization.unwrap_or(Realization::Fails(
-                    "error: the fixture was asked to realize nothing".to_owned(),
-                ));
+                let realization = realization.unwrap_or(Realization::Fails);
                 script.last = Some(realization.clone());
                 Ok(match realization {
-                    Realization::Prints(printed) => {
-                        NixAnswer::new(NixStatus::Succeeded, printed, "")
-                    }
-                    Realization::Fails(said) => NixAnswer::new(NixStatus::Failed(1), "", said),
-                    Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, "", ""),
+                    Realization::Prints(printed) => NixAnswer::new(NixStatus::Succeeded, printed),
+                    Realization::Fails => NixAnswer::new(NixStatus::Failed(1), ""),
+                    Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, ""),
                 })
             }
             (NixTool::NixStore, ["--query", "--requisites", queried]) => {
                 if !script.states_closure {
-                    return Ok(NixAnswer::new(
-                        NixStatus::Failed(1),
-                        "",
-                        format!("error: path '{queried}' is not valid"),
-                    ));
+                    return Ok(NixAnswer::new(NixStatus::Failed(1), ""));
                 }
                 let queried = PathBuf::from(queried);
                 let stated = match script.closures.get(&queried) {
@@ -281,18 +306,16 @@ impl ScriptedNix {
                         said.push('\n');
                         said
                     }),
-                    "",
                 ))
             }
             (NixTool::Nix, ["config", "show", "system"]) => Ok(if script.states_system {
-                NixAnswer::new(NixStatus::Succeeded, format!("{FIXTURE_SYSTEM}\n"), "")
+                NixAnswer::new(NixStatus::Succeeded, format!("{FIXTURE_SYSTEM}\n"))
             } else {
-                NixAnswer::new(NixStatus::Failed(1), "", "error: could not find setting")
+                NixAnswer::new(NixStatus::Failed(1), "")
             }),
             (NixTool::Nix, ["--version"]) => Ok(NixAnswer::new(
                 NixStatus::Succeeded,
                 format!("{FIXTURE_VERSION}\n"),
-                "",
             )),
             _ => Err(NixUnavailable::new(format!(
                 "the fixture was asked for `{invocation}`, which is not part of the V1 command \

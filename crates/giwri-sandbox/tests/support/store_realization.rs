@@ -71,10 +71,26 @@ pub fn dynamic_dependencies(program: &Path) -> Option<Vec<PathBuf>> {
 
 /// Reproduces one host file at `destination`, with its mode, because a loader
 /// that is not executable is not a loader.
+///
+/// A hard link first, and a copy only when the host cannot make one — the
+/// store is a temporary directory and the file is this host's, so the two are
+/// usually on one filesystem and usually are not (`/tmp` on its own mount, a
+/// `TMPDIR` elsewhere) and either must work. The reason to try is size: every
+/// store-shaped case reproduces the whole integration-test binary, and four of
+/// them in one suite is four copies of it for no gain.
+///
+/// A link needs no `set_permissions` and must not be given one. It *is* the
+/// host file — one inode under two names — so it already carries the mode the
+/// copy path has to restore, and setting a mode on it would set the host
+/// file's, which is not a test fixture's to touch. What both paths promise is
+/// the same: a file at `destination` whose mode is the mode `held` has.
 pub fn reproduce(held: &Path, destination: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
 
     std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    if std::fs::hard_link(held, destination).is_ok() {
+        return;
+    }
     std::fs::copy(held, destination).unwrap();
     let mode = std::fs::metadata(held).unwrap().permissions().mode();
     std::fs::set_permissions(destination, std::fs::Permissions::from_mode(mode)).unwrap();

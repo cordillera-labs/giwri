@@ -282,6 +282,13 @@ mod runtime_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_least_authority_conformance;
 
+// The M2.3 N6 counterpart: the same separation over Nix-sourced Runtimes, plus
+// the containment law that is Nix's own — a cache credential the engine's `nix`
+// child really read reaches no payload surface. Named beside the store
+// adapter's own interior (`runtime_realization`'s exemption allowlist).
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_store_least_authority_conformance;
+
 pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };

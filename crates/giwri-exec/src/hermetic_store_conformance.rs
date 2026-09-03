@@ -24,7 +24,9 @@ use crate::hermetic_provider::tests::{authority, authority_for, nix_sourced_grap
 use crate::hermetic_provider::{
     NixRuntimeProvider, SelectedProvider, SelectedRealization, select_provider,
 };
-use crate::hermetic_store_fixture::{FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix};
+use crate::hermetic_store_fixture::{
+    FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix, authorized_waking,
+};
 use crate::hermetic_store_resolution::{
     AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, PROVENANCE_UNSTATED, TOOLING_UNAVAILABLE,
     UNREALIZED,
@@ -56,7 +58,6 @@ use giwri_definition::{Name, ValidatedRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, SecretDelivery as SandboxSecretDelivery, Writability};
 use giwri_store::{
     AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
-    RecordRegistry, RecordTransaction,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -324,7 +325,7 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
 
     let mut expected = Vec::new();
 
-    nix.failing("error: flake 'flake:nixpkgs' does not provide attribute 'nosuch'");
+    nix.failing();
     expected.push(UNREALIZED);
 
     nix.realizing_exactly("/nix/store/a-env\n/nix/store/b-env\n");
@@ -364,7 +365,10 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
     }
 
     // A refusal explains itself in the provider's own vocabulary: which
-    // provider, which authored source, and what the tool last said.
+    // provider, which authored source, and the invocation GIWRI built with the
+    // status it read. Nix's own words are deliberately not among them —
+    // `crate::hermetic_store_least_authority_conformance` measures why, and
+    // measures that a credential Nix echoes reaches nothing durable.
     let refusal = refusal_of(operations[0].state()).expect("the first operation refused");
     assert_eq!(
         refusal
@@ -384,8 +388,12 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
         refusal
             .provenance()
             .get(&name("detail"))
-            .is_some_and(|detail| detail.as_str().contains("does not provide attribute")),
-        "what Nix last said is carried into the durable failed result"
+            .is_some_and(|detail| {
+                detail.as_str().contains("nix build --no-link")
+                    && detail.as_str().contains("exited 1")
+            }),
+        "the durable failed result carries GIWRI's own rendering of what it asked and what it \
+         was told"
     );
 }
 
@@ -598,7 +606,7 @@ fn a_source_resolves_consistently_or_fails_truthfully() {
     assert_eq!(first.identity(), again.identity());
     assert_eq!(first, again, "one locked source, one realization");
 
-    nix.failing("error: cannot evaluate this flake");
+    nix.failing();
     let refusal = provider
         .realize(&authority(&provider, &graph))
         .expect_err("Nix could not evaluate it");
@@ -1330,25 +1338,12 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
     )
     .expect("the installable realizes");
 
-    let waking_id = RecordId::generate(RecordKind::Waking);
-    let preserved = content
-        .preserve(crate::exec_records::Waking::DOMAIN, b"{\"schema\":1}")
-        .expect("an available store");
-    let mut transaction = records.begin().expect("an open registry");
-    transaction
-        .admit(waking_id, preserved)
-        .expect("a fresh identity");
-    let admitted = transaction.finalize().expect("the admission is durable");
     let vault = Vault {
         held: BTreeMap::from([(name("model-service"), CREDENTIAL.to_owned())]),
     };
     let delivered = deliver_secrets_into_sandbox(
-        resolve_runtime_secrets(
-            &SecretAuthority::granted(&admitted, waking_id),
-            runtime,
-            &vault,
-        )
-        .expect("the vault answers the one reference this Runtime declares"),
+        resolve_runtime_secrets(&authorized_waking(&content, &records), runtime, &vault)
+            .expect("the vault answers the one reference this Runtime declares"),
     )
     .expect("an environment-delivered secret needs no path at all");
 
