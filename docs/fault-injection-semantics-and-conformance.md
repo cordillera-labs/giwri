@@ -131,6 +131,7 @@ The principled rule is:
 The canonical envelope must therefore cover all semantically effective execution properties, including where applicable:
 
 - executable/command identity;
+- effective payload uid/gid, because numeric credential state can alter permission behavior;
 - command arguments;
 - working-directory semantics;
 - effective non-secret environment values that are part of the declared execution contract;

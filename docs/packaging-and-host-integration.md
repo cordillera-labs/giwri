@@ -186,7 +186,7 @@ silently downgraded — a version-skewed helper is refused by exactly the same l
 that refuses a host without user namespaces.
 
 Milestone 2 made this operationally visible twice, and the protocol now stands at
-version 3. Version 1 handed the request to stage 1 as `argv[1]`, which
+version 4. Version 1 handed the request to stage 1 as `argv[1]`, which
 `/proc/<pid>/cmdline` publishes host-wide; once a request could carry ephemeral
 secret delivery, that became a credential published to every process on the
 machine, so version 2 writes the whole request to standard input instead
@@ -209,6 +209,18 @@ outcome is the same `helper_protocol_mismatch` refusal a version bump would have
 produced, reached by the mechanism that was already there. Note the practical
 consequence: the build fingerprint, not the version number, is what catches a
 package built from a pre-2.2 tree at the same crate version.
+
+The fixed payload-identity boundary then moved it to version 4, because the
+semantics of the payload the helper launches changed rather than the transport. Stage 2 keeps the helper profile
+while it constructs the root, then enters the nested payload user namespace,
+maps the fixed `1000:1000` identity, and clears the payload's permitted,
+effective, inheritable and ambient capability sets — all before arbitrary
+payload code is executed. A helper built before that boundary and an engine
+built after it would disagree about what a payload is, and the build
+fingerprint alone cannot tell them apart within one crate version, so the
+protocol version does. The payload profile transition still applies at the
+execution boundary: the helper's construction grant is not inherited by the
+payload.
 
 The consequence for anyone with the package installed is therefore concrete: a
 `.deb`-installed helper built before either change speaks an older version than

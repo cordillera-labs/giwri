@@ -294,7 +294,7 @@ An observation copied from another replica remains the same observation.
 
 Decentralized histories may outlive the GIWRI version that produced them.
 
-Persisted definition, lineage, graph-instance, execution-observation, lifecycle, and retention envelopes therefore require explicit schema/version identity and migration/compatibility rules. A new replica must be able to ingest old objects without silently changing their semantic identity.
+Persisted definition, lineage, graph-instance, execution-observation, lifecycle, and retention envelopes produced at or after the `1.0.0` authoritative-history compatibility boundary require explicit schema/version identity and migration/compatibility rules. A new replica must be able to ingest those old authoritative objects without silently changing their semantic identity. This obligation does not turn disposable caches or tightly build-coupled helper protocols into long-term exchange surfaces; their own declared policies govern them.
 
 Physical representation may evolve. Historical meaning must not.
 
