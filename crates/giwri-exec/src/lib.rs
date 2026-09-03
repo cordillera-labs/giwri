@@ -228,6 +228,14 @@ mod hermetic_blob_cache;
 mod hermetic_provider;
 #[cfg(target_os = "linux")]
 mod hermetic_resolution;
+// The second provider adapter's interior: where its composed command-line
+// tooling is found and invoked, and what one authored source becomes when it
+// is. Named for the immutable store the ecosystem realizes into rather than
+// for the ecosystem, because the module list is generic executor surface.
+#[cfg(target_os = "linux")]
+mod hermetic_store_resolution;
+#[cfg(target_os = "linux")]
+mod hermetic_store_tooling;
 #[cfg(target_os = "linux")]
 mod waking;
 
@@ -239,6 +247,15 @@ mod waking;
 mod hermetic_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_registry_fixture;
+
+// The scripted tooling the second provider adapter's tests answer from, and
+// the M2.3 N2 laws measured through it. Both are named in
+// `runtime_realization`'s exemption allowlist for the same reason the OCI
+// pair are.
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_store_conformance;
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_store_fixture;
 
 #[cfg(test)]
 mod dataflow_fixture;

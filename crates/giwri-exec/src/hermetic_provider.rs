@@ -23,18 +23,29 @@
 //! nothing about OCI crosses back out — neither `SelectedProvider` nor
 //! [`SelectedRealization`] says which ecosystem answered.
 //!
-//! # A second tag with no adapter behind it yet
+//! # A second ecosystem, and what it cost
 //!
-//! Milestone 2.3 N1 adds a second member to `RuntimeSource`, so routing now
-//! reads two tags rather than one — and the claim O1 made about that routing,
-//! that a second ecosystem would cost the generic path one arm and nothing
-//! else, is now measured rather than asserted. The Nix adapter itself is N2's
-//! work and is gated on evidence N0 has not produced yet, so the arm N1 adds
-//! routes to [`SelectedProvider::Unadapted`]: a provider that names itself
-//! truthfully and refuses, exactly as this module's OCI arm did between O1 and
-//! O2. What it must never do is fall back to the bootstrap provider, because
-//! that would run a Waking on ambient host userspace while its durable record
-//! said a Nix Runtime was pinned.
+//! Milestone 2.3 N1 added a second member to `RuntimeSource` and routed it at
+//! a provider that named itself truthfully and refused, because N0 had not yet
+//! measured what an adapter could stand on. N2 replaces that refusal with
+//! [`NixRuntimeProvider`], and the claim O1 made about this routing — that a
+//! second ecosystem would cost the generic path one arm and nothing else — is
+//! now measured rather than asserted: [`select_provider`] gained one match
+//! arm, [`SelectedProvider`] and [`SelectedRealization`] gained one member
+//! each, and no generic executor type learned a Nix concept.
+//!
+//! The two adapters are deliberately not symmetrical, because their
+//! ecosystems are not. The OCI adapter links its tooling as libraries, owns a
+//! blob cache, and hands back one root filesystem. The Nix adapter composes
+//! two ordinary processes, owns no cache — Nix's store is already the
+//! content-addressed one — and hands back an output path plus the closure Nix
+//! states for it. That the generic boundary accepted both without widening is
+//! the whole of what M2.3 is for.
+//!
+//! With both authored tags now adapted, there is no such thing in this build
+//! as a declared provider nothing can realize, so the refusing provider N1
+//! held is gone rather than kept as scaffolding. A third tag would bring its
+//! own back, as N1's did.
 //!
 //! # Synchronous over an async client, with one runtime
 //!
@@ -64,12 +75,19 @@ use crate::bootstrap_runtime::{
 };
 use crate::hermetic_blob_cache::BlobCache;
 use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, realize};
+use crate::hermetic_store_resolution::{
+    NIX_STORE_DIRECTORY, RealizedEnvironment, SOURCELESS as NIX_SOURCELESS,
+    realize as realize_environment,
+};
+use crate::hermetic_store_tooling::{HostNix, NixTooling};
 use crate::runtime_realization::{
     EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
     ProviderRefusal, ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization,
     UserspaceProjection,
 };
-use giwri_definition::{Name, OciDigest, OciReference, RuntimeDefinition, RuntimeSource};
+use giwri_definition::{
+    Name, NixRuntimeSource, OciDigest, OciReference, RuntimeDefinition, RuntimeSource,
+};
 use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
@@ -310,6 +328,7 @@ impl RuntimeProvider for OciRuntimeProvider {
             // realizing something nobody authored.
             Some(RuntimeSource::Nix(_)) | None => {
                 return Err(refusal(
+                    "oci",
                     SOURCELESS,
                     &[(
                         "detail",
@@ -340,9 +359,207 @@ impl RuntimeProvider for OciRuntimeProvider {
     }
 }
 
+/// The provider's own name for what a Nix realization is.
+///
+/// Deliberately not "rootfs" and not "image": a realized Nix environment is
+/// one output path plus the closure Nix states for it, and calling it a root
+/// filesystem is exactly the mistake M2.3 exists to expose.
+const NIX_REALIZATION_CLASS: &str = "nix-environment";
+
+/// One executable environment Nix realized, held on this executor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NixRealization {
+    class: Name,
+    identity: RealizationIdentity,
+    userspace: Vec<UserspaceProjection>,
+    environment: Vec<EnvironmentContribution>,
+    platform: ProviderFacts,
+    provenance: ProviderFacts,
+    /// What [`NixRuntimeProvider::available`] asks the filesystem about, and
+    /// the text the strong identity above carries.
+    output: PathBuf,
+    /// Every member of the runtime closure Nix stated, in Nix's order. This is
+    /// N3's projection input — settled decision 2 binds each member read-only
+    /// at its native absolute path — and it is executor-local physical detail
+    /// that `RealizationFacts` cannot see: the durable result records the
+    /// closure's size and never its members.
+    closure: Vec<PathBuf>,
+}
+
+impl NixRealization {
+    /// What `realized` realizes, described in the vocabulary a durable result
+    /// records.
+    ///
+    /// The identity is the realized output store path, and settled decision 4
+    /// says that is the whole of the strong identity: N0 measured one locked
+    /// installable realizing to a byte-identical output path in two
+    /// independent stores, so it names content rather than a place. No closure
+    /// fingerprint is invented here for a consumer that does not exist.
+    fn of(source: &NixRuntimeSource, realized: RealizedEnvironment) -> Self {
+        Self {
+            class: canonical(NIX_REALIZATION_CLASS),
+            identity: RealizationIdentity::Strong(stated_text(
+                &realized.output.display().to_string(),
+            )),
+            // N3's work, stated as an absence rather than left to look like an
+            // oversight: projecting the closure is the next slice, and a
+            // projection this slice invented would be one no test could
+            // measure against a real store.
+            userspace: Vec::new(),
+            // N4's work, for the same reason: a `PATH` into a userspace
+            // nothing has projected yet is not a contribution, it is a claim.
+            environment: Vec::new(),
+            // Settled decision 3: Nix's own statement, verbatim. Not `uname`,
+            // not a target triple this engine assembled, and never absent —
+            // a realization whose platform nothing states is one nothing can
+            // explain.
+            platform: facts(&[("system", realized.system.clone())]),
+            provenance: facts(&[
+                ("source", source.installable().to_owned()),
+                // Explanatory, never identity, and a count rather than the
+                // members: where this executor holds them is not history.
+                ("closure-count", realized.closure.len().to_string()),
+                ("realization-tool", realized.version.clone()),
+                // How the tooling was located, so a result says which Nix
+                // answered without carrying a host-local path into history.
+                ("realization-tool-origin", realized.origin.to_owned()),
+            ]),
+            output: realized.output,
+            closure: realized.closure,
+        }
+    }
+
+    /// The closure members N3 will project, read-only, at these exact absolute
+    /// paths. Executor-local, and unreachable from any durable record.
+    #[cfg(test)]
+    pub(crate) fn closure(&self) -> &[PathBuf] {
+        &self.closure
+    }
+}
+
+impl RuntimeRealization for NixRealization {
+    fn class(&self) -> &Name {
+        &self.class
+    }
+
+    fn identity(&self) -> &RealizationIdentity {
+        &self.identity
+    }
+
+    fn userspace(&self) -> &[UserspaceProjection] {
+        &self.userspace
+    }
+
+    fn environment(&self) -> &[EnvironmentContribution] {
+        &self.environment
+    }
+
+    fn platform(&self) -> &ProviderFacts {
+        &self.platform
+    }
+
+    fn provenance(&self) -> &ProviderFacts {
+        &self.provenance
+    }
+}
+
+/// The Nix Runtime provider: an authored installable in, an exact realized
+/// output and its stated closure out, or a refusal that explains itself.
+///
+/// It owns no cache. Nix's store *is* the cache, it is already
+/// content-addressed, and a second GIWRI-owned copy of it would duplicate the
+/// store, change physical identity, and give GIWRI ownership of package-store
+/// mechanics it deliberately does not own (M2.3 §3).
+#[derive(Debug)]
+pub(crate) struct NixRuntimeProvider {
+    provider: Name,
+    tooling: Box<dyn NixTooling>,
+    /// Where this host's Nix keeps realized outputs. A stated constant for an
+    /// ordinary installation, and injectable so the realization contract can
+    /// be measured on a host that has no Nix at all.
+    store: PathBuf,
+}
+
+impl NixRuntimeProvider {
+    /// The provider composing the Nix this host has installed.
+    pub(crate) fn of_this_host() -> Self {
+        Self::composing(
+            Box::new(HostNix::of_this_process()),
+            PathBuf::from(NIX_STORE_DIRECTORY),
+        )
+    }
+
+    /// The provider composing `tooling` over the store at `store`.
+    ///
+    /// The seam is the process boundary and nothing higher: every argument
+    /// vector is still the one `crate::hermetic_store_resolution` builds, so a
+    /// test substituting the transport still measures GIWRI's own command
+    /// surface rather than a mock's opinion of it.
+    pub(crate) fn composing(tooling: Box<dyn NixTooling>, store: PathBuf) -> Self {
+        Self {
+            provider: canonical("nix"),
+            tooling,
+            store,
+        }
+    }
+}
+
+impl RuntimeProvider for NixRuntimeProvider {
+    type Realization = NixRealization;
+
+    fn provider(&self) -> &Name {
+        &self.provider
+    }
+
+    fn realize(
+        &self,
+        authority: &ProviderAuthority<'_>,
+    ) -> Result<Self::Realization, ProviderRefusal> {
+        // The pinned definition, read from the authority. Reaching this line
+        // at all required that authority, which required the durable
+        // `RuntimeResolution`: no evaluation, substitution, or build can
+        // precede it.
+        let source = match &authority.runtime().definition().source {
+            Some(RuntimeSource::Nix(source)) => source.clone(),
+            Some(RuntimeSource::Oci(_)) | None => {
+                return Err(refusal(
+                    "nix",
+                    NIX_SOURCELESS,
+                    &[(
+                        "detail",
+                        "the pinned Runtime declares no Nix source".to_owned(),
+                    )],
+                ));
+            }
+        };
+
+        realize_environment(self.tooling.as_ref(), &self.store, source.installable())
+            .map(|realized| NixRealization::of(&source, realized))
+            .map_err(|unrealized| {
+                refusal(
+                    "nix",
+                    unrealized.code(),
+                    &[
+                        ("source", source.installable().to_owned()),
+                        ("detail", unrealized.detail().to_owned()),
+                    ],
+                )
+            })
+    }
+
+    fn available(&self, realization: &Self::Realization) -> bool {
+        // The whole of the local-reuse question: is the output this
+        // realization names still in the store. A `false` answer sends the
+        // next Waking through a new authoritative operation constrained by the
+        // pinned definition — never by this realization.
+        realization.output.is_dir()
+    }
+}
+
 /// The durable refusal one unrealized reference becomes.
 fn refused(source: &OciReference, unrealized: &Unrealized) -> ProviderRefusal {
     refusal(
+        "oci",
         unrealized.code(),
         &[
             ("source", source.to_string()),
@@ -351,8 +568,8 @@ fn refused(source: &OciReference, unrealized: &Unrealized) -> ProviderRefusal {
     )
 }
 
-fn refusal(code: &str, provenance: &[(&str, String)]) -> ProviderRefusal {
-    let mut stated: Vec<(&str, String)> = vec![("provider", "oci".to_owned())];
+fn refusal(provider: &str, code: &str, provenance: &[(&str, String)]) -> ProviderRefusal {
+    let mut stated: Vec<(&str, String)> = vec![("provider", provider.to_owned())];
     stated.extend_from_slice(provenance);
     ProviderRefusal::new(canonical(code), facts(&stated))
 }
@@ -400,14 +617,6 @@ fn stated_text(value: &str) -> ProviderText {
     .expect("a flattened, bounded, non-empty value is statable")
 }
 
-/// The declared provider is one this build's authored surface admits and this
-/// build has no adapter for.
-///
-/// Deliberately not ecosystem-named: it is a fact about which adapters this
-/// build ships, not about Nix, and the refusal states the declared provider as
-/// a fact rather than encoding it in the code.
-const UNADAPTED: &str = "runtime_provider_unadapted";
-
 /// Every provider the executor may route a Waking's provider work through.
 ///
 /// [`select_provider`] is the one place that reads a Runtime definition's
@@ -417,11 +626,7 @@ const UNADAPTED: &str = "runtime_provider_unadapted";
 pub(crate) enum SelectedProvider<H: HostObservation = AmbientHost> {
     Bootstrap(BootstrapProvider<H>),
     Oci(OciRuntimeProvider),
-    /// A declared provider this build admits on the authored surface and
-    /// cannot realize, holding the provider's own name so its refusal can say
-    /// which one it was. It realizes nothing, so it contributes no member to
-    /// [`SelectedRealization`].
-    Unadapted(Name),
+    Nix(NixRuntimeProvider),
 }
 
 /// The realization either provider in [`SelectedProvider`] hands back.
@@ -429,6 +634,7 @@ pub(crate) enum SelectedProvider<H: HostObservation = AmbientHost> {
 pub(crate) enum SelectedRealization {
     Bootstrap(BootstrapRealization),
     Oci(OciRealization),
+    Nix(NixRealization),
 }
 
 impl RuntimeRealization for SelectedRealization {
@@ -436,6 +642,7 @@ impl RuntimeRealization for SelectedRealization {
         match self {
             Self::Bootstrap(realization) => realization.class(),
             Self::Oci(realization) => realization.class(),
+            Self::Nix(realization) => realization.class(),
         }
     }
 
@@ -443,6 +650,7 @@ impl RuntimeRealization for SelectedRealization {
         match self {
             Self::Bootstrap(realization) => realization.identity(),
             Self::Oci(realization) => realization.identity(),
+            Self::Nix(realization) => realization.identity(),
         }
     }
 
@@ -450,6 +658,7 @@ impl RuntimeRealization for SelectedRealization {
         match self {
             Self::Bootstrap(realization) => realization.userspace(),
             Self::Oci(realization) => realization.userspace(),
+            Self::Nix(realization) => realization.userspace(),
         }
     }
 
@@ -457,6 +666,7 @@ impl RuntimeRealization for SelectedRealization {
         match self {
             Self::Bootstrap(realization) => realization.environment(),
             Self::Oci(realization) => realization.environment(),
+            Self::Nix(realization) => realization.environment(),
         }
     }
 
@@ -464,6 +674,7 @@ impl RuntimeRealization for SelectedRealization {
         match self {
             Self::Bootstrap(realization) => realization.platform(),
             Self::Oci(realization) => realization.platform(),
+            Self::Nix(realization) => realization.platform(),
         }
     }
 
@@ -471,6 +682,7 @@ impl RuntimeRealization for SelectedRealization {
         match self {
             Self::Bootstrap(realization) => realization.provenance(),
             Self::Oci(realization) => realization.provenance(),
+            Self::Nix(realization) => realization.provenance(),
         }
     }
 }
@@ -482,7 +694,7 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
         match self {
             Self::Bootstrap(provider) => provider.provider(),
             Self::Oci(provider) => provider.provider(),
-            Self::Unadapted(provider) => provider,
+            Self::Nix(provider) => provider.provider(),
         }
     }
 
@@ -495,22 +707,7 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
                 .realize(authority)
                 .map(SelectedRealization::Bootstrap),
             Self::Oci(provider) => provider.realize(authority).map(SelectedRealization::Oci),
-            // The one thing an unadapted provider must not do is realize
-            // something else. A durable failed result naming the declared
-            // provider is a truthful answer; a bootstrap realization under a
-            // record that pins another provider would not be.
-            Self::Unadapted(provider) => Err(ProviderRefusal::new(
-                canonical(UNADAPTED),
-                facts(&[
-                    ("provider", provider.as_str().to_owned()),
-                    (
-                        "detail",
-                        "this build admits the declared provider on the authored surface and \
-                         ships no adapter that can realize it"
-                            .to_owned(),
-                    ),
-                ]),
-            )),
+            Self::Nix(provider) => provider.realize(authority).map(SelectedRealization::Nix),
         }
     }
 
@@ -527,6 +724,9 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
             (Self::Oci(provider), SelectedRealization::Oci(realization)) => {
                 provider.available(realization)
             }
+            (Self::Nix(provider), SelectedRealization::Nix(realization)) => {
+                provider.available(realization)
+            }
             _ => false,
         }
     }
@@ -534,8 +734,11 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
 
 /// Chooses the provider `definition` must be realized through: the bootstrap
 /// provider when it declares no source, the OCI adapter when it names an OCI
-/// reference (caching beneath `cache_root`), and a refusing provider when it
-/// names one this build has no adapter for.
+/// reference (caching beneath `cache_root`), and the Nix adapter when it names
+/// a Nix installable.
+///
+/// `cache_root` is the OCI adapter's, and the asymmetry is the point: the Nix
+/// adapter owns no cache, because Nix's store already is one.
 ///
 /// This is the one place generic executor routing touches a provider
 /// ecosystem's name, and it touches only the tag `RuntimeSource` carries.
@@ -548,7 +751,7 @@ pub(crate) fn select_provider(
         Some(RuntimeSource::Oci(_)) => {
             SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.to_path_buf()))
         }
-        Some(RuntimeSource::Nix(_)) => SelectedProvider::Unadapted(canonical("nix")),
+        Some(RuntimeSource::Nix(_)) => SelectedProvider::Nix(NixRuntimeProvider::of_this_host()),
     }
 }
 
@@ -667,52 +870,58 @@ pub(crate) mod tests {
         assert!(format!("{provider:?}").contains("OciRuntimeProvider"));
     }
 
-    /// A Runtime declaring a provider this build has no adapter for routes to
-    /// a provider that says so and refuses. It must not reach the bootstrap
-    /// provider: a Waking on ambient host userspace under a record pinning a
-    /// hermetic Runtime is the one wrong answer available here.
+    /// A Runtime declaring a Nix source routes to the Nix adapter, which is
+    /// the provider that names that ecosystem. It must never reach the
+    /// bootstrap provider: a Waking on ambient host userspace under a record
+    /// pinning a hermetic Runtime is the one wrong answer available here.
+    ///
+    /// The development host this suite runs on has no Nix, so the routed
+    /// provider refuses — and refusing because no Nix is installed is exactly
+    /// the truthful answer, stated in the adapter's own vocabulary and naming
+    /// the paths it probed.
     #[test]
-    fn a_runtime_declaring_an_unadapted_provider_refuses_rather_than_falling_back() {
+    fn a_runtime_with_a_nix_source_selects_the_nix_provider() {
         let root = temporary_root();
         let graph = nix_sourced_graph("./runtime#offline");
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
         let provider = select_provider(definition, root.path());
-        assert!(matches!(provider, SelectedProvider::Unadapted(_)));
+        assert!(matches!(provider, SelectedProvider::Nix(_)));
         assert_eq!(
             provider.provider(),
             &fixture_name("nix"),
-            "the refusal names the provider the author declared"
+            "the provider names the ecosystem the author declared"
         );
-        assert!(format!("{provider:?}").contains("Unadapted"));
+        assert!(format!("{provider:?}").contains("NixRuntimeProvider"));
+    }
+
+    /// Routing never sends a Runtime declaring another ecosystem to the Nix
+    /// adapter, so the adapter refuses rather than inventing an installable
+    /// nobody authored.
+    #[test]
+    fn the_nix_adapter_refuses_a_runtime_that_declares_no_nix_source() {
+        let graph = sourced_graph("example.test/base:v1");
+        let provider = NixRuntimeProvider::of_this_host();
 
         let refusal = provider
             .realize(&authority(&provider, &graph))
-            .expect_err("no adapter can realize it");
-        assert_eq!(refusal.code(), &fixture_name(UNADAPTED));
+            .expect_err("there is no Nix source to realize");
+        assert_eq!(refusal.code(), &fixture_name(NIX_SOURCELESS));
         assert_eq!(
             refusal
                 .provenance()
                 .get(&fixture_name("provider"))
                 .map(ToString::to_string),
-            Some("nix".to_owned()),
-        );
-        assert!(
-            refusal
-                .provenance()
-                .get(&fixture_name("detail"))
-                .is_some_and(|detail| detail.as_str().contains("no adapter")),
-            "the refusal explains itself rather than only naming a code"
+            Some("nix".to_owned())
         );
     }
 
-    /// Every provider answers `false` about a realization it did not produce,
-    /// and one that produces none answers `false` about all of them. So the
-    /// next Waking goes through a new authoritative operation rather than
-    /// inheriting a tree another provider obtained.
+    /// Every provider answers `false` about a realization it did not produce.
+    /// So the next Waking goes through a new authoritative operation rather
+    /// than inheriting a userspace another provider obtained.
     #[test]
-    fn an_unadapted_provider_holds_no_realization_to_reuse() {
+    fn a_provider_holds_no_realization_another_produced() {
         let root = temporary_root();
         let host = bootstrap_graph();
         let bootstrap = select_provider(
@@ -725,13 +934,13 @@ pub(crate) mod tests {
             .expect("bootstrap never refuses");
 
         let declared = nix_sourced_graph("./runtime#offline");
-        let unadapted = select_provider(
+        let nix = select_provider(
             declared
                 .runtime(&fixture_name("only"))
                 .expect("declared Summon"),
             root.path(),
         );
-        assert!(!unadapted.available(&realization));
+        assert!(!nix.available(&realization));
     }
 
     /// Routing never sends a sourceless Runtime to the OCI adapter, so the

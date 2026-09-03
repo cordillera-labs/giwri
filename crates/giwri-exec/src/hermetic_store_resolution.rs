@@ -1,0 +1,503 @@
+//! Turning one authored Nix installable into an exact realized output path,
+//! the runtime closure Nix states for it, and the provenance that explains
+//! both.
+//!
+//! This is the whole of what M2.3 N2 adds behind
+//! [`crate::runtime_realization::RuntimeProvider`]. Everything above it is
+//! M2.1's — the durable `RuntimeResolution` that authorizes this work, the
+//! result that records it, and the Waking that points at that result.
+//! Everything below it belongs to Nix: no evaluator, no lock semantics, no
+//! store graph traversal, and no derivation format is written here.
+//!
+//! # The four commands, and nothing else
+//!
+//! `agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md` froze the V1 command
+//! surface, and [`realize`] composes exactly it:
+//!
+//! ```text
+//! nix build --no-link --print-out-paths --no-write-lock-file -- <installable>
+//! nix-store --query --requisites <realized output>
+//! nix config show system
+//! nix --version
+//! ```
+//!
+//! The first realizes. The second is Nix's own answer to what the runtime
+//! closure is — GIWRI never traverses references, never parses a NAR, and
+//! never recomputes the store graph. The last two are provenance, asked only
+//! once a realization exists, so a host with no Nix pays for nothing.
+//!
+//! GIWRI supplies every option itself, and the authored installable arrives as
+//! one argument after `--`. Nothing here ever passes `--impure`, `--expr`,
+//! `--file`, `--update-input`, `--refresh`, or a substituter override: those
+//! provider modes are uncharacterized, they stay refused, and the way they
+//! stay refused is that no code path can spell them. `--no-write-lock-file` is
+//! GIWRI's own, and it is why resolving a Runtime never rewrites the author's
+//! lock file as a side effect of running a workflow.
+//!
+//! # What lockedness verification actually costs, measured
+//!
+//! The N0 spike's settled decision 1 keeps the authored grammar carry-only and
+//! leaves lockedness to the resolution attempt. Measured against Nix 2.35.2 on
+//! 2026-09-02, that attempt is *quieter* than the decision assumed: a flake
+//! whose input is unlocked does not fail under `--no-write-lock-file`. Nix
+//! resolves the input, refuses to write the lock — the tree is not mutated,
+//! which is the half of the claim that holds exactly — and warns:
+//!
+//! ```text
+//! warning: not writing modified lock file of flake 'path:…'
+//! ```
+//!
+//! So this module claims no lockedness classification, and no code here reads
+//! that warning to invent one. What it claims instead is the thing that is
+//! true either way and is what a historical Waking actually needs: the exact
+//! realized output path this resolution obtained. A locked source resolves to
+//! the same output path again; an unlocked one may resolve to another, and
+//! then there are two results, each retained, each explaining the Wakings that
+//! used it. That is `docs/runtime-environment-and-secret-semantics.md`'s
+//! per-Waking law doing the work a syntactic lock check was never going to do.
+//!
+//! # An interrupted tool decided nothing
+//!
+//! Every invocation goes through [`ask`], which keeps three answers apart: the
+//! tooling could not be run, the tool ran and refused, and the tool was
+//! terminated by a signal. The third is [`INTERRUPTED`] rather than an
+//! ordinary failure, because an interrupted realization is unfinished provider
+//! work. N0 measured the recovery: an ordinary replay of the identical locked
+//! installable converged on the identical output path with no reconciliation
+//! step. Either way it is provider-resolution ambiguity — Summon
+//! `ambiguous_retry` has no jurisdiction over it, and cannot acquire one,
+//! because no Waking exists for a resolution with no successful result.
+//!
+//! # What this slice deliberately does not do
+//!
+//! N2 realizes and records. It does not project: binding each closure member
+//! read-only at its native absolute path is N3, and settled decision 2 fixes
+//! that shape (per member, never a whole-store bind). So
+//! [`RealizedEnvironment::closure`] exists and is shaped for that consumer,
+//! and it is executor-local physical input rather than durable identity — the
+//! durable result records its *size*, never its members. Environment
+//! composition and network/secret conformance are N4's for the same reason:
+//! contributing a `PATH` into a userspace nothing has projected yet would be a
+//! statement this slice cannot make truthfully.
+
+use crate::hermetic_resolution::Unrealized;
+use crate::hermetic_store_tooling::{NixInvocation, NixStatus, NixTool, NixTooling};
+use std::path::{Component, Path, PathBuf};
+
+/// No Nix could be located, or the located tool would not run. Distinct from a
+/// tool that ran and refused, which is an answer about the installable.
+pub(crate) const TOOLING_UNAVAILABLE: &str = "nix_tooling_unavailable";
+
+/// Nix ran and did not realize the installable.
+///
+/// Evaluation, substitution, and build failures deliberately reach one code:
+/// Nix reports them through one exit status, and a vocabulary promising to
+/// tell them apart would be promising something the tool does not supply. What
+/// the tool last said is carried as the detail.
+pub(crate) const UNREALIZED: &str = "nix_installable_unrealized";
+
+/// A tool was terminated by a signal. It refused nothing; its work is
+/// unfinished.
+pub(crate) const INTERRUPTED: &str = "nix_realization_interrupted";
+
+/// Nix realized something other than exactly one output.
+pub(crate) const AMBIGUOUS_OUTPUT: &str = "nix_output_ambiguous";
+
+/// The realized output is not one this provider can accept: not a store path,
+/// or not an executable environment.
+pub(crate) const UNUSABLE_OUTPUT: &str = "nix_output_unusable";
+
+/// Nix would not state the runtime closure of what it realized.
+pub(crate) const CLOSURE_UNSTATED: &str = "nix_closure_unstated";
+
+/// Nix would not state the platform or version that explains what it realized.
+pub(crate) const PROVENANCE_UNSTATED: &str = "nix_provenance_unstated";
+
+/// The declared Runtime named no source for this provider to realize.
+pub(crate) const SOURCELESS: &str = "nix_source_absent";
+
+/// Where an ordinary Nix installation keeps realized outputs.
+///
+/// Nix states its system and its version but has no setting that states this
+/// (measured: `nix config show` carries no `store-dir` on 2.35.2), so it is a
+/// stated constant rather than a provider answer, and a build with a
+/// non-default store directory is outside the V1 contract. It is a field on
+/// the provider rather than a literal in this path so the realization contract
+/// can be measured on a host that has no Nix at all.
+pub(crate) const NIX_STORE_DIRECTORY: &str = "/nix/store";
+
+/// The subdirectory that makes a realized output an executable *environment*
+/// rather than an arbitrary package.
+///
+/// N0's V1 source restriction: the output is Nix-produced, so GIWRI can later
+/// contribute its `bin` to `PATH` without manufacturing an FHS tree or
+/// guessing where dependencies live.
+const EXECUTABLE_DIRECTORY: &str = "bin";
+
+/// What one authoritative resolution obtained, in provider vocabulary.
+///
+/// [`Self::output`] is both the realized location and the strong
+/// provider-native identity: N0 measured one locked installable realizing to a
+/// byte-identical output path across two independent stores, so it names
+/// content rather than a place. [`Self::closure`] is physical projection input
+/// for N3 and is never durable identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RealizedEnvironment {
+    /// The single realized output path.
+    pub(crate) output: PathBuf,
+    /// The runtime closure Nix stated for that output, in the order Nix
+    /// stated it. Executor-local physical input; only its size is recorded.
+    pub(crate) closure: Vec<PathBuf>,
+    /// The system string Nix states for itself, verbatim.
+    pub(crate) system: String,
+    /// The version string Nix states for itself, verbatim.
+    pub(crate) version: String,
+    /// Which search layer located the tooling that answered.
+    pub(crate) origin: &'static str,
+}
+
+/// Realizes `installable` through `tooling`, and states what was obtained.
+///
+/// Called only from a provider holding a `ProviderAuthority`, and therefore
+/// only after the durable `RuntimeResolution` exists: not one evaluation,
+/// substitution, or build can precede it.
+pub(crate) fn realize(
+    tooling: &dyn NixTooling,
+    store: &Path,
+    installable: &str,
+) -> Result<RealizedEnvironment, Unrealized> {
+    let origin = tooling
+        .origin()
+        .map_err(|unavailable| Unrealized::new(TOOLING_UNAVAILABLE, unavailable.detail()))?;
+
+    let built = ask(tooling, &build(installable), UNREALIZED)?;
+    let output = sole_output(&built.0)?;
+    accept(store, &output)?;
+
+    let stated = ask(tooling, &requisites(&output), CLOSURE_UNSTATED)?;
+    let closure = closure(store, &output, &stated.0)?;
+
+    let system = ask(tooling, &system(), PROVENANCE_UNSTATED)?;
+    let version = ask(tooling, &version(), PROVENANCE_UNSTATED)?;
+
+    Ok(RealizedEnvironment {
+        output,
+        closure,
+        system: sole_statement(&system.0, "system")?,
+        version: sole_statement(&version.0, "version")?,
+        origin,
+    })
+}
+
+/// The realization invocation: every option GIWRI's own, the authored
+/// installable one argument after `--`.
+fn build(installable: &str) -> NixInvocation {
+    NixInvocation::of(
+        NixTool::Nix,
+        &[
+            "build",
+            "--no-link",
+            "--print-out-paths",
+            "--no-write-lock-file",
+            "--",
+            installable,
+        ],
+    )
+}
+
+/// Nix's own runtime-closure query.
+fn requisites(output: &Path) -> NixInvocation {
+    NixInvocation::of(
+        NixTool::NixStore,
+        &["--query", "--requisites", &output.display().to_string()],
+    )
+}
+
+/// Nix's own statement of the platform it realizes for. Settled decision 3:
+/// recorded verbatim, never inferred from the host.
+fn system() -> NixInvocation {
+    NixInvocation::of(NixTool::Nix, &["config", "show", "system"])
+}
+
+/// Nix's own statement of which Nix answered.
+fn version() -> NixInvocation {
+    NixInvocation::of(NixTool::Nix, &["--version"])
+}
+
+/// One tool's standard output, once the three ways an invocation can fail to
+/// produce one are told apart.
+struct Said(String);
+
+/// Runs `invocation` and hands back what it printed, or the refusal it became.
+///
+/// `refused` is the code a non-zero exit reaches. Unavailability and
+/// termination by a signal reach their own codes for every invocation, because
+/// neither is a statement about the installable.
+fn ask(
+    tooling: &dyn NixTooling,
+    invocation: &NixInvocation,
+    refused: &'static str,
+) -> Result<Said, Unrealized> {
+    let answered = tooling.invoke(invocation).map_err(|unavailable| {
+        Unrealized::new(
+            TOOLING_UNAVAILABLE,
+            format!("`{invocation}`: {}", unavailable.detail()),
+        )
+    })?;
+    match answered.status() {
+        NixStatus::Succeeded => Ok(Said(answered.stdout().to_owned())),
+        NixStatus::Interrupted => Err(Unrealized::new(
+            INTERRUPTED,
+            format!("`{invocation}` was terminated by a signal and decided nothing"),
+        )),
+        NixStatus::Failed(code) => Err(Unrealized::new(
+            refused,
+            format!("`{invocation}` exited {code}: {}", answered.last_said()),
+        )),
+    }
+}
+
+/// Every non-empty line of a tool's standard output, trimmed.
+fn lines(said: &str) -> Vec<&str> {
+    said.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The one output path `nix build --print-out-paths` printed.
+///
+/// Exactly one. An installable that realizes several outputs, or none, is not
+/// one executable environment, and choosing among them would be GIWRI
+/// deciding something the author did not say.
+fn sole_output(said: &str) -> Result<PathBuf, Unrealized> {
+    let printed = lines(said);
+    match printed.as_slice() {
+        [only] => Ok(PathBuf::from(only)),
+        _ => Err(Unrealized::new(
+            AMBIGUOUS_OUTPUT,
+            format!(
+                "the realization printed {} output paths; a Nix Runtime source names one \
+                 executable environment",
+                printed.len()
+            ),
+        )),
+    }
+}
+
+/// The one line a provenance query stated.
+fn sole_statement(said: &str, about: &str) -> Result<String, Unrealized> {
+    let printed = lines(said);
+    match printed.as_slice() {
+        [only] => Ok((*only).to_owned()),
+        _ => Err(Unrealized::new(
+            PROVENANCE_UNSTATED,
+            format!(
+                "Nix stated {} lines about its {about}, and a durable result records what the \
+                 provider said or nothing at all",
+                printed.len()
+            ),
+        )),
+    }
+}
+
+/// Whether `path` names one member directly beneath `store`.
+///
+/// A store path is `<store>/<one component>`. Anything deeper is a file
+/// *inside* a member, anything shallower is not a member, and a traversal
+/// component means the text is not a store path at all however it prints.
+fn is_store_member(store: &Path, path: &Path) -> bool {
+    path.strip_prefix(store).is_ok_and(|relative| {
+        let mut components = relative.components();
+        matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+    })
+}
+
+/// Refuses a realized output this provider cannot accept.
+fn accept(store: &Path, output: &Path) -> Result<(), Unrealized> {
+    if !is_store_member(store, output) {
+        return Err(Unrealized::new(
+            UNUSABLE_OUTPUT,
+            format!(
+                "the realization printed {}, which does not name a member of {}",
+                output.display(),
+                store.display()
+            ),
+        ));
+    }
+    if !output.join(EXECUTABLE_DIRECTORY).is_dir() {
+        return Err(Unrealized::new(
+            UNUSABLE_OUTPUT,
+            format!(
+                "{} has no {EXECUTABLE_DIRECTORY}/, so it is not the executable environment a \
+                 Nix Runtime source names",
+                output.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The runtime closure Nix stated, checked only for being answerable as one.
+///
+/// GIWRI does not decide what belongs in a closure — that is exactly the
+/// question `nix-store --query --requisites` owns. What it does establish is
+/// that the answer is a closure *of this output*: every member is a store
+/// path, and the output itself is among them, which is what Nix's own
+/// requisites query states (measured 2026-09-02). An answer failing either is
+/// one this adapter misread, and misreading it silently would put an
+/// unexplained path set in front of N3's projection.
+fn closure(store: &Path, output: &Path, said: &str) -> Result<Vec<PathBuf>, Unrealized> {
+    let stated: Vec<PathBuf> = lines(said).into_iter().map(PathBuf::from).collect();
+    if let Some(foreign) = stated.iter().find(|member| !is_store_member(store, member)) {
+        return Err(Unrealized::new(
+            CLOSURE_UNSTATED,
+            format!(
+                "the stated closure names {}, which is not a member of {}",
+                foreign.display(),
+                store.display()
+            ),
+        ));
+    }
+    if !stated.iter().any(|member| member == output) {
+        return Err(Unrealized::new(
+            CLOSURE_UNSTATED,
+            format!(
+                "the stated closure of {} does not contain it, so it is not that output's \
+                 closure",
+                output.display()
+            ),
+        ));
+    }
+    Ok(stated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hermetic_store_fixture::ScriptedNix;
+
+    /// Every command line this module can build, so the frozen V1 surface is
+    /// checked as text rather than trusted to review.
+    #[test]
+    fn the_command_surface_is_the_one_the_spike_froze() {
+        assert_eq!(
+            build("./runtime#offline").to_string(),
+            "nix build --no-link --print-out-paths --no-write-lock-file -- ./runtime#offline"
+        );
+        assert_eq!(
+            requisites(Path::new("/nix/store/aaa-env")).to_string(),
+            "nix-store --query --requisites /nix/store/aaa-env"
+        );
+        assert_eq!(system().to_string(), "nix config show system");
+        assert_eq!(version().to_string(), "nix --version");
+    }
+
+    /// A store path is a member of the store, and nothing else is — however it
+    /// prints.
+    #[test]
+    fn only_a_direct_member_of_the_store_is_a_store_path() {
+        let store = Path::new(NIX_STORE_DIRECTORY);
+        assert!(is_store_member(store, Path::new("/nix/store/aaa-env")));
+        assert!(!is_store_member(store, Path::new("/nix/store")));
+        assert!(!is_store_member(
+            store,
+            Path::new("/nix/store/aaa-env/bin/tool")
+        ));
+        assert!(!is_store_member(store, Path::new("/nix/store/../etc")));
+        assert!(!is_store_member(store, Path::new("/usr/bin/tool")));
+        assert!(!is_store_member(store, Path::new("relative")));
+    }
+
+    /// The parsers state what they read, and refuse what they cannot read,
+    /// rather than guessing at either.
+    #[test]
+    fn the_parsers_refuse_what_they_cannot_read() {
+        assert_eq!(
+            sole_output("  /nix/store/aaa-env \n\n").expect("one path"),
+            PathBuf::from("/nix/store/aaa-env")
+        );
+        for printed in ["", "/nix/store/a-env\n/nix/store/b-env"] {
+            assert_eq!(
+                sole_output(printed).expect_err("not one output").code(),
+                AMBIGUOUS_OUTPUT
+            );
+        }
+
+        assert_eq!(
+            sole_statement("x86_64-linux\n", "system").expect("one statement"),
+            "x86_64-linux"
+        );
+        assert_eq!(
+            sole_statement("", "system")
+                .expect_err("nothing was stated")
+                .code(),
+            PROVENANCE_UNSTATED
+        );
+
+        let store = Path::new(NIX_STORE_DIRECTORY);
+        let output = Path::new("/nix/store/aaa-env");
+        assert_eq!(
+            closure(store, output, "/nix/store/b-lib\n/nix/store/aaa-env\n").expect("a closure"),
+            vec![PathBuf::from("/nix/store/b-lib"), output.to_path_buf()]
+        );
+        assert_eq!(
+            closure(store, output, "/nix/store/b-lib\n/etc/passwd\n")
+                .expect_err("that is not a store path")
+                .code(),
+            CLOSURE_UNSTATED
+        );
+        assert_eq!(
+            closure(store, output, "/nix/store/b-lib\n")
+                .expect_err("that is not this output's closure")
+                .code(),
+            CLOSURE_UNSTATED
+        );
+    }
+
+    /// A realization whose stated runtime closure is only the output itself
+    /// is an ordinary realization: how short a closure is remains Nix's
+    /// answer, not a shape this adapter expects.
+    #[test]
+    fn an_output_whose_stated_closure_is_only_itself_realizes() {
+        let nix = ScriptedNix::start();
+        let output = nix.store().join("solo-env");
+        std::fs::create_dir_all(output.join("bin")).expect("a realized environment");
+        nix.realizing_exactly(&format!("{}\n", output.display()));
+
+        let realized = realize(&nix, nix.store(), "./runtime#solo").expect("it realizes");
+        assert_eq!(realized.output, output);
+        assert_eq!(realized.closure, vec![output]);
+        assert_eq!(
+            realized.system,
+            crate::hermetic_store_fixture::FIXTURE_SYSTEM
+        );
+        assert_eq!(realized.origin, "stated");
+    }
+
+    /// A realized output that is not an executable environment is refused,
+    /// rather than realized approximately.
+    #[test]
+    fn an_output_that_is_not_an_executable_environment_is_refused() {
+        let nix = ScriptedNix::start();
+        let bare = nix.store().join("bbb-package");
+        std::fs::create_dir_all(&bare).expect("a realized output");
+
+        nix.realizing_exactly(&bare.display().to_string());
+        let refusal = realize(&nix, nix.store(), "./runtime#bare").expect_err("it has no bin/");
+        assert_eq!(refusal.code(), UNUSABLE_OUTPUT);
+        assert!(
+            refusal.detail().contains("bin/"),
+            "a refusal states which shape the output failed to have"
+        );
+
+        nix.realizing_exactly("/etc/passwd");
+        let elsewhere = realize(&nix, nix.store(), "./runtime#elsewhere")
+            .expect_err("that is not a store path");
+        assert_eq!(elsewhere.code(), UNUSABLE_OUTPUT);
+        assert!(
+            elsewhere.detail().contains("does not name a member"),
+            "a refusal states which store the output was not a member of"
+        );
+    }
+}

@@ -953,7 +953,7 @@ mod tests {
             let adapter_text = std::fs::read_to_string(source.join(adapter))
                 .expect("every exempted provider adapter module exists in this crate's sources");
             assert!(
-                adapter_text.contains("oci"),
+                adapter_text.contains("oci") || adapter_text.contains("nix"),
                 "the exemption is only interesting if {adapter} uses what it exempts"
             );
         }
@@ -1016,23 +1016,28 @@ mod tests {
     /// Provider adapter modules whose whole point is to speak one ecosystem's
     /// vocabulary. `crate::hermetic_provider` is the one place this crate
     /// selects among providers by name — see that module's own doc comment —
-    /// and the modules beside it are the adapter's own interior: the
-    /// resolution path, the cache it owns, the registry its tests run
-    /// against, those tests, and the M2.2 O6 least-authority specimen that
-    /// exercises the adapter under real provider realization. All are exempt
-    /// from this scan by design rather than by oversight, and this constant
-    /// is the one place that exemption is stated.
+    /// and the modules beside it are the two adapters' own interiors: each
+    /// one's resolution path, the cache or tooling seam it owns, the fixture
+    /// its tests answer from, those tests, and the M2.2 O6 least-authority
+    /// specimen that exercises the OCI adapter under real provider
+    /// realization. All are exempt from this scan by design rather than by
+    /// oversight, and this constant is the one place that exemption is
+    /// stated.
     ///
     /// Every name here is checked below to genuinely contain the vocabulary it
     /// exempts, so an exemption that silently stopped applying — a rename, a
     /// moved file — fails this test loudly rather than widening quietly.
-    const PROVIDER_ADAPTER_FILES: [&str; 6] = [
+    const PROVIDER_ADAPTER_FILES: [&str; 10] = [
         "hermetic_blob_cache.rs",
         "hermetic_conformance.rs",
         "hermetic_least_authority_conformance.rs",
         "hermetic_provider.rs",
         "hermetic_registry_fixture.rs",
         "hermetic_resolution.rs",
+        "hermetic_store_conformance.rs",
+        "hermetic_store_fixture.rs",
+        "hermetic_store_resolution.rs",
+        "hermetic_store_tooling.rs",
     ];
 
     /// Every identifier under `root` that names one provider ecosystem's
