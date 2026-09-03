@@ -1291,10 +1291,13 @@ fn observed_node(held: &Directory, name: &OsStr) -> io::Result<PlannedNode> {
         }),
         // Anything else is read as a file, and anything that is not one refuses
         // the read rather than being described as something it is not.
-        _ => Ok(PlannedNode::File {
-            content: ContentDigest::compute(DigestDomain::FileContent, &held.read_file(name)?),
-            executable: node.executable(),
-        }),
+        _ => {
+            let (bytes, _) = held.read_file(name)?;
+            Ok(PlannedNode::File {
+                content: ContentDigest::compute(DigestDomain::FileContent, &bytes),
+                executable: node.executable(),
+            })
+        }
     }
 }
 
@@ -1324,10 +1327,6 @@ fn name_of(path: &Path) -> OsString {
         .unwrap_or_default()
 }
 
-/// Removes only an empty directory or one non-directory node.
-///
-/// A recursive walk cannot prove that every descendant still belongs to this
-/// attempt, so an occupied directory is deliberately retained as residue.
 /// Whether the node at `name` holds exactly `value` — read through the held
 /// descriptor and compared by content, because a device/inode pair (or its
 /// change time, under a coarse file clock) can be handed straight back to a
@@ -1338,11 +1337,15 @@ fn holds_exactly(held: &Directory, name: &OsStr, value: &ContentDigest, symlink:
         held.read_symlink(name)
             .map(std::os::unix::ffi::OsStringExt::into_vec)
     } else {
-        held.read_file(name)
+        held.read_file(name).map(|(bytes, _)| bytes)
     };
     read.is_ok_and(|bytes| &ContentDigest::compute(value.domain(), &bytes) == value)
 }
 
+/// Removes only an empty directory or one non-directory node.
+///
+/// A recursive walk cannot prove that every descendant still belongs to this
+/// attempt, so an occupied directory is deliberately retained as residue.
 fn remove_subtree(within: &Directory, name: &OsStr, ops: &dyn Mutations) -> io::Result<()> {
     ops.remove(within, name, within.observe(name)? == NodeState::Directory)
 }

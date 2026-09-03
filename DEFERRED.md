@@ -10,6 +10,30 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Bounded transport for provider tool stdout (2026-09-03)
+- **Deferred from:** PR #65 EPR-S1, `hermetic_store_tooling.rs`.
+- **What remains:** Cap provider-tool stdout and report a typed ceiling refusal once the byte cap is reached.
+- **Why deferred:** This behavior predates the boundary-execution slice and needs a transport-policy decision shared by providers.
+- **Status:** Pending
+
+## giwri-exec platform posture (2026-09-03)
+- **Deferred from:** PR #65 DACR-F1.
+- **What remains:** A portability slice must gate Linux-only modules and add a non-Linux target and CI coverage.
+- **Why deferred:** The workspace deliberately has no non-Linux execution target today; `portable-check.sh` covers only `giwri-sandbox`.
+- **Status:** Pending
+
+## Durable failure detail for boundary Activations (2026-09-03)
+- **Deferred from:** PR #65 BSI-F1.
+- **What remains:** Decide and add durable schema for Capture/Publish failure detail.
+- **Why deferred:** Failed boundary Activations currently retain only their terminal disposition; the author reserves the record-shape decision.
+- **Status:** Pending
+
+## Unconfined helper classification contradiction (2026-09-03)
+- **Deferred from:** PR #65 BSIE-S1; confirmed pre-existing by `3624294`.
+- **What remains:** Reconcile warning-and-run behavior for unconfined override/development helpers with the refusal-not-degradation sandbox document and durable sandbox-kind evidence.
+- **Why deferred:** This predates the boundary-execution branch and is flagged for the author rather than changed in this slice.
+- **Status:** Pending
+
 ## Nested payload-identity kernel measurement on a profiled host (2026-09-02)
 - **Deferred from:** `agent-plans/2026-08-29-payload-user-identity-plan.md` U1.
 - **What remains:** Run the permanent nested payload-identity specimens — `payload_starts_as_the_fixed_non_root_identity_without_construction_capabilities`, `residual_supplementary_groups_are_permission_inert_for_presented_scopes`, `a_projected_payload_runs_as_the_fixed_non_root_identity`, and the packaged-installation assertions — on a host where the helper holds the packaged AppArmor construction grant described by `docs/packaging-and-host-integration.md`, invoked from an account with supplementary groups and a non-empty inheritable capability set. That measurement is what closes U1's remaining items: the residual-group and class-exclusivity proofs, the explicit `CapInh` clearing under a non-empty inheritable set, the emptied `CapBnd` ceiling the PR #63 review added to the same clearing sequence, the root-invoked and containerized host cases, and the projected-userspace compatibility survey.

@@ -527,9 +527,13 @@ impl RealizationFacts {
 
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let class = reader.named("class", |class| Name::new(class).ok())?;
-        let identity = RealizationIdentity::decode(&reader.object("identity")?)?;
-        let platform = ProviderFacts::decode("platform", &reader.object("platform")?)?;
-        let provenance = ProviderFacts::decode("provenance", &reader.object("provenance")?)?;
+        let identity = reader.object("identity", RealizationIdentity::decode)?;
+        let platform = reader.object("platform", |nested| {
+            ProviderFacts::decode("platform", nested)
+        })?;
+        let provenance = reader.object("provenance", |nested| {
+            ProviderFacts::decode("provenance", nested)
+        })?;
         Ok(Self {
             class,
             identity,
@@ -576,7 +580,9 @@ impl ProviderRefusal {
 
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let code = reader.named("code", |code| Name::new(code).ok())?;
-        let provenance = ProviderFacts::decode("provenance", &reader.object("provenance")?)?;
+        let provenance = reader.object("provenance", |nested| {
+            ProviderFacts::decode("provenance", nested)
+        })?;
         Ok(Self { code, provenance })
     }
 }

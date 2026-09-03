@@ -119,10 +119,11 @@ impl EnvelopeScope {
     }
 
     fn decode(value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
-        let reader = BodyReader::item("scope", value)?;
-        Ok(Self {
-            kind: reader.named("kind", BindingKind::of_keyword)?,
-            path: reader.named("path", |path| ViewPath::new(path).ok())?,
+        BodyReader::item("scope", value, |reader| {
+            Ok(Self {
+                kind: reader.named("kind", BindingKind::of_keyword)?,
+                path: reader.named("path", |path| ViewPath::new(path).ok())?,
+            })
         })
     }
 }
@@ -513,70 +514,71 @@ impl Waking {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record_schema(&body, WAKING_RECORD_SCHEMA)?;
-        let ordinal = u32::try_from(reader.count("attempt_ordinal")?).map_err(|_| {
-            RecordDecodeError::UnexpectedShape {
-                member: "attempt_ordinal".to_owned(),
-                expected: "an attempt ordinal",
-            }
-        })?;
-        // Absent rather than null is how a first attempt says it follows
-        // nothing, so an ordinal past the first with no predecessor is a body
-        // that contradicts itself rather than one to interpret generously.
-        let coordinates = match (ordinal, reader.optional_text("previous_waking")?) {
-            (0, None) => AttemptCoordinates::first(),
-            // Ordinal zero is the first attempt and follows nothing; a body
-            // that pairs it with a predecessor contradicts itself rather than
-            // being interpreted generously.
-            (0, Some(_)) => {
-                return Err(RecordDecodeError::UnexpectedShape {
+        BodyReader::of_record_schema(&body, WAKING_RECORD_SCHEMA, |reader| {
+            let ordinal = u32::try_from(reader.count("attempt_ordinal")?).map_err(|_| {
+                RecordDecodeError::UnexpectedShape {
                     member: "attempt_ordinal".to_owned(),
-                    expected: "a first attempt (ordinal 0) names no previous_waking",
-                });
-            }
-            (_, Some(previous)) => AttemptCoordinates::after(
-                ordinal,
-                previous
-                    .parse()
-                    .map_err(|_| RecordDecodeError::UnreadableValue {
-                        member: "previous_waking".to_owned(),
-                        value: previous.to_owned(),
-                    })?,
-            ),
-            (_, None) => {
-                return Err(RecordDecodeError::MissingMember(
-                    "previous_waking".to_owned(),
-                ));
-            }
-        };
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            attempt: reader.named("waking", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            continuation: reader.named("continuation", |id| id.parse().ok())?,
-            summon: reader.named("summon", |value| Name::new(value).ok())?,
-            resolved_inputs: reader.named("resolved_input_set", |id| id.parse().ok())?,
-            runtime_result: reader.named("runtime_resolution_result", |id| id.parse().ok())?,
-            environment: decode_environment(&reader.object("environment")?)?,
-            envelope: EnvelopeSummary::decode(&reader.object("envelope")?)?,
-            ambiguous_retry: reader.named("ambiguous_retry", AmbiguousRetry::of_keyword)?,
-            reuse: reader.named("reuse", ReuseOutcome::from_keyword)?,
-            sandbox: reader.named("sandbox", SandboxKind::from_keyword)?,
-            effective_uid: u32::try_from(reader.count("effective_uid")?).map_err(|_| {
-                RecordDecodeError::UnexpectedShape {
-                    member: "effective_uid".to_owned(),
-                    expected: "a uid",
+                    expected: "an attempt ordinal",
                 }
-            })?,
-            effective_gid: u32::try_from(reader.count("effective_gid")?).map_err(|_| {
-                RecordDecodeError::UnexpectedShape {
-                    member: "effective_gid".to_owned(),
-                    expected: "a gid",
+            })?;
+            // Absent rather than null is how a first attempt says it follows
+            // nothing, so an ordinal past the first with no predecessor is a body
+            // that contradicts itself rather than one to interpret generously.
+            let coordinates = match (ordinal, reader.optional_text("previous_waking")?) {
+                (0, None) => AttemptCoordinates::first(),
+                // Ordinal zero is the first attempt and follows nothing; a body
+                // that pairs it with a predecessor contradicts itself rather than
+                // being interpreted generously.
+                (0, Some(_)) => {
+                    return Err(RecordDecodeError::UnexpectedShape {
+                        member: "attempt_ordinal".to_owned(),
+                        expected: "a first attempt (ordinal 0) names no previous_waking",
+                    });
                 }
-            })?,
-            executor: reader.named("executor", |id| id.parse().ok())?,
-            coordinates,
-            authorized_at: decode_timestamp(&reader.object("authorized_at")?)?,
+                (_, Some(previous)) => AttemptCoordinates::after(
+                    ordinal,
+                    previous
+                        .parse()
+                        .map_err(|_| RecordDecodeError::UnreadableValue {
+                            member: "previous_waking".to_owned(),
+                            value: previous.to_owned(),
+                        })?,
+                ),
+                (_, None) => {
+                    return Err(RecordDecodeError::MissingMember(
+                        "previous_waking".to_owned(),
+                    ));
+                }
+            };
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                attempt: reader.named("waking", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                continuation: reader.named("continuation", |id| id.parse().ok())?,
+                summon: reader.named("summon", |value| Name::new(value).ok())?,
+                resolved_inputs: reader.named("resolved_input_set", |id| id.parse().ok())?,
+                runtime_result: reader.named("runtime_resolution_result", |id| id.parse().ok())?,
+                environment: reader.object("environment", decode_environment)?,
+                envelope: reader.object("envelope", EnvelopeSummary::decode)?,
+                ambiguous_retry: reader.named("ambiguous_retry", AmbiguousRetry::of_keyword)?,
+                reuse: reader.named("reuse", ReuseOutcome::from_keyword)?,
+                sandbox: reader.named("sandbox", SandboxKind::from_keyword)?,
+                effective_uid: u32::try_from(reader.count("effective_uid")?).map_err(|_| {
+                    RecordDecodeError::UnexpectedShape {
+                        member: "effective_uid".to_owned(),
+                        expected: "a uid",
+                    }
+                })?,
+                effective_gid: u32::try_from(reader.count("effective_gid")?).map_err(|_| {
+                    RecordDecodeError::UnexpectedShape {
+                        member: "effective_gid".to_owned(),
+                        expected: "a gid",
+                    }
+                })?,
+                executor: reader.named("executor", |id| id.parse().ok())?,
+                coordinates,
+                authorized_at: reader.object("authorized_at", decode_timestamp)?,
+            })
         })
     }
 }
@@ -1170,12 +1172,13 @@ impl WakingResultFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            waking: reader.named("waking", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            disposition: reader.named("disposition", Disposition::from_key)?,
+        BodyReader::of_record_projection(&body, |reader| {
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                waking: reader.named("waking", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                disposition: reader.named("disposition", Disposition::from_key)?,
+            })
         })
     }
 
@@ -1237,23 +1240,24 @@ impl RecordedSlot {
             member: "candidate".to_owned(),
             value: name.to_owned(),
         })?;
-        let reader = BodyReader::item("candidate", value)?;
-        match reader.optional_text("unsatisfied")? {
-            Some(keyword) => Ok(Self::Unsatisfied {
-                slot,
-                failure: SlotFailure::recorded_keyword(keyword).ok_or_else(|| {
-                    RecordDecodeError::UnreadableValue {
-                        member: "unsatisfied".to_owned(),
-                        value: keyword.to_owned(),
-                    }
-                })?,
-            }),
-            None => Ok(Self::Satisfied {
-                slot,
-                kind: reader.named("kind", giwri_definition::SlotKind::of_keyword)?,
-                value: reader.named("value", |value| value.parse().ok())?,
-            }),
-        }
+        BodyReader::item("candidate", value, |reader| {
+            match reader.optional_text("unsatisfied")? {
+                Some(keyword) => Ok(Self::Unsatisfied {
+                    slot,
+                    failure: SlotFailure::recorded_keyword(keyword).ok_or_else(|| {
+                        RecordDecodeError::UnreadableValue {
+                            member: "unsatisfied".to_owned(),
+                            value: keyword.to_owned(),
+                        }
+                    })?,
+                }),
+                None => Ok(Self::Satisfied {
+                    slot,
+                    kind: reader.named("kind", giwri_definition::SlotKind::of_keyword)?,
+                    value: reader.named("value", |value| value.parse().ok())?,
+                }),
+            }
+        })
     }
 }
 
@@ -1293,35 +1297,42 @@ impl WakingResultEvidence {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        // `null` is how a resolved attempt states that it carries no detail,
-        // so absence of a *code* is read from that exact spelling rather than
-        // from any member that failed to be an object.
-        let stated = reader.required_member("disposition_detail")?;
-        let detail = if *stated == CanonicalJson::null() {
-            None
-        } else {
-            Some(
-                BodyReader::item("disposition_detail", stated)?
-                    .named("code", DetailCode::of_keyword)?,
-            )
-        };
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            waking: reader.named("waking", |id| id.parse().ok())?,
-            disposition: reader.named("disposition", Disposition::from_key)?,
-            detail,
-            elapsed_ms: reader.count("elapsed_ms")?,
-            candidates: reader
-                .object("candidate")?
-                .entries()
-                .iter()
-                .map(|(name, value)| RecordedSlot::decode(name, value))
-                .collect::<Result<Vec<_>, _>>()?,
-            cleanup: CleanupOutcome::decode(&reader.object("cleanup")?)?,
-            secrets: crate::secret_resolution::RecordedSecretDelivery::decode(
-                &reader.object("secret_delivery")?,
-            )?,
+        BodyReader::of_record_projection(&body, |reader| {
+            // `null` is how a resolved attempt states that it carries no detail,
+            // so absence of a *code* is read from that exact spelling rather than
+            // from any member that failed to be an object.
+            let stated = reader.required_member("disposition_detail")?;
+            let detail = if *stated == CanonicalJson::null() {
+                None
+            } else {
+                Some(BodyReader::item("disposition_detail", stated, |detail| {
+                    // The registered evidence value is the full decoder's to
+                    // police; this projection routes on the code alone, and
+                    // claims the evidence member only so the nested object
+                    // reads completely.
+                    let _ = detail.optional_member("terminal_evidence");
+                    detail.named("code", DetailCode::of_keyword)
+                })?)
+            };
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                waking: reader.named("waking", |id| id.parse().ok())?,
+                disposition: reader.named("disposition", Disposition::from_key)?,
+                detail,
+                elapsed_ms: reader.count("elapsed_ms")?,
+                candidates: reader.object("candidate", |candidates| {
+                    candidates
+                        .entries()
+                        .iter()
+                        .map(|(name, value)| RecordedSlot::decode(name, value))
+                        .collect::<Result<Vec<_>, _>>()
+                })?,
+                cleanup: reader.object("cleanup", CleanupOutcome::decode)?,
+                secrets: reader.object(
+                    "secret_delivery",
+                    crate::secret_resolution::RecordedSecretDelivery::decode,
+                )?,
+            })
         })
     }
 
@@ -1403,11 +1414,12 @@ impl ActivationResolutionFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            basis: reader.named("basis", |id| id.parse().ok())?,
+        BodyReader::of_record_projection(&body, |reader| {
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                basis: reader.named("basis", |id| id.parse().ok())?,
+            })
         })
     }
 
@@ -1993,6 +2005,84 @@ mod tests {
         ])
     }
 
+    /// A recorded detail code reads back through the evidence half too, with
+    /// its registered terminal-evidence member claimed alongside the code.
+    #[test]
+    fn evidence_reads_a_recorded_detail_code_back() {
+        let detail = CanonicalJson::object_of_distinct_members(vec![
+            member("code", CanonicalJson::string("timeout")),
+            member("terminal_evidence", CanonicalJson::null()),
+        ]);
+        let stated = body(vec![
+            member(
+                "candidate",
+                CanonicalJson::object_of_distinct_members(Vec::new()),
+            ),
+            member("cleanup", cleanup_value("removed")),
+            member(
+                "disposition",
+                CanonicalJson::string(Disposition::Resolved.key()),
+            ),
+            member("disposition_detail", detail),
+            member("elapsed_ms", CanonicalJson::integer(7)),
+            member(
+                "id",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "secret_delivery",
+                SecretDeliveryProvenance::default().to_canonical_value(),
+            ),
+            member(
+                "waking",
+                CanonicalJson::string(WakingId::generate().to_string()),
+            ),
+        ]);
+        let evidence = WakingResultEvidence::decode(&stated).expect("the detail reads back");
+        assert_eq!(evidence.detail(), Some(DetailCode::Timeout));
+    }
+
+    /// A detail code this build does not register is refused naming the
+    /// member, through the same reader every recorded code arrives by.
+    #[test]
+    fn an_unregistered_detail_code_is_refused_by_name() {
+        let detail = CanonicalJson::object_of_distinct_members(vec![
+            member("code", CanonicalJson::string("necromancy")),
+            member("terminal_evidence", CanonicalJson::null()),
+        ]);
+        let stated = body(vec![
+            member(
+                "candidate",
+                CanonicalJson::object_of_distinct_members(Vec::new()),
+            ),
+            member("cleanup", cleanup_value("removed")),
+            member(
+                "disposition",
+                CanonicalJson::string(Disposition::Resolved.key()),
+            ),
+            member("disposition_detail", detail),
+            member("elapsed_ms", CanonicalJson::integer(7)),
+            member(
+                "id",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "secret_delivery",
+                SecretDeliveryProvenance::default().to_canonical_value(),
+            ),
+            member(
+                "waking",
+                CanonicalJson::string(WakingId::generate().to_string()),
+            ),
+        ]);
+        let refused =
+            WakingResultEvidence::decode(&stated).expect_err("an unregistered code is refused");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "code"),
+            "{refused:?}"
+        );
+    }
+
     /// A cleanup member stating an outcome and no detail beside it.
     fn cleanup_value(outcome: &str) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![member(
@@ -2388,6 +2478,23 @@ mod tests {
                 .coordinates(),
             AttemptCoordinates::after(2, earlier),
             "the retry coordinate that names the attempt this one follows survives"
+        );
+    }
+
+    /// A reuse keyword this build does not record is refused naming the
+    /// member, through the same reader every recorded outcome arrives by.
+    #[test]
+    fn an_unrecorded_reuse_keyword_is_refused_by_name() {
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+        let honest = encoded(waking.to_canonical_bytes());
+        let start = honest.find("\"reuse\":\"").expect("the member is spelled") + 9;
+        let end = start + honest[start..].find('"').expect("the value closes");
+        let corrupted = format!("{}unrecorded{}", &honest[..start], &honest[end..]);
+        let refused = Waking::decode(corrupted.as_bytes()).expect_err("refused");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "reuse"),
+            "{refused:?}"
         );
     }
 

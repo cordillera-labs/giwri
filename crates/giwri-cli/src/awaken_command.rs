@@ -439,6 +439,10 @@ fn admit_graph_instance(
         std::fs::read_to_string(&config_path).map_err(|error| admission(error.to_string()))?;
     let config = giwri_definition::ProjectConfig::parse(&text)
         .map_err(|error| admission(error.to_string()))?;
+    // Admission is the one reader of the project configuration on this path,
+    // so it is the one owner of the authored-narrowing warnings: every caller
+    // — the CLI dispatch and a direct `run` alike — receives each warning
+    // exactly once, from here.
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
 
     let outcome = giwri_exec::capture(
@@ -1361,7 +1365,19 @@ fn run_observed(
         index.as_ref(),
     );
     let cache = MaterializationCache::under(project_root);
-    let sandbox = select_sandbox(unsandboxed, &workspace, warnings)?;
+    // Boundary Summons never dispatch a payload.  Do not resolve (or probe) a
+    // helper merely to construct an executor they cannot ask to launch.
+    let has_command = loaded
+        .graph
+        .ritual()
+        .summons
+        .values()
+        .any(|summon| summon.boundary.is_none());
+    let sandbox = if has_command {
+        select_sandbox(unsandboxed, &workspace, warnings)?
+    } else {
+        AnySandbox::None(Unsandboxed::new())
+    };
     let sandbox_kind = sandbox.kind();
 
     let executor = Executor::new(

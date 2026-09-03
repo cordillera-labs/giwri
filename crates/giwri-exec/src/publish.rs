@@ -645,12 +645,12 @@ impl PublishAttemptOutcome {
                 collisions: reader
                     .array("collisions")?
                     .iter()
-                    .map(|entry| Collision::decode(&BodyReader::item("collisions", entry)?))
+                    .map(|entry| BodyReader::item("collisions", entry, Collision::decode))
                     .collect::<Result<Vec<_>, _>>()?,
             }),
             "partial" => Ok(Self::Partial {
                 created: created("created")?,
-                refusal: Refusal::decode(&reader.object("refusal")?)?,
+                refusal: reader.object("refusal", Refusal::decode)?,
             }),
             "applied" => Ok(Self::Applied {
                 created: created("created")?,
@@ -662,18 +662,18 @@ impl PublishAttemptOutcome {
                 conflicts: reader
                     .array("conflicts")?
                     .iter()
-                    .map(|entry| decode_conflict(&BodyReader::item("conflicts", entry)?))
+                    .map(|entry| BodyReader::item("conflicts", entry, decode_conflict))
                     .collect::<Result<Vec<_>, _>>()?,
             }),
             "reverted" => Ok(Self::Reverted {
-                refusal: Refusal::decode(&reader.object("refusal")?)?,
+                refusal: reader.object("refusal", Refusal::decode)?,
             }),
             "ambiguous" => Ok(Self::Ambiguous {
-                refusal: Refusal::decode(&reader.object("refusal")?)?,
+                refusal: reader.object("refusal", Refusal::decode)?,
                 unresolved: reader
                     .array("unresolved")?
                     .iter()
-                    .map(|entry| Refusal::decode(&BodyReader::item("unresolved", entry)?))
+                    .map(|entry| BodyReader::item("unresolved", entry, Refusal::decode))
                     .collect::<Result<Vec<_>, _>>()?,
                 displaced: created("displaced")?,
             }),
@@ -950,22 +950,23 @@ impl PublishAttempt {
     /// 7 UUID, which is exactly what [`PublishAttemptId::from_uuid`] requires.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
-        let mut reader = BodyReader::of_record(&parsed_body)?;
-        let id: RecordId = reader.named("id", |id| {
-            id.parse()
-                .ok()
-                .filter(|id: &RecordId| id.kind() == RecordKind::PublishAttempt)
-        })?;
-        Ok(Self {
-            attempt: PublishAttemptId::from_uuid(id.as_uuid())
-                .expect("a record identity is already a version 7 UUID"),
-            source: reader.named("source", |source| source.parse().ok())?,
-            destination: DestinationEvidence::decode(&reader.object("destination")?)?,
-            mode: reader.named("mode", PublicationMode::of_keyword)?,
-            outcome: PublishAttemptOutcome::decode(&reader.object("outcome")?)?,
-            preserved_pre_state: optional_digest(&reader, "preserved_pre_state")?,
-            merged_result: optional_digest(&reader, "merged_result")?,
-            authority: read_authority_envelope(&mut reader, "authority")?,
+        BodyReader::of_record(&parsed_body, |reader| {
+            let id: RecordId = reader.named("id", |id| {
+                id.parse()
+                    .ok()
+                    .filter(|id: &RecordId| id.kind() == RecordKind::PublishAttempt)
+            })?;
+            Ok(Self {
+                attempt: PublishAttemptId::from_uuid(id.as_uuid())
+                    .expect("a record identity is already a version 7 UUID"),
+                source: reader.named("source", |source| source.parse().ok())?,
+                destination: reader.object("destination", DestinationEvidence::decode)?,
+                mode: reader.named("mode", PublicationMode::of_keyword)?,
+                outcome: reader.object("outcome", PublishAttemptOutcome::decode)?,
+                preserved_pre_state: optional_digest(reader, "preserved_pre_state")?,
+                merged_result: optional_digest(reader, "merged_result")?,
+                authority: read_authority_envelope(reader, "authority")?,
+            })
         })
     }
 }
@@ -2180,7 +2181,7 @@ fn anchor_for(destination: &Path) -> io::Result<(Directory, usize)> {
         // anchor rather than a step, so it is skipped.
         Ok((Directory::filesystem_root()?, 1))
     } else {
-        Ok((Directory::current(), 0))
+        Ok((Directory::current()?, 0))
     }
 }
 
@@ -3280,7 +3281,22 @@ mod tests {
     fn the_anchor_is_the_working_directory_or_the_root_and_evidence_stays_verbatim() {
         let (relative, skipped) = anchor_for(Path::new("out/deep")).expect("the anchor opens");
         assert_eq!(skipped, 0, "a relative destination skips no ancestor");
-        assert!(format!("{relative:?}").contains("working directory"));
+        // The working-directory anchor is a held descriptor like every other,
+        // so it is identified by what it lists rather than by a marker: the
+        // entries of `.` at the moment the anchor was opened.
+        assert!(format!("{relative:?}").contains("held descriptor"));
+        let mut listed = relative
+            .entry_names()
+            .expect("the working-directory anchor lists")
+            .into_iter()
+            .collect::<Vec<_>>();
+        listed.sort_unstable();
+        let mut expected = fs::read_dir(".")
+            .expect("the working directory reads")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(listed, expected, "the anchor is the working directory");
 
         let ancestors = required_directories(Path::new("out/deep"));
         let plan = [
@@ -4932,7 +4948,7 @@ mod tests {
                 // that follows describes what the destination holds rather than
                 // what this managed to do to it.
                 #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
-                let bytes = directory.read_file(to).unwrap_or_default();
+                let (bytes, _) = directory.read_file(to).unwrap_or_default();
                 let _ = directory.remove(to, false);
                 let _ = directory.create_file(to, &bytes, 0o755);
             }

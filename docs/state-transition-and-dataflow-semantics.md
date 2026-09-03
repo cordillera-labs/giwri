@@ -799,7 +799,7 @@ This freeze does not determine:
 - exact persisted physical record names/encodings for `ResolvedInputSet`, input-conflict facts, Capture, or Publish attempts beyond the semantic obligations already frozen;
 - exact three-way merge algorithm or whether a particular project delegates source merge to Git;
 - exact user-facing conflict-resolution UI;
-- exact platform mechanism used for preservation-first replacement and race-resistant project-root containment;
+- exact platform mechanism used for preservation-first replacement; the Capture/Publish descriptor walk and project-root containment are settled;
 - content-defined chunking, delta packing, remote storage, or physical representation;
 - future clean/prune semantics for destination-only files;
 - the future authored spelling of merge/force mode once those modes are implemented.

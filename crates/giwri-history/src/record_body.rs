@@ -39,12 +39,11 @@
 
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
 use giwri_core::{
-    Assurance, AuthorityContext, ContentDigest, DigestDomain, PrincipalId, PrincipalRef, RecordId,
-    RecordKind,
+    Assurance, AuthorityContext, ContentDigest, DigestDomain, PrincipalRef, RecordId, RecordKind,
 };
 use giwri_definition::{
-    ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, PRINCIPAL_KINDS,
-    SchemaVersion, authority_envelope, principal_ref_value, read_authority_envelope,
+    ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, SchemaVersion,
+    authority_envelope, principal_ref_value, read_authority_envelope, read_principal_reference,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -770,24 +769,6 @@ fn from_keyword<T: Copy>(
         })
 }
 
-fn read_principal_ref(reader: &mut BodyReader, name: &str) -> HistoryResult<PrincipalRef> {
-    let mut actor = reader.nested(name)?;
-    let kind_text = actor.text("kind")?;
-    let kind = from_keyword(&actor, "kind", &PRINCIPAL_KINDS, &kind_text)?;
-    let stable_id = match actor.optional_text("stable_id")? {
-        None => None,
-        Some(text) => Some(PrincipalId::new(text).map_err(|error| {
-            actor.fault(
-                "stable_id",
-                HistoryErrorKind::MalformedMemberValue(error.to_string()),
-            )
-        })?),
-    };
-    let label = actor.optional_text("label")?;
-    actor.finish()?;
-    Ok(PrincipalRef::new(kind, stable_id, label))
-}
-
 /// This reader, as the one canonical authority-envelope reader sees it.
 ///
 /// The envelope's *interpretation* — its members, its vocabularies, and what a
@@ -849,7 +830,7 @@ pub(crate) fn read_authorship(
     let Some(mut authorship) = reader.optional_nested(name)? else {
         return Ok(None);
     };
-    let author = read_principal_ref(&mut authorship, "author")?;
+    let author = read_principal_reference(&mut authorship, "author")?;
     let assurance_text = authorship.text("assurance")?;
     let assurance = from_keyword(&authorship, "assurance", &ASSURANCES, &assurance_text)?;
     authorship.finish()?;
@@ -962,7 +943,7 @@ mod tests {
     use crate::history_fixture::{authority, identity_at, rich_authority, uuid_at};
     use giwri_core::RecordId;
     use giwri_core::{ClockQuality, ObservationTimestamp, PrincipalKind};
-    use giwri_definition::{CLOCK_QUALITIES, INTERFACES, SELECTION_SOURCES};
+    use giwri_definition::{CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS, SELECTION_SOURCES};
 
     fn read(bytes: &[u8]) -> HistoryResult<BodyReader> {
         BodyReader::body("grimoire:one", bytes)

@@ -560,19 +560,24 @@ fn observe<P: PhysicalObjectStore, B: Boundary + Copy>(
                 child: subtree.preserved,
             }))
         }
-        NodeState::File => {
-            let kind = if node.executable() {
+        // The kind `inspect` answered chooses the arm; it does not decide the
+        // record. `read_file` resolves the name once and answers with the
+        // execute bit and the bytes from that one descriptor, so a file swapped
+        // for another file between the classification and the read cannot
+        // contribute its mode to one entry and its bytes to another — and a
+        // file swapped for something that is not one refuses there rather than
+        // being recorded as a file.
+        NodeState::File => leaf(participation, || {
+            let (bytes, executable) = host.read_file(entry_name).map_err(unreadable(at))?;
+            let kind = if executable {
                 TreeEntryKind::ExecutableFile
             } else {
                 TreeEntryKind::File
             };
-            leaf(participation, || {
-                let bytes = host.read_file(entry_name).map_err(unreadable(at))?;
-                let child = store.preserve(kind.child_domain(), &bytes)?;
-                let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
-                Ok(Observed { entry, child })
-            })
-        }
+            let child = store.preserve(kind.child_domain(), &bytes)?;
+            let entry = TreeEntry::new(name, kind, child.digest()).map_err(unnameable(at))?;
+            Ok(Observed { entry, child })
+        }),
         // `Absent` cannot arrive: `inspect` refuses an entry that is no longer
         // there rather than answering, because a listing that named it and a
         // walk that cannot find it disagree about the state being preserved.
