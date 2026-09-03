@@ -39,7 +39,6 @@ pub enum DefinitionErrorKind {
     },
     ConflictingInputSource,
     MissingInputSource,
-    MissingSlotPath,
     MissingCommandSlotPath(Name),
     UnexpectedSlotPath,
     MissingSummonKind,
@@ -150,9 +149,6 @@ impl fmt::Display for DefinitionErrorKind {
             }
             Self::MissingInputSource => {
                 f.write_str("input entry must declare either 'from' or 'evidence-from'")
-            }
-            Self::MissingSlotPath => {
-                f.write_str("a Summon slot is observed through the filesystem and requires a path")
             }
             Self::MissingCommandSlotPath(name) => write!(
                 f,
@@ -545,10 +541,6 @@ mod tests {
             (
                 DefinitionErrorKind::MissingInputSource,
                 "input entry must declare either 'from' or 'evidence-from'",
-            ),
-            (
-                DefinitionErrorKind::MissingSlotPath,
-                "a Summon slot is observed through the filesystem and requires a path",
             ),
             (
                 DefinitionErrorKind::UnexpectedSlotPath,

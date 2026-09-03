@@ -21,7 +21,7 @@
 //! What assembly adds is what only runtime resolution knows: whether each scope
 //! actually carries the immutable value its binding kind requires. `read` and
 //! `edit` begin from inherited content and must have a resolved source;
-//! `create`, `scratch`, and `effect` begin from no content at all and must not.
+//! `create` and `scratch` begin from no content at all and must not.
 //!
 //! # Nothing partial is ever handed onward
 //!
@@ -73,8 +73,7 @@ const READ_ONLY_PLAIN: u32 = 0o444;
 /// The resolved immutable value a scope is materialized from.
 ///
 /// Only `read` and `edit` carry one. A `create` or `scratch` scope begins from
-/// a fresh namespace and an `effect` binding is not ordinary CAS materialization
-/// at all, so for those the absence of a source is the declaration.
+/// a fresh namespace, so for those the absence of a source is the declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MaterializationSource {
     /// A Merkle tree, materialized recursively as ordinary directories, files,
@@ -534,8 +533,6 @@ fn place<P: PhysicalObjectStore>(
     cache: &MaterializationCache,
 ) -> Result<(), AssemblyError> {
     match &scope.origin {
-        // §7: an effect binding addresses external mutable reality. It is not
-        // ordinary CAS materialization and contributes no content here.
         Origin::Inherited(source) => materialize(source, store, cache, &scope.host),
         // §9 and §10: a fresh namespace hides whatever a broader scope already
         // placed here, so inherited content is removed rather than merged into.

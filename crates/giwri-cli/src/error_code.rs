@@ -69,7 +69,6 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
-        DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
@@ -359,7 +358,6 @@ mod tests {
                 DefinitionErrorKind::MissingInputSource,
                 "missing_input_source",
             ),
-            (DefinitionErrorKind::MissingSlotPath, "missing_slot_path"),
             (
                 DefinitionErrorKind::UnexpectedSlotPath,
                 "unexpected_slot_path",

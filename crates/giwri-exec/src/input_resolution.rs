@@ -35,10 +35,11 @@
 //!
 //! [`RoutedInput::new`] enforces the runtime half of the source-class law that
 //! `giwri-definition` already enforces statically: an ordinary `from` input
-//! resolves against a producer's `ActivationResolution`, and an `evidence-from`
-//! input resolves against a failed Waking's retained candidates. A value
-//! carrying the wrong provenance family for its declared class is refused
-//! before it can reach the algebra.
+//! resolves against a producer's `ActivationResolution`, an `evidence-from`
+//! input resolves against a failed Waking's retained candidates, and a Capture
+//! Summon's engine-produced value resolves against the recorded `Capture`
+//! fact that produced it. A value carrying the wrong provenance family for its
+//! declared class is refused before it can reach the algebra.
 //!
 //! # A retry re-executes; it does not re-resolve
 //!
@@ -67,7 +68,8 @@ use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed
 /// This is the closed V1 matrix from "Evidence inputs — settled for V1", in the
 /// only form runtime resolution needs: `from` values come from an
 /// `ActivationResolution`, `evidence-from` values from the triggering failed
-/// Waking's `WakingResult`.
+/// Waking's `WakingResult`, and a Capture Summon's engine-produced value from
+/// the recorded `Capture` fact that produced it.
 const fn provenance_kind(source: ValueSource) -> RecordKind {
     match source {
         ValueSource::Resolution => RecordKind::ActivationResolution,

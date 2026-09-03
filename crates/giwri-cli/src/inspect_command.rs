@@ -10,8 +10,10 @@ use std::fmt::Write as _;
 
 /// One declared slot of a Summon or a gather, as reported by `inspect`.
 ///
-/// `path` is absent for a gather slot: gather slots are engine-produced and
-/// have no filesystem path adapter.
+/// `path` is absent for a gather slot, which is engine-produced and has no
+/// filesystem path adapter, and also for a boundary Capture Summon's slot,
+/// whose value the engine produces directly rather than through a private
+/// filesystem view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotPayload {
     pub name: String,
@@ -206,8 +208,9 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
 ///
 /// Never, for a payload [`inspect_payload`] produced: every `write!`/
 /// `writeln!` here writes into an in-memory `String`, which cannot fail, and
-/// every Summon slot in `payload.plan` carries a path (only gather slots,
-/// rendered separately, do not).
+/// the loop over `summon.slots` matches `slot.path.as_deref()` explicitly on
+/// both `Some` and `None`, rather than assuming every Summon slot carries a
+/// path.
 #[must_use]
 pub fn render_table(payload: &InspectPayload) -> String {
     let mut out = String::new();

@@ -15,7 +15,11 @@ The Boundary Summons example is intentionally causal rather than merely a
 syntax sampler. The graph distinguishes the GraphInstance admission snapshot
 from a later explicit Capture, keeps the build artifact immutable through the
 Vigil, and orders Publish after that check without turning mutable filesystem
-state into an implicit data dependency.
+state into an implicit data dependency. That later Capture's slot is
+deliberately never consumed as data — a causal-only checkpoint, in contrast to
+the dual-input Vigil in the `ci-pipeline` example in
+`docs/authored-surface-schema.md`, which consumes both of its immutable
+inputs.
 
 ## Prerequisites
 
