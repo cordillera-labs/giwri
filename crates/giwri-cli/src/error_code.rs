@@ -140,6 +140,10 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
         GraphErrorKind::EvidenceProducerIsNotAWaking(_) => "evidence_producer_is_not_a_waking",
         GraphErrorKind::CollectionCannotBePublished(_) => "collection_cannot_be_published",
+        GraphErrorKind::PublishAmbiguousOnNonPublishSummon => {
+            "publish_ambiguous_on_non_publish_summon"
+        }
+        GraphErrorKind::AutomaticPublishRecovery(_) => "automatic_publish_recovery",
     }
 }
 
@@ -191,7 +195,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
         ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
-        ExecErrorKind::UnsupportedProjectCaptureInput { .. } => "unsupported_project_capture_input",
+        ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
         ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
@@ -506,6 +510,14 @@ mod tests {
                     giwri_definition::SlotRef::parse("a.b").unwrap(),
                 ),
                 "collection_cannot_be_published",
+            ),
+            (
+                GraphErrorKind::PublishAmbiguousOnNonPublishSummon,
+                "publish_ambiguous_on_non_publish_summon",
+            ),
+            (
+                GraphErrorKind::AutomaticPublishRecovery(name("retry")),
+                "automatic_publish_recovery",
             ),
         ];
         for (kind, expected) in cases {
@@ -960,10 +972,8 @@ mod tests {
                 "unsupported_collection_input",
             ),
             (
-                ExecErrorKind::UnsupportedProjectCaptureInput {
-                    consumer: String::new(),
-                },
-                "unsupported_project_capture_input",
+                ExecErrorKind::GraphInstanceAdmission(String::new()),
+                "graph_instance_admission",
             ),
             (
                 ExecErrorKind::InputResolution(String::new()),

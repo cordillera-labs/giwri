@@ -617,6 +617,16 @@ fn resolve_routing(ritual: &Ritual, templates: &BTreeSet<Name>) -> Result<(), Gr
         };
         for (disposition, successors) in &policy.successors {
             let location = format!("ritual.summon.{name}.policy.{}", disposition.key());
+            // `publish_ambiguous` is scoped to Publish boundary Activations.
+            // Routed anywhere else it is wiring that nothing can ever
+            // traverse, so it is refused where it was written rather than
+            // resolved into an effective policy no Activation can reach.
+            if *disposition == Disposition::PublishAmbiguous && !is_publish(summon) {
+                return Err(GraphError::new(
+                    location,
+                    GraphErrorKind::PublishAmbiguousOnNonPublishSummon,
+                ));
+            }
             for successor in successors {
                 if !ritual.summons.contains_key(successor) {
                     return Err(GraphError::new(
@@ -630,10 +640,28 @@ fn resolve_routing(ritual: &Ritual, templates: &BTreeSet<Name>) -> Result<(), Gr
                         GraphErrorKind::SuccessorIsAnExpansionTemplate(successor.clone()),
                     ));
                 }
+                // An ambiguous Publish leaves the destination in a state GIWRI
+                // could not establish. Handing that straight to another
+                // Publish is the automatic retry the boundary architecture
+                // forbids: diagnosis, notification, and human review are
+                // ordinary successors; a second mutation attempt is not.
+                if *disposition == Disposition::PublishAmbiguous
+                    && ritual.summons.get(successor).is_some_and(is_publish)
+                {
+                    return Err(GraphError::new(
+                        location,
+                        GraphErrorKind::AutomaticPublishRecovery(successor.clone()),
+                    ));
+                }
             }
         }
     }
     Ok(())
+}
+
+/// Whether this Summon is the Publish boundary transition.
+fn is_publish(summon: &Summon) -> bool {
+    matches!(summon.boundary(), Some(BoundarySummon::Publish(_)))
 }
 
 /// Derives the edge set from consumer inputs, consumer `after` lists, and
@@ -1453,6 +1481,144 @@ mod tests {
             )),
             GraphErrorKind::EvidenceProducerIsNotASummon(name("project")),
             "pinned project state is not the evidence of any Waking"
+        );
+    }
+
+    /// A Capture Summon may be an entry, and it may equally be a later causal
+    /// observation: the point of an explicit Capture is to ask what the
+    /// mutable project holds *at that graph position*, which is a question
+    /// both positions can ask.
+    #[test]
+    fn an_explicit_capture_summon_may_be_an_entry_or_a_later_node() {
+        assert!(
+            validate(concat!(
+                "entries = [\"snapshot\"]\n",
+                "[ritual.summon.snapshot]\n",
+                "capture = { source = \"incoming/\" }\n",
+                "slots.tree = { kind = \"tree\" }\n",
+                "[ritual.summon.audit]\n",
+                "command = [\"true\"]\n",
+                "input = [{ from = \"snapshot.tree\", target = \"/in/\", access = \"read\" }]\n"
+            ))
+            .is_ok(),
+            "a Capture Summon needs no predecessor to establish its own observation"
+        );
+
+        assert!(
+            validate(concat!(
+                "entries = [\"build\"]\n",
+                "[ritual.summon.build]\n",
+                "command = [\"true\"]\n",
+                "[ritual.summon.snapshot]\n",
+                "capture = { source = \"incoming/\" }\n",
+                "slots.tree = { kind = \"tree\" }\n",
+                "after = [\"build\"]\n"
+            ))
+            .is_ok(),
+            "and it may equally observe after ordinary work has run"
+        );
+    }
+
+    /// Publish produces no value and is therefore a dataflow sink, but it is
+    /// not a graph-theoretic leaf: its terminal disposition routes ordinary
+    /// control successors like any other Summon's.
+    #[test]
+    fn a_publish_sink_still_routes_control_successors() {
+        let graph = validate(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "slots.out = { path = \"/out\", kind = \"file\" }\n",
+            "[ritual.summon.release]\n",
+            "publish = { from = \"a.out\", destination = \"dist/\" }\n",
+            "after = [\"a\"]\n",
+            "policy.resolved = [\"announce\"]\n",
+            "policy.publish_ambiguous = [\"diagnose\"]\n",
+            "[ritual.summon.announce]\n",
+            "command = [\"true\"]\n",
+            "[ritual.summon.diagnose]\n",
+            "command = [\"true\"]\n"
+        ))
+        .expect("a Publish sink routes ordinary control successors");
+
+        let policy = graph
+            .policy(&name("release"))
+            .expect("the sink has a policy");
+        assert_eq!(policy.successors(Disposition::Resolved), [name("announce")]);
+        assert_eq!(
+            policy.successors(Disposition::PublishAmbiguous),
+            [name("diagnose")],
+            "uncertain publication routes diagnosis"
+        );
+    }
+
+    /// `publish_ambiguous` is scoped to Publish boundary Activations. On any
+    /// other Summon it is wiring that nothing can traverse, and dead routing
+    /// is refused where it was written rather than resolved into an effective
+    /// policy no Activation can reach.
+    #[test]
+    fn only_a_publish_summon_may_route_publish_ambiguous() {
+        for body in [
+            concat!(
+                "entries = [\"a\"]\n",
+                "[ritual.summon.a]\ncommand = [\"true\"]\n",
+                "policy.publish_ambiguous = [\"b\"]\n",
+                "[ritual.summon.b]\ncommand = [\"true\"]\n"
+            ),
+            concat!(
+                "entries = [\"snapshot\"]\n",
+                "[ritual.summon.snapshot]\n",
+                "capture = { source = \"incoming/\" }\n",
+                "slots.tree = { kind = \"tree\" }\n",
+                "policy.publish_ambiguous = [\"b\"]\n",
+                "[ritual.summon.b]\ncommand = [\"true\"]\n"
+            ),
+        ] {
+            let error = validate(body).expect_err("only Publish reaches that class");
+            assert_eq!(
+                error.kind(),
+                &GraphErrorKind::PublishAmbiguousOnNonPublishSummon
+            );
+            assert!(error.location().ends_with(".policy.publish_ambiguous"));
+        }
+    }
+
+    /// An ambiguous Publish leaves the destination in a state GIWRI could not
+    /// establish. Routing that straight into another Publish would make an
+    /// automatic second attempt at exactly the mutation whose outcome is
+    /// unknown, so it is refused at authoring; every other successor class is
+    /// ordinary diagnosis work and stays allowed.
+    #[test]
+    fn publish_ambiguous_may_not_route_into_another_publish() {
+        let ritual = |successor: &str| {
+            format!(
+                "entries = [\"a\"]\n\
+                 [ritual.summon.a]\ncommand = [\"true\"]\n\
+                 slots.out = {{ path = \"/out\", kind = \"file\" }}\n\
+                 [ritual.summon.release]\n\
+                 publish = {{ from = \"a.out\", destination = \"dist/\" }}\n\
+                 after = [\"a\"]\n\
+                 policy.publish_ambiguous = [\"{successor}\"]\n\
+                 [ritual.summon.diagnose]\ncommand = [\"true\"]\n\
+                 [ritual.summon.retry]\n\
+                 publish = {{ from = \"a.out\", destination = \"backup/\" }}\n\
+                 after = [\"a\"]\n"
+            )
+        };
+
+        let error = validate(&ritual("retry")).expect_err("no automatic republication");
+        assert_eq!(
+            error.kind(),
+            &GraphErrorKind::AutomaticPublishRecovery(name("retry"))
+        );
+        assert_eq!(
+            error.location(),
+            "ritual.summon.release.policy.publish_ambiguous"
+        );
+
+        assert!(
+            validate(&ritual("diagnose")).is_ok(),
+            "diagnosis, notification and human review remain ordinary successors"
         );
     }
 

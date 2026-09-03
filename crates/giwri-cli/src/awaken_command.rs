@@ -13,7 +13,7 @@
 //!
 //! # Deliberately not resolved by this slice
 //!
-//! Three declared-input shapes are refused with a located, stably-coded
+//! Two declared-input shapes are refused with a located, stably-coded
 //! diagnosis rather than silently mishandled:
 //!
 //! - `evidence-from` inputs — recovery dataflow from retained failure
@@ -23,14 +23,22 @@
 //! - `collection` slots routed into a downstream input — `ImmutableValue`
 //!   names only file/tree nodes, and collection dataflow needs its own
 //!   adapter;
-//! - `from = "project.capture"` — this Awaken composition performs no
-//!   implicit Capture of its own, so the reserved `project` producer has no
-//!   pinned value to offer. `giwri capture` remains the explicit operation
-//!   that establishes one.
 //!
-//! A Ritual whose *executed* entries never route through one of these three
+//! A Ritual whose *executed* entries never route through one of these two
 //! shapes runs exactly as declared; one that does gets a clear refusal
 //! naming the unsupported edge, never a wrong answer.
+//!
+//! # `GraphInstance` admission
+//!
+//! Before any entry Activation becomes eligible, this composition performs
+//! the instance-admission Capture `docs/boundary-summon-semantics.md` §2
+//! requires: exactly one Capture of the mutable project root under
+//! `giwri.toml`'s `[capture]` envelope, pinned as `project.capture` for every
+//! consumer in the instance. It is not triggered by the first consumer and
+//! its timing cannot vary with scheduler order, because it happens before the
+//! traversal that decides any order at all. If it cannot be completed and
+//! recorded, graph execution does not begin — an instance-admission failure,
+//! not a failed hidden Activation and not a Waking outcome.
 
 use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate;
@@ -347,6 +355,64 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), ExecError> {
     })
 }
 
+/// The `GraphInstance`'s pinned instance-initial project state.
+///
+/// One value and the observation that established it, taken once at admission
+/// and handed to every consumer of `project.capture` in the instance. It is a
+/// value rather than a lookup precisely so that no consumer can re-observe the
+/// mutable root and see a different project than its sibling did.
+#[derive(Debug, Clone, Copy)]
+struct AdmissionCapture {
+    observation: RecordId,
+    tree: giwri_core::ContentDigest,
+}
+
+/// Performs the one Capture that admits this `GraphInstance`, before any entry
+/// Activation exists.
+///
+/// The project's `[capture]` envelope is the maximum authority to import
+/// project filesystem state, so the configuration is read here rather than
+/// derived: `giwri.toml` is the single authority, and an invocation that
+/// cannot read it has not established what it is allowed to observe.
+///
+/// Useless-narrowing warnings reach `warnings` the moment the configuration
+/// parses — before the Capture runs — so they stay visible whether or not the
+/// Capture itself goes on to fail.
+fn admit_graph_instance(
+    project_root: &Path,
+    content: &ContentStore<LocalObjectStore>,
+    registry: &DurableRecordRegistry,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<AdmissionCapture, GiwriError> {
+    let admission = |message: String| {
+        GiwriError::from(ExecError::new(
+            project_root.display().to_string(),
+            ExecErrorKind::GraphInstanceAdmission(message),
+        ))
+    };
+
+    let config_path = project_root.join("giwri.toml");
+    let text =
+        std::fs::read_to_string(&config_path).map_err(|error| admission(error.to_string()))?;
+    let config = giwri_definition::ProjectConfig::parse(&text)
+        .map_err(|error| admission(error.to_string()))?;
+    warnings.extend(crate::capture_warning_report::capture_warnings(&config));
+
+    let outcome = giwri_exec::capture(
+        project_root,
+        &config,
+        crate::provenance::invocation_authority(),
+        content,
+        registry,
+    )
+    .map_err(|error| admission(error.to_string()))?;
+
+    Ok(AdmissionCapture {
+        observation: outcome.record().id(),
+        tree: outcome.tree(),
+    })
+}
+
 /// Composes the settled dataflow, reuse, and Waking machinery into one
 /// [`ActivationDecider`] over a validated graph.
 struct Engine<'engine, 'ev, S: Sandbox> {
@@ -356,6 +422,8 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     resolutions: BTreeMap<Name, ActivationResolution>,
     content: &'engine ContentStore<LocalObjectStore>,
     registry: &'engine DurableRecordRegistry,
+    /// The instance-initial project state, pinned once at admission.
+    admission: AdmissionCapture,
     events: Option<&'ev mut dyn Write>,
     /// The live never-launched reason per Summon, kept for the operator
     /// report. See [`AwakenVisit::diagnostic`] — annotation, never authority.
@@ -407,12 +475,27 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let slot = &reference.slot;
 
         if producer.is_reserved_producer() {
-            return Err(ExecError::new(
-                location,
-                ExecErrorKind::UnsupportedProjectCaptureInput {
-                    consumer: name.as_str().to_owned(),
-                },
-            ));
+            // Static validation already proved the only reserved slot is the
+            // one this instance pinned at admission, so there is no second
+            // reserved value to distinguish here.
+            let binding = giwri_definition::EdgeBinding {
+                slot: slot.clone(),
+                source: giwri_definition::ValueSource::Capture,
+                target: input.target.clone(),
+                access: input.access,
+            };
+            let supply = PredecessorValue::new(
+                giwri_definition::ValueSource::Capture,
+                self.admission.observation,
+                slot.clone(),
+                ImmutableValue::tree(self.admission.tree)
+                    .expect("an admission Capture always preserves a tree"),
+            )
+            .expect(
+                "a Capture observation is the provenance family the Capture class resolves against",
+            );
+            return Ok(RoutedInput::new(binding, supply)
+                .expect("the binding and its supply were built from the same slot"));
         }
         if input.source.is_evidence() {
             return Err(ExecError::new(
@@ -916,6 +999,11 @@ fn run_observed(
     )
     .resolving_secrets(&secrets);
 
+    // Admission precedes the traversal that decides any order at all, so the
+    // pinned project state cannot depend on which entry, branch, or consumer
+    // happened to reach it first.
+    let admission = admit_graph_instance(project_root, content.as_ref(), &registry, warnings)?;
+
     let mut engine = Engine {
         graph: &loaded.graph,
         executor,
@@ -923,6 +1011,7 @@ fn run_observed(
         resolutions: BTreeMap::new(),
         content: content.as_ref(),
         registry: &registry,
+        admission,
         events: events_out,
         diagnostics: BTreeMap::new(),
     };
@@ -1068,8 +1157,17 @@ mod tests {
         }
     }
 
+    /// An initialized project: the `giwri.toml` every real project root
+    /// carries, because admission Capture reads the `[capture]` envelope from
+    /// it before any entry runs.
     fn project() -> Project {
-        Project(TempDir::new().unwrap())
+        let directory = TempDir::new().unwrap();
+        fs::write(
+            directory.path().join("giwri.toml"),
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
+        Project(directory)
     }
 
     fn write_ritual(project: &Path, text: &str) -> std::path::PathBuf {
@@ -1477,7 +1575,7 @@ mod tests {
         // crossing is its own conflict record, which this observer aborts.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            11,
+            12,
         ));
         let error = run_observed(
             project.path(),
@@ -2054,21 +2152,157 @@ mod tests {
         );
     }
 
+    /// The instance-initial project state is a real pinned value, not a
+    /// refusal: an entry that binds `project.capture` reads what the admission
+    /// Capture observed, and reads it from the Capture observation rather than
+    /// from an Activation resolution no boundary transition ever produced.
     #[test]
-    fn a_project_capture_input_is_a_located_refusal() {
+    fn project_capture_is_pinned_at_admission_and_bound_by_its_consumers() {
         let project = project();
+        fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
         let text = concat!(
             "giwri_schema = \"0.3.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
-            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+            "[ritual.summon.build]\n",
+            "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/seen.txt\"]\n",
             "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.seen = { path = \"/out/seen.txt\", kind = \"file\" }\n",
         );
         let path = write_ritual(project.path(), text);
-        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&error),
-            "unsupported_project_capture_input"
+        let (rendered, sound) =
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
+        assert!(sound, "the admitted project state resolves the entry");
+        assert_eq!(rendered.visits.len(), 1);
+        assert_eq!(rendered.visits[0].disposition, "resolved");
+    }
+
+    /// Exactly one Capture admits the instance, however many consumers bind
+    /// `project.capture` and wherever in the graph they sit. Two consumers at
+    /// two different ranks are the shape that would expose a lazily scheduled
+    /// hidden Capture: each would observe on first reference, and the count
+    /// would follow the traversal.
+    #[test]
+    fn one_capture_admits_the_instance_however_many_consumers_bind_it() {
+        let project = project();
+        fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
+        let text = concat!(
+            "giwri_schema = \"0.3.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"first\"]\n\n",
+            "[ritual.summon.first]\n",
+            "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/one.txt\"]\n",
+            "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.one = { path = \"/out/one.txt\", kind = \"file\" }\n",
+            "policy.resolved = [\"second\"]\n\n",
+            "[ritual.summon.second]\n",
+            "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/two.txt\"]\n",
+            "input = [{ from = \"project.capture\", target = \"/in/\", access = \"read\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.two = { path = \"/out/two.txt\", kind = \"file\" }\n",
         );
+        let path = write_ritual(project.path(), text);
+        let (rendered, sound) =
+            run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
+        assert!(sound);
+        assert_eq!(rendered.visits.len(), 2);
+
+        let observation = DurabilityObservation::unobserved();
+        let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            content.clone(),
+            observation,
+            index.as_ref(),
+        );
+        let captures = registry
+            .enumerate(Some(giwri_core::RecordKind::Capture))
+            .unwrap();
+        assert_eq!(
+            captures.len(),
+            1,
+            "admission Capture happens once per GraphInstance, not once per consumer"
+        );
+    }
+
+    /// Admission is a precondition of execution, not a hidden Activation: a
+    /// project whose `[capture]` envelope cannot be read never reaches a
+    /// traversal, so no entry runs and no Waking is attempted.
+    #[test]
+    fn an_unadmittable_graph_instance_never_begins_execution() {
+        let project = project();
+        fs::remove_file(project.path().join("giwri.toml")).unwrap();
+        let path = write_ritual(project.path(), LINEAR);
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+        assert_eq!(error.location(), project.path().display().to_string());
+    }
+
+    /// An envelope that reads fine but a Capture that cannot be made durable
+    /// is the same admission failure: the instance-initial fact was never
+    /// recorded, so there is nothing for `project.capture` to name.
+    #[test]
+    fn an_unrecordable_admission_capture_stops_the_instance() {
+        let project = project();
+        let path = write_ritual(project.path(), LINEAR);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            1,
+        ));
+        let error = run_observed(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &std::env::temp_dir(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    }
+
+    /// A malformed `giwri.toml` is the same admission failure: what an
+    /// invocation is allowed to observe has not been established, so nothing
+    /// observes anything.
+    #[test]
+    fn an_unparseable_capture_envelope_is_an_admission_failure() {
+        let project = project();
+        fs::write(project.path().join("giwri.toml"), "giwri_schema = ").unwrap();
+        let path = write_ritual(project.path(), LINEAR);
+        let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    }
+
+    /// A useless authored narrowing is a warning on an admission that
+    /// succeeded, and it reaches the caller as soon as the envelope parses.
+    #[test]
+    fn a_useless_admission_narrowing_warns_without_stopping_the_instance() {
+        let project = project();
+        fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+                "[capture]\ninclude = [\"src\"]\nexclude = [\"docs\"]\n"
+            ),
+        )
+        .unwrap();
+        let path = write_ritual(project.path(), TWO_ENTRIES);
+        let mut warnings = Vec::new();
+        let (_, sound) = run(
+            project.path(),
+            &path,
+            &["a".to_owned()],
+            true,
+            &[],
+            None,
+            &mut warnings,
+        )
+        .unwrap();
+        assert!(sound);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, "exclude_refines_no_include");
     }
 
     #[test]
@@ -2123,7 +2357,7 @@ mod tests {
         let path = write_ritual(project.path(), LINEAR);
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            1,
+            2,
         ));
         let error = run_observed(
             project.path(),
@@ -2152,7 +2386,7 @@ mod tests {
         // (the first is its resolved, empty input set).
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            2,
+            3,
         ));
         let error = run_observed(
             project.path(),
@@ -2183,7 +2417,7 @@ mod tests {
         // the crossing this observer stops.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            4,
+            5,
         ));
         let error = run_observed(
             project.path(),
@@ -2212,7 +2446,7 @@ mod tests {
         // group (the fifth) is stopped instead.
         let observer = Arc::new(StopAtNthTransaction::new(
             RegistryFailPoint::BeforeFinalizationBarrier,
-            5,
+            6,
         ));
         let error = run_observed(
             project.path(),

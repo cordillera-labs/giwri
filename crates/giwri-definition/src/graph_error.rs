@@ -44,6 +44,13 @@ pub enum GraphErrorKind {
     EvidenceProducerIsNotAWaking(Name),
     /// Publish accepts one immutable file or tree value, never a collection.
     CollectionCannotBePublished(SlotRef),
+    /// Only a Publish boundary Activation can reach `publish_ambiguous`, so
+    /// routing that class from anything else is wiring nothing can traverse.
+    PublishAmbiguousOnNonPublishSummon,
+    /// `publish_ambiguous` says GIWRI could not establish what the destination
+    /// now holds. Routing it straight into another Publish would make an
+    /// automatic second attempt at the mutation whose outcome is unknown.
+    AutomaticPublishRecovery(Name),
     /// An input-derived edge exists but the producer can never activate it.
     InputEdgeNeverActivated { producer: Name, consumer: Name },
     /// `from` requires an `ActivationResolution`, which this disposition lacks.
@@ -151,6 +158,13 @@ impl fmt::Display for GraphErrorKind {
             Self::CollectionCannotBePublished(reference) => write!(
                 f,
                 "Publish source '{reference}' is a collection; safe Publish accepts one immutable file or tree value"
+            ),
+            Self::PublishAmbiguousOnNonPublishSummon => f.write_str(
+                "only a Publish Summon reaches 'publish_ambiguous'; this Summon can never route that class"
+            ),
+            Self::AutomaticPublishRecovery(successor) => write!(
+                f,
+                "'publish_ambiguous' cannot route to Publish Summon '{successor}': uncertain partial publication is diagnosed, never automatically republished"
             ),
             Self::InputEdgeNeverActivated { producer, consumer } => write!(
                 f,
@@ -342,6 +356,20 @@ mod tests {
                 concat!(
                     "boundary Summon 'snapshot' creates no Waking and therefore ",
                     "supplies no Waking evidence"
+                ),
+            ),
+            (
+                GraphErrorKind::PublishAmbiguousOnNonPublishSummon,
+                concat!(
+                    "only a Publish Summon reaches 'publish_ambiguous'; this Summon ",
+                    "can never route that class"
+                ),
+            ),
+            (
+                GraphErrorKind::AutomaticPublishRecovery(name("retry")),
+                concat!(
+                    "'publish_ambiguous' cannot route to Publish Summon 'retry': ",
+                    "uncertain partial publication is diagnosed, never automatically republished"
                 ),
             ),
             (
