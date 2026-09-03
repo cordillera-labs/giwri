@@ -36,8 +36,8 @@ pub struct Cli {
     /// For `validate`/`inspect` and the static `why` questions: the tracked
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
-    /// depend on it). For `ritual`, `awaken`, `capture`, `publish`, and the
-    /// recorded-history `why` questions: the initialized project root the
+    /// depend on it). For `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
+    /// the recorded-history `why` questions: the initialized project root the
     /// engine substrate is rooted under. Given, it must itself be initialized
     /// (`giwri init`); omitted, the nearest initialized ancestor of the
     /// working directory is used — this flag names a different kind of thing

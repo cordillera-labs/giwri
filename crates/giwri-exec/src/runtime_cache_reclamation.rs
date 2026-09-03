@@ -117,12 +117,12 @@ use crate::exec_records::{Waking, WakingResultFacts};
 use crate::hermetic_blob_cache::{ROOTS, flattened_name, is_dead_residue, is_partial};
 use crate::hermetic_provider::{HELD_ROOTS, NIX_REALIZATION_CLASS, REALIZATION_CLASS};
 use crate::instance_recovery::{RecoveryFailure, tolerantly_recorded_family, unreported_wakings};
-use crate::runtime_realization::RealizationIdentity;
+use crate::runtime_realization::{RealizationFacts, RealizationIdentity};
 use crate::runtime_resolution::{ProviderSurvey, SurveyedResult, survey_provider_operations};
 use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId, RecordKind};
 use giwri_definition::{OciImmutability, OciReference};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -795,20 +795,34 @@ impl Assessed {
 }
 
 /// Everything both sweeps read of the recorded history, read once.
+///
+/// Read once, and indexed once. Every question the two sweeps ask of this is
+/// asked per cache entry, so each is answered from a map built while the
+/// history was being read rather than by walking it again: the sweeps then
+/// cost the entries plus the history rather than their product, which is what
+/// the plan's "O(all history) per invocation" was always meant to mean.
 struct Evidence {
     survey: ProviderSurvey,
     wakings: Vec<Waking>,
     /// The identities of the Wakings no terminal fact reports.
-    unreported: Vec<RecordId>,
+    unreported: HashSet<RecordId>,
     /// Every body in any of the four families that would not decode.
     undecodable: Vec<RecordId>,
+    /// Where the Wakings naming each result sit in `wakings`.
+    claimant_wakings: HashMap<RecordId, Vec<usize>>,
+    /// Where the results whose recorded realization flattens to each
+    /// materialization name sit in the survey's results.
+    materializing: HashMap<String, Vec<usize>>,
 }
 
 /// What the recorded history says about one operation's content.
-struct Assessment {
+struct Assessment<'a> {
     reasons: Vec<HoldReason>,
     clock: ClockQuality,
     idle_ms: Option<i64>,
+    /// Every result claiming the operation, found once here so the
+    /// corroborating identity check does not go looking for them again.
+    claimants: Vec<&'a SurveyedResult>,
 }
 
 impl Evidence {
@@ -831,14 +845,46 @@ impl Evidence {
         undecodable.extend_from_slice(wakings.undecodable());
         undecodable.extend_from_slice(results.undecodable());
 
-        Ok(Self {
-            unreported: unreported_wakings(wakings.decoded(), results.decoded())
+        let unreported: HashSet<RecordId> =
+            unreported_wakings(wakings.decoded(), results.decoded())
                 .into_iter()
                 .map(Waking::id)
-                .collect(),
-            wakings: wakings.decoded().to_vec(),
+                .collect();
+        let wakings = wakings.decoded().to_vec();
+
+        let mut claimant_wakings: HashMap<RecordId, Vec<usize>> = HashMap::new();
+        for (at, waking) in wakings.iter().enumerate() {
+            claimant_wakings
+                .entry(waking.runtime_resolution_result())
+                .or_default()
+                .push(at);
+        }
+        // The OCI sweep compares flattened identities, so the flattening is
+        // done once per record here instead of once per record per
+        // materialization. The class gate and the strong-identity requirement
+        // are the sweep's own, moved rather than restated: a weak identity
+        // names no manifest and so indexes under nothing.
+        let mut materializing: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, result) in survey.results().iter().enumerate() {
+            if let Some(RealizationIdentity::Strong(recorded)) = result
+                .realization()
+                .filter(|facts| facts.class().as_str() == REALIZATION_CLASS)
+                .map(RealizationFacts::identity)
+            {
+                materializing
+                    .entry(flattened_name(recorded.as_str()))
+                    .or_default()
+                    .push(at);
+            }
+        }
+
+        Ok(Self {
             survey,
+            wakings,
+            unreported,
             undecodable,
+            claimant_wakings,
+            materializing,
         })
     }
 
@@ -875,6 +921,38 @@ impl Evidence {
         self.survey.claimants(resolution).collect()
     }
 
+    /// Every Waking naming any of `claimants`, in the order the history was
+    /// read.
+    ///
+    /// The read order is restored deliberately: which unreported attempt a
+    /// hold reason names, and which of several equal stamps dates an entry,
+    /// are what an operator sees, and an index that answered in hash order
+    /// would make them arbitrary.
+    fn naming(&self, claimants: &[&SurveyedResult]) -> Vec<&Waking> {
+        let mut found: Vec<usize> = claimants
+            .iter()
+            .filter_map(|result| self.claimant_wakings.get(&result.id()))
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+            .into_iter()
+            .filter_map(|at| self.wakings.get(at))
+            .collect()
+    }
+
+    /// Every recorded result whose realization flattens to the materialization
+    /// named `name`, in the order the history was read.
+    fn materializing(&self, name: &str) -> Vec<&SurveyedResult> {
+        let found: &[usize] = self.materializing.get(name).map_or(&[], Vec::as_slice);
+        found
+            .iter()
+            .filter_map(|at| self.survey.results().get(*at))
+            .collect()
+    }
+
     /// Whether anything is still standing on what `resolution` realized, and
     /// how long since anything was.
     fn assess(
@@ -883,7 +961,11 @@ impl Evidence {
         threshold: IdleThreshold,
         now: ObservationTimestamp,
         witness: Option<ObservationTimestamp>,
-    ) -> Assessment {
+    ) -> Assessment<'_> {
+        // Found before the authorization is looked for, because an entry no
+        // operation explains may still have unauthorized results claiming it,
+        // and the corroborating identity check reads them from here.
+        let claimants = self.claimants(resolution);
         let Some(operation) = self.survey.operation(resolution) else {
             // Evidence may well exist — an unauthorized result's Wakings are
             // still evidence — but none of it can age this entry, because the
@@ -899,19 +981,11 @@ impl Evidence {
                 )],
                 clock: ClockQuality::Unknown,
                 idle_ms: None,
+                claimants,
             };
         };
 
-        let claimed: Vec<RecordId> = self
-            .claimants(resolution)
-            .iter()
-            .map(|result| result.id())
-            .collect();
-        let naming: Vec<&Waking> = self
-            .wakings
-            .iter()
-            .filter(|waking| claimed.contains(&waking.runtime_resolution_result()))
-            .collect();
+        let naming = self.naming(&claimants);
 
         let mut reasons = Vec::new();
         if let Some(live) = naming
@@ -951,7 +1025,9 @@ impl Evidence {
         // cache entry's timestamps can revive or prolong a hold. Timestamps
         // are advisory selection input here as everywhere in this module.
         let newest = match witness {
-            Some(written) if claimed.is_empty() && written.utc_ms() > recorded.utc_ms() => written,
+            Some(written) if claimants.is_empty() && written.utc_ms() > recorded.utc_ms() => {
+                written
+            }
             _ => recorded,
         };
 
@@ -982,6 +1058,7 @@ impl Evidence {
             reasons,
             clock: newest.clock(),
             idle_ms,
+            claimants,
         }
     }
 }
@@ -1176,7 +1253,7 @@ fn assess_held_roots(
             Ok(resolution) => {
                 let assessed = evidence.assess(resolution, threshold, now, written_at(&path));
                 let mut reasons = assessed.reasons;
-                reasons.extend(disagreement(evidence, resolution, &named));
+                reasons.extend(disagreement(&assessed.claimants, &named));
                 (reasons, assessed.clock, assessed.idle_ms)
             }
             Err(_) => (
@@ -1219,9 +1296,12 @@ fn assess_held_roots(
 ///
 /// Corroboration only. The record never overrules `readlink`, and a
 /// disagreement is never resolved in either direction.
-fn disagreement(evidence: &Evidence, resolution: RecordId, target: &str) -> Option<HoldReason> {
-    evidence
-        .claimants(resolution)
+///
+/// The claimants are handed in rather than looked up, because the assessment
+/// that precedes every call has just found them: finding them twice for one
+/// link is how a per-entry lookup becomes a per-entry pair of lookups.
+fn disagreement(claimants: &[&SurveyedResult], target: &str) -> Option<HoldReason> {
+    claimants
         .iter()
         .filter_map(|result| result.realization())
         .filter(|facts| facts.class().as_str() == NIX_REALIZATION_CLASS)
@@ -1322,22 +1402,9 @@ fn assess_materializations(
 
         // The comparison flattens the recorded identity; the directory name is
         // never un-flattened. The class gate is what keeps one ecosystem's
-        // identities out of the other's comparison entirely.
-        let holders: Vec<&SurveyedResult> = evidence
-            .survey
-            .results()
-            .iter()
-            .filter(|result| {
-                result.realization().is_some_and(|facts| {
-                    facts.class().as_str() == REALIZATION_CLASS
-                        && matches!(
-                            facts.identity(),
-                            RealizationIdentity::Strong(recorded)
-                                if flattened_name(recorded.as_str()) == name
-                        )
-                })
-            })
-            .collect();
+        // identities out of the other's comparison entirely. Both are applied
+        // once, when the evidence was read, and answered here by name.
+        let holders: Vec<&SurveyedResult> = evidence.materializing(&name);
 
         if holders.is_empty() {
             assessed.push(standalone(

@@ -186,7 +186,7 @@ A root's release is therefore *decoupled* from its result's retention: a release
 
 **Trigger conditions:**
 - Store growth on an executor is dominated by closures no live result still names *and* no operator is running the verb — measured as the difference between what `nix-store --gc --print-dead` would reclaim with the engine's roots present and with them absent.
-- The count of engine-held links on one executor reaches a scale where enumerating or auditing them is itself awkward (order 10^5). One reclamation invocation reads all of a project's recorded provider history and both cache directories, so the scan is O(all history) per invocation; at present scale that is correct and cheap, and at that count it stops being either.
+- The count of engine-held links on one executor reaches a scale where enumerating or auditing them is itself awkward (order 10^5). One reclamation invocation reads all of a project's recorded provider history and both cache directories, so the scan is linear in the history plus the entries — the four record families are read once and indexed by identity, and every per-entry question is answered from those indices rather than by walking the history again, so the cost is their *sum* and not their product (PR #61 finding RCR-F1). At present scale that is correct and cheap, and at that count it stops being either — a linear scan of a history that large is still a scan of a history that large.
 - An executor is shared, so one project's held roots hold store space another project's work needs.
 
 **Migration path:**

@@ -160,7 +160,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
         Command::Reclaim {
             target: crate::cli::ReclaimTarget::RuntimeCache { form },
-        } => return report_reclaim(&cli, form, out, err),
+        } => return dispatch_reclaim(&cli, form, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
         // The `why` family splits here rather than downstream. A
@@ -377,7 +377,7 @@ fn dispatch_awaken(
 /// `--project` names a project root here, exactly as it does for the other
 /// execution-surface verbs, so an uninitialized one is the existing refusal
 /// rather than a new one.
-fn report_reclaim(
+fn dispatch_reclaim(
     cli: &Cli,
     form: &crate::cli::RuntimeCacheForm,
     out: &mut dyn Write,

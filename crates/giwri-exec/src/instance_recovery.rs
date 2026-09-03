@@ -109,13 +109,15 @@ use crate::ambiguous::{AmbiguousWaking, ReplayDecision};
 use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::record_encoding::RecordDecodeError;
-use giwri_core::{ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind};
+use giwri_core::{
+    ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
+};
 use giwri_definition::Disposition;
 use giwri_store::{
     ContentStore, EnumeratesContent, IntegrityFailureKind, PhysicalObjectStore, Promised,
     RecordRegistry, RecoveryState, RegisteredRecord, StoreError, StoreResult, verify,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 /// Why a reopened project's frontier could not be reconstructed.
@@ -764,18 +766,20 @@ fn authorized(recorded: &Recorded) -> Result<(), RecoveryFailure> {
 ///
 /// Neither caller may narrow it: an absent terminal fact is "may still be
 /// running", whatever the attempt's age, disposition, or Activation.
+///
+/// The reported attempts are gathered into a set once rather than re-scanned
+/// per Waking, so one call costs the sum of the two families rather than their
+/// product. Reclamation asks this of a whole project's history, and the answer
+/// must not get quadratically slower as that history grows.
 #[must_use]
 pub fn unreported_wakings<'a>(
     wakings: &'a [Waking],
     results: &[WakingResultFacts],
 ) -> Vec<&'a Waking> {
+    let reported: HashSet<WakingId> = results.iter().map(WakingResultFacts::waking).collect();
     wakings
         .iter()
-        .filter(|waking| {
-            !results
-                .iter()
-                .any(|result| result.waking() == waking.waking())
-        })
+        .filter(|waking| !reported.contains(&waking.waking()))
         .collect()
 }
 

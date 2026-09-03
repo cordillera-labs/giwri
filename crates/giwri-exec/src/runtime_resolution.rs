@@ -92,6 +92,7 @@ use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreResult,
 };
+use std::collections::HashMap;
 use std::fmt;
 
 /// What one runtime resolution is for: the pinned Runtime definition, and the
@@ -1057,12 +1058,25 @@ impl SurveyedResult {
 /// So the difficulties are *reported* rather than refused, and the caller is
 /// obliged to be permissive about them: an unauthorized or undecodable record
 /// is evidence a scan cannot rule out, and content it might explain is held.
+///
+/// The two lookups a scan makes of this — "which operation is this?" and "what
+/// claims it?" — are answered from indices built once when the survey is read,
+/// never by walking the history again. A reclamation sweep asks them once per
+/// held cache entry, so a scan of the whole history per question would make
+/// the cost of the sweep the product of the entries and the history rather
+/// than their sum. The indices hold positions in the two vectors, so the read
+/// order the sweep depends on is exactly the order they answer in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSurvey {
     operations: Vec<SurveyedOperation>,
     results: Vec<SurveyedResult>,
     unauthorized: Vec<RecordId>,
     undecodable: Vec<RecordId>,
+    /// Where each authorized operation sits in `operations`.
+    by_resolution: HashMap<RecordId, usize>,
+    /// Where each operation's claimant results sit in `results`, in read
+    /// order.
+    by_claim: HashMap<RecordId, Vec<usize>>,
 }
 
 impl ProviderSurvey {
@@ -1093,16 +1107,15 @@ impl ProviderSurvey {
     /// The operation `resolution` names, when this history holds it.
     #[must_use]
     pub fn operation(&self, resolution: RecordId) -> Option<&SurveyedOperation> {
-        self.operations
-            .iter()
-            .find(|operation| operation.resolution == resolution)
+        self.by_resolution
+            .get(&resolution)
+            .and_then(|at| self.operations.get(*at))
     }
 
     /// Every result claiming `resolution` — all of them, rivals included.
     pub fn claimants(&self, resolution: RecordId) -> impl Iterator<Item = &SurveyedResult> {
-        self.results
-            .iter()
-            .filter(move |result| result.resolution == resolution)
+        let claims: &[usize] = self.by_claim.get(&resolution).map_or(&[], Vec::as_slice);
+        claims.iter().filter_map(|at| self.results.get(*at))
     }
 }
 
@@ -1156,13 +1169,20 @@ where
             realization: result.realization().cloned(),
         })
         .collect();
+    // Both indices are built here, once, and every later lookup is a hash of
+    // one identity. The first position wins, matching the linear `find` this
+    // replaced; two records of one family cannot share an identity anyway.
+    let mut by_resolution: HashMap<RecordId, usize> = HashMap::new();
+    for (at, operation) in operations.iter().enumerate() {
+        by_resolution.entry(operation.resolution).or_insert(at);
+    }
+    let mut by_claim: HashMap<RecordId, Vec<usize>> = HashMap::new();
+    for (at, result) in surveyed.iter().enumerate() {
+        by_claim.entry(result.resolution).or_default().push(at);
+    }
     let unauthorized = surveyed
         .iter()
-        .filter(|result| {
-            !operations
-                .iter()
-                .any(|operation| operation.resolution == result.resolution)
-        })
+        .filter(|result| !by_resolution.contains_key(&result.resolution))
         .map(|result| result.id)
         .collect();
     let mut undecodable = resolutions.undecodable().to_vec();
@@ -1173,6 +1193,8 @@ where
         results: surveyed,
         unauthorized,
         undecodable,
+        by_resolution,
+        by_claim,
     })
 }
 

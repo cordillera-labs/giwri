@@ -331,6 +331,22 @@ differs by what the host is:
 | Developer workstation | 30–90 | disk is usually the cheaper resource, and re-realizing a large environment on a laptop is not |
 | Air-gapped or slow-network host | as long as tolerable | a released reference may be unobtainable; the report's `reconstruction` column says which entries are digest-pinned and which are not |
 
+**Two different risks live behind `reconstruction: reference`, and only one of
+them is about the network.** A released entry whose authored reference is not
+digest-pinned may be *unobtainable* when it is next wanted — the row above — and
+it may also **re-realize to different content than before**, because a mutable
+reference such as an OCI tag or an unlocked Nix input is a name for whatever it
+resolves to *now*. That is not something reclamation introduces: a mutable
+source resolving to a different realization on a later Waking is already
+[`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md)'s
+documented behaviour, and cache loss and executor migration already trigger it.
+What an idle threshold changes is how often: it makes re-resolution a routine,
+operator-scheduled event rather than an occasional one. The mitigation is the
+one that document already gives — pin an immutable digest (`@sha256:…`) or lock
+the Nix inputs — and the `reconstruction` column exists to say which entries
+have taken it. Operators who need exact runtime constancy should pin first and
+choose a threshold second.
+
 `0` is refused. Releasing content the moment nothing is using it is automatic
 reclamation, which is exactly what this surface exists not to perform.
 

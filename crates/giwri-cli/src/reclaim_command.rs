@@ -30,7 +30,7 @@ use giwri_exec::{
     IdleThreshold, ReclamationDisposition, ReclamationEntry, ReclamationError, ReclamationReport,
     plan_reclamation, provider_cache_root, stage_reclamation,
 };
-use giwri_store::{DurabilityObservation, DurableRecordRegistry};
+use giwri_store::{DurabilityObservation, DurableRecordRegistry, REGISTRY_HELD_ELSEWHERE};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -177,15 +177,17 @@ fn release(
 /// project's one exclusive handle is simply held elsewhere.
 ///
 /// The embedded registry reports a contended handle as an ordinary write
-/// failure, so this reads what it said. Getting the reading wrong costs an
-/// operator a less specific message and nothing else: both spellings are the
-/// same refusal, and neither has a retry loop behind it.
+/// failure, so what is read here is the sentence
+/// [`giwri_store::REGISTRY_HELD_ELSEWHERE`] — GIWRI's own words for
+/// contention, recognised from the backend's typed variant where the store
+/// opens the file, and named as a constant both crates share. The coupling is
+/// therefore compiler-visible from this end: no prose of a dependency's is
+/// matched here, and a reword of the sentence moves this reading with it.
+/// Getting the reading wrong would cost an operator a less specific message
+/// and nothing else — both spellings are the same refusal, and neither has a
+/// retry loop behind it.
 fn busy_or(error: GiwriError) -> GiwriError {
-    let said = error.to_string().to_ascii_lowercase();
-    let contended = ["already open", "temporarily unavailable", "would block"]
-        .iter()
-        .any(|signature| said.contains(signature));
-    if contended {
+    if error.to_string().contains(REGISTRY_HELD_ELSEWHERE) {
         GiwriError::from(ExecError::new(
             "the project record registry",
             ExecErrorKind::RegistryBusy(error.to_string()),

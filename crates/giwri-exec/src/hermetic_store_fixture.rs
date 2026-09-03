@@ -169,10 +169,12 @@ impl ScriptedNix {
 
     /// Engine-private storage for this fixture's engine-held roots.
     ///
-    /// A scripted Nix creates no link — the transport is substituted at the
-    /// process boundary, so nothing here runs `nix build` — but the argument
-    /// vector GIWRI builds names this path, and a test asserting on that
-    /// vector asserts on a real one.
+    /// The scripted `nix` process writes no link of its own — the transport is
+    /// substituted at the process boundary, so nothing here runs `nix build` —
+    /// but the argument vector GIWRI builds names this path, and a successful
+    /// realization still writes a real out-link at it through [`link_out`]. So
+    /// a test asserting on that vector asserts on a real path, and the held
+    /// root a reclamation sweep later reads there is a real symlink.
     pub(crate) fn roots(&self) -> &Path {
         self.roots.path()
     }
