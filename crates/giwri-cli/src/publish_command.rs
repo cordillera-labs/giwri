@@ -790,29 +790,44 @@ mod tests {
     }
 
     /// The destination-is-engine-state refusal reaches the operator with the
-    /// code every other Publish destination refusal wears.
+    /// code every other Publish destination refusal wears, in every mode that
+    /// can reach a destination.
+    ///
+    /// The reserved-segment gate is stated once, in the approach every mode
+    /// shares, so the displacing modes refuse an engine-reserved spelling for
+    /// exactly the reason safe Publish does — before a destination is opened,
+    /// let alone displaced. Asserting it for merge and force as well as safe is
+    /// what keeps that sharing from quietly regressing into a safe-only check.
     #[test]
     fn publishing_over_the_projects_own_engine_root_is_refused() {
         let (source, tree) = published("hello\n");
-        let error = run(
-            false,
-            source.path(),
-            &tree.to_string(),
-            &source.path().join(".giwri"),
-            PublicationMode::Force,
-            None,
-        )
-        .expect_err("engine state is not a destination");
-        assert_eq!(
-            crate::error_code::code(&error),
-            "publish_destination_failed"
-        );
-        assert!(
-            error
-                .to_string()
-                .contains("is the project's engine-private root"),
-            "{error}"
-        );
+        let reference = tree.to_string();
+        for (mode, base) in [
+            (PublicationMode::Safe, None),
+            (PublicationMode::Merge, Some(reference.as_str())),
+            (PublicationMode::Force, None),
+        ] {
+            let error = run(
+                false,
+                source.path(),
+                &reference,
+                &source.path().join(".giwri"),
+                mode,
+                base,
+            )
+            .expect_err("engine state is not a destination");
+            assert_eq!(
+                crate::error_code::code(&error),
+                "publish_destination_failed",
+                "{mode}"
+            );
+            assert!(
+                error
+                    .to_string()
+                    .contains("destination spells an engine-reserved segment"),
+                "{mode}: {error}"
+            );
+        }
     }
 
     /// Every summary the renderer can produce says something, including the

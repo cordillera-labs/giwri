@@ -124,6 +124,20 @@ A Capture Summon:
 - may be an entry or may occur later in the graph after ordinary control dependencies;
 - resolves `resolved` when the Capture observation is durably recorded, or `execution_failed` when the source cannot be observed/imported under the declared authority.
 
+### 4.1 What a source names, and what it preserves
+
+A Capture source is a project-relative node, and that spelling encodes no kind: `results/` and `results/report.json` are equally ordinary sources. The engine resolves the source's own final component against the held descriptor of its parent rather than descending it, and preserves accordingly:
+
+```text
+directory source -> the subtree beneath it, under the effective boundary
+file source      -> the single-entry tree holding exactly that node
+anything else    -> refused by kind, before a byte of it is read
+```
+
+A file-valued source is observed by the same walk that would have observed it as an entry of its parent — same closed kind vocabulary, same owner-execute bit, same refusals — so the two agree on identity and only the tree that names it differs.
+
+Anything else is a refusal. A symbolic link, a socket, a fifo, and a device node have no `tree` or `file` value for the slot to match, and honouring an alias would be worse than an omission: it would let path spelling, rather than the project grant, decide which content leaves the project. That is the same live-state refusal §3 states for an alias discovered against the filesystem rather than against the authored text.
+
 Two separate Capture Activations may converge on the same content identity when the observed bytes are equal while retaining distinct Capture observation identities.
 
 This role is intentionally different from the instance-admission Capture: the latter establishes one stable initial project fact for the whole GraphInstance, while an explicit Capture Summon deliberately asks for a later observation at a particular causal position.
@@ -299,7 +313,7 @@ Two consequences are worth stating explicitly, because they are what a boundary 
 
 The standalone `giwri capture` / `giwri publish` operations are the same implementations reached from a direct invocation rather than a workflow one; the difference between them and a boundary Activation is the recorded cause and the executor, not the transition.
 
-The `file` half of §4's slot law is not executable at `0.3.0`: an engine-side Capture observes a subtree and produces a tree, and the `CaptureRecord` family names a tree. A `source` naming a regular file — or a symbolic link, which the descent never follows — is refused at the descent by name, and a Summon declaring a `file` slot is refused before the filesystem is consulted at all. Both terminalize `execution_failed` with a diagnosis naming the mismatch, rather than recording a value of a kind the record cannot state or dying on a bare `ENOTDIR`. See `DEFERRED.md`.
+The `file` half of §4's slot law is not executable at `0.3.0`: the `CaptureRecord` family names a tree, so a Capture Activation fills a `tree` slot whichever kind its `source` names. A regular-file `source` is therefore observed — as the single-entry tree that file selects — while a Summon declaring a `file` slot is refused before the filesystem is consulted at all, terminalizing `execution_failed` with a diagnosis naming the mismatch rather than recording a value of a kind the record cannot state. A `source` of neither kind — a symbolic link, which the descent never follows, or a socket, fifo, or device node — is refused by kind rather than dying on a bare `ENOTDIR`. See `DEFERRED.md`.
 
 ---
 

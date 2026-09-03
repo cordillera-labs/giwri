@@ -41,7 +41,7 @@
 
 use giwri_core::{ActivationId, AuthorityContext, DigestDomain, RecordId, RecordKind};
 use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, authority_envelope, read_authority_envelope,
+    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
 };
 use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::fmt;
@@ -247,6 +247,8 @@ impl BoundaryFailure {
 /// different moments and call for different responses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundaryFailureError {
+    /// The detail and the disposition would not be one truthful outcome.
+    Pairing(BoundaryPairError),
     /// The authority envelope has no canonical encoding.
     Encoding(AuthorityEnvelopeError),
     /// The group could not be preserved or admitted.
@@ -256,6 +258,7 @@ pub enum BoundaryFailureError {
 impl fmt::Display for BoundaryFailureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Pairing(error) => error.fmt(f),
             Self::Encoding(error) => error.fmt(f),
             Self::Resolution(error) => error.fmt(f),
         }
@@ -265,11 +268,82 @@ impl fmt::Display for BoundaryFailureError {
 impl std::error::Error for BoundaryFailureError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Pairing(error) => Some(error),
             Self::Encoding(error) => Some(error),
             Self::Resolution(error) => Some(error),
         }
     }
 }
+
+impl From<BoundaryPairError> for BoundaryFailureError {
+    fn from(error: BoundaryPairError) -> Self {
+        Self::Pairing(error)
+    }
+}
+
+/// Why a failure detail and a terminal disposition are not one boundary
+/// outcome.
+///
+/// The two records are separate values a caller composes, and both constructors
+/// are public, so nothing about their types stops a caller pairing a Capture
+/// detail with a Publish disposition or with another Activation's. Once
+/// preserved they are both authoritative, and `why boundary` finds the detail by
+/// the Activation the disposition names — so a mismatched pair is not a caller's
+/// private mistake but durable history that contradicts itself. The recorder
+/// refuses it in the same shape, and for the same reason, that
+/// [`crate::record_input_conflict`] refuses its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryPairError {
+    /// The detail and the disposition terminalize different Activations.
+    DivergentActivation {
+        /// The Activation the failure detail describes.
+        detail: ActivationId,
+        /// The Activation the disposition terminalizes.
+        disposition: ActivationId,
+    },
+    /// The crossing cannot reach that disposition.
+    ///
+    /// §4 has a Capture resolve or fail; §6 additionally gives Publish
+    /// `publish_ambiguous`, for uncertain partial external mutation. A failure
+    /// detail exists only where the crossing did not resolve, so those are the
+    /// whole of the vocabulary a detail may accompany.
+    UnreachableDisposition {
+        /// The crossing the detail describes.
+        crossing: BoundaryCrossing,
+        /// The disposition it was paired with.
+        disposition: Disposition,
+    },
+}
+
+impl fmt::Display for BoundaryPairError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DivergentActivation {
+                detail,
+                disposition,
+            } => write!(
+                f,
+                "the failure detail describes {detail} but the disposition terminalizes \
+                 {disposition}"
+            ),
+            Self::UnreachableDisposition {
+                crossing,
+                disposition,
+            } => write!(
+                f,
+                "a {} crossing that did not resolve reaches {}, not '{}'",
+                crossing.keyword(),
+                match crossing {
+                    BoundaryCrossing::Capture => "'execution_failed'",
+                    BoundaryCrossing::Publish => "'execution_failed' or 'publish_ambiguous'",
+                },
+                disposition.key()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BoundaryPairError {}
 
 impl From<AuthorityEnvelopeError> for BoundaryFailureError {
     fn from(error: AuthorityEnvelopeError) -> Self {
@@ -302,12 +376,21 @@ impl From<InputResolutionError> for BoundaryFailureError {
 /// The disposition remains the fact that governs the frontier; nothing about
 /// recovery changes because a second body exists.
 ///
+/// A detail is admitted only when it and the disposition describe one outcome:
+/// the same Activation, and a disposition the crossing can actually reach.
+/// Both records become authoritative together, so a pair that disagrees would
+/// be history contradicting itself rather than a caller's recoverable mistake
+/// — and the detail is found later *by* the Activation the disposition names,
+/// so a divergent pair would silently hide the detail from `why boundary`.
+/// The check runs before anything is preserved, leaving no residue behind.
+///
 /// # Errors
 ///
-/// Returns [`BoundaryFailureError::Encoding`] when the detail's envelope has no
-/// canonical spelling — established before anything is preserved — and
-/// [`BoundaryFailureError::Resolution`] when the group could not become
-/// durable.
+/// Returns [`BoundaryFailureError::Pairing`] when the detail and the
+/// disposition would not be one truthful outcome — decided before anything is
+/// preserved — [`BoundaryFailureError::Encoding`] when the detail's envelope
+/// has no canonical spelling, and [`BoundaryFailureError::Resolution`] when the
+/// group could not become durable.
 pub fn record_boundary_terminal<P, R>(
     content: &ContentStore<P>,
     registry: &R,
@@ -320,11 +403,14 @@ where
 {
     let evidence = match failure {
         None => None,
-        Some(failure) => Some((
-            failure.id(),
-            BoundaryFailure::DOMAIN,
-            failure.to_canonical_bytes()?,
-        )),
+        Some(failure) => {
+            pairs_truthfully(failure, disposition)?;
+            Some((
+                failure.id(),
+                BoundaryFailure::DOMAIN,
+                failure.to_canonical_bytes()?,
+            ))
+        }
     };
     Ok(record_disposition(
         content,
@@ -334,6 +420,34 @@ where
     )?)
 }
 
+/// Whether `failure` and `disposition` describe one boundary outcome.
+fn pairs_truthfully(
+    failure: &BoundaryFailure,
+    disposition: &TerminalDisposition,
+) -> Result<(), BoundaryPairError> {
+    if failure.activation() != disposition.activation() {
+        return Err(BoundaryPairError::DivergentActivation {
+            detail: failure.activation(),
+            disposition: disposition.activation(),
+        });
+    }
+    let reachable = match failure.crossing() {
+        BoundaryCrossing::Capture => disposition.disposition() == Disposition::ExecutionFailed,
+        BoundaryCrossing::Publish => matches!(
+            disposition.disposition(),
+            Disposition::ExecutionFailed | Disposition::PublishAmbiguous
+        ),
+    };
+    if reachable {
+        Ok(())
+    } else {
+        Err(BoundaryPairError::UnreachableDisposition {
+            crossing: failure.crossing(),
+            disposition: disposition.disposition(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,7 +455,6 @@ mod tests {
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, Interface, InvocationCause,
         ObservationTimestamp, PrincipalCandidates,
     };
-    use giwri_definition::Disposition;
     use giwri_store::{LocalObjectStore, MemoryRecordRegistry};
     use tempfile::TempDir;
 
@@ -371,6 +484,101 @@ mod tests {
             established,
             authority(activation),
         )
+    }
+
+    /// A detail and a disposition that are not one outcome never become
+    /// durable history.
+    ///
+    /// Both constructors are public, so the pair a caller composes is the only
+    /// place this can be got wrong — and getting it wrong is not recoverable
+    /// once both records are authoritative: `why boundary` finds the detail by
+    /// the Activation the disposition names, so a divergent pair would hide the
+    /// detail rather than announce itself.
+    #[test]
+    fn a_detail_and_a_disposition_that_disagree_are_refused_before_anything_is_preserved() {
+        let root = TempDir::new().expect("a temporary root");
+        let store =
+            ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
+        let registry = MemoryRecordRegistry::new();
+
+        let crossing = activation();
+        let detail = failure(crossing, vec![PathBuf::from("out/report")]);
+
+        // A disposition terminalizing another Activation.
+        let elsewhere = activation();
+        let divergent = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            elsewhere,
+            Disposition::ExecutionFailed,
+        );
+        let refused = record_boundary_terminal(&store, &registry, Some(&detail), &divergent)
+            .expect_err("two Activations are not one outcome");
+        assert_eq!(
+            refused,
+            BoundaryFailureError::Pairing(BoundaryPairError::DivergentActivation {
+                detail: crossing,
+                disposition: elsewhere,
+            })
+        );
+        assert!(refused.to_string().contains(&crossing.to_string()));
+        assert!(std::error::Error::source(&refused).is_some());
+        assert!(registry.is_empty(), "nothing was recorded");
+
+        // A disposition the crossing cannot reach. Publish reaches the two the
+        // semantics give it and nothing else; Capture reaches only one.
+        for (crossing_kind, disposition, admitted) in [
+            (
+                BoundaryCrossing::Publish,
+                Disposition::ExecutionFailed,
+                true,
+            ),
+            (
+                BoundaryCrossing::Publish,
+                Disposition::PublishAmbiguous,
+                true,
+            ),
+            (BoundaryCrossing::Publish, Disposition::Resolved, false),
+            (
+                BoundaryCrossing::Capture,
+                Disposition::ExecutionFailed,
+                true,
+            ),
+            (
+                BoundaryCrossing::Capture,
+                Disposition::PublishAmbiguous,
+                false,
+            ),
+        ] {
+            let activation = activation();
+            let detail = BoundaryFailure::new(
+                RecordId::generate(RecordKind::BoundaryFailure),
+                activation,
+                crossing_kind,
+                "out/report",
+                "the destination is already occupied",
+                Vec::new(),
+                authority(activation),
+            );
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                activation,
+                disposition,
+            );
+            let outcome = record_boundary_terminal(&store, &registry, Some(&detail), &terminal);
+            if admitted {
+                assert!(outcome.is_ok(), "{crossing_kind:?}/{disposition:?}");
+            } else {
+                let refused = outcome.expect_err("the crossing cannot reach that disposition");
+                assert_eq!(
+                    refused,
+                    BoundaryFailureError::Pairing(BoundaryPairError::UnreachableDisposition {
+                        crossing: crossing_kind,
+                        disposition,
+                    })
+                );
+                assert!(refused.to_string().contains(disposition.key()), "{refused}");
+            }
+        }
     }
 
     /// The vocabulary is closed and the reader is the exact inverse of the

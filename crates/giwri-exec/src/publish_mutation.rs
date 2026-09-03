@@ -1040,7 +1040,7 @@ impl Apply<'_> {
         }
         ops.rename(held, &name, &staged).refused_at(&recorded)?;
         let identity = held
-            .identity(&staged)
+            .entry_identity(&staged)
             .refused_at(&recorded)?
             .ok_or_else(|| {
                 Refusal::at(
@@ -1089,7 +1089,7 @@ impl Apply<'_> {
                     Some((value, symlink)) => holds_exactly(held, &staged, value, *symlink),
                     // A displaced directory has no single value to hold; its
                     // witness stays the recorded identity.
-                    None => held.identity(&staged).ok().flatten() == Some(identity),
+                    None => held.entry_identity(&staged).ok().flatten() == Some(identity),
                 };
                 if !proved {
                     unresolved.push(Refusal::at(
@@ -1280,8 +1280,7 @@ impl Apply<'_> {
 /// read — an absent path and a node no tree can represent among them, both of
 /// which are disagreements with any intended state.
 fn observed_node(held: &Directory, name: &OsStr) -> io::Result<PlannedNode> {
-    let node = held.inspect(name)?;
-    match node.state() {
+    match held.inspect(name)? {
         NodeState::Directory => Ok(PlannedNode::Directory),
         NodeState::Symlink => Ok(PlannedNode::Symlink {
             target: ContentDigest::compute(
@@ -1292,10 +1291,10 @@ fn observed_node(held: &Directory, name: &OsStr) -> io::Result<PlannedNode> {
         // Anything else is read as a file, and anything that is not one refuses
         // the read rather than being described as something it is not.
         _ => {
-            let (bytes, _) = held.read_file(name)?;
+            let (bytes, executable) = held.read_file(name)?;
             Ok(PlannedNode::File {
                 content: ContentDigest::compute(DigestDomain::FileContent, &bytes),
-                executable: node.executable(),
+                executable,
             })
         }
     }
