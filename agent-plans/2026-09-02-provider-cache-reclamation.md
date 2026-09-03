@@ -45,13 +45,228 @@ Every name the sweep needs is currently crate-private, so Phase 5 adds deliberat
 Stop-points in Phases 1–2 return to the owner; they are never ticked past.
 
 ### Phase 1 — premise verification (stop-points)
-- [ ] Confirm on the stack tip: resolution durable before realization; Waking durable before payload start; the root filename is the resolution id; `readlink` yields O for healthy, failed-after-build, and dangling links alike.
-- [ ] Confirm identity queryability for both providers via `RealizationFacts` (class + identity), and the flattening relation for OCI.
-- [ ] Confirm a CLI verb can take the exclusive handle via the existing open path without disturbing recovery semantics, and what a busy registry looks like to it.
+- [x] Confirm on the stack tip: resolution durable before realization; Waking durable before payload start; the root filename is the resolution id; `readlink` yields O for healthy, failed-after-build, and dangling links alike.
+
+  **Confirmed, 2026-09-02, at 40eb341.**
+  - *Resolution durable before realization* is type-enforced, not conventional:
+    `ProviderAuthority` (`crates/giwri-exec/src/runtime_realization.rs:601`) can only
+    be built from a `Finalized` token, and `granted`
+    (`crates/giwri-exec/src/runtime_realization.rs:606-629`) asserts the exact
+    `RuntimeResolution` identity is among that transaction's durable admissions.
+    `resolve_runtime` (`crates/giwri-exec/src/runtime_resolution.rs:578-591`) records
+    the resolution first and only then calls `provider.realize(&authority)`.
+  - *Waking durable before payload start* is observed by R-series test
+    `crates/giwri-exec/src/waking.rs:1692-1696` — the Waking transaction's
+    finalization barrier precedes the sandbox launch entry on the timeline.
+    The module header states the same law at
+    `crates/giwri-exec/src/waking.rs:73-80`.
+  - *The root filename is the resolution id*: `NixRuntimeProvider::realize` passes
+    `authority.resolution().to_string()` as `held_as`
+    (`crates/giwri-exec/src/hermetic_provider.rs:611-617`), and `held`
+    (`crates/giwri-exec/src/hermetic_store_resolution.rs:288-299`) returns
+    `roots.join(held_as)`. `roots` is `provider_root.join("nix-held-roots")`
+    (`crates/giwri-exec/src/hermetic_provider.rs:524`, `:558-563`), and
+    `provider_root` is `<project>/.giwri/runtime`
+    (`crates/giwri-exec/src/waking.rs:388-391`;
+    `crates/giwri-exec/src/materialization_cache.rs:211-219`;
+    `crates/giwri-core/src/authority.rs:94-96`).
+  - *`readlink` yields O in all three states*: the link is created by
+    `nix build --out-link <root>`
+    (`crates/giwri-exec/src/hermetic_store_resolution.rs:307-322`), which runs
+    **before** the closure and provenance queries
+    (`crates/giwri-exec/src/hermetic_store_resolution.rs:263-271`) — so a
+    failed-after-build operation leaves a healthy link whose target no record
+    names. A host collection of O later leaves the link dangling but its target
+    text intact. The host measurement of the root's registration as an indirect
+    GC root is already recorded at
+    `crates/giwri-exec/src/hermetic_store_resolution.rs:44-52`.
+  - *No cross-Waking reuse in production*, as `**Consumes:**` states: production
+    `Executor` calls `resolve_runtime` per Waking
+    (`crates/giwri-exec/src/waking.rs:392-394`), which never reuses;
+    `HeldRuntimes::obtain` has no production call site (only conformance tests),
+    and the only provider it could reuse for answers `available` `false`
+    (`crates/giwri-exec/src/bootstrap_runtime.rs:32-45`).
+- [x] Confirm identity queryability for both providers via `RealizationFacts` (class + identity), and the flattening relation for OCI.
+
+  **Confirmed, 2026-09-02.** `RealizationFacts` carries `class` and `identity`
+  and is what a `RuntimeResolutionResult` records
+  (`crates/giwri-exec/src/runtime_realization.rs:481-500`;
+  `crates/giwri-exec/src/runtime_resolution.rs:597-604`), decodable from a
+  durable body (`crates/giwri-exec/src/runtime_realization.rs:decode`).
+  - Nix: class `nix-environment`
+    (`crates/giwri-exec/src/hermetic_provider.rs:368`), identity
+    `RealizationIdentity::Strong(<realized output store path>)`
+    (`crates/giwri-exec/src/hermetic_provider.rs:394-404`) — exactly the `O` a
+    healthy link's `readlink` yields, so record and link corroborate directly.
+  - OCI: class `oci-rootfs`
+    (`crates/giwri-exec/src/hermetic_provider.rs:100`), identity
+    `Strong(<platform manifest digest>)`
+    (`crates/giwri-exec/src/hermetic_provider.rs:133-167`).
+  - Flattening is one line: `digest.as_str().replace(':', "-")`
+    (`crates/giwri-exec/src/hermetic_blob_cache.rs:325-327`), used by
+    `root_filesystem` to name `roots/<flattened M>`
+    (`crates/giwri-exec/src/hermetic_blob_cache.rs:147-149`, `ROOTS` at `:82`).
+    Comparison flattens the identity, never un-flattens the dirname, as §1.2
+    requires.
+  - `BlobCache::open` does sweep `.partial.` residue
+    (`crates/giwri-exec/src/hermetic_blob_cache.rs:107-133`), so §1.3's
+    prohibition on the plan form constructing a `BlobCache` is a real
+    constraint, and `is_dead_residue`
+    (`crates/giwri-exec/src/hermetic_blob_cache.rs:345-355`) is the residue
+    predicate to reuse rather than re-spell.
+- [x] Confirm a CLI verb can take the exclusive handle via the existing open path without disturbing recovery semantics, and what a busy registry looks like to it.
+
+  **Confirmed, 2026-09-02.** A read-only CLI verb already does this: `why execution`
+  opens `DurableRecordRegistry::create`
+  (`crates/giwri-cli/src/why_execution_command.rs:468-475`) and reads families
+  through `recorded_family` without writing anything; `capture`, `publish` and
+  `awaken` take the same handle via
+  `observed_by_with_content_index`/`open_content_substrate`
+  (`crates/giwri-cli/src/content_substrate.rs:28-49`;
+  `crates/giwri-cli/src/awaken_command.rs:899`). Recovery semantics are
+  untouched by opening: `reconstruct`/`provider_operations` are pure reads.
+  - *Busy registry*: redb takes an exclusive file lock and a second `create`
+    over one project reports that it could not acquire it rather than opening a
+    second view (`crates/giwri-store/src/durable_registry.rs:76-85`). It
+    surfaces as `StoreErrorKind::UnwritableRecordRegistry`
+    (`crates/giwri-store/src/store_error.rs:68`, `:113`, `:159-161`), which the
+    CLI today folds into `ExecErrorKind::Storage` → the generic
+    `unwritable_engine_substrate` code
+    (`crates/giwri-cli/src/error_code.rs:212`). That generic code cannot tell an
+    operator "another `giwri` holds this project" — so Phase 2's stable
+    busy-registry code naming the holder class is an addition, not a
+    contradiction.
+  - *Uninitialized project*: `resolve_project` already refuses a root without
+    `giwri.toml` (`crates/giwri-cli/src/project_resolution.rs:38-52`), but
+    `.giwri` itself is created by `DurableContentIndex::create` /
+    `DurableRecordRegistry::observed_by`
+    (`crates/giwri-store/src/durable_content_index.rs:46-50`;
+    `crates/giwri-store/src/durable_registry.rs:193-199`). §1.3's "presence is
+    checked first" therefore means this verb tests for `.giwri` before opening
+    anything — a real, currently unimplemented check.
 
 ### Phase 2 — design settlement
-- [ ] CLI grammar (`reclaim runtime-cache plan|apply`, `--idle-days` default 7 / `0` refused, global `--project`/`--json`), stable error codes incl. busy-registry and uninitialized-project, `MachineEnvelope` payloads, Reliquarian voice per `docs/lore.md`.
-- [ ] The durable-annotation question against `docs/payload-release-and-cremation-semantics.md` (state the cache-vs-record `Reclaim` distinction in that document, or stop).
+- [x] CLI grammar (`reclaim runtime-cache plan|apply`, `--idle-days` default 7 / `0` refused, global `--project`/`--json`), stable error codes incl. busy-registry and uninitialized-project, `MachineEnvelope` payloads, Reliquarian voice per `docs/lore.md`.
+
+  **Settled, 2026-09-02.**
+
+  *Grammar.* `giwri reclaim runtime-cache plan` and `giwri reclaim runtime-cache
+  apply`, both taking `--idle-days <N>` (default `7`). `--project` and `--json`
+  are the existing global flags, and `--project` means the project root here as
+  it does for `awaken`/`capture`/`publish`/`why <recorded>`. Nothing else: no
+  `--provider` filter, no `--all`, no `--yes`, no configuration key.
+
+  *`--idle-days 0`.* Refused as a stated command refusal with a stable code, not
+  as a clap range rejection. An exit-2 usage diagnostic would be unreadable in
+  `--json` (the envelope contract deliberately excludes usage errors,
+  `crates/giwri-cli/src/execute.rs:6-12`), and this refusal is a semantic one:
+  zero days is "release everything the moment it exists", which is the automatic
+  behaviour §1.1's third invariant forbids. So it is an ordinary exit-1 error
+  envelope, testable in the library.
+
+  *Error codes* (new unless noted):
+  - `reclaim_idle_threshold_refused` — `--idle-days 0`.
+  - `reclaim_registry_busy` — the exclusive registry handle is held. Named
+    separately from the generic `unwritable_engine_substrate` precisely because
+    Phase 1 found that code cannot say *who* holds it; the message names the
+    holder class ("another `giwri` invocation holds this project"), and there is
+    no retry loop.
+  - `project_not_initialized` / `no_enclosing_project` — **reused**, not
+    duplicated. `resolve_project` already refuses a root with no `giwri.toml`
+    (`crates/giwri-cli/src/project_resolution.rs:38-52`), and inventing a second
+    code for the same refusal would be worse than reusing the stable one.
+  - An initialized project whose `.giwri` subtree does not exist yet is **not**
+    an error: it is an empty report, produced without creating `.giwri`,
+    `.giwri/runtime`, or the registry file. That is §1.3's "presence is checked
+    first" in its only observable form.
+  - `reclaim_history_unreadable` — storage could not answer at all. Distinct
+    from a *single* undecodable record, which is per-entry evidence that holds
+    an entry rather than failing the scan.
+
+  *`MachineEnvelope` payload.* One shape for both forms, so a caller parses one
+  thing:
+
+  ```json
+  {
+    "form": "plan",
+    "idle_days": 7,
+    "entries": [
+      {
+        "provider": "nix",
+        "key": "/nix/store/<hash>-<name>",
+        "holds": ["<resolution-id>"],
+        "disposition": "releasable",
+        "reasons": [],
+        "reconstruction": "reference",
+        "clock": "unknown",
+        "idle_ms": 950400000
+      }
+    ],
+    "releasable": 1,
+    "held": 0
+  }
+  ```
+
+  `apply` sets `"form": "apply"`, adds `"released"` and `"retained"` counts, and
+  its dispositions are `released` / `retained` rather than `releasable` / `held`.
+  `key` is the store output path for Nix and the flattened `roots/` dirname for
+  OCI; `holds` names the entries that go together — every link targeting one
+  output, or the one root directory. No field ever claims bytes were freed
+  (§1.4). `idle_ms` is `null` when no timestamp could be read, and `clock` is
+  reported per entry and gates nothing.
+
+  *Stable `reasons` codes*, each carrying a human `detail`:
+  `waking_unreported` (a Waking naming a claimant result has no `WakingResult` —
+  possibly live), `not_idle`, `in_flight_workspace` (a live `.partial.` entry,
+  via the reused residue predicate), `evidence_undecodable`, `no_record`
+  (recordless cache entry), `identity_disagreement` (`readlink` and the recorded
+  identity differ), `not_a_symlink`, `timestamp_unusable` (absurd or saturating),
+  `group_incomplete` (apply: part of an output's link group could not go, so the
+  group frees nothing), `removal_refused` (apply: `EACCES`/`EBUSY`; the next
+  apply retries).
+
+  *Voice.* `docs/lore.md` §"Reliquarians and reclamation" puts this verb's lore
+  under exactly this command, and its tone rule is that a joke that obscures
+  semantics is removed. So: one epigraph line in the human report, chosen from
+  the approved sayings and chosen to *be* the semantics rather than decorate it
+  — "Nothing disappears merely because you stopped using it." over the held
+  section, which is literally what a held entry means. Machine output carries no
+  lore at all. Every code, count, and path stays plain.
+
+- [x] The durable-annotation question against `docs/payload-release-and-cremation-semantics.md` (state the cache-vs-record `Reclaim` distinction in that document, or stop).
+
+  **Settled, 2026-09-02 — no contradiction; the distinction is statable and will
+  be stated.**
+
+  The document's `Reclaim` is defined over *payload copies*: "physically remove
+  an eligible stored representation/copy"
+  (`docs/payload-release-and-cremation-semantics.md:436`), gated by preservation
+  roots ("Reclaim may remove copies only after all active preservation roots
+  permit it", conformance case 6 at `:417`). Its central separation law —
+  "Release changes preservation obligation. Reclaim changes physical storage.
+  Neither implies the other." (`:25`) — is exactly the law this verb obeys: it
+  performs no Release, relinquishes no preservation promise, and changes only
+  physical storage. Its metadata law — "Physical Reclaim may remove the body. The
+  historical graph must still remember that the body existed" (`:361`) — is
+  satisfied trivially, because no durable record is touched at all.
+
+  What the document does not yet say is that a provider cache entry is **not** a
+  payload copy. It is engine-private provider residency: a GC-root link into a
+  store GIWRI does not own, or a tree re-derivable from the authored reference
+  the record still holds. `docs/retention-residency-and-archive-semantics.md`
+  §7.3 (`:292-300`) already frames reclaiming complete provider cache entries as
+  an **open** question rather than a settled prohibition — so §1.1's owner
+  decision settles an open question rather than overturning a closed one, and
+  Phase 6's revision of §7.3 is licensed.
+
+  Phase 6 therefore adds a short subsection to
+  `docs/payload-release-and-cremation-semantics.md` stating the distinction:
+  **record Reclaim** (a payload copy, gated by preservation roots, the whole of
+  what this document governs) versus **cache Reclaim** (engine-private provider
+  residency, gated by structural safety and an operator-chosen idle threshold,
+  reconstructible at reference level, never touching a record and never
+  automatic). No existing law in the document is weakened, and no conformance
+  case is invalidated.
 
 ### Phase 3 — tests first (red), Nix
 - [ ] Output pinned by several links held while any is fresh/possibly live; releasable when all eligible; apply removes the group together; durable results untouched; next Waking re-realizes and re-roots via the production path.
