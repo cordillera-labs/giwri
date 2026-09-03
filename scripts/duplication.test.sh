@@ -68,8 +68,8 @@ write_report() {
 }
 
 write_baseline() {
-    printf '{"production_percentage": %s, "production_lines": 1, "production_denominator": 1, "test_lines": 0, "total_percentage": 1.0, "clones": 1, "recorded": "2026-09-01"}\n' \
-        "$2" > "$1"
+    printf '{"production_percentage": %s, "production_lines": %s, "production_denominator": 1, "test_lines": 0, "total_percentage": 1.0, "clones": 1, "recorded": "2026-09-01"}\n' \
+        "$2" "${3:-20}" > "$1"
 }
 
 # Run the judge, capturing merged output and exit code into `out` and `status`.
@@ -181,6 +181,14 @@ else
     expect_status 0 '--update round trip'
     expect_output 'steady' '--update round trip reads as steady'
 fi
+
+# The percentage may fall only because production grew; absolute duplicated
+# production lines are a second ratchet and must still name that rise.
+absolute_baseline="${tmp_dir}/absolute.json"
+write_baseline "${absolute_baseline}" 2.0 19
+run_judge "${simple_report}" "${absolute_baseline}" 1.5 "${simple}"
+expect_status 0 'absolute production rise under ceiling'
+expect_output 'absolute production duplicate lines rose' 'absolute production rise warns'
 
 # The ratchet turns one way: --update refuses an over-ceiling number and leaves
 # the recorded baseline exactly as it was.

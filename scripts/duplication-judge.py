@@ -339,10 +339,14 @@ def report_pairs(pairs: dict[str, int], stream) -> None:
         print(f"  {lines:4d} lines  {pair}", file=stream)
 
 
-def read_baseline(path: str) -> float | None:
+def read_baseline(path: str) -> dict | None:
     try:
         with open(path, encoding="utf-8") as fh:
-            return float(json.load(fh)["production_percentage"])
+            baseline = json.load(fh)
+            return {
+                "production_percentage": float(baseline["production_percentage"]),
+                "production_lines": int(baseline["production_lines"]),
+            }
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
 
@@ -375,7 +379,8 @@ def main(argv: list[str]) -> int:
 
     raw = current["raw_percentage"]
     shown = round(raw, 2)
-    previous = read_baseline(baseline_path)
+    baseline = read_baseline(baseline_path)
+    previous = None if baseline is None else baseline["production_percentage"]
 
     print(
         f"duplication: production {shown}% ({current['production_lines']} lines), "
@@ -430,9 +435,16 @@ def main(argv: list[str]) -> int:
         return 0
 
     delta = round(shown - previous, 2)
-    if verdict == "rose":
+    absolute_rose = current["production_lines"] > baseline["production_lines"]
+    absolute_note = (
+        f"absolute production duplicate lines rose {baseline['production_lines']} -> "
+        f"{current['production_lines']}. "
+        if absolute_rose
+        else ""
+    )
+    if verdict == "rose" or absolute_rose:
         print(
-            f"\nWARNING: production duplication rose {previous}% -> {shown}% (+{delta}). "
+            f"\nWARNING: {absolute_note}production duplication rose {previous}% -> {shown}% (+{delta}). "
             f"Under the {ceiling}% ceiling, so this does not fail.\n"
             "The largest duplicated pairs:"
         )
