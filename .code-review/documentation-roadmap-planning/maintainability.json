@@ -1,6 +1,0 @@
-{
-  "subsystem": "Documentation, Roadmap & Planning",
-  "specialization": "Maintainability & Patterns",
-  "summary": "The shard is a large, well-organized set of terminology-consistency edits (retiring the generic 'effect' vocabulary in favor of explicit Capture/Publish/Waking-effect-authority language) plus three substantial new documents (runtime-environment-and-secret-semantics.md, runtime-provider-milestone-sequencing.md, oci-runtime-cache-integrity.md, terminology-design-principle.md). Cross-references between the changed docs and to unreviewed sibling docs (effect-authority-semantics.md, boundary-summon-semantics.md) are consistent and the new terminology-design-principle.md document usefully formalizes a policy that the rest of the edits already follow. No duplication or drift concerns beyond the one factual inconsistency reported under Functionality.",
-  "findings": []
-}

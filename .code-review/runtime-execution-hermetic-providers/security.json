@@ -1,6 +1,0 @@
-{
-  "subsystem": "Runtime Execution & Hermetic Providers",
-  "specialization": "Security",
-  "summary": "In this shard's files, secret material stays out of the retained, non-secret `EffectiveEnvironment`/environment map all the way through waking.rs: resolved secrets are threaded separately as `ResolvedSecrets`/`SandboxSecretDelivery`/`SecretDeliveryProvenance`, and the pre-launch failure path (PreLaunchFailure::SecretUnresolved) only records the requirement's name and a non-secret rendered reason, never a value. No injection, IDOR, or credential-exposure issues were found in activation.rs, ambiguous.rs, instance_recovery.rs, terminal.rs, or waking.rs.",
-  "findings": []
-}

@@ -1,6 +1,0 @@
-{
-  "subsystem": "CLI Workflows & Diagnostics",
-  "specialization": "Security",
-  "summary": "No security concerns in this shard. The example credentials (MODEL_TOKEN=model-credential, PUBLISH_TOKEN=publish-credential, EXAMPLE_TOKEN=open-sesame) are obvious placeholder values supplied by the operator via environment variables at invocation time, never embedded in the tracked TOML, consistent with the declared-secret model documented elsewhere (secret refs/delivery adapters only, never values, on the Runtime definition).",
-  "findings": []
-}

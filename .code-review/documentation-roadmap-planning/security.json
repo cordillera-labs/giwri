@@ -1,6 +1,0 @@
-{
-  "subsystem": "Documentation, Roadmap & Planning",
-  "specialization": "Security",
-  "summary": "Reviewed the security-relevant normative claims in this shard, primarily the secret-delivery placement law (docs/runtime-environment-and-secret-semantics.md §8.0-8.4) and the registry-credential/provider-credential handling described in §4.2 and §8.1. These claims (owner-only 0700/0600 permissions, tmpfs-vs-tempfile placement, exclusion from the alias walk and harvest, non-authorable GIWRI_SECRET_FILE_<REF> path variable, engine-only credential resolution never reaching a payload surface or durable record) match the corresponding implementation in crates/giwri-exec/src/secret_resolution.rs and process_environment.rs. No hardcoded credentials, weakened crypto guidance, or newly-introduced insecure defaults were found in the changed documents.",
-  "findings": []
-}

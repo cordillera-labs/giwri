@@ -45,6 +45,7 @@ The friendly technical product name is **Goblin Loop Engine**. Operators commonl
 | Bell Tower | Durable human-attention routing, not workflow truth |
 | Ash Drawer | Retained failure/rejected-branch evidence |
 | Interment | Deliberate retirement of retained state |
+| Obliteration | **Reserved, not implemented.** Time-altering erasure: records and references rewritten out of history, as if the action never happened. Illegal by treaty |
 | Extinct branch | A revision authored and permanently preserved, but never joined to a maintained tracked lineage |
 | Resurrection ambiguity | The cross-replica case where one history continues a lineage unaware another has already treated it as settled; convergence never silently picks a winner |
 | Reliquarians | Custodians of provenance, retained remains, and reclamation policy |
@@ -165,6 +166,12 @@ Approved Reliquarian sayings include:
 > **“If it is still glowing, it is not ordinary refuse.”**
 >
 > **“The artifact is obsolete. The enchantment has not been informed.”**
+
+**Obliteration** is time-altering magic. It does not destroy a thing; it rewrites history so the thing never was. It was once a well-known and formidable combat art — the practitioner who can revise reality outranks any hurler of fire — until the age of treaties. Altering history has sweeping effects far outside the intended edit: battles were won at the cost of causes quietly losing their effects three kingdoms away, and nobody who ordered such a casting could ever fully say what it had cost. The practice is now formally illegal under the great non-proliferation accords, which every capital signed and none entirely honors: it is widely assumed the art is still studied in clandestine military workshops by signatories who agreed never to use it in the field but declined to stop knowing how. The knowledge itself is, of course, highly controlled.
+
+The engineering rule beneath the story: **Obliteration is a reserved term naming the one operation this system refuses to have** — the permanent erasure of records and references as if the action never happened, the opposite of everything above. It is declined, not designed, and the treaty is the reservation itself. The term may be revisited only if it solves a specific storage problem or distributed-systems problem that cannot be handled elegantly any other way, and any revisiting arrives as its own explicitly owner-approved design. If ever admitted, it is a rare, dangerous operation requiring explicit human approval every time, and it is banned from — and must be unusable by — workflows entirely. Until then, no feature, flag, or function may claim the name.
+
+> **"We do not own an eraser. We know where one could be purchased. We have voted, annually, not to."**
 
 The technical rule beneath the joke is:
 

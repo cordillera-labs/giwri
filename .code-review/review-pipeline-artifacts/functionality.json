@@ -1,6 +1,0 @@
-{
-  "subsystem": "Review Pipeline Artifacts",
-  "specialization": "Functionality & Efficiency",
-  "summary": "This shard's assigned files are exclusively prior-review-run artifacts (sandbox-and-host-integration/*, workspace-plans-and-verification/*, subsystems.json, token-usage.json, validation-summary.json, validator-usage.json) that are being deleted or overwritten as part of a normal fresh invocation of the code-review pipeline superseding an earlier run's output. No functional concerns apply to generated tool output.",
-  "findings": []
-}

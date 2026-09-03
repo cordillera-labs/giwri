@@ -1,6 +1,0 @@
-{
-  "subsystem": "Review Pipeline Artifacts",
-  "specialization": "Security",
-  "summary": "Reviewed the assigned prior-run review-pipeline artifacts (sandbox-and-host-integration/*, workspace-plans-and-verification/*, subsystems.json, token-usage.json, validation-summary.json, validator-usage.json) for leaked secrets, tokens, or internal paths. Files are either deleted (superseded by a fresh pipeline run) or, for the surviving subsystems.json, contain only repo-relative file paths and subsystem descriptions with no credentials, tokens, or sensitive host information.",
-  "findings": []
-}
