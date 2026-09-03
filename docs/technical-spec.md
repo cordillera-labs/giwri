@@ -57,6 +57,20 @@ The kernel should not own derived concepts such as path entropy, p90 latency, re
 
 Facts should flow outward from authoritative execution and definition history into analytics, simulation, visualization, and policy research. Analytical authority must not silently flow backward into historical execution.
 
+## Every Waking is bounded work
+
+> **Every Waking is bounded work.**
+
+Before a command Waking may launch, GIWRI resolves a finite effective resource envelope for the generic machine-resource dimensions it claims to control. The envelope is part of the attempt contract and retained execution provenance. Omitted authoring resolves from pinned execution resource policy rather than becoming unlimited or adopting an executor's ambient defaults.
+
+The existing finite wall-clock ceiling is the first implemented member of this model. Additional generic dimensions are mechanism-gated: the current Linux sandbox has `setrlimit` seams for CPU, address space, file size, descriptors, processes, and core files, but their public semantic names are not frozen until real mechanism tests establish what each can honestly guarantee at Waking scope.
+
+An executor that cannot enforce a required effective ceiling refuses before payload launch; it does not silently weaken or clamp the Waking's contract. Retry preserves the same effective envelope. Resource ceilings are separate from scheduler concurrency/capacity.
+
+GIWRI does not infer API request counts, model tokens, agent turns, provider credits, dollar costs, SaaS quotas, or similar application-specific economics from arbitrary commands. A future typed harness/interface may own such semantics; the generic execution kernel does not.
+
+See [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md) for the normative model and [`execution-sandbox-isolation.md`](execution-sandbox-isolation.md) for backend enforcement mechanics.
+
 A later system may use historical evidence to propose a new Ritual revision, retry policy, evaluator placement, recovery path, or other graph change. That proposal becomes a new explicit definition revision and, when executed, a new experiment. The scheduler does not silently mutate the graph because an analytical layer decided a prior choice looked inefficient.
 
 This separation is the primary defense against integration coupling as GIWRI grows into richer graph measurement, longitudinal analysis, fault campaigns, workflow-definition lineage, and simulation tooling.
@@ -681,7 +695,7 @@ Minimal V1 is the release after Milestone 4 in [`roadmap.md`](roadmap.md). It pr
 - ungrantable engine-private namespaces, including lifecycle/retention/reclamation administration;
 - terminal classification, persistence-policy harvesting, and authoritative immutable Waking-result Record;
 - deterministic provenance/events and `--why`;
-- basic resource ceilings;
+- finite effective per-Waking resource envelopes over the V1 generic resource vocabulary, with scheduler concurrency treated separately;
 - conservative dedicated local reclamation with retention logic separate from Interment;
 - preserved finite collection values, declared mapped expansion, authoritative membership, per-occurrence mapped Activations, and gather/completion semantics using the ordinary Activation/Waking/reuse machinery.
 

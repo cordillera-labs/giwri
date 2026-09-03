@@ -2,7 +2,7 @@
 
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
-These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
+These commitments complement [`technical-spec.md`](technical-spec.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
 
 ## Boring execution kernel, rich immutable evidence
 
@@ -61,6 +61,18 @@ A retry cannot be satisfied by exact substitution because retry specifically mea
 A revenance creates a new Activation and undergoes ordinary input resolution and reuse planning.
 
 The realized provenance graph remains acyclic because each Activation and Waking has distinct historical identity even when control revisits one Summon.
+
+### Every Waking is bounded work
+
+No command Waking is authorized without a fully resolved finite effective resource envelope.
+
+The resource envelope is part of the attempt contract, not the Runtime. Omitted authored ceilings resolve from pinned execution resource policy; they do not become unlimited or executor-local defaults. An executor that cannot enforce the required envelope refuses before payload launch rather than silently weakening or clamping it.
+
+A retry is another physical attempt at the same Activation and therefore preserves the exact effective resource envelope. Giving a retry a different ceiling is an execution-contract change, not ordinary retry behavior.
+
+Configured ceilings, observed resource use, and a proven resource-limit terminal fact are distinct observations. GIWRI records a typed resource-limit cause only where the enforcement backend can establish it; application output such as stderr is not proof of the cause.
+
+Per-Waking ceilings are independent from graph cardinality and scheduler concurrency. The full semantics and generic-resource boundary are owned by [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md).
 
 ---
 

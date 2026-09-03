@@ -29,7 +29,7 @@ V1 must include:
 - detailed typed activation/attempt history with stable identities, timestamps, outcomes, retry/reuse decisions, control provenance, and declared runtime/resource context sufficient for later analysis without log scraping;
 - secret-safe provenance rules: credentials and sensitive process state are referenced/redacted rather than indiscriminately captured;
 - deterministic plan/provenance/event records and `--why` explanations;
-- basic resource/concurrency ceilings;
+- finite effective per-Waking resource envelopes over generic machine resources, plus separate scheduler/concurrency ceilings;
 - preserved finite collection results, declared mapped expansion, authoritative expansion membership, per-item mapped Activations, and gather/completion semantics;
 - mapped occurrence identity that remains distinct from content equality and survives duplicate values, ordering changes, interruption, and reuse;
 - basic dedicated reclamation commands (`plan`, cache eviction, unreachable collection) separated from workflows;
@@ -99,7 +99,8 @@ The rest of the original M2 list is **implemented in code** on this branch, incl
 
 Implemented code is not the same as a validated guarantee, and three M2/V1 commitments are landed in code but not yet established, each tracked as an open item rather than presented as complete:
 
-- **Resource and concurrency ceilings.** The sandbox carries a real `setrlimit` seam, but the executor supplies no ceilings, so only the wall-clock timeout is currently enforced. The basic resource/concurrency ceilings V1 requires are not yet wired.
+- **Per-Waking resource envelopes.** The bounded-work law is now explicit in [`waking-resource-envelope-semantics.md`](waking-resource-envelope-semantics.md). Wall-clock is finite and enforced today; the sandbox carries real `setrlimit` seams but the executor supplies none. The first additional generic resource vocabulary must be truth-tested before authored/schema freeze, then every Waking must resolve and record a finite effective envelope and either enforce it or refuse pre-launch. Tracked in `agent-plans/2026-09-03-waking-resource-envelope-plan.md` and `DEFERRED.md`.
+- **Scheduler/concurrency ceilings.** Separate from per-Waking bounds. Graph cardinality, executor capacity, and simultaneous admission remain an independent V1 scheduling gap; a finite envelope on one Waking does not make arbitrary concurrency safe.
 - **Native unprivileged sandbox operation.** Kernel isolation is validated in a privileged container; on a stock Ubuntu host `apparmor_restrict_unprivileged_userns` denies the user-namespace creation the composition rests on, and the shipped-AppArmor-profile remedy remains an unvalidated design hypothesis (`docs/packaging-and-host-integration.md`, PR #24).
 - **Device-level durability.** The Preserve-before-Record barrier is structural, but device-level power-loss validation of the write barrier itself remains open.
 
