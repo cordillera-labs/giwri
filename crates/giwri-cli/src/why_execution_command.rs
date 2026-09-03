@@ -1305,6 +1305,17 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
     )))
 }
 
+/// Whether a terminal disposition is one the boundary dispatcher mints
+/// without a Waking — the only dispositions a terminal-only boundary answer
+/// may claim.
+const fn boundary_failure_disposition(disposition: giwri_definition::Disposition) -> bool {
+    matches!(
+        disposition,
+        giwri_definition::Disposition::ExecutionFailed
+            | giwri_definition::Disposition::PublishAmbiguous
+    )
+}
+
 /// The explanation a Waking-free failed boundary crossing can still prove.
 ///
 /// A failed Capture records no `CaptureRecord`, and a Publish that cannot
@@ -1321,12 +1332,7 @@ fn terminal_only_boundary_failure(
         return None;
     }
     let terminal = recorded.terminals.iter().find(|terminal| {
-        terminal.activation() == activation
-            && matches!(
-                terminal.disposition(),
-                giwri_definition::Disposition::ExecutionFailed
-                    | giwri_definition::Disposition::PublishAmbiguous
-            )
+        terminal.activation() == activation && boundary_failure_disposition(terminal.disposition())
     })?;
     let disposition = terminal.disposition().key();
     Some(WhyBoundary {
@@ -4710,9 +4716,7 @@ mod tests {
 
         let recorded = reopen(root.path());
         assert!(recorded.attempts_at(activation).is_empty());
-        assert!(recorded.attempts.iter().all(|attempt| {
-            boundary_cause(attempt.authority()).is_none_or(|(_, named)| named != activation)
-        }));
+        assert!(recorded.attempts.is_empty());
         let answer = explain_boundary(&recorded, &activation.to_string())
             .expect("the terminal-only boundary failure answers truthfully");
         assert_eq!(answer.kind, "boundary");
@@ -4800,6 +4804,73 @@ mod tests {
 
     /// An Activation that crossed no boundary is refused with the row its
     /// recorded facts actually put it on, rather than answered emptily.
+    /// A repository-backed project reads back through the same decoders: the
+    /// recorded observation's Git provenance survives the reopen.
+    #[test]
+    fn a_repository_backed_project_reopens_with_its_provenance() {
+        let (root, ritual) = project(LINEAR);
+        let initialized = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .expect("git runs");
+        assert!(initialized.success(), "the fixture repository initializes");
+        assert!(awaken(root.path(), &ritual, &[]), "the Ritual resolves");
+
+        let recorded = reopen(root.path());
+        assert!(
+            recorded
+                .captures
+                .iter()
+                .any(|record| record.git().is_some()),
+            "the admission observation carries the repository's provenance"
+        );
+    }
+
+    /// Only the two dispositions the boundary dispatcher mints without a
+    /// Waking may claim a terminal-only boundary answer.
+    #[test]
+    fn only_the_waking_free_dispositions_read_as_boundary_failures() {
+        let mut claimed: Vec<_> = giwri_definition::Disposition::ALL
+            .into_iter()
+            .filter(|disposition| super::boundary_failure_disposition(*disposition))
+            .map(giwri_definition::Disposition::key)
+            .collect();
+        claimed.sort_unstable();
+        assert_eq!(claimed, ["execution_failed", "publish_ambiguous"]);
+    }
+
+    /// The ambiguous half of the terminal-only vocabulary reads back too: a
+    /// boundary Publish whose uncertainty outlived its process still answers
+    /// as the crossing it was.
+    #[test]
+    fn why_boundary_truthfully_explains_a_restarted_ambiguous_publish_without_a_record() {
+        let (root, _) = project(CROSSINGS);
+        let activation = ActivationId::generate();
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let terminal = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            activation,
+            giwri_definition::Disposition::PublishAmbiguous,
+        );
+        giwri_exec::record_boundary_terminal(content.as_ref(), &registry, &terminal)
+            .expect("an ambiguous Publish records its terminal-only boundary fact");
+        drop(registry);
+        drop(content);
+
+        let recorded = reopen(root.path());
+        let answer = explain_boundary(&recorded, &activation.to_string())
+            .expect("the terminal-only ambiguity answers truthfully");
+        assert_eq!(answer.outcome, "publish_ambiguous");
+        assert!(
+            answer
+                .statement
+                .contains("durable failure detail is not recorded")
+        );
+    }
+
     #[test]
     fn why_boundary_refuses_an_activation_that_crossed_nothing() {
         let (root, ritual) = project(LINEAR);

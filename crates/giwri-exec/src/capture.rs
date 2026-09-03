@@ -991,6 +991,14 @@ mod tests {
             "the evidence is the project's own, in the ordinary shape"
         );
         assert_ne!(within.record().observation(), whole.record().observation());
+        assert!(
+            within.record().selection().is_some(),
+            "a subtree observation states its authored selection"
+        );
+        assert!(
+            whole.record().selection().is_none(),
+            "a whole-project observation states none, byte-identically to before"
+        );
         assert_eq!(
             registry.len(),
             2,
@@ -1019,6 +1027,74 @@ mod tests {
                 .entries()
                 .is_empty(),
             "an exclude refines the include it sits on"
+        );
+    }
+
+    /// A repository-backed project round-trips its recorded Git provenance:
+    /// the nested head and dirty summaries decode through the same closed-body
+    /// readers every other member uses.
+    #[test]
+    fn a_git_backed_observation_round_trips_its_provenance() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let initialized = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .expect("git runs");
+        assert!(initialized.success(), "the fixture repository initializes");
+
+        let config = config("");
+        let outcome = capture(root.path(), &config, authority(), &store, &registry)
+            .expect("the observation completes");
+        assert!(
+            outcome.record().git().is_some(),
+            "the repository was observed"
+        );
+        let bytes = outcome.record().to_canonical_bytes().expect("encodes");
+        assert_eq!(
+            &CaptureRecord::decode(&bytes).expect("decodes"),
+            outcome.record(),
+            "the provenance survives the round trip"
+        );
+    }
+
+    /// A selection member whose arrays hold anything but strings is refused
+    /// naming the member, not silently repaired.
+    #[test]
+    fn a_selection_with_a_non_string_entry_is_refused() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("src"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the subtree Capture completes");
+        let spelled = String::from_utf8(
+            within
+                .record()
+                .to_canonical_bytes()
+                .expect("the record encodes"),
+        )
+        .expect("canonical text");
+        let corrupted = spelled.replace("\"include\":[]", "\"include\":[7]");
+        assert_ne!(corrupted, spelled, "the surgery found its member");
+        let refused = CaptureRecord::decode(corrupted.as_bytes())
+            .expect_err("a non-string include entry is refused");
+        assert!(
+            refused.to_string().contains("include"),
+            "the refusal names the member: {refused}"
         );
     }
 

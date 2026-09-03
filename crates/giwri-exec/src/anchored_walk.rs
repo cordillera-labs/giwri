@@ -955,17 +955,22 @@ mod tests {
             .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
             .mode(Mode::empty())
             .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
-        let kernel_admits = |path: &str| openat2(anchor.fd(), path, how).is_ok();
-        // Where the kernel has no usable `openat2` there is no witness to ask,
-        // and a test that quietly turned every comparison into `false == false`
-        // would report a pass while checking nothing. The absence is stated out
-        // loud and the test returns, so a run on such a kernel says it skipped
-        // rather than saying the resolvers agree.
+        beneath_resolver_agreement(root.path(), &|path| openat2(anchor.fd(), path, how).is_ok());
+    }
+
+    /// The agreement check, against whatever witness the kernel offers.
+    ///
+    /// Where the witness reports no usable `openat2` there is nothing to
+    /// compare against, and a check that quietly turned every comparison into
+    /// `false == false` would report a pass while checking nothing. The
+    /// absence is stated out loud and the check returns, so a run on such a
+    /// kernel says it skipped rather than saying the resolvers agree.
+    fn beneath_resolver_agreement(root: &std::path::Path, kernel_admits: &dyn Fn(&str) -> bool) {
         if !kernel_admits("real") {
             eprintln!(
-                "SKIPPED the_component_walk_agrees_with_the_kernels_own_beneath_resolver: \
-                 this kernel has no usable openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS), \
-                 so there is no independent witness to compare the component walk against"
+                "SKIPPED the beneath-resolver agreement: this kernel has no usable \
+                 openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS), so there is no \
+                 independent witness to compare the component walk against"
             );
             return;
         }
@@ -977,7 +982,7 @@ mod tests {
             ("aimed/deep", vec!["aimed", "deep"]),
             ("outward", vec!["outward"]),
         ] {
-            let mut cursor = Some(Directory::open(root.path()).expect("the anchor opens"));
+            let mut cursor = Some(Directory::open(root).expect("the anchor opens"));
             for component in components {
                 cursor = cursor.and_then(|held| held.descend(OsStr::new(component)).ok());
             }
@@ -987,6 +992,26 @@ mod tests {
                 "{path}: the component walk and openat2 disagree"
             );
         }
+    }
+
+    /// A kernel with no witness is a stated skip, not a silent pass.
+    #[test]
+    fn a_missing_beneath_witness_is_a_stated_skip_rather_than_a_silent_pass() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::create_dir_all(root.path().join("real/deep")).expect("the fixture directories");
+        beneath_resolver_agreement(root.path(), &|_| false);
+    }
+
+    /// Reading a link that is not there is the operating system's own refusal,
+    /// carried as it was said.
+    #[test]
+    fn reading_an_absent_symlink_is_the_kernels_own_refusal() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let error = anchor
+            .read_symlink(OsStr::new("never"))
+            .expect_err("nothing is there");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     /// A file arm and a link arm each resolve their name exactly once, and the

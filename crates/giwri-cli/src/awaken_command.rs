@@ -425,7 +425,7 @@ fn admit_graph_instance(
     project_root: &Path,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
-    _warnings: &mut Vec<MachineWarning>,
+    warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AdmissionCapture, ProjectConfig), GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
@@ -439,9 +439,11 @@ fn admit_graph_instance(
         std::fs::read_to_string(&config_path).map_err(|error| admission(error.to_string()))?;
     let config = giwri_definition::ProjectConfig::parse(&text)
         .map_err(|error| admission(error.to_string()))?;
-    // The CLI command owns rendering project-Capture warnings.  Keeping that
-    // ownership outside admission avoids reporting the same authored warning
-    // once while loading the project and once while capturing it.
+    // Admission is the one reader of the project configuration on this path,
+    // so it is the one owner of the authored-narrowing warnings: every caller
+    // — the CLI dispatch and a direct `run` alike — receives each warning
+    // exactly once, from here.
+    warnings.extend(crate::capture_warning_report::capture_warnings(&config));
 
     let outcome = giwri_exec::capture(
         project_root,

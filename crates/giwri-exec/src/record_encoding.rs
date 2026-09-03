@@ -193,6 +193,29 @@ impl<'body> BodyReader<'body> {
         Ok(value)
     }
 
+    /// Reads a *projection* of a record body: a deliberate subset of members,
+    /// with no unclaimed-member refusal.
+    ///
+    /// The closed-body law lives on each family's **full** decoder — the one
+    /// implementation that states every member the family admits and refuses
+    /// one it does not (`close`). A Facts/Evidence projection reads an
+    /// already-admitted body for the few members its caller routes on, and the
+    /// members it deliberately leaves unread are the full decoder's to police,
+    /// not evidence that "this build does not read" them. A projection still
+    /// checks the layout schema and still refuses a missing or misshapen
+    /// member it *does* ask for.
+    pub(crate) fn of_record_projection<T>(
+        body: &'body CanonicalJson,
+        read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let mut reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
+        let schema = reader.integral("schema")?;
+        if schema != i64::from(CANONICAL_RECORD_SCHEMA) {
+            return Err(RecordDecodeError::UnsupportedSchema(schema));
+        }
+        read(&mut reader)
+    }
+
     fn new(members: &'body [(String, CanonicalJson)]) -> Self {
         Self {
             claimed: RefCell::new(vec![false; members.len()]),
@@ -644,6 +667,12 @@ mod tests {
             Some(RecordDecodeError::UnsupportedSchema(99)),
             "a layout this build does not implement is refused, never guessed at"
         );
+        let sound = parsed(br#"{"schema":1}"#).expect("canonical JSON");
+        assert_eq!(
+            BodyReader::of_record(&sound, nothing),
+            Ok(()),
+            "and the reader a sound body hands over is the one that runs"
+        );
 
         let encoded = body(vec![
             member("count", CanonicalJson::integer(-1)),
@@ -672,14 +701,21 @@ mod tests {
                 expected: "a boolean",
             })
         );
+        let checked = |_: &BodyReader<'_>| Ok(());
         assert_eq!(
-            reader.object("shape", |_| Ok(())).err(),
+            reader.object("shape", checked).err(),
             Some(shape("an object")),
             "a nested object member that is not an object"
         );
         assert_eq!(reader.array("shape"), Err(shape("an array")));
+        let frame = CanonicalJson::object_of_distinct_members(Vec::new());
         assert_eq!(
-            BodyReader::item("shape", &CanonicalJson::null(), |_| Ok(())).err(),
+            BodyReader::item("frame", &frame, checked),
+            Ok(()),
+            "while the item reader an object hands over is the one that runs"
+        );
+        assert_eq!(
+            BodyReader::item("shape", &CanonicalJson::null(), checked).err(),
             Some(shape("an object")),
             "an array item that is not an object"
         );

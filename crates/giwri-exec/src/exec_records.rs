@@ -1172,7 +1172,7 @@ impl WakingResultFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        BodyReader::of_record(&body, |reader| {
+        BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
                 id: reader.named("id", |id| id.parse().ok())?,
                 waking: reader.named("waking", |id| id.parse().ok())?,
@@ -1297,7 +1297,7 @@ impl WakingResultEvidence {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        BodyReader::of_record(&body, |reader| {
+        BodyReader::of_record_projection(&body, |reader| {
             // `null` is how a resolved attempt states that it carries no detail,
             // so absence of a *code* is read from that exact spelling rather than
             // from any member that failed to be an object.
@@ -1306,6 +1306,11 @@ impl WakingResultEvidence {
                 None
             } else {
                 Some(BodyReader::item("disposition_detail", stated, |detail| {
+                    // The registered evidence value is the full decoder's to
+                    // police; this projection routes on the code alone, and
+                    // claims the evidence member only so the nested object
+                    // reads completely.
+                    let _ = detail.optional_member("terminal_evidence");
                     detail.named("code", DetailCode::of_keyword)
                 })?)
             };
@@ -1409,7 +1414,7 @@ impl ActivationResolutionFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        BodyReader::of_record(&body, |reader| {
+        BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
                 id: reader.named("id", |id| id.parse().ok())?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
@@ -2000,6 +2005,84 @@ mod tests {
         ])
     }
 
+    /// A recorded detail code reads back through the evidence half too, with
+    /// its registered terminal-evidence member claimed alongside the code.
+    #[test]
+    fn evidence_reads_a_recorded_detail_code_back() {
+        let detail = CanonicalJson::object_of_distinct_members(vec![
+            member("code", CanonicalJson::string("timeout")),
+            member("terminal_evidence", CanonicalJson::null()),
+        ]);
+        let stated = body(vec![
+            member(
+                "candidate",
+                CanonicalJson::object_of_distinct_members(Vec::new()),
+            ),
+            member("cleanup", cleanup_value("removed")),
+            member(
+                "disposition",
+                CanonicalJson::string(Disposition::Resolved.key()),
+            ),
+            member("disposition_detail", detail),
+            member("elapsed_ms", CanonicalJson::integer(7)),
+            member(
+                "id",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "secret_delivery",
+                SecretDeliveryProvenance::default().to_canonical_value(),
+            ),
+            member(
+                "waking",
+                CanonicalJson::string(WakingId::generate().to_string()),
+            ),
+        ]);
+        let evidence = WakingResultEvidence::decode(&stated).expect("the detail reads back");
+        assert_eq!(evidence.detail(), Some(DetailCode::Timeout));
+    }
+
+    /// A detail code this build does not register is refused naming the
+    /// member, through the same reader every recorded code arrives by.
+    #[test]
+    fn an_unregistered_detail_code_is_refused_by_name() {
+        let detail = CanonicalJson::object_of_distinct_members(vec![
+            member("code", CanonicalJson::string("necromancy")),
+            member("terminal_evidence", CanonicalJson::null()),
+        ]);
+        let stated = body(vec![
+            member(
+                "candidate",
+                CanonicalJson::object_of_distinct_members(Vec::new()),
+            ),
+            member("cleanup", cleanup_value("removed")),
+            member(
+                "disposition",
+                CanonicalJson::string(Disposition::Resolved.key()),
+            ),
+            member("disposition_detail", detail),
+            member("elapsed_ms", CanonicalJson::integer(7)),
+            member(
+                "id",
+                CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
+            ),
+            member(
+                "secret_delivery",
+                SecretDeliveryProvenance::default().to_canonical_value(),
+            ),
+            member(
+                "waking",
+                CanonicalJson::string(WakingId::generate().to_string()),
+            ),
+        ]);
+        let refused =
+            WakingResultEvidence::decode(&stated).expect_err("an unregistered code is refused");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "code"),
+            "{refused:?}"
+        );
+    }
+
     /// A cleanup member stating an outcome and no detail beside it.
     fn cleanup_value(outcome: &str) -> CanonicalJson {
         CanonicalJson::object_of_distinct_members(vec![member(
@@ -2395,6 +2478,23 @@ mod tests {
                 .coordinates(),
             AttemptCoordinates::after(2, earlier),
             "the retry coordinate that names the attempt this one follows survives"
+        );
+    }
+
+    /// A reuse keyword this build does not record is refused naming the
+    /// member, through the same reader every recorded outcome arrives by.
+    #[test]
+    fn an_unrecorded_reuse_keyword_is_refused_by_name() {
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+        let honest = encoded(waking.to_canonical_bytes());
+        let start = honest.find("\"reuse\":\"").expect("the member is spelled") + 9;
+        let end = start + honest[start..].find('"').expect("the value closes");
+        let corrupted = format!("{}unrecorded{}", &honest[..start], &honest[end..]);
+        let refused = Waking::decode(corrupted.as_bytes()).expect_err("refused");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "reuse"),
+            "{refused:?}"
         );
     }
 

@@ -251,12 +251,12 @@ fn report_awaken(
     // configuration file — and a root only reaches here after resolution by
     // its `giwri.toml` marker, so that file is read unconditionally: one
     // that will not load fails the invocation exactly as `capture` refuses
-    // it, before any execution begins. When it loads, its useless Capture
-    // narrowings seed the warning channel [`crate::awaken_command::run`]
-    // appends to.
-    match load_project(&project_root.join("giwri.toml")) {
-        Ok(config) => warnings = capture_warnings(&config),
-        Err(error) => return report_error(&error, render_json, warnings, out, err),
+    // it, before any execution begins. The authored-narrowing warnings are
+    // owned by admission inside [`crate::awaken_command::run`], which appends
+    // each one exactly once; seeding them here as well would report them
+    // twice.
+    if let Err(error) = load_project(&project_root.join("giwri.toml")) {
+        return report_error(&error, render_json, warnings, out, err);
     }
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
     let result = crate::awaken_command::run(

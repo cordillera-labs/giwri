@@ -310,7 +310,7 @@ impl InputConflictFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        BodyReader::of_record(&body, |reader| {
+        BodyReader::of_record_projection(&body, |reader| {
             Ok(Self {
                 id: reader.named("id", |id| id.parse().ok())?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
@@ -983,6 +983,55 @@ mod tests {
             fact.disposition().id(),
             disposition.id(),
             "each is its own observation"
+        );
+    }
+
+    /// A disagreement keyword this build does not record is refused naming
+    /// the member, through the same reader every recorded witness arrives by.
+    #[test]
+    fn an_unrecorded_disagreement_keyword_is_refused_by_name() {
+        let (store, _) = fixture::store();
+        let fact = fixture::simple_conflict(&store);
+        let spelled = String::from_utf8(fact.to_canonical_bytes()).expect("canonical text");
+        let start = spelled
+            .find("\"disagreement\":\"")
+            .expect("the member is spelled")
+            + 16;
+        let end = start + spelled[start..].find('"').expect("the value closes");
+        let corrupted = format!("{}unrecorded{}", &spelled[..start], &spelled[end..]);
+        let refused = InputConflictFact::decode(corrupted.as_bytes()).expect_err("refused");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "disagreement"),
+            "{refused:?}"
+        );
+    }
+
+    /// A strict full decoder refuses a member this build does not read, and a
+    /// projection still refuses a layout schema it does not implement — the
+    /// two refusals of the closed-body law, each named.
+    #[test]
+    fn the_closed_body_refusals_name_the_member_and_the_schema() {
+        let disposition = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            ActivationId::generate(),
+            Disposition::ExecutionFailed,
+        );
+        let spelled = String::from_utf8(disposition.to_canonical_bytes()).expect("canonical text");
+
+        let padded = spelled.replace(",\"id\":", ",\"extra\":true,\"id\":");
+        let refused = TerminalDisposition::decode(padded.as_bytes())
+            .expect_err("an unread member is refused, not discarded");
+        assert!(
+            matches!(&refused, RecordDecodeError::UnclaimedMember(member) if member == "extra"),
+            "{refused:?}"
+        );
+
+        let advanced = spelled.replace("\"schema\":1", "\"schema\":9");
+        let refused = crate::exec_records::WakingResultFacts::decode(advanced.as_bytes())
+            .expect_err("a projection still refuses a layout it does not implement");
+        assert!(
+            matches!(refused, RecordDecodeError::UnsupportedSchema(9)),
+            "{refused:?}"
         );
     }
 
