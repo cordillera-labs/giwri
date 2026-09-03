@@ -67,9 +67,14 @@ use std::sync::Arc;
 /// interpreted: settled decision 1 keeps GIWRI out of Nix's own grammar.
 const INSTALLABLE: &str = "./runtime#offline";
 
-/// A provider composing `nix`, over the store that fixture realizes into.
+/// A provider composing `nix`, over the store that fixture realizes into,
+/// holding its roots in the fixture's own engine-private storage.
 fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
-    NixRuntimeProvider::composing(Box::new(Arc::clone(nix)), nix.store().to_path_buf())
+    NixRuntimeProvider::composing(
+        Box::new(Arc::clone(nix)),
+        nix.store().to_path_buf(),
+        nix.roots().to_path_buf(),
+    )
 }
 
 /// A Ritual pinning a Nix-sourced Runtime.
@@ -211,7 +216,7 @@ fn an_exact_output_and_stated_closure_are_recorded_before_any_waking() {
     );
     assert_eq!(
         provenance
-            .get(&name("realization-tool"))
+            .get(&name("realization-tool-version"))
             .map(ToString::to_string),
         Some(FIXTURE_VERSION.to_owned())
     );
@@ -275,16 +280,26 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
     let output = nix.realizing("aaa-env", 2);
     let graph = graph();
     let provider = provider(&nix);
+    let granted = authority(&provider, &graph);
     provider
-        .realize(&authority(&provider, &graph))
+        .realize(&granted)
         .expect("the installable realizes");
 
     // The frozen V1 command surface, as text, in order — and nothing else.
+    // The realization is built into an engine-held link named by the durable
+    // operation that authorized it: that link is the garbage-collection root
+    // keeping the output and its closure from being collected while GIWRI is
+    // still recording them, and it is engine-private storage rather than
+    // anything in the author's checkout.
+    let held_root = nix.roots().join(granted.resolution().to_string());
     let asked: Vec<String> = nix.invocations().iter().map(ToString::to_string).collect();
     assert_eq!(
         asked,
         vec![
-            format!("nix build --no-link --print-out-paths --no-write-lock-file -- {INSTALLABLE}"),
+            format!(
+                "nix build --out-link {} --print-out-paths --no-write-lock-file -- {INSTALLABLE}",
+                held_root.display()
+            ),
             format!("nix-store --query --requisites {}", output.display()),
             "nix config show system".to_owned(),
             "nix --version".to_owned(),
@@ -389,7 +404,7 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
             .provenance()
             .get(&name("detail"))
             .is_some_and(|detail| {
-                detail.as_str().contains("nix build --no-link")
+                detail.as_str().contains("nix build --out-link")
                     && detail.as_str().contains("exited 1")
             }),
         "the durable failed result carries GIWRI's own rendering of what it asked and what it \
@@ -434,6 +449,7 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
             vec![(NixOrigin::Daemon, nowhere.path().join("absent/nix"))],
         ))),
         PathBuf::from("/nix/store"),
+        nowhere.path().join("held-roots"),
     );
     let graph = graph();
 
@@ -638,7 +654,7 @@ fn an_overdue_realization_is_provider_trouble_and_replays_ordinarily() {
         .expect("a stated detail")
         .to_string();
     assert!(
-        detail.contains("nix build --no-link")
+        detail.contains("nix build --out-link")
             && detail.contains(INSTALLABLE)
             && detail.contains("still running after 3600 seconds"),
         "a refusal names the invocation and the ceiling it outlasted: {detail}"
@@ -1288,6 +1304,16 @@ fn no_ambient_engine_environment_reaches_a_nix_backed_payload() {
     }
 }
 
+/// One invocation with the engine-held root elided, so two realizations can be
+/// compared on everything a payload's own declaration could have changed.
+fn without_the_held_root(invocation: &str) -> String {
+    let mut said: Vec<&str> = invocation.split(' ').collect();
+    if let Some(option) = said.iter().position(|word| *word == "--out-link") {
+        said[option + 1] = "<the engine-held root>";
+    }
+    said.join(" ")
+}
+
 /// §12's last clause: the network the provider used to *acquire* a realization
 /// is engine authority, and grants a payload nothing.
 ///
@@ -1299,7 +1325,11 @@ fn no_ambient_engine_environment_reaches_a_nix_backed_payload() {
 /// specification its payload would run under is `Denied` regardless. The
 /// command surface itself is the evidence that the payload's declaration
 /// changes nothing about acquisition — the invocations are identical, argument
-/// for argument, under both authorities.
+/// for argument, under both authorities, save the engine-held root each
+/// realization is built into. That one argument is keyed by the durable
+/// operation that authorized the realization, so two separate authoritative
+/// operations name two different links by design; it is the root doing its
+/// job, not acquisition varying with what a payload declared.
 #[test]
 fn provider_acquisition_network_is_independent_of_the_payloads_network_authority() {
     let nix = Arc::new(ScriptedNix::stored_beneath(std::path::Path::new(
@@ -1321,7 +1351,7 @@ fn provider_acquisition_network_is_independent_of_the_payloads_network_authority
             .invocations()
             .split_off(before)
             .iter()
-            .map(ToString::to_string)
+            .map(|invocation| without_the_held_root(&invocation.to_string()))
             .collect();
         assert!(
             asked.iter().any(|invocation| invocation.contains("build")),
@@ -1476,29 +1506,13 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
 
 /// Every durable byte beneath `root` is read, and none of them holds `secret`.
 ///
-/// A scan that read nothing would prove nothing, so it counts what it read and
-/// fails on an empty tree rather than passing silently.
+/// The walk — and the guard that fails an empty tree rather than passing
+/// silently — is `crate::durable_scan`'s, so this states only the claim.
 fn assert_no_durable_byte_holds(root: &Path, secret: &str) {
-    let mut unread = vec![root.to_path_buf()];
-    let mut scanned = 0_usize;
-    while let Some(directory) = unread.pop() {
-        for entry in std::fs::read_dir(&directory).expect("a readable directory") {
-            let path = entry.expect("a readable entry").path();
-            if path.is_dir() {
-                unread.push(path);
-            } else {
-                let held = std::fs::read(&path).expect("a readable file");
-                let named = path.display().to_string();
-                assert!(
-                    !String::from_utf8_lossy(&held).contains(secret),
-                    "a secret value reached the durable file {named}"
-                );
-                scanned += 1;
-            }
-        }
-    }
-    assert!(
-        scanned > 0,
-        "the scan read nothing, so its silence proves nothing"
-    );
+    crate::durable_scan::scan_durable_tree(root, &|named: &str, held: &[u8]| {
+        assert!(
+            !String::from_utf8_lossy(held).contains(secret),
+            "a secret value reached {named}"
+        );
+    });
 }

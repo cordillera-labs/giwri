@@ -248,8 +248,11 @@ fn nix_workload(ground: &Path) -> (Arc<ScriptedNix>, NixRuntimeProvider, Validat
     let nix = Arc::new(ScriptedNix::stored_beneath(ground));
     nix.realizing("aaa-workload", 3);
     let graph = authored("{ nix = \"./workload#tool\" }");
-    let provider =
-        NixRuntimeProvider::composing(Box::new(Arc::clone(&nix)), nix.store().to_path_buf());
+    let provider = NixRuntimeProvider::composing(
+        Box::new(Arc::clone(&nix)),
+        nix.store().to_path_buf(),
+        nix.roots().to_path_buf(),
+    );
     (nix, provider, graph)
 }
 

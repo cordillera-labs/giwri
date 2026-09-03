@@ -760,7 +760,7 @@ pub fn explain_runtime_resolution(
 /// `config-digest`, `layer-count`, `distribution-tool`, `application-tool`,
 /// `image-env-count`, `resolved-index-digest`, `image-env-malformed-count`),
 /// the Nix ones `crate::hermetic_provider`/`crate::hermetic_store_resolution`
-/// state (`source`, `closure-count`, `realization-tool`,
+/// state (`source`, `closure-count`, `realization-tool-version`,
 /// `realization-tool-origin`), and the `provider`/`detail` a refusal of
 /// either states. No second decode path is invented here: this only formats
 /// what `facts_map` already produced.
@@ -2361,7 +2361,7 @@ mod tests {
     /// `resolved-index-digest`; the Nix adapter
     /// (`crate::hermetic_provider::NixRealization::of`) states
     /// `nix-environment`, `system`, and `source`/`closure-count`/
-    /// `realization-tool`/`realization-tool-origin`. Both adapters are
+    /// `realization-tool-version`/`realization-tool-origin`. Both adapters are
     /// private to `giwri-exec` (`runtime_realization`'s own architecture test
     /// confines "oci", "nix" and friends to a narrow, tested allowlist of
     /// adapter modules), so this is the only way this crate's inspection
@@ -2537,7 +2537,7 @@ mod tests {
                     provider_text(&closure_count.to_string()),
                 ),
                 (
-                    provider_name("realization-tool"),
+                    provider_name("realization-tool-version"),
                     provider_text("nix (Nix) 2.35.2"),
                 ),
                 (
@@ -2923,7 +2923,7 @@ mod tests {
         assert_eq!(
             answer
                 .provenance
-                .get("realization-tool")
+                .get("realization-tool-version")
                 .map(String::as_str),
             Some("nix (Nix) 2.35.2")
         );
@@ -2952,7 +2952,7 @@ mod tests {
         );
         assert!(rendered.contains("    closure-count: 42"), "{rendered}");
         assert!(
-            rendered.contains("    realization-tool: nix (Nix) 2.35.2"),
+            rendered.contains("    realization-tool-version: nix (Nix) 2.35.2"),
             "{rendered}"
         );
         assert!(
@@ -3086,7 +3086,10 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` exited 1",
                     ),
                 ],
@@ -3098,7 +3101,10 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` was terminated by a signal and \
                          decided nothing",
                     ),
@@ -3111,7 +3117,10 @@ mod tests {
                     ("source", INSTALLABLE),
                     (
                         "detail",
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` was still running after 3600 seconds \
                          and was ended, so it decided nothing",
                     ),
@@ -3230,7 +3239,10 @@ mod tests {
                 (
                     provider_name("detail"),
                     provider_text(
-                        "`nix build --no-link --print-out-paths --no-write-lock-file -- \
+                        "`nix build --out-link \
+                         /srv/project/.giwri/runtime/nix-held-roots/\
+                         01998a0a-4c31-7b2e-9d05-6f3a1c8e40b7 \
+                         --print-out-paths --no-write-lock-file -- \
                          github:NixOS/nixpkgs/24.05#hello` exited 1",
                     ),
                 ),

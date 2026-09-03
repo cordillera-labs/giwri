@@ -117,6 +117,11 @@ struct Script {
 #[derive(Debug)]
 pub(crate) struct ScriptedNix {
     store: tempfile::TempDir,
+    /// Engine-private storage for the garbage-collection roots a realization
+    /// is built into. Outside the store on purpose: the store is Nix's, the
+    /// roots are the engine's, and a fixture that put one inside the other
+    /// would model a boundary GIWRI does not have.
+    roots: tempfile::TempDir,
     script: Mutex<Script>,
 }
 
@@ -144,6 +149,10 @@ impl ScriptedNix {
                 .prefix("giwri-nix-store")
                 .tempdir_in(ground)
                 .expect("a temporary store"),
+            roots: tempfile::Builder::new()
+                .prefix("giwri-nix-roots")
+                .tempdir()
+                .expect("temporary engine-held roots"),
             script: Mutex::new(Script {
                 states_closure: true,
                 states_system: true,
@@ -156,6 +165,16 @@ impl ScriptedNix {
     /// The store this fixture's Nix realizes into.
     pub(crate) fn store(&self) -> &Path {
         self.store.path()
+    }
+
+    /// Engine-private storage for this fixture's engine-held roots.
+    ///
+    /// A scripted Nix creates no link — the transport is substituted at the
+    /// process boundary, so nothing here runs `nix build` — but the argument
+    /// vector GIWRI builds names this path, and a test asserting on that
+    /// vector asserts on a real one.
+    pub(crate) fn roots(&self) -> &Path {
+        self.roots.path()
     }
 
     /// The next realization yields an executable environment named `name`

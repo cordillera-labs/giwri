@@ -1119,23 +1119,6 @@ mod tests {
         let _ = SecretAuthority::granted(&admitted, RecordId::generate(RecordKind::Waking));
     }
 
-    /// Applies `scan` to the bytes of every file beneath `root`, so a durable
-    /// claim is checked against what actually reached the filesystem rather
-    /// than against the values a test happened to keep.
-    fn scan_tree(root: &std::path::Path, scan: &impl Fn(&str, &[u8])) {
-        for entry in fs::read_dir(root).expect("a readable directory") {
-            let path = entry.expect("a readable entry").path();
-            if path.is_dir() {
-                scan_tree(&path, scan);
-            } else {
-                scan(
-                    &format!("the durable file {}", path.display()),
-                    &fs::read(&path).expect("a readable file"),
-                );
-            }
-        }
-    }
-
     fn source() -> InvocationSecretSource {
         InvocationSecretSource::new().selecting(
             name("agent-api"),
@@ -1753,7 +1736,7 @@ mod tests {
         let cleanup = placement.discard();
         let provenance = delivered.provenance_after(cleanup);
 
-        scan_tree(engine.path(), &scan);
+        crate::durable_scan::scan_durable_tree(engine.path(), &scan);
         scan(
             "the provenance value",
             &provenance.to_canonical_value().to_canonical_bytes(),
