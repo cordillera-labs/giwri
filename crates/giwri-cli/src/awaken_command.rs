@@ -425,7 +425,7 @@ fn admit_graph_instance(
     project_root: &Path,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
-    warnings: &mut Vec<MachineWarning>,
+    _warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AdmissionCapture, ProjectConfig), GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
@@ -439,7 +439,9 @@ fn admit_graph_instance(
         std::fs::read_to_string(&config_path).map_err(|error| admission(error.to_string()))?;
     let config = giwri_definition::ProjectConfig::parse(&text)
         .map_err(|error| admission(error.to_string()))?;
-    warnings.extend(crate::capture_warning_report::capture_warnings(&config));
+    // The CLI command owns rendering project-Capture warnings.  Keeping that
+    // ownership outside admission avoids reporting the same authored warning
+    // once while loading the project and once while capturing it.
 
     let outcome = giwri_exec::capture(
         project_root,
@@ -1361,7 +1363,19 @@ fn run_observed(
         index.as_ref(),
     );
     let cache = MaterializationCache::under(project_root);
-    let sandbox = select_sandbox(unsandboxed, &workspace, warnings)?;
+    // Boundary Summons never dispatch a payload.  Do not resolve (or probe) a
+    // helper merely to construct an executor they cannot ask to launch.
+    let has_command = loaded
+        .graph
+        .ritual()
+        .summons
+        .values()
+        .any(|summon| summon.boundary.is_none());
+    let sandbox = if has_command {
+        select_sandbox(unsandboxed, &workspace, warnings)?
+    } else {
+        AnySandbox::None(Unsandboxed::new())
+    };
     let sandbox_kind = sandbox.kind();
 
     let executor = Executor::new(

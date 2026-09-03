@@ -104,11 +104,12 @@ impl WitnessedOverlap {
     /// The witnessed contradiction one recorded object states, the inverse of
     /// [`Self::to_canonical_value`] and beside it.
     fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
-        let reader = BodyReader::item(member, value)?;
-        Ok(Self {
-            first: ResolvedInput::decode("first", reader.required_member("first")?)?,
-            second: ResolvedInput::decode("second", reader.required_member("second")?)?,
-            overlap: Overlap::decode("overlap", reader.required_member("overlap")?)?,
+        BodyReader::item(member, value, |reader| {
+            Ok(Self {
+                first: ResolvedInput::decode("first", reader.required_member("first")?)?,
+                second: ResolvedInput::decode("second", reader.required_member("second")?)?,
+                overlap: Overlap::decode("overlap", reader.required_member("overlap")?)?,
+            })
         })
     }
 }
@@ -269,11 +270,12 @@ impl InputConflictFact {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
+        BodyReader::of_record(&body, |reader| {
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                witness: OverlapWitness::decode("witness", reader.required_member("witness")?)?,
+            })
         })
     }
 }
@@ -308,10 +310,11 @@ impl InputConflictFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
+        BodyReader::of_record(&body, |reader| {
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+            })
         })
     }
 
@@ -415,11 +418,12 @@ impl TerminalDisposition {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
-        Ok(Self {
-            id: reader.named("id", |id| id.parse().ok())?,
-            activation: reader.named("activation", |id| id.parse().ok())?,
-            disposition: reader.named("disposition", Disposition::from_key)?,
+        BodyReader::of_record(&body, |reader| {
+            Ok(Self {
+                id: reader.named("id", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                disposition: reader.named("disposition", Disposition::from_key)?,
+            })
         })
     }
 }

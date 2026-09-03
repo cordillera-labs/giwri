@@ -160,12 +160,13 @@ impl ImmutableValue {
     /// rule the value was built under, so a body claiming a directory filled
     /// by file content is refused rather than read.
     pub(crate) fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
-        let reader = BodyReader::item(member, value)?;
-        let kind = reader.named("kind", TreeEntryKind::of_str)?;
-        let content = reader.named("content", |content| content.parse().ok())?;
-        Self::new(kind, content).map_err(|_| RecordDecodeError::UnexpectedShape {
-            member: member.to_owned(),
-            expected: "an immutable value whose content identity matches its kind",
+        BodyReader::item(member, value, |reader| {
+            let kind = reader.named("kind", TreeEntryKind::of_str)?;
+            let content = reader.named("content", |content| content.parse().ok())?;
+            Self::new(kind, content).map_err(|_| RecordDecodeError::UnexpectedShape {
+                member: member.to_owned(),
+                expected: "an immutable value whose content identity matches its kind",
+            })
         })
     }
 }
@@ -344,16 +345,17 @@ impl Overlap {
     /// so the round trip is lossless, and an absent `held` reads back as the
     /// absence it was written to mean rather than as a value.
     pub(crate) fn decode(member: &str, value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
-        let reader = BodyReader::item(member, value)?;
-        Ok(Self {
-            relation: reader.named("relation", relation_of_keyword)?,
-            node: reader.named("node", |node| ViewPath::new(node).ok())?,
-            held: reader
-                .optional_member("held")
-                .map(|held| ImmutableValue::decode("held", held))
-                .transpose()?,
-            asserted: ImmutableValue::decode("asserted", reader.required_member("asserted")?)?,
-            disagreement: reader.named("disagreement", Disagreement::of_keyword)?,
+        BodyReader::item(member, value, |reader| {
+            Ok(Self {
+                relation: reader.named("relation", relation_of_keyword)?,
+                node: reader.named("node", |node| ViewPath::new(node).ok())?,
+                held: reader
+                    .optional_member("held")
+                    .map(|held| ImmutableValue::decode("held", held))
+                    .transpose()?,
+                asserted: ImmutableValue::decode("asserted", reader.required_member("asserted")?)?,
+                disagreement: reader.named("disagreement", Disagreement::of_keyword)?,
+            })
         })
     }
 }

@@ -38,6 +38,7 @@ use giwri_core::{ClockQuality, ObservationTimestamp};
 use giwri_definition::{
     CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader,
 };
+use std::cell::RefCell;
 use std::fmt;
 
 /// One named member of a canonical record body.
@@ -91,6 +92,14 @@ pub enum RecordDecodeError {
         /// What it said.
         value: String,
     },
+    /// The body states a member the family that owns it never asked for.
+    ///
+    /// A decoder that discards what it does not recognize will read a record
+    /// written by a later build as though the members it cannot see are not
+    /// there, and answer confidently about a state it only partly understands.
+    /// Recovery has to refuse instead, naming the member, so the record is
+    /// read by a build that knows what it means or not at all.
+    UnclaimedMember(String),
 }
 
 impl fmt::Display for RecordDecodeError {
@@ -110,6 +119,10 @@ impl fmt::Display for RecordDecodeError {
             Self::UnreadableValue { member, value } => {
                 write!(f, "'{member}' does not name anything: {value}")
             }
+            Self::UnclaimedMember(member) => write!(
+                f,
+                "the record body states '{member}', which this build does not read"
+            ),
         }
     }
 }
@@ -122,54 +135,104 @@ impl From<CanonicalJsonError> for RecordDecodeError {
     }
 }
 
-/// One canonical object's members, read by name.
+/// One canonical object's members, read by name, with a ledger of which of
+/// them anything actually asked for.
 ///
 /// Deliberately borrowed rather than owned: a body is decoded once, from bytes
 /// that outlive the decode, and copying every nested object out of the parsed
 /// value would be copying the record to read it.
+///
+/// # Why the ledger
+///
+/// A reader that answers only the questions it is asked cannot tell a record it
+/// fully understands from one whose author wrote members this build has never
+/// heard of. Both decode; the second decodes into a value that quietly omits
+/// part of what the record says, and every answer downstream is then given with
+/// a confidence the decode did not earn. So each reader marks the members it
+/// hands out and, when the object it reads is finished with, refuses if
+/// anything is left over — naming it, because *which* unknown member was found
+/// is the whole of what an operator needs to know.
+///
+/// Nothing has to remember to do this. Every reader is handed to a closure by
+/// [`Self::of_record`], [`Self::of_record_schema`], [`Self::object`], or
+/// [`Self::item`], each of which checks the ledger as the closure returns, so
+/// there is no way to obtain a reader that is not checked. The one exception is
+/// [`EnvelopeReader::nested_object`], whose shape the trait fixes; that path
+/// checks in [`EnvelopeReader::close`], which its every caller already calls.
 pub(crate) struct BodyReader<'body> {
     members: &'body [(String, CanonicalJson)],
+    /// One flag per member, in the members' own order.
+    claimed: RefCell<Vec<bool>>,
 }
 
 impl<'body> BodyReader<'body> {
-    /// Opens a top-level record body, refusing an unrecognized layout schema.
-    pub(crate) fn of_record(body: &'body CanonicalJson) -> Result<Self, RecordDecodeError> {
-        Self::of_record_schema(body, CANONICAL_RECORD_SCHEMA)
+    /// Reads a top-level record body, refusing an unrecognized layout schema.
+    ///
+    /// The reader lives only for `read`, and every member it states must have
+    /// been asked for by the time `read` returns.
+    pub(crate) fn of_record<T>(
+        body: &'body CanonicalJson,
+        read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        Self::of_record_schema(body, CANONICAL_RECORD_SCHEMA, read)
     }
 
-    /// Opens a record body for the layout schema its owning family defines.
-    pub(crate) fn of_record_schema(
+    /// Reads a record body for the layout schema its owning family defines.
+    pub(crate) fn of_record_schema<T>(
         body: &'body CanonicalJson,
         expected_schema: i32,
-    ) -> Result<Self, RecordDecodeError> {
-        let reader = Self {
-            members: body.members().ok_or(RecordDecodeError::NotARecordBody)?,
-        };
+        read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let mut reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
         let schema = reader.integral("schema")?;
-        if schema == i64::from(expected_schema) {
-            Ok(reader)
-        } else {
-            Err(RecordDecodeError::UnsupportedSchema(schema))
+        if schema != i64::from(expected_schema) {
+            return Err(RecordDecodeError::UnsupportedSchema(schema));
+        }
+        let value = read(&mut reader)?;
+        reader.close()?;
+        Ok(value)
+    }
+
+    fn new(members: &'body [(String, CanonicalJson)]) -> Self {
+        Self {
+            claimed: RefCell::new(vec![false; members.len()]),
+            members,
         }
     }
 
     /// Opens a nested object member's own members.
     fn of_object(member: &str, value: &'body CanonicalJson) -> Result<Self, RecordDecodeError> {
-        Ok(Self {
-            members: value
-                .members()
-                .ok_or_else(|| RecordDecodeError::UnexpectedShape {
-                    member: member.to_owned(),
-                    expected: "an object",
-                })?,
-        })
+        Ok(Self::new(value.members().ok_or_else(|| {
+            RecordDecodeError::UnexpectedShape {
+                member: member.to_owned(),
+                expected: "an object",
+            }
+        })?))
+    }
+
+    /// Refuses when this object states a member nothing asked for.
+    ///
+    /// The first unclaimed member in canonical order is named, so a body with
+    /// several is reported the same deterministic way twice running.
+    fn close(self) -> Result<(), RecordDecodeError> {
+        let claimed = self.claimed.borrow();
+        for (index, (name, _)) in self.members.iter().enumerate() {
+            if !claimed[index] {
+                return Err(RecordDecodeError::UnclaimedMember(name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds `member`, marking it asked for.
+    fn claim(&self, member: &str) -> Option<&'body CanonicalJson> {
+        let index = self.members.iter().position(|(name, _)| name == member)?;
+        self.claimed.borrow_mut()[index] = true;
+        Some(&self.members[index].1)
     }
 
     fn required(&self, member: &str) -> Result<&'body CanonicalJson, RecordDecodeError> {
-        self.members
-            .iter()
-            .find(|(name, _)| name == member)
-            .map(|(_, value)| value)
+        self.claim(member)
             .ok_or_else(|| RecordDecodeError::MissingMember(member.to_owned()))
     }
 
@@ -188,10 +251,7 @@ impl<'body> BodyReader<'body> {
     /// nothing at the disputed node writes no `held` member, and reading one
     /// back must not spell that absence as a value.
     pub(crate) fn optional_member(&self, member: &str) -> Option<&'body CanonicalJson> {
-        self.members
-            .iter()
-            .find(|(name, _)| name == member)
-            .map(|(_, value)| value)
+        self.claim(member)
     }
 
     fn shape(member: &str, expected: &'static str) -> RecordDecodeError {
@@ -213,9 +273,9 @@ impl<'body> BodyReader<'body> {
         &self,
         member: &str,
     ) -> Result<Option<&'body str>, RecordDecodeError> {
-        match self.members.iter().find(|(name, _)| name == member) {
+        match self.claim(member) {
             None => Ok(None),
-            Some((_, value)) => value
+            Some(value) => value
                 .text()
                 .ok_or_else(|| Self::shape(member, "a string"))
                 .map(Some),
@@ -249,12 +309,22 @@ impl<'body> BodyReader<'body> {
     /// keyed by declared slot name, so its reader must enumerate rather than
     /// ask for names it cannot know.
     pub(crate) fn entries(&self) -> &'body [(String, CanonicalJson)] {
+        // Enumerating an object *is* asking for all of it: a reader whose names
+        // are data has no unknown member to be surprised by.
+        self.claimed.borrow_mut().fill(true);
         self.members
     }
 
-    /// The members of the object this member is.
-    pub(crate) fn object(&self, member: &str) -> Result<Self, RecordDecodeError> {
-        Self::of_object(member, self.required(member)?)
+    /// Reads the object this member is, refusing anything left over in it.
+    pub(crate) fn object<T>(
+        &self,
+        member: &str,
+        read: impl FnOnce(&Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let nested = Self::of_object(member, self.required(member)?)?;
+        let value = read(&nested)?;
+        nested.close()?;
+        Ok(value)
     }
 
     /// The items of the array this member is.
@@ -264,8 +334,20 @@ impl<'body> BodyReader<'body> {
             .ok_or_else(|| Self::shape(member, "an array"))
     }
 
-    /// One item of an array, read as an object.
-    pub(crate) fn item(
+    /// Reads one item of an array as an object, refusing anything left over.
+    pub(crate) fn item<T>(
+        member: &str,
+        value: &'body CanonicalJson,
+        read: impl FnOnce(&Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
+        let nested = Self::of_object(member, value)?;
+        let item = read(&nested)?;
+        nested.close()?;
+        Ok(item)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_item(
         member: &str,
         value: &'body CanonicalJson,
     ) -> Result<Self, RecordDecodeError> {
@@ -301,7 +383,7 @@ impl EnvelopeReader for BodyReader<'_> {
     type Error = RecordDecodeError;
 
     fn nested_object(&mut self, name: &str) -> Result<Self, RecordDecodeError> {
-        self.object(name)
+        Self::of_object(name, self.required(name)?)
     }
 
     fn required_text(&mut self, name: &str) -> Result<String, RecordDecodeError> {
@@ -316,11 +398,11 @@ impl EnvelopeReader for BodyReader<'_> {
         self.integral(name)
     }
 
-    /// Nothing to close: this reader asks a parsed value for the members it
-    /// wants and keeps no claim ledger, so a member nothing asked for is
-    /// simply a member nothing asked for.
+    /// The envelope's own reader is closed by the trait's caller rather than by
+    /// a funnel, and closing it means the same thing it means everywhere else:
+    /// an envelope member this build does not read is refused, not discarded.
     fn close(self) -> Result<(), RecordDecodeError> {
-        Ok(())
+        Self::close(self)
     }
 
     fn malformed(&self, name: &str, detail: String) -> RecordDecodeError {
@@ -429,17 +511,18 @@ mod tests {
         );
 
         let advanced = parsed(&advanced).expect("the frame writes canonical JSON");
-        assert!(BodyReader::of_record_schema(&advanced, 2).is_ok());
+        let alpha = |reader: &mut BodyReader<'_>| reader.text("alpha").map(str::to_owned);
+        assert!(BodyReader::of_record_schema(&advanced, 2, alpha).is_ok());
         assert_eq!(
-            BodyReader::of_record(&advanced).err(),
+            BodyReader::of_record(&advanced, alpha).err(),
             Some(RecordDecodeError::UnsupportedSchema(2)),
             "layout 2 is not the shared layout, and is not read as one"
         );
 
         let shared = parsed(&body(members())).expect("the frame writes canonical JSON");
-        assert!(BodyReader::of_record(&shared).is_ok());
+        assert!(BodyReader::of_record(&shared, alpha).is_ok());
         assert_eq!(
-            BodyReader::of_record_schema(&shared, 2).err(),
+            BodyReader::of_record_schema(&shared, 2, alpha).err(),
             Some(RecordDecodeError::UnsupportedSchema(1)),
             "a superseded layout is refused rather than migrated"
         );
@@ -504,34 +587,39 @@ mod tests {
             ),
         ]);
         let parsed = parsed(&encoded).expect("the frame writes canonical JSON");
-        let reader = BodyReader::of_record(&parsed).expect("a record body");
-
-        assert_eq!(reader.text("name"), Ok("build"));
-        assert_eq!(reader.optional_text("name"), Ok(Some("build")));
-        assert_eq!(
-            reader.optional_text("absent"),
-            Ok(None),
-            "an absent member is absent rather than an error: that is how a first \
+        BodyReader::of_record(&parsed, |reader| {
+            assert_eq!(reader.text("name"), Ok("build"));
+            assert_eq!(reader.optional_text("name"), Ok(Some("build".to_owned())));
+            assert_eq!(
+                reader.optional_text("absent"),
+                Ok(None),
+                "an absent member is absent rather than an error: that is how a first \
              attempt says it follows nothing"
-        );
-        assert_eq!(reader.integral("count"), Ok(7));
-        assert_eq!(reader.count("count"), Ok(7));
-        assert_eq!(
-            reader.named("name", |value| (value == "build").then_some(())),
-            Ok(())
-        );
-        assert_eq!(
-            reader.object("nested").expect("an object").text("inner"),
-            Ok("held")
-        );
-        let items = reader.array("list").expect("an array");
-        assert_eq!(items.len(), 1);
-        assert_eq!(
-            BodyReader::item("list", &items[0])
-                .expect("an object item")
-                .text("kind"),
-            Ok("create")
-        );
+            );
+            assert_eq!(reader.integral("count"), Ok(7));
+            assert_eq!(reader.count("count"), Ok(7));
+            assert_eq!(
+                reader.named("name", |value| (value == "build").then_some(())),
+                Ok(())
+            );
+            assert_eq!(
+                reader
+                    .object("nested", |nested| nested.text("inner").map(str::to_owned))
+                    .as_deref(),
+                Ok("held")
+            );
+            let items = reader.array("list").expect("an array");
+            assert_eq!(items.len(), 1);
+            assert_eq!(
+                BodyReader::item("list", &items[0], |item| item
+                    .text("kind")
+                    .map(str::to_owned))
+                .as_deref(),
+                Ok("create")
+            );
+            Ok::<(), RecordDecodeError>(())
+        })
+        .expect("every member was asked for");
     }
 
     /// Every way a body can fail to be readable is reported as the member it
@@ -544,14 +632,15 @@ mod tests {
         assert!(malformed.to_string().contains("not canonical JSON"));
 
         let array = parsed(b"[]").expect("an array is canonical JSON");
+        let nothing = |_: &mut BodyReader<'_>| Ok(());
         assert_eq!(
-            BodyReader::of_record(&array).err(),
+            BodyReader::of_record(&array, nothing).err(),
             Some(RecordDecodeError::NotARecordBody)
         );
 
         let wrong_schema = parsed(br#"{"schema":99}"#).expect("canonical JSON");
         assert_eq!(
-            BodyReader::of_record(&wrong_schema).err(),
+            BodyReader::of_record(&wrong_schema, nothing).err(),
             Some(RecordDecodeError::UnsupportedSchema(99)),
             "a layout this build does not implement is refused, never guessed at"
         );
@@ -562,7 +651,7 @@ mod tests {
             member("shape", CanonicalJson::boolean(true)),
         ]);
         let parsed = parsed(&encoded).expect("canonical JSON");
-        let reader = BodyReader::of_record(&parsed).expect("a record body");
+        let reader = BodyReader::of_object("body", &parsed).expect("a record body");
 
         assert_eq!(
             reader.text("missing"),
@@ -584,13 +673,13 @@ mod tests {
             })
         );
         assert_eq!(
-            reader.object("shape").err(),
+            reader.object("shape", |_| Ok(())).err(),
             Some(shape("an object")),
             "a nested object member that is not an object"
         );
         assert_eq!(reader.array("shape"), Err(shape("an array")));
         assert_eq!(
-            BodyReader::item("shape", &CanonicalJson::null()).err(),
+            BodyReader::item("shape", &CanonicalJson::null(), |_| Ok(())).err(),
             Some(shape("an object")),
             "an array item that is not an object"
         );
@@ -621,6 +710,7 @@ mod tests {
                 member: "id".to_owned(),
                 value: "nope".to_owned(),
             },
+            RecordDecodeError::UnclaimedMember("later".to_owned()),
         ] {
             assert!(!error.to_string().is_empty());
             assert!(!format!("{error:?}").is_empty());

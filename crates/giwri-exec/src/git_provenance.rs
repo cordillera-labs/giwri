@@ -229,8 +229,8 @@ impl GitProvenance {
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         Ok(Self {
             revision: reader.optional_text("revision")?.map(str::to_owned),
-            head: HeadState::decode(&reader.object("head")?)?,
-            dirty: DirtySummary::decode(&reader.object("dirty")?)?,
+            head: reader.object("head", HeadState::decode)?,
+            dirty: reader.object("dirty", DirtySummary::decode)?,
         })
     }
 }
@@ -415,7 +415,7 @@ mod tests {
         for provenance in [on_a_ref, detached, unrecorded] {
             let bytes = provenance.to_canonical_value().to_canonical_bytes();
             let value = giwri_definition::CanonicalJson::parse(&bytes).expect("canonical");
-            let reader = BodyReader::item("git", &value).expect("an object");
+            let reader = BodyReader::test_item("git", &value).expect("an object");
             assert_eq!(GitProvenance::decode(&reader).expect("decodes"), provenance);
         }
 
@@ -425,7 +425,8 @@ mod tests {
         )
         .expect("canonical");
         assert!(
-            GitProvenance::decode(&BodyReader::item("git", &bogus).expect("an object")).is_err()
+            GitProvenance::decode(&BodyReader::test_item("git", &bogus).expect("an object"))
+                .is_err()
         );
     }
 

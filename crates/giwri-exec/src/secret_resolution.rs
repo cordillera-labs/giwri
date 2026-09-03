@@ -1039,12 +1039,10 @@ impl RecordedSecretDelivery {
         let secrets = reader
             .array("secret")?
             .iter()
-            .map(|item| RecordedSecretProvenance::decode(&BodyReader::item("secret", item)?))
+            .map(|item| BodyReader::item("secret", item, RecordedSecretProvenance::decode))
             .collect::<Result<Vec<_>, _>>()?;
         let cleanup = match reader.optional_member("cleanup") {
-            Some(value) => Some(CleanupOutcome::decode(&BodyReader::item(
-                "cleanup", value,
-            )?)?),
+            Some(value) => Some(BodyReader::item("cleanup", value, CleanupOutcome::decode)?),
             None => None,
         };
         Ok(Self { secrets, cleanup })
@@ -1606,7 +1604,7 @@ mod tests {
             .with_cleanup(CleanupOutcome::Failed("device busy".to_owned()));
 
         let body = provenance.to_canonical_value();
-        let reader = BodyReader::item("secret_delivery", &body).expect("an object");
+        let reader = BodyReader::test_item("secret_delivery", &body).expect("an object");
         let recorded = RecordedSecretDelivery::decode(&reader).expect("the encoded shape decodes");
         assert_eq!(recorded.cleanup(), Some(&CleanupOutcome::Removed));
         assert_eq!(recorded.secrets().len(), 1);
@@ -1618,7 +1616,8 @@ mod tests {
         assert!(agent.resolved());
 
         let empty_body = SecretDeliveryProvenance::default().to_canonical_value();
-        let empty_reader = BodyReader::item("secret_delivery", &empty_body).expect("an object");
+        let empty_reader =
+            BodyReader::test_item("secret_delivery", &empty_body).expect("an object");
         let empty_recorded =
             RecordedSecretDelivery::decode(&empty_reader).expect("the empty shape decodes");
         assert!(empty_recorded.secrets().is_empty());
@@ -1628,13 +1627,14 @@ mod tests {
         let unresolved_provenance = SecretDeliveryProvenance::of(vec![unresolved]);
         let unresolved_body = unresolved_provenance.to_canonical_value();
         let unresolved_reader =
-            BodyReader::item("secret_delivery", &unresolved_body).expect("an object");
+            BodyReader::test_item("secret_delivery", &unresolved_body).expect("an object");
         let unresolved_recorded = RecordedSecretDelivery::decode(&unresolved_reader)
             .expect("an unresolved requirement decodes");
         assert!(!unresolved_recorded.secrets()[0].resolved());
 
         let failed_body = failed.to_canonical_value();
-        let failed_reader = BodyReader::item("secret_delivery", &failed_body).expect("an object");
+        let failed_reader =
+            BodyReader::test_item("secret_delivery", &failed_body).expect("an object");
         let failed_recorded = RecordedSecretDelivery::decode(&failed_reader)
             .expect("a failed cleanup outcome decodes");
         assert_eq!(
@@ -1656,7 +1656,7 @@ mod tests {
             ),
         ]);
         let malformed_reader =
-            BodyReader::item("secret_delivery", &malformed_body).expect("an object");
+            BodyReader::test_item("secret_delivery", &malformed_body).expect("an object");
         RecordedSecretDelivery::decode(&malformed_reader)
             .expect_err("an unrecorded cleanup keyword must not decode");
     }

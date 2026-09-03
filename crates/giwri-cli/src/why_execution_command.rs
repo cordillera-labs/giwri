@@ -41,6 +41,7 @@ use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_core::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_core::{AuthorityContext, InvocationCause};
+use giwri_definition::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_exec::{
     ActivationResolutionFacts, CaptureRecord, ExecutionFrontier, InputConflictFact, ProviderFacts,
     PublishAttempt, RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput,
@@ -1198,21 +1199,9 @@ fn why_authority(continuation: String, authority: &AuthorityContext) -> WhyAutho
     let used = authority.principal();
     WhyAuthority {
         continuation,
-        principal: giwri_definition::PRINCIPAL_KINDS
-            .iter()
-            .find(|(kind, _)| *kind == used.principal().kind())
-            .map_or("unknown", |(_, spelling)| *spelling)
-            .to_owned(),
-        selection_source: giwri_definition::SELECTION_SOURCES
-            .iter()
-            .find(|(source, _)| *source == used.selection_source())
-            .map_or("unknown", |(_, spelling)| *spelling)
-            .to_owned(),
-        assurance: giwri_definition::ASSURANCES
-            .iter()
-            .find(|(assurance, _)| *assurance == used.assurance())
-            .map_or("asserted", |(_, spelling)| *spelling)
-            .to_owned(),
+        principal: principal_kind_keyword(used.principal().kind()).to_owned(),
+        selection_source: selection_source_keyword(used.selection_source()).to_owned(),
+        assurance: assurance_keyword(used.assurance()).to_owned(),
         executor: authority.executor().map(|executor| executor.to_string()),
     }
 }
