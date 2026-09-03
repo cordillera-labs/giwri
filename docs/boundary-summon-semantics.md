@@ -1,6 +1,6 @@
 # Boundary Summon semantics
 
-**Status:** normative architecture, 2026-08-29; implementation pending  
+**Status:** normative architecture, 2026-08-29; implemented 2026-09-03  
 **Scope:** GraphInstance admission Capture, explicit Capture Summons, Publish Summons, the project Capture authority envelope, Publish ambiguity, preservation-first publication, executor locality, and the relationship of these engine-side transitions to ordinary command Summons  
 **Non-goals:** Waking effect interfaces such as devices/sockets/IPC; direct host-filesystem access from a Waking; implementation of merge/force Publish; remote-executor boundary operations; changing Capture/Publish codecs or tree identity
 
@@ -284,7 +284,16 @@ publish = { from = "build.artifacts", destination = "dist/" }
 
 The three keys `command`, `capture`, and `publish` are mutually exclusive. Boundary Summons reject command-only fields such as Runtime selection, filesystem bindings, timeout, `ambiguous_retry`, and reuse.
 
-The parser, normalizer, and elaboration of this surface have landed at `0.3.0`, together with the instance-admission Capture of §2. The engine-side *execution* of a boundary Activation has not: a Capture or Publish Summon reached during `awaken` has no behaviour to run yet, and the standalone `giwri capture` / `giwri publish` operations remain the implementation truth for the transitions themselves. The race-resistant containment §5 requires is part of that outstanding work. Both are tracked in `DEFERRED.md`.
+The parser, normalizer, and elaboration of this surface landed at `0.3.0`, together with the instance-admission Capture of §2. The engine-side *execution* of a boundary Activation has since landed beside them: the `awaken` decider forks on the boundary kind before any Runtime is consulted, an explicit Capture performs a fresh authorized observation inside the refined project grant and supplies its one tree slot, and a safe Publish applies one immutable value to a project-relative destination and terminalizes `resolved`, `execution_failed`, or `publish_ambiguous`. Both record their crossing under the boundary Activation as immediate cause, with the executor that performed it, and create no Waking. The race-resistant containment §5 requires is the descriptor-anchored walk of §5.1, which both crossings resolve through.
+
+Two consequences are worth stating explicitly, because they are what a boundary Activation has *instead* of a Waking's machinery:
+
+- A resolved Capture records no separate terminal disposition. The durably recorded observation is the operation, so the `CaptureRecord` caused by the Activation is its resolution fact, and restart derives the Activation's resolved state from that record's own cause. No `ActivationResolution` is minted — its basis names a Waking, and there is none.
+- Every other boundary disposition records an ordinary `TerminalDisposition` with no Waking behind it, through the same preserve-then-admit sequence an input conflict is recorded by.
+
+The standalone `giwri capture` / `giwri publish` operations are the same implementations reached from a direct invocation rather than a workflow one; the difference between them and a boundary Activation is the recorded cause and the executor, not the transition.
+
+The `file` half of §4's slot law is not executable at `0.3.0`: an engine-side Capture observes a subtree and produces a tree, and the `CaptureRecord` family names a tree. A `source` naming a regular file — or a symbolic link, which the descent never follows — is refused at the descent by name, and a Summon declaring a `file` slot is refused before the filesystem is consulted at all. Both terminalize `execution_failed` with a diagnosis naming the mismatch, rather than recording a value of a kind the record cannot state or dying on a bare `ENOTDIR`. See `DEFERRED.md`.
 
 ---
 

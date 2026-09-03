@@ -200,7 +200,7 @@ At the scope-algebra level, an equal-scope `read` plus `edit` pair reduces to on
 
 Path spelling is layered, like every other authored-versus-elaborated difference: the **normalized** document record digests the path exactly as authored, because that record is the authored document's identity, while the **elaborated** graph states the node with any trailing slash dropped. Two documents differing only in a trailing slash therefore have different normalized identities and byte-identical elaborated graphs.
 
-### Boundary Summons (accepted for `0.3.0`, implementation pending)
+### Boundary Summons (`0.3.0`)
 
 Boundary Summons execute in the engine with no Waking and are distinguished from command Summons by exactly one of the mutually exclusive keys `capture` or `publish`.
 
@@ -395,7 +395,7 @@ slots.population = { kind = "collection" }
 - Gather has no Summon-style acceptance or output-branching policy. A downstream ordinary Summon consumes the projected population and may perform arbitrary acceptance, selection, scoring, reconciliation, failure classification, or branching logic through the normal Summon result/output-policy machinery.
 - GIWRI may ship predefined reusable Summons or authoring sugar for common population decisions—require all resolved, require any resolved, use successful results while separately routing failures, require a resolved fraction/count—but these are composition conveniences over ordinary Gather outputs, not privileged Gather modes. Arbitrary rules such as “select top-k if at least 80% resolved” remain standard authored Summon logic.
 
-Whether boundary Capture/Publish Summons may serve as expansion templates is **not settled by the 0.3.0 acceptance**. That decision is a schema gate because `publish_ambiguous` is not present in the frozen GatherPopulation schema-1 disposition encoding. Implementation must either prohibit boundary Summons as expansion templates and leave that encoding unchanged, or evolve the population schema explicitly before allowing them.
+Boundary Capture/Publish Summons **may not serve as expansion templates** in `giwri_schema = "0.3.0"`. That decision was a schema gate, because `publish_ambiguous` is not present in the frozen GatherPopulation schema-1 disposition encoding, and the two available answers were prohibiting boundary templates or evolving the population schema. [`boundary-summon-expansion-template-decision.md`](boundary-summon-expansion-template-decision.md) records the prohibition as the chosen arm, and graph validation enforces it: an expansion whose template names a Capture or Publish Summon is a located validation error at `ritual.expansion.<name>.template`. The frozen schema-1 encoding is therefore unchanged.
 
 > **Expansion defines who exists. Gather declares which facts about that population become data. Summons decide what those facts mean.**
 

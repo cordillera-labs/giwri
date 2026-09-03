@@ -780,12 +780,13 @@ This freeze does not determine:
 
 - exact standalone CLI syntax for selecting a historical tree/Activation/Waking/output slot or invoking Capture/Publish directly;
 - exact persisted physical record names/encodings for `ResolvedInputSet`, input-conflict facts, Capture, or Publish attempts beyond the semantic obligations already frozen;
-- whether Capture/Publish boundary Summons may be expansion templates; that decision must compose explicitly with the frozen GatherPopulation disposition encoding before implementation permits it;
 - exact three-way merge algorithm or whether a particular project delegates source merge to Git;
 - exact user-facing conflict-resolution UI;
 - exact platform mechanism used for preservation-first replacement and race-resistant project-root containment;
 - content-defined chunking, delta packing, remote storage, or physical representation;
 - future clean/prune semantics for destination-only files;
 - the future authored spelling of merge/force mode once those modes are implemented.
+
+Whether Capture/Publish boundary Summons may be expansion templates is no longer open either: [`boundary-summon-expansion-template-decision.md`](boundary-summon-expansion-template-decision.md) prohibits it for `0.3.0`, graph validation enforces the prohibition, and the frozen GatherPopulation disposition encoding is therefore unchanged.
 
 The Ritual-facing Capture/Publish semantics themselves — admission Capture, explicit Capture refinement, safe-only initial Publish, no Publish value slots, control routing, `publish_ambiguous`, and internal preservation Capture for destructive modes — are no longer open; they are frozen in [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
