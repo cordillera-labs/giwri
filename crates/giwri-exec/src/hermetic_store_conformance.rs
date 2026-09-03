@@ -33,7 +33,7 @@ use crate::hermetic_store_tooling::{
     HostNix, NixInvocation, NixOrigin, NixSearch, NixTool, NixTooling,
 };
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
-use crate::runtime_fixture::name;
+use crate::runtime_fixture::{name, provider_default, spec_delivering, spec_for};
 use crate::runtime_realization::{
     ProviderRefusal, RealizationFacts, RealizationIdentity, RealizationStrength, RuntimeProvider,
     RuntimeRealization, UserspaceProjection,
@@ -53,9 +53,7 @@ use giwri_core::{
     RecordId, RecordKind,
 };
 use giwri_definition::{Name, ValidatedRitual, effective_runtime};
-use giwri_sandbox::{
-    NetworkAuthority, SandboxSpec, SecretDelivery as SandboxSecretDelivery, Writability,
-};
+use giwri_sandbox::{NetworkAuthority, SecretDelivery as SandboxSecretDelivery, Writability};
 use giwri_store::{
     AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
     RecordRegistry, RecordTransaction,
@@ -466,6 +464,8 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
     let working = Arc::new(ScriptedNix::start());
     assert!(
         working
+            .locate()
+            .expect("the fixture is installed")
             .invoke(&NixInvocation::of(NixTool::Nix, &["flake", "update"]))
             .is_err()
     );
@@ -853,6 +853,57 @@ fn projecting_the_closure_adds_nothing_to_what_a_result_records() {
     }
 }
 
+/// One realization locates its tooling once, and every command it issues is
+/// asked of that one installation.
+///
+/// The origin a durable result records is the located installation's, so a
+/// second resolution anywhere inside a realization would be a result that
+/// names one Nix and was answered by another — a provenance gap this adapter's
+/// own law forbids. The seam makes it unrepresentable rather than merely
+/// avoided: nothing can be invoked without first holding a located
+/// installation, and this counts what the frozen four-command surface costs in
+/// locations.
+#[test]
+fn a_realization_locates_its_tooling_once_and_asks_it_everything() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.realizing("aaa-env", 2);
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+
+    assert_eq!(
+        nix.located(),
+        1,
+        "one realization, one located installation"
+    );
+    assert_eq!(
+        nix.invoked(),
+        4,
+        "the frozen V1 command surface, all of it against that one installation"
+    );
+    assert_eq!(
+        realization
+            .provenance()
+            .get(&name("realization-tool-origin"))
+            .map(ToString::to_string),
+        Some("stated".to_owned()),
+        "the recorded origin is the located installation's own"
+    );
+
+    // A second realization is a second logical operation, and locates again:
+    // the guarantee is one installation per operation, never one installation
+    // for the life of the process.
+    drop(
+        provider
+            .realize(&authority(&provider, &graph))
+            .expect("the installable realizes again"),
+    );
+    assert_eq!(nix.located(), 2);
+}
+
 /// A closure Nix stated twice is projected once. Nix's own requisites query
 /// does not repeat a path, so this is not a shape being accommodated: it is
 /// the one misreading that would otherwise surface as a sandbox refusing to
@@ -866,7 +917,18 @@ fn a_member_stated_twice_is_projected_once() {
     let member = nix.store().join("bbb-lib");
     std::fs::create_dir_all(&member).expect("a closure member");
     nix.realizing_exactly(&format!("{}\n", output.display()));
-    nix.stating_closure(&output, &[member.clone(), member.clone(), output.clone()]);
+    nix.stating_closure(
+        &output,
+        // Adjacent and separated repetitions both, so what is projected is the
+        // first mention of each member rather than whatever the last comparison
+        // happened to reach.
+        &[
+            member.clone(),
+            member.clone(),
+            output.clone(),
+            member.clone(),
+        ],
+    );
     let graph = graph();
     let provider = provider(&nix);
 
@@ -1200,80 +1262,6 @@ fn provider_acquisition_network_is_independent_of_the_payloads_network_authority
         specs[1].runtime(),
         "and both received the same realization, acquired the same way"
     );
-}
-
-/// The provider-default contribution one realization states, as the map
-/// `crate::waking`'s own private composition builds from it.
-fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap<String, String> {
-    realization
-        .environment()
-        .iter()
-        .map(|contribution| {
-            (
-                contribution.name().as_str().to_owned(),
-                contribution.value().as_str().to_owned(),
-            )
-        })
-        .collect()
-}
-
-/// The exact specification a Waking of `summon_name` would run under, over
-/// `realization`, delivering nothing.
-fn spec_for(
-    graph: &ValidatedRitual,
-    summon_name: &Name,
-    root: &Path,
-    realization: &dyn RuntimeRealization,
-    environment: &EffectiveEnvironment,
-) -> SandboxSpec {
-    spec_delivering(
-        graph,
-        summon_name,
-        root,
-        realization,
-        environment,
-        SandboxSecretDelivery::none(),
-    )
-}
-
-/// The same specification, delivering `secrets`.
-///
-/// Composed from the production functions the executor itself calls, in the
-/// order it calls them, rather than from a restatement of them: this is
-/// `crate::waking::sandbox_spec` over `crate::waking::runtime_projections`,
-/// reached directly because the fixture Nix cannot be routed to through
-/// `select_provider`.
-fn spec_delivering(
-    graph: &ValidatedRitual,
-    summon_name: &Name,
-    root: &Path,
-    realization: &dyn RuntimeRealization,
-    environment: &EffectiveEnvironment,
-    secrets: SandboxSecretDelivery,
-) -> SandboxSpec {
-    let summon = graph
-        .ritual()
-        .summons
-        .get(summon_name)
-        .expect("the summon is declared");
-    let runtime = effective_runtime(graph, summon_name).expect("declared Summon");
-    let plan = ActivationPlan::of_summon(
-        ActivationId::generate(),
-        ExecutionContinuationId::generate(),
-        summon_name.clone(),
-        summon,
-        runtime.definition(),
-        RecordId::generate(RecordKind::ResolvedInputSet),
-        ViewSpec::new(Vec::new()),
-    );
-    sandbox_spec(
-        &ExecutionView::new(root.to_path_buf(), Vec::new(), Vec::new()),
-        &plan,
-        root.join("sandbox"),
-        runtime_projections(realization),
-        environment,
-        secrets,
-    )
 }
 
 /// The engine-private vault, holding the one credential the `agent` Runtime

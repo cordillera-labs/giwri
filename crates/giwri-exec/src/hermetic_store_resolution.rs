@@ -83,7 +83,7 @@
 //! statement this slice cannot make truthfully.
 
 use crate::hermetic_resolution::Unrealized;
-use crate::hermetic_store_tooling::{NixInvocation, NixStatus, NixTool, NixTooling};
+use crate::hermetic_store_tooling::{LocatedNix, NixInvocation, NixStatus, NixTool, NixTooling};
 use std::path::{Component, Path, PathBuf};
 
 /// No Nix could be located, or the located tool would not run. Distinct from a
@@ -168,19 +168,24 @@ pub(crate) fn realize(
     store: &Path,
     installable: &str,
 ) -> Result<RealizedEnvironment, Unrealized> {
-    let origin = tooling
-        .origin()
+    // Located once, and every command below is asked of this one
+    // installation: the origin recorded is the origin of the Nix that
+    // answered, not of whichever one a second search would have found.
+    let located = tooling
+        .locate()
         .map_err(|unavailable| Unrealized::new(TOOLING_UNAVAILABLE, unavailable.detail()))?;
+    let nix = located.as_ref();
+    let origin = nix.origin();
 
-    let built = ask(tooling, &build(installable), UNREALIZED)?;
+    let built = ask(nix, &build(installable), UNREALIZED)?;
     let output = sole_output(&built.0)?;
     accept(store, &output)?;
 
-    let stated = ask(tooling, &requisites(&output), CLOSURE_UNSTATED)?;
+    let stated = ask(nix, &requisites(&output), CLOSURE_UNSTATED)?;
     let closure = closure(store, &output, &stated.0)?;
 
-    let system = ask(tooling, &system(), PROVENANCE_UNSTATED)?;
-    let version = ask(tooling, &version(), PROVENANCE_UNSTATED)?;
+    let system = ask(nix, &system(), PROVENANCE_UNSTATED)?;
+    let version = ask(nix, &version(), PROVENANCE_UNSTATED)?;
 
     Ok(RealizedEnvironment {
         output,
@@ -236,7 +241,7 @@ struct Said(String);
 /// termination by a signal reach their own codes for every invocation, because
 /// neither is a statement about the installable.
 fn ask(
-    tooling: &dyn NixTooling,
+    tooling: &dyn LocatedNix,
     invocation: &NixInvocation,
     refused: &'static str,
 ) -> Result<Said, Unrealized> {

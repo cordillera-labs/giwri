@@ -42,6 +42,18 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+// The store-shaped realization M2.3 §8 is measured over, shared with
+// `tests/network_conformance.rs` because it is a physical construction that
+// has to match Nix's shape in both suites or neither measurement means
+// anything. Declared with `#[path]` because an integration test is its own
+// crate root and `tests/support/` is not a test binary of its own.
+#[path = "support/store_realization.rs"]
+mod store_realization;
+
+use store_realization::{
+    C_LIBRARY_MEMBER, StoreClosure, dynamic_dependencies, member_at, reproduce,
+};
+
 /// The helper this test binary was built alongside, which is the artifact under
 /// test.
 const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
@@ -872,39 +884,9 @@ impl Realization {
     }
 }
 
-/// The absolute paths `program` is dynamically linked against, or `None` when
-/// this host cannot answer.
-fn dynamic_dependencies(program: &Path) -> Option<Vec<PathBuf>> {
-    let output = std::process::Command::new("ldd")
-        .arg(program)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut paths = Vec::new();
-    for line in text.lines() {
-        let candidate = line.rsplit(" => ").next().unwrap_or(line);
-        let candidate = candidate.split(" (").next().unwrap_or(candidate).trim();
-        let path = Path::new(candidate);
-        if path.is_absolute() && path.is_file() {
-            paths.push(path.to_path_buf());
-        }
-    }
-    (!paths.is_empty()).then_some(paths)
-}
-
-/// Reproduces one host file inside the realization at the same absolute path,
-/// with its mode, because a loader that is not executable is not a loader.
+/// Reproduces one host file inside the realization at the same absolute path.
 fn copy_into(root: &Path, held: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let target = root.join(held.strip_prefix("/").unwrap());
-    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-    std::fs::copy(held, &target).unwrap();
-    let mode = std::fs::metadata(held).unwrap().permissions().mode();
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+    reproduce(held, &root.join(held.strip_prefix("/").unwrap()));
 }
 
 /// The whole of §9's composition: the realization's userspace, the declared
@@ -1162,144 +1144,58 @@ fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_withou
 /// A materialized Nix-shaped realization: a store holding several immutable
 /// members, of which a stated closure is only some.
 ///
-/// The shape is the point. Nothing here is a root filesystem, nothing is
-/// mounted at `/`, and no member's contents resemble an FHS tree — an
-/// executable lives in one member's `bin`, the loader and libraries it needs
-/// live in another member's `lib`, and both are named by absolute
-/// `/nix/store/…` paths that must resolve *inside the sandbox* for the payload
-/// to start at all. A third member sits on the same store and is no part of
-/// the closure, which is what makes "unrelated store paths are absent"
-/// something a test can observe rather than assume.
-///
-/// # What stands in for a Nix-built binary, and what does not
-///
-/// The gate's host has no Nix, so the executable is this host's own `/bin/sh`,
-/// placed in a store member. Its ELF interpreter is therefore this host's
-/// `/lib64/ld-linux-…`, not a store path, where a Nix-built binary's would be
-/// `/nix/store/<glibc>/lib/ld-linux-…`. So the loader is invoked explicitly,
-/// from the store member holding it, with a library path into that same
-/// member: `<store>/<glibc>/lib/ld-linux-… --library-path <store>/<glibc>/lib
-/// <store>/<sh>/bin/sh`. That is the same resolution a Nix binary performs —
-/// one store member's loader finding another store member's libraries and
-/// executable at native absolute paths — with GIWRI stating the paths that a
-/// `patchelf`-ed ELF header would otherwise carry. What it does not stand in
-/// for is Nix building anything; nothing here claims it does.
+/// [`StoreClosure`] is the construction — this host's `/bin/sh` in the
+/// executable member, the loader and libraries it needs in
+/// [`C_LIBRARY_MEMBER`], each seen at its own native absolute path. What §8
+/// adds here is the third member: it sits on the same store, is part of no
+/// closure this Waking resolved, and is what makes "unrelated store paths are
+/// absent" something a test can observe rather than assume.
 struct StoreRealization {
-    store: tempfile::TempDir,
-    /// The member holding the executable.
-    executable: String,
-    /// The member holding the loader and the libraries.
-    runtime: String,
-    /// The loader's own file name inside that member's `lib`.
-    loader: String,
+    closure: StoreClosure,
 }
+
+/// The member holding the executable this specimen's payload is.
+const EXECUTABLE_MEMBER: &str = "8vq5r0k7m3n1p9s6-shell-0.5.12";
 
 /// The member on the store that no closure names.
 const UNRELATED_MEMBER: &str = "z9q8w7e6r5t4y3u2-unrelated-package-1.0";
-
-/// Where a store member is seen inside the sandbox: its own absolute store
-/// path, unchanged. That it does not depend on where this executor holds the
-/// store is the whole of what "native absolute path" means here.
-fn member_at(member: &str) -> PathBuf {
-    Path::new("/nix/store").join(member)
-}
 
 impl StoreRealization {
     /// The realization, or `None` with a printed reason when this host cannot
     /// say what its own shell is dynamically linked against.
     fn assemble(criterion: &str) -> Option<Self> {
-        let executable = "8vq5r0k7m3n1p9s6-shell-0.5.12".to_owned();
-        let runtime = "b1m9x2c4v7z0a8d5-c-library-2.40".to_owned();
-        let held = tempfile::tempdir().unwrap();
-        let store = held.path();
-
-        let Some(dependencies) = dynamic_dependencies(Path::new("/bin/sh")) else {
-            println!(
-                "SKIPPED {criterion}: this host's ldd could not report what /bin/sh needs, so \
-                 there is no dynamically linked payload to resolve across store members"
-            );
-            return None;
-        };
-        let Some(loader) = dependencies
-            .iter()
-            .filter_map(|path| path.file_name()?.to_str())
-            .find(|name| name.starts_with("ld-"))
-            .map(str::to_owned)
-        else {
-            println!(
-                "SKIPPED {criterion}: this host's /bin/sh names no ld-* loader, so a store \
-                 member cannot be made to hold one"
-            );
-            return None;
-        };
-
-        place(&store.join(&executable).join("bin"), Path::new("/bin/sh"));
-        for dependency in &dependencies {
-            place(&store.join(&runtime).join("lib"), dependency);
-        }
+        let closure = StoreClosure::assembled(criterion, Path::new("/bin/sh"))?;
+        closure.place(
+            &Path::new(EXECUTABLE_MEMBER).join("bin"),
+            Path::new("/bin/sh"),
+        );
         // On the store, in the closure of nothing this Waking resolved.
-        std::fs::create_dir_all(store.join(UNRELATED_MEMBER)).unwrap();
-        std::fs::write(
-            store.join(UNRELATED_MEMBER).join("marker"),
+        closure.write(
+            &Path::new(UNRELATED_MEMBER).join("marker"),
             b"another package on this executor's store\n",
-        )
-        .unwrap();
-
-        Some(Self {
-            store: held,
-            executable,
-            runtime,
-            loader,
-        })
+        );
+        Some(Self { closure })
     }
 
     /// Where this executor holds the store.
     fn held(&self) -> &Path {
-        self.store.path()
+        self.closure.held()
     }
 
     /// The stated runtime closure, projected read-only member by member.
-    ///
-    /// The store directory itself is never among them. A whole-store bind
-    /// would be one line shorter and would carry every unrelated package on
-    /// this executor into every Waking, which is the ambient host state this
-    /// milestone exists to expose.
     fn projections(&self) -> Vec<RuntimeProjection> {
-        [&self.runtime, &self.executable]
-            .into_iter()
-            .map(|member| RuntimeProjection::new(self.held().join(member), member_at(member)))
-            .collect()
+        self.closure
+            .projections(&[C_LIBRARY_MEMBER, EXECUTABLE_MEMBER])
     }
 
     /// The command that starts the payload: one member's loader, told to find
     /// its libraries in that member, running another member's executable.
     fn command(&self, script: &str) -> Vec<String> {
-        let lib = member_at(&self.runtime).join("lib");
-        vec![
-            lib.join(&self.loader).display().to_string(),
-            "--library-path".to_owned(),
-            lib.display().to_string(),
-            member_at(&self.executable)
-                .join("bin")
-                .join("sh")
-                .display()
-                .to_string(),
-            "-c".to_owned(),
-            script.to_owned(),
-        ]
+        self.closure.command(
+            &member_at(EXECUTABLE_MEMBER).join("bin").join("sh"),
+            &["-c", script],
+        )
     }
-}
-
-/// Reproduces one host file inside `directory` under its own base name, with
-/// its mode, because a loader that is not executable is not a loader.
-fn place(directory: &Path, held: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    std::fs::create_dir_all(directory).unwrap();
-    let target = directory.join(held.file_name().unwrap());
-    std::fs::copy(held, &target).unwrap();
-    let mode = std::fs::metadata(held).unwrap().permissions().mode();
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 /// The whole of §8's composition for a store-shaped realization: the closure,
@@ -1359,7 +1255,7 @@ fn a_dynamically_linked_payload_resolves_across_store_members_at_their_native_pa
         return;
     };
     let fixture = Fixture::new();
-    let member = member_at(&realization.executable);
+    let member = member_at(EXECUTABLE_MEMBER);
 
     let spec = realized_from_store(
         &fixture,
@@ -1400,8 +1296,8 @@ fn a_dynamically_linked_payload_resolves_across_store_members_at_their_native_pa
     assert_eq!(
         members,
         [
-            member_at(&realization.executable).to_str().unwrap(),
-            member_at(&realization.runtime).to_str().unwrap(),
+            member_at(EXECUTABLE_MEMBER).to_str().unwrap(),
+            member_at(C_LIBRARY_MEMBER).to_str().unwrap(),
         ],
         "the store holds exactly the projected closure: {said}"
     );
@@ -1423,7 +1319,7 @@ fn a_dynamically_linked_payload_resolves_across_store_members_at_their_native_pa
     assert!(
         realization
             .held()
-            .join(&realization.executable)
+            .join(EXECUTABLE_MEMBER)
             .join("bin")
             .join("sh")
             .metadata()
@@ -1434,7 +1330,7 @@ fn a_dynamically_linked_payload_resolves_across_store_members_at_their_native_pa
     assert!(
         !realization
             .held()
-            .join(&realization.executable)
+            .join(EXECUTABLE_MEMBER)
             .join("added")
             .exists(),
         "a payload added to the shared store"

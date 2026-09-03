@@ -452,11 +452,11 @@ mod tests {
     use std::os::unix::fs::symlink;
     use std::time::Duration;
 
-    /// A materialized realization with the shape the O0 spike measured: a
-    /// dynamically linked userspace, a relative `lib64 -> lib` symlink, a
-    /// top-level file, and the empty `./dev`, `./proc`, `./tmp` and `./run` an
-    /// image ships and GIWRI supplies itself.
-    fn rootfs() -> tempfile::TempDir {
+    /// A materialized realization of the whole-tree shape the O0 spike
+    /// measured: a dynamically linked userspace, a relative `lib64 -> lib`
+    /// symlink, a top-level file, and the empty `./dev`, `./proc`, `./tmp` and
+    /// `./run` an image ships and GIWRI supplies itself.
+    fn whole_tree() -> tempfile::TempDir {
         let held = tempfile::tempdir().unwrap();
         let root = held.path();
         for directory in ["bin", "lib", "usr", "etc", "dev", "proc", "tmp", "run"] {
@@ -493,7 +493,7 @@ mod tests {
     /// GIWRI creates itself do not; and the pivot's parking name could not.
     #[test]
     fn a_whole_tree_projects_as_its_top_level_entries_and_never_over_a_facility() {
-        let held = rootfs();
+        let held = whole_tree();
         let root = held.path();
         let entries = projected_entries(&spec(root)).unwrap();
 
@@ -541,7 +541,7 @@ mod tests {
     /// bound read-only there is a credential with nowhere to be written.
     #[test]
     fn the_secret_facilitys_own_top_level_name_is_reserved_only_when_one_is_delivered() {
-        let held = rootfs();
+        let held = whole_tree();
         let without = projected_entries(&spec(held.path())).unwrap();
         assert!(
             targets(&without).contains(&"/run".to_owned()),
@@ -562,7 +562,7 @@ mod tests {
     /// exactly that, with no expansion and no reserved-name filtering.
     #[test]
     fn a_projection_that_names_its_own_target_is_projected_there_unexpanded() {
-        let held = rootfs();
+        let held = whole_tree();
         let placed = SandboxSpec::new(
             PathBuf::from("/engine/sandbox"),
             Vec::new(),
@@ -700,7 +700,7 @@ mod tests {
     /// not excluded here; the ordering is what gives it precedence.
     #[test]
     fn a_declared_scope_does_not_remove_the_userspace_it_will_be_bound_over() {
-        let held = rootfs();
+        let held = whole_tree();
         let shadowed = spec(held.path()).granting(vec![ScopeGrant::new(
             ViewPath::new("/etc").unwrap(),
             PathBuf::from("/views/w0/etc"),
@@ -755,7 +755,7 @@ mod tests {
     fn an_entry_that_cannot_be_inspected_fails_the_whole_projection() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let held = rootfs();
+        let held = whole_tree();
         let root = held.path();
         // Readable but not searchable: `readdir` still lists the names and
         // every `stat` beneath it is refused.
@@ -783,7 +783,7 @@ mod tests {
     /// tree has been read, before the helper binds anything.
     #[test]
     fn a_scope_beneath_a_whole_tree_projected_directory_is_refused_where_the_tree_is_read() {
-        let held = rootfs();
+        let held = whole_tree();
         let nested = |node: &str| {
             spec(held.path()).granting(vec![ScopeGrant::new(
                 ViewPath::new(node).unwrap(),
@@ -820,7 +820,7 @@ mod tests {
     /// pair is refused rather than discovered as an `EROFS`.
     #[test]
     fn a_projection_beneath_a_whole_tree_projected_directory_is_refused() {
-        let held = rootfs();
+        let held = whole_tree();
         let root = held.path();
         let stacked = SandboxSpec::new(
             PathBuf::from("/engine/sandbox"),
@@ -879,7 +879,7 @@ mod tests {
     /// projected as though it were an ordinary file.
     #[test]
     fn a_special_file_at_the_top_level_is_refused_rather_than_projected_as_a_file() {
-        let held = rootfs();
+        let held = whole_tree();
         let root = held.path();
         let pipe = root.join("pipe");
         fifo(&pipe);
@@ -917,7 +917,7 @@ mod tests {
     /// directory is accepted.
     #[test]
     fn a_special_file_nested_inside_a_projected_directory_is_refused() {
-        let held = rootfs();
+        let held = whole_tree();
         let root = held.path();
         fs::create_dir(root.join("usr").join("share")).unwrap();
         let pipe = root.join("usr").join("share").join("pipe");
@@ -955,7 +955,7 @@ mod tests {
     fn a_subtree_that_cannot_be_listed_fails_the_whole_projection() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let held = rootfs();
+        let held = whole_tree();
         let root = held.path();
         let closed = root.join("usr").join("private");
         fs::create_dir(&closed).unwrap();

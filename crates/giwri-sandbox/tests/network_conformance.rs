@@ -78,8 +78,12 @@
 //! two that need a real sandbox ask [`kernel_sandbox`] first and skip with a
 //! printed reason, exactly as `tests/kernel_isolation.rs` does. The skip helper
 //! is restated rather than shared because an integration test is its own
-//! binary and the two files have no other common ground; both remain readable
-//! alone.
+//! binary and restating a four-line probe keeps this file readable alone. What
+//! the two files do share is `tests/support/store_realization.rs`, and that
+//! module's own documentation says why the trade goes the other way there: a
+//! store-shaped realization is a physical construction that has to match Nix's
+//! shape in both suites, and two spellings of it could drift apart while both
+//! suites still passed.
 //!
 //! Run with `--nocapture` to see which cases skipped and why.
 #![cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
@@ -102,6 +106,18 @@ use std::time::Duration;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
+
+// The store-shaped realization N4's laws are measured over, shared with
+// `tests/kernel_isolation.rs` because it is a physical construction that has
+// to match Nix's shape in both suites or neither measurement means anything.
+// Declared with `#[path]` because an integration test is its own crate root
+// and `tests/support/` is not a test binary of its own.
+#[path = "support/store_realization.rs"]
+mod store_realization;
+
+use store_realization::{
+    C_LIBRARY_MEMBER, StoreClosure, dynamic_dependencies, member_at, reproduce,
+};
 
 /// The helper this test binary was built alongside, which is the artifact under
 /// test.
@@ -744,39 +760,9 @@ impl Realization {
 /// makes an ordinary TLS client find it without being told to.
 const TRUST_FILE: &str = "ca-certificates.crt";
 
-/// The absolute paths `program` is dynamically linked against, or `None` when
-/// this host cannot answer.
-fn dynamic_dependencies(program: &Path) -> Option<Vec<PathBuf>> {
-    let output = std::process::Command::new("ldd")
-        .arg(program)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut paths = Vec::new();
-    for line in text.lines() {
-        let candidate = line.rsplit(" => ").next().unwrap_or(line);
-        let candidate = candidate.split(" (").next().unwrap_or(candidate).trim();
-        let path = Path::new(candidate);
-        if path.is_absolute() && path.is_file() {
-            paths.push(path.to_path_buf());
-        }
-    }
-    (!paths.is_empty()).then_some(paths)
-}
-
-/// Reproduces one host file inside the realization at `target`, with its mode,
-/// because a loader that is not executable is not a loader.
+/// Reproduces one host file inside the realization at `target`.
 fn copy_into(root: &Path, held: &Path, target: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let destination = root.join(target.strip_prefix("/").unwrap_or(target));
-    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
-    std::fs::copy(held, &destination).unwrap();
-    let mode = std::fs::metadata(held).unwrap().permissions().mode();
-    std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(mode)).unwrap();
+    reproduce(held, &root.join(target.strip_prefix("/").unwrap_or(target)));
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,20 +1017,12 @@ fn denied_networking_cannot_reach_the_endpoint_granted_networking_reached() {
 /// anchor. Named the way Nix names outputs, because the point of the specimen
 /// is that these are the *native absolute paths* the projection binds at.
 const STORE_ENVIRONMENT: &str = "5v1k9c3n7q2w8e4r-giwri-network-env-1.0";
-const STORE_C_LIBRARY: &str = "b1m9x2c4v7z0a8d5-c-library-2.40";
 const STORE_TRUST: &str = "c7t2y9u4i1o6p3a8-ca-certificates-3.101";
 
 /// Where the trust member keeps its anchor, inside the member. It is not
 /// `/etc/ssl/certs`: a store-shaped realization has no `/etc` to put one in,
 /// which is exactly why the environment below has to name the file.
 const STORE_TRUST_PATH: &str = "etc/ssl/certs/ca-certificates.crt";
-
-/// Where a store member is seen inside the sandbox: its own absolute store
-/// path, unchanged, as `crates/giwri-sandbox/tests/kernel_isolation.rs` binds
-/// N3's closure.
-fn store_member_at(member: &str) -> PathBuf {
-    Path::new("/nix/store").join(member)
-}
 
 /// A Nix-shaped realization of the conformance workload: a closure of three
 /// store members and nothing else at all — no root filesystem, no `/etc`, and
@@ -1068,122 +1046,68 @@ fn store_member_at(member: &str) -> PathBuf {
 /// resolver state  nothing                      a closure has no /etc to hold one
 /// ```
 struct StoreRealization {
-    store: tempfile::TempDir,
+    closure: StoreClosure,
     /// The workload's own file name, which is what `<output>/bin` holds.
     workload: String,
-    /// The loader's file name inside the C library member's `lib`.
-    loader: String,
 }
 
 impl StoreRealization {
     /// The realization, or `None` with a printed reason when this host cannot
     /// say what its own binaries are linked against.
     fn assemble(case: &str, ca_pem: &str) -> Option<Self> {
-        let held = tempfile::tempdir().unwrap();
-        let store = held.path();
         let workload = std::env::current_exe().unwrap();
-        let Some(dependencies) = dynamic_dependencies(&workload) else {
-            println!(
-                "SKIPPED {case}: this host's ldd could not report what the conformance workload \
-                 is linked against, so there is no closure to assemble one from"
-            );
-            return None;
-        };
-        let Some(loader) = dependencies
-            .iter()
-            .filter_map(|path| path.file_name()?.to_str())
-            .find(|name| name.starts_with("ld-"))
-            .map(str::to_owned)
-        else {
-            println!(
-                "SKIPPED {case}: this host's workload names no ld-* loader, so no store member \
-                 can be made to hold one"
-            );
-            return None;
-        };
-
-        let workload_name = workload.file_name().unwrap().to_string_lossy().into_owned();
-        // Relative to the store this executor holds, which is where the
-        // members physically are; `store_member_at` is where they are *seen*,
-        // and the two are deliberately different paths.
-        copy_into(
-            store,
-            &workload,
-            &Path::new("/")
-                .join(STORE_ENVIRONMENT)
-                .join("bin")
-                .join(&workload_name),
+        // Placed relative to the store this executor holds, which is where the
+        // members physically are; `member_at` is where they are *seen*, and the
+        // two are deliberately different paths.
+        let closure = StoreClosure::assembled(case, &workload)?;
+        closure.place(&Path::new(STORE_ENVIRONMENT).join("bin"), &workload);
+        closure.write(
+            &Path::new(STORE_TRUST).join(STORE_TRUST_PATH),
+            ca_pem.as_bytes(),
         );
-        for dependency in &dependencies {
-            copy_into(
-                store,
-                dependency,
-                &Path::new("/")
-                    .join(STORE_C_LIBRARY)
-                    .join("lib")
-                    .join(dependency.file_name().unwrap()),
-            );
-        }
-        std::fs::write(
-            {
-                let anchor = store.join(STORE_TRUST).join(STORE_TRUST_PATH);
-                std::fs::create_dir_all(anchor.parent().unwrap()).unwrap();
-                anchor
-            },
-            ca_pem,
-        )
-        .unwrap();
 
         Some(Self {
-            store: held,
-            workload: workload_name,
-            loader,
+            closure,
+            workload: workload.file_name().unwrap().to_string_lossy().into_owned(),
         })
     }
 
     /// Where this executor holds the store.
     fn held(&self) -> &Path {
-        self.store.path()
+        self.closure.held()
     }
 
     /// The stated closure, projected read-only member by member. The store
     /// directory itself is never among them.
     fn projections(&self) -> Vec<RuntimeProjection> {
-        [STORE_ENVIRONMENT, STORE_C_LIBRARY, STORE_TRUST]
-            .into_iter()
-            .map(|member| RuntimeProjection::new(self.held().join(member), store_member_at(member)))
-            .collect()
+        self.closure
+            .projections(&[STORE_ENVIRONMENT, C_LIBRARY_MEMBER, STORE_TRUST])
     }
 
     /// The absolute path the executable environment's `bin` has, which is what
     /// `giwri_exec`'s Nix realization contributes to `PATH`.
     fn executables() -> PathBuf {
-        store_member_at(STORE_ENVIRONMENT).join("bin")
+        member_at(STORE_ENVIRONMENT).join("bin")
     }
 
     /// The anchor's path inside the projected closure.
     fn anchor() -> PathBuf {
-        store_member_at(STORE_TRUST).join(STORE_TRUST_PATH)
+        member_at(STORE_TRUST).join(STORE_TRUST_PATH)
     }
 
     /// The command that starts the payload: one member's loader, told to find
     /// its libraries in that member, running the executable environment's own
     /// workload in its role.
     fn command(&self) -> Vec<String> {
-        let lib = store_member_at(STORE_C_LIBRARY).join("lib");
-        vec![
-            lib.join(&self.loader).display().to_string(),
-            "--library-path".to_owned(),
-            lib.display().to_string(),
-            Self::executables()
-                .join(&self.workload)
-                .display()
-                .to_string(),
-            "--exact".to_owned(),
-            "--nocapture".to_owned(),
-            "--test-threads=1".to_owned(),
-            "the_payload_role_runs_the_workload_when_a_harness_directs_it".to_owned(),
-        ]
+        self.closure.command(
+            &Self::executables().join(&self.workload),
+            &[
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+                "the_payload_role_runs_the_workload_when_a_harness_directs_it",
+            ],
+        )
     }
 
     /// The whole non-secret environment such a payload is told: the provider's
@@ -1254,7 +1178,7 @@ fn the_store_shaped_fixture_realization_is_a_closure_and_not_a_root_filesystem()
     members.sort();
     assert_eq!(
         members,
-        [STORE_ENVIRONMENT, STORE_C_LIBRARY, STORE_TRUST],
+        [STORE_ENVIRONMENT, C_LIBRARY_MEMBER, STORE_TRUST],
         "the realization is three store members, and there is no root filesystem \
          anywhere in it: {members:?}"
     );
@@ -1274,7 +1198,7 @@ fn the_store_shaped_fixture_realization_is_a_closure_and_not_a_root_filesystem()
     for dependency in dynamic_dependencies(&workload).unwrap() {
         assert!(
             store
-                .join(STORE_C_LIBRARY)
+                .join(C_LIBRARY_MEMBER)
                 .join("lib")
                 .join(dependency.file_name().unwrap())
                 .is_file(),
