@@ -76,10 +76,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::os::unix::fs::PermissionsExt as _;
 
 /// Where verified blobs live beneath the cache root.
-const BLOBS: &str = "blobs";
+pub(crate) const BLOBS: &str = "blobs";
 
 /// Where materialized root filesystems live beneath the cache root.
-const ROOTS: &str = "roots";
+pub(crate) const ROOTS: &str = "roots";
 
 /// The infix marking an entry as the residue of a transfer that had not
 /// finished. What follows it is `<pid>.<sequence>`: the writing process, and
@@ -323,7 +323,18 @@ fn is_directory_itself(path: &Path) -> bool {
 
 /// The digest as one path component: `sha256:0f…` becomes `sha256-0f…`.
 fn flattened(digest: &OciDigest) -> String {
-    digest.as_str().replace(':', "-")
+    flattened_name(digest.as_str())
+}
+
+/// The same flattening, over a digest this module did not construct.
+///
+/// A reclamation sweep compares a recorded realization identity against a
+/// directory name here, and it must flatten the identity rather than
+/// un-flatten the name: the flattening is not injective in the direction that
+/// would matter, and inventing an inverse would let a crafted name be read as
+/// a digest. This is the one spelling of the forward direction.
+pub(crate) fn flattened_name(digest: &str) -> String {
+    digest.replace(':', "-")
 }
 
 /// A temporary name beside `published` that no other write anywhere is using.
@@ -336,13 +347,22 @@ fn partial_beside(published: &Path) -> PathBuf {
     published.with_file_name(name)
 }
 
+/// Whether `name` names an unfinished transfer at all, finished or abandoned.
+///
+/// The reclamation sweep asks this before [`is_dead_residue`], because a
+/// `.partial.` entry is provider hygiene either way and is never an entry this
+/// engine's operator-invoked reclamation removes.
+pub(crate) fn is_partial(name: &str) -> bool {
+    name.contains(PARTIAL)
+}
+
 /// Whether `name` is `.partial.` residue whose writing process is gone.
 ///
 /// Residue that names a live process is a transfer in progress in another
 /// GIWRI process sharing this root, and is not residue at all yet. Residue
 /// whose name cannot say which process wrote it predates this naming and is
 /// nobody's.
-fn is_dead_residue(name: &str) -> bool {
+pub(crate) fn is_dead_residue(name: &str) -> bool {
     let Some((_, suffix)) = name.split_once(PARTIAL) else {
         return false;
     };

@@ -269,14 +269,14 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
   case is invalidated.
 
 ### Phase 3 — tests first (red), Nix
-- [ ] Output pinned by several links held while any is fresh/possibly live; releasable when all eligible; apply removes the group together; durable results untouched; next Waking re-realizes and re-roots via the production path.
-- [ ] Rival results for one operation: union semantics — either rival's fresh Waking holds the link; with all rivals' evidence idle it releases. Unauthorized-result Wakings hold but never age toward release.
-- [ ] Waking-without-result ⇒ `held: possibly live` regardless of age; the resolve→admit window protected by the resolution's fresh timestamp (its own test); zero-Waking resolutions age by their own timestamp; dangling links release once idle; readlink/record disagreement, non-symlink entries, undecodable evidence, absurd timestamps, recordless links ⇒ held and reported.
-- [ ] Apply recomputes under the exclusive handle (a Waking admitted between plan and apply keeps its content); rename-then-delete leaves convergent state under an injected removal failure; double-apply idempotent; sweep fenced to `nix-held-roots/`; `--idle-days 0` refused; two GraphInstances in one project pinning one output are both seen.
+- [x] Output pinned by several links held while any is fresh/possibly live; releasable when all eligible; apply removes the group together; durable results untouched; next Waking re-realizes and re-roots via the production path.
+- [x] Rival results for one operation: union semantics — either rival's fresh Waking holds the link; with all rivals' evidence idle it releases. Unauthorized-result Wakings hold but never age toward release.
+- [x] Waking-without-result ⇒ `held: possibly live` regardless of age; the resolve→admit window protected by the resolution's fresh timestamp (its own test); zero-Waking resolutions age by their own timestamp; dangling links release once idle; readlink/record disagreement, non-symlink entries, undecodable evidence, absurd timestamps, recordless links ⇒ held and reported.
+- [x] Apply recomputes under the exclusive handle (a Waking admitted between plan and apply keeps its content); rename-then-delete leaves convergent state under an injected removal failure; double-apply idempotent; sweep fenced to `nix-held-roots/`; `--idle-days 0` refused; two GraphInstances in one project pinning one output are both seen.
 
 ### Phase 4 — tests first (red), OCI
-- [ ] `roots/<M>` shared by several results held while any holder is fresh/possibly live; eligible when all are; `blobs/` untouched; re-materialization and the blobs-absent re-pull work after release; registry-gone refuses truthfully; class-gate keeps Nix identities out of the comparison.
-- [ ] `.partial.` entries live via the reused residue predicate; plan form performs no destructive open sweep (test observes residue untouched); reconstruction-class annotation for both spellings; sweep fenced to `roots/`.
+- [x] `roots/<M>` shared by several results held while any holder is fresh/possibly live; eligible when all are; `blobs/` untouched; re-materialization and the blobs-absent re-pull work after release; registry-gone refuses truthfully; class-gate keeps Nix identities out of the comparison.
+- [x] `.partial.` entries live via the reused residue predicate; plan form performs no destructive open sweep (test observes residue untouched); reconstruction-class annotation for both spellings; sweep fenced to `roots/`.
 
 ### Phase 5 — implementation
 - [ ] The public `giwri-exec` API of §1.5, the two sweeps, the verb, envelopes and error codes — to green, exactly as the tests state.

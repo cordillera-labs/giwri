@@ -399,6 +399,18 @@ impl Waking {
         self.coordinates
     }
 
+    /// When this attempt was authorized, as the recording executor's wall
+    /// clock read it.
+    ///
+    /// Read by `crate::runtime_cache_reclamation` as the newest evidence that
+    /// a provider realization was still being used. It is advisory selection
+    /// input inside an explicit operator invocation, never a control input:
+    /// nothing about execution, replay, or ordering consults it.
+    #[must_use]
+    pub const fn authorized_at(&self) -> ObservationTimestamp {
+        self.authorized_at
+    }
+
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {

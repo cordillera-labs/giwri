@@ -236,6 +236,10 @@ mod hermetic_resolution;
 mod hermetic_store_resolution;
 #[cfg(target_os = "linux")]
 mod hermetic_store_tooling;
+// Operator-invoked release of provider cache residency. It reads both
+// adapters' engine-private layouts, so it is gated exactly as they are.
+#[cfg(target_os = "linux")]
+mod runtime_cache_reclamation;
 #[cfg(target_os = "linux")]
 mod waking;
 
@@ -328,7 +332,7 @@ pub use input_resolution::{
 };
 pub use instance_recovery::{
     ActivationFrontier, ExecutionFrontier, FrontierState, RecoveryFailure, ResumedContinuation,
-    reconstruct, recorded_family,
+    TolerantFamily, reconstruct, recorded_family, tolerantly_recorded_family, unreported_wakings,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use process_environment::{
@@ -351,8 +355,19 @@ pub use runtime_realization::{
 pub use runtime_resolution::{
     HeldRuntimes, ObtainedRuntime, ProviderOperation, ProviderOperationState,
     ProviderRecoveryError, ResolutionOutcome, ResolutionRequest, RuntimeAcquisition,
-    RuntimeResolution, RuntimeResolutionError, RuntimeResolutionResult, provider_operations,
-    record_runtime_resolution, record_runtime_resolution_result, resolve_runtime,
+    ProviderSurvey, RuntimeResolution, RuntimeResolutionError, RuntimeResolutionResult,
+    SurveyedOperation, SurveyedResult, provider_operations, record_runtime_resolution,
+    record_runtime_resolution_result, resolve_runtime, survey_provider_operations,
+};
+
+#[cfg(target_os = "linux")]
+pub use runtime_cache_reclamation::{
+    Disposition as ReclamationDisposition, EVIDENCE_UNDECODABLE, GROUP_INCOMPLETE,
+    HoldReason, IDENTITY_DISAGREEMENT, IN_FLIGHT_WORKSPACE, IdleThreshold, NIX_PROVIDER,
+    NO_RECORD, NOT_IDLE, OCI_PROVIDER, REMOVAL_REFUSED, ReclamationEntry, ReclamationError,
+    ReclamationForm, ReclamationRefusal, ReclamationReport, Reconstruction, StagedReclamation,
+    TIMESTAMP_UNUSABLE, UNEXPECTED_ENTRY, WAKING_UNREPORTED, plan_reclamation,
+    provider_cache_root, stage_reclamation,
 };
 
 pub use projection::{

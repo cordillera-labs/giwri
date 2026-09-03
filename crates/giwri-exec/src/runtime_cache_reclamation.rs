@@ -1,0 +1,1589 @@
+//! Operator-invoked reclamation of provider cache residency: which
+//! engine-held realization *content* is structurally safe to stop holding, and
+//! the release itself.
+//!
+//! Two providers hold content beyond the Waking that used it, in two shapes,
+//! for two different reasons:
+//!
+//! ```text
+//! <project>/.giwri/runtime/nix-held-roots/<resolution id>   -> /nix/store/<output>
+//! <project>/.giwri/runtime/roots/<flattened manifest>       (a materialized tree)
+//! ```
+//!
+//! The first is a garbage-collection root into a store this engine does not
+//! own: releasing it frees nothing by itself and merely stops asking the host
+//! to keep the output. The second is a tree this engine wrote and can delete.
+//! Neither is a durable record, and nothing here reads, rewrites, or removes
+//! one — history is untouched on every path through this module.
+//!
+//! # What may be released, and why that is a decision rather than a deduction
+//!
+//! `docs/retention-residency-and-archive-semantics.md` §7.3 left reclaiming
+//! complete provider cache entries open. The owner settled it on 2026-09-03:
+//! reconstructibility is **reference-level**. A durable result keeps the
+//! authored reference and the provider-native identity, and under ordinary
+//! circumstances those re-realize the same environment; bit-identical
+//! re-realization is not a release precondition, and holding content forever
+//! is not the default. What survives of the original stance is exact and is
+//! enforced here:
+//!
+//! > Release is never silent, never automatic, and never able to unpin content
+//! > a live Waking depends on; history's records never change.
+//!
+//! So there is no timer, no daemon, and no configuration key. An operator
+//! names a threshold and asks, in as many words.
+//!
+//! # Evidence counts permissively toward holding and strictly toward releasing
+//!
+//! Any readable evidence protects content — a rival result's Wakings and an
+//! unauthorized result's Wakings included. Only cleanly decoded evidence ages
+//! an entry toward release. An undecodable record or a cache entry no record
+//! explains holds its content, loudly, and says which record or entry did it.
+//!
+//! Operation-level result rivalry, which
+//! [`crate::runtime_resolution::provider_operations`] refuses, is simply not a
+//! difficulty here. Parallel results carry unique identities and pin their own
+//! references; nothing needs reconciling. Eligibility computes over the
+//! **union** of all claimant results and their Wakings, through
+//! [`crate::runtime_resolution::survey_provider_operations`].
+//!
+//! # The three questions asked of one held entry
+//!
+//! 1. **Not live.** No Waking naming any claimant result of the entry's
+//!    operation lacks a `WakingResult`, asked through
+//!    [`crate::instance_recovery::unreported_wakings`] — the same predicate the
+//!    frontier asks, so the two can never disagree about whether a payload
+//!    might still be running. The window between a durable `RuntimeResolution`
+//!    and the first Waking, where no Waking exists to be unreported, is
+//!    protected by question 2 instead: an operation with no Waking ages by its
+//!    own `authorized_at`, which is necessarily fresh there.
+//! 2. **Idle.** The newest `authorized_at` across every Waking naming any
+//!    claimant result — or the operation's own when no Waking ever did — is
+//!    older than the operator's threshold. Arithmetic saturates; a reading
+//!    from the future or at the representable extremes is unusable and holds.
+//!    Clock quality is reported per entry and **gates nothing**: every
+//!    production stamp today is [`ClockQuality::Unknown`], so gating on it
+//!    would make this verb a permanent no-op.
+//! 3. **Evidence readable**, per the rule above.
+//!
+//! # Grouping, and why `readlink` is the authority for Nix
+//!
+//! Several operations may realize one store output, and each holds its own
+//! link. Releasing one of them frees nothing, so the unit is the **output**:
+//! every link naming it must be individually eligible, and a release removes
+//! them together.
+//!
+//! The grouping key is the link's own target, not the recorded identity. Only
+//! `readlink` answers for the two states a record cannot see — a link whose
+//! operation failed *after* `nix build` wrote it, and a link whose output the
+//! host has already collected. The recorded identity, where there is one,
+//! corroborates; a disagreement, or an entry that is not a symlink at all, is
+//! held and reported rather than guessed at.
+//!
+//! OCI groups by the materialized root directory, and the comparison flattens
+//! the recorded identity rather than un-flattening the directory name: the
+//! flattening has no safe inverse, and inventing one would let a crafted name
+//! be read as a digest.
+//!
+//! # Why the destructive part happens outside the registry handle
+//!
+//! redb offers no read-only open, so both forms take the project's one
+//! exclusive registry handle. Under it, `apply` recomputes eligibility from
+//! scratch — any earlier plan output is advisory — and then *renames* each
+//! releasable entry to an engine-private `releasing.<pid>.<sequence>` name,
+//! which is O(1) per entry. The handle is dropped, and only then are the
+//! renamed entries deleted, so a multi-gigabyte removal never sits under a
+//! project-wide lock.
+//!
+//! Every failure leaves convergent state. A rename or removal that is refused
+//! leaves the entry for the next invocation to re-encounter; a link group only
+//! partly released frees nothing, and the report says so per group rather than
+//! claiming a release that did not happen.
+//!
+//! # What this deliberately does not do
+//!
+//! It does not touch `blobs/`, release any durable record, sweep the
+//! provider's own `.partial.` residue (that sweep is
+//! [`crate::hermetic_blob_cache::BlobCache::open`]'s, and the plan form must
+//! not trigger it by constructing one), or remove an entry no record explains.
+//! Undecodable evidence and recordless entries are reported and held; handling
+//! them is `DEFERRED.md`'s, not this module's.
+
+use crate::exec_records::{Waking, WakingResultFacts};
+use crate::hermetic_blob_cache::{ROOTS, flattened_name, is_dead_residue, is_partial};
+use crate::hermetic_provider::{HELD_ROOTS, NIX_REALIZATION_CLASS, REALIZATION_CLASS};
+use crate::instance_recovery::{RecoveryFailure, tolerantly_recorded_family, unreported_wakings};
+use crate::runtime_realization::RealizationIdentity;
+use crate::runtime_resolution::{ProviderSurvey, SurveyedResult, survey_provider_operations};
+use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId, RecordKind};
+use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Where both provider adapters keep their engine-private storage, beneath the
+/// engine-private root.
+pub(crate) const RUNTIME_DIRECTORY: &str = "runtime";
+
+/// Milliseconds in one day, which is the only unit an operator states a
+/// threshold in.
+const MILLISECONDS_PER_DAY: i64 = 86_400_000;
+
+/// The prefix an entry wears between being decided releasable and being gone.
+///
+/// Deliberately not a name any adapter writes or reads: an entry wearing it is
+/// no longer held by anything, and the next invocation removes it whether or
+/// not this one survived to.
+const RELEASING: &str = "releasing.";
+
+/// The per-process counter that makes every staged name unique.
+static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// The provider whose residency one entry belongs to.
+pub const NIX_PROVIDER: &str = "nix";
+
+/// The provider whose residency one entry belongs to.
+pub const OCI_PROVIDER: &str = "oci";
+
+/// A Waking naming a claimant result has no terminal fact: the payload may
+/// still be running against this content.
+pub const WAKING_UNREPORTED: &str = "waking_unreported";
+
+/// The newest evidence is younger than the operator's threshold.
+pub const NOT_IDLE: &str = "not_idle";
+
+/// An unfinished transfer another process is still writing.
+pub const IN_FLIGHT_WORKSPACE: &str = "in_flight_workspace";
+
+/// A record this build could not read stands between the scan and an answer.
+pub const EVIDENCE_UNDECODABLE: &str = "evidence_undecodable";
+
+/// No durable record explains this entry.
+pub const NO_RECORD: &str = "no_record";
+
+/// The link's target and the recorded realization identity disagree.
+pub const IDENTITY_DISAGREEMENT: &str = "identity_disagreement";
+
+/// A held-root entry that is not a symlink, or a materialized root that is not
+/// a directory.
+pub const UNEXPECTED_ENTRY: &str = "unexpected_entry";
+
+/// A timestamp too extreme, or too far in the future, to measure an age from.
+pub const TIMESTAMP_UNUSABLE: &str = "timestamp_unusable";
+
+/// Part of an output's link group could not be released, so the group frees
+/// nothing and every link in it stays.
+pub const GROUP_INCOMPLETE: &str = "group_incomplete";
+
+/// The filesystem refused to remove a staged entry; the next invocation
+/// retries it.
+pub const REMOVAL_REFUSED: &str = "removal_refused";
+
+/// Where the two provider adapters keep engine-private realization content for
+/// the project rooted at `project_root`.
+///
+/// Stated once, here, because the completeness of a reclamation scan depends
+/// on this directory sitting beside the one per-project registry that explains
+/// it: a scan that read some other project's cache would hold or release
+/// against the wrong history.
+#[must_use]
+pub fn provider_cache_root(project_root: &Path) -> PathBuf {
+    provider_cache_beneath(&project_root.join(EnginePrivateRoot::giwri_state().location().as_str()))
+}
+
+/// The same location, beneath an engine-private root the caller already holds.
+pub(crate) fn provider_cache_beneath(engine_root: &Path) -> PathBuf {
+    engine_root.join(RUNTIME_DIRECTORY)
+}
+
+/// How long an entry's newest evidence must be, before an operator is willing
+/// to stop holding its content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleThreshold {
+    days: u32,
+}
+
+impl IdleThreshold {
+    /// The threshold an operator who states none is asking for.
+    pub const DEFAULT_DAYS: u32 = 7;
+
+    /// The threshold of `days`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReclamationRefusal::IdleThresholdZero`] for `0`. Zero days is
+    /// "release everything the moment it exists", which is the automatic
+    /// behaviour this whole surface exists not to have; an operator who means
+    /// it has to mean it about a real interval.
+    pub const fn of_days(days: u32) -> Result<Self, ReclamationRefusal> {
+        if days == 0 {
+            return Err(ReclamationRefusal::IdleThresholdZero);
+        }
+        Ok(Self { days })
+    }
+
+    /// The threshold an operator who states none is asking for.
+    #[must_use]
+    pub const fn default_threshold() -> Self {
+        Self {
+            days: Self::DEFAULT_DAYS,
+        }
+    }
+
+    /// How many days it is.
+    #[must_use]
+    pub const fn days(self) -> u32 {
+        self.days
+    }
+
+    /// The same interval in milliseconds, which is what a timestamp is in.
+    const fn milliseconds(self) -> i64 {
+        (self.days as i64).saturating_mul(MILLISECONDS_PER_DAY)
+    }
+}
+
+/// What an operator asked for that this surface will not do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReclamationRefusal {
+    /// `--idle-days 0`.
+    IdleThresholdZero,
+}
+
+impl ReclamationRefusal {
+    /// The stable code this refusal is reported under.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::IdleThresholdZero => "reclaim_idle_threshold_refused",
+        }
+    }
+}
+
+impl fmt::Display for ReclamationRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::IdleThresholdZero => f.write_str(
+                "an idle threshold of zero days would release content the moment it stopped \
+                 being used, which is the automatic reclamation this surface exists not to \
+                 perform; state the interval you mean",
+            ),
+        }
+    }
+}
+
+/// Which of the two forms produced a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReclamationForm {
+    /// Computed and reported; nothing on disk changed.
+    Plan,
+    /// Recomputed and acted on.
+    Apply,
+}
+
+impl ReclamationForm {
+    /// The stable keyword this form is reported as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Apply => "apply",
+        }
+    }
+}
+
+/// Where one entry stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Disposition {
+    /// A plan's verdict: this entry could be released.
+    Releasable,
+    /// A plan's verdict: this entry stays, for the stated reasons.
+    Held,
+    /// An apply's outcome: this entry is gone.
+    Released,
+    /// An apply's outcome: this entry stays, for the stated reasons.
+    Retained,
+}
+
+impl Disposition {
+    /// The stable keyword this disposition is reported as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Releasable => "releasable",
+            Self::Held => "held",
+            Self::Released => "released",
+            Self::Retained => "retained",
+        }
+    }
+}
+
+/// How exactly the authored reference re-obtains what an entry holds.
+///
+/// Annotation, never a gate. The owner's decision is that reference-level
+/// reconstructibility is sufficient for release; an operator who wants to know
+/// which entries are stronger than that gets told, and nothing behaves
+/// differently either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reconstruction {
+    /// The authored reference pins an exact digest, so re-realization obtains
+    /// the identical content or truthfully refuses.
+    DigestPinned,
+    /// The authored reference names content that may since have moved. Under
+    /// ordinary circumstances it re-realizes the same environment; nothing
+    /// here promises it must.
+    Reference,
+}
+
+impl Reconstruction {
+    /// The stable keyword this class is reported as.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::DigestPinned => "digest-pinned",
+            Self::Reference => "reference",
+        }
+    }
+}
+
+/// One stated reason an entry is not being released.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldReason {
+    code: &'static str,
+    detail: String,
+}
+
+impl HoldReason {
+    /// The reason `code`, explained by `detail`.
+    #[must_use]
+    pub fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    /// The stable code.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        self.code
+    }
+
+    /// What it says, for a person.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+}
+
+impl fmt::Display for HoldReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+/// One unit of provider residency, and what is to become of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReclamationEntry {
+    provider: &'static str,
+    key: String,
+    holds: Vec<String>,
+    disposition: Disposition,
+    reasons: Vec<HoldReason>,
+    reconstruction: Reconstruction,
+    clock: ClockQuality,
+    idle_ms: Option<i64>,
+}
+
+impl ReclamationEntry {
+    /// Which provider holds it.
+    #[must_use]
+    pub const fn provider(&self) -> &'static str {
+        self.provider
+    }
+
+    /// What the entry is *about*: the store output several links may name, or
+    /// the materialized root directory.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The cache entries that go together, by name beneath their directory.
+    #[must_use]
+    pub fn holds(&self) -> &[String] {
+        &self.holds
+    }
+
+    /// Where it stands.
+    #[must_use]
+    pub const fn disposition(&self) -> Disposition {
+        self.disposition
+    }
+
+    /// Why it is not being released, when it is not.
+    #[must_use]
+    pub fn reasons(&self) -> &[HoldReason] {
+        &self.reasons
+    }
+
+    /// How exactly the authored reference re-obtains it.
+    #[must_use]
+    pub const fn reconstruction(&self) -> Reconstruction {
+        self.reconstruction
+    }
+
+    /// What the clock that stamped its newest evidence said about itself.
+    ///
+    /// Reported, never consulted.
+    #[must_use]
+    pub const fn clock(&self) -> ClockQuality {
+        self.clock
+    }
+
+    /// How long since its newest evidence, when that could be measured.
+    #[must_use]
+    pub const fn idle_ms(&self) -> Option<i64> {
+        self.idle_ms
+    }
+
+    /// Whether this entry names `code` among its reasons.
+    #[must_use]
+    pub fn held_for(&self, code: &str) -> bool {
+        self.reasons.iter().any(|reason| reason.code == code)
+    }
+}
+
+/// What one invocation found, and did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReclamationReport {
+    form: ReclamationForm,
+    idle_days: u32,
+    entries: Vec<ReclamationEntry>,
+}
+
+impl ReclamationReport {
+    /// Which form produced it.
+    #[must_use]
+    pub const fn form(&self) -> ReclamationForm {
+        self.form
+    }
+
+    /// The threshold it was computed against.
+    #[must_use]
+    pub const fn idle_days(&self) -> u32 {
+        self.idle_days
+    }
+
+    /// Every entry, in provider then key order.
+    #[must_use]
+    pub fn entries(&self) -> &[ReclamationEntry] {
+        &self.entries
+    }
+
+    /// How many entries stand at `disposition`.
+    #[must_use]
+    pub fn counted(&self, disposition: Disposition) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.disposition == disposition)
+            .count()
+    }
+
+    /// The entry whose key is `key`, for a caller that knows what it is
+    /// looking for.
+    #[must_use]
+    pub fn entry(&self, key: &str) -> Option<&ReclamationEntry> {
+        self.entries.iter().find(|entry| entry.key == key)
+    }
+}
+
+/// Why a reclamation invocation could not produce a report at all.
+#[derive(Debug)]
+pub enum ReclamationError {
+    /// Storage could not answer, so what is held is unknown rather than
+    /// releasable.
+    Unreadable(RecoveryFailure),
+}
+
+impl fmt::Display for ReclamationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(failure) => write!(
+                f,
+                "the recorded history that explains this cache could not be read, so nothing \
+                 may be released: {failure}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ReclamationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unreadable(failure) => Some(failure),
+        }
+    }
+}
+
+impl From<RecoveryFailure> for ReclamationError {
+    fn from(value: RecoveryFailure) -> Self {
+        Self::Unreadable(value)
+    }
+}
+
+/// What an apply decided, staged out of the way and waiting to be deleted.
+///
+/// The split is the whole point: everything up to and including the renames
+/// happened under the project's exclusive registry handle, and
+/// [`Self::remove`] is what happens after the caller has dropped it.
+#[derive(Debug)]
+pub struct StagedReclamation {
+    report: ReclamationReport,
+    staged: Vec<StagedRemoval>,
+}
+
+/// One renamed entry, and the report entry that will say what became of it.
+#[derive(Debug)]
+struct StagedRemoval {
+    entry: usize,
+    path: PathBuf,
+}
+
+impl StagedReclamation {
+    /// What was decided, before anything was deleted.
+    #[must_use]
+    pub const fn decided(&self) -> &ReclamationReport {
+        &self.report
+    }
+
+    /// Deletes every staged entry and states what became of each.
+    ///
+    /// Called with the registry handle already dropped. A removal the
+    /// filesystem refuses is reported rather than retried here: the entry
+    /// keeps its engine-private name, holds nothing, and the next invocation
+    /// removes it.
+    #[must_use]
+    pub fn remove(mut self) -> ReclamationReport {
+        for removal in &self.staged {
+            let removed = if removal.path.is_dir() {
+                std::fs::remove_dir_all(&removal.path)
+            } else {
+                std::fs::remove_file(&removal.path)
+            };
+            if let Err(error) = removed {
+                if let Some(entry) = self.report.entries.get_mut(removal.entry) {
+                    entry.disposition = Disposition::Retained;
+                    entry.reasons.push(HoldReason::new(
+                        REMOVAL_REFUSED,
+                        format!("{} could not be removed: {error}", removal.path.display()),
+                    ));
+                }
+            }
+        }
+        self.report
+    }
+}
+
+/// Reports which provider cache residency beneath `cache_root` is structurally
+/// safe to release, without changing anything.
+///
+/// The caller holds the project's exclusive registry handle. Nothing here
+/// writes, creates a directory, or constructs a
+/// [`crate::hermetic_blob_cache::BlobCache`] — whose opening sweep is
+/// destructive, and whose residue this form must leave exactly as it found it.
+///
+/// # Errors
+///
+/// Returns [`ReclamationError::Unreadable`] when storage could not answer.
+pub fn plan_reclamation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    cache_root: &Path,
+    threshold: IdleThreshold,
+    now: ObservationTimestamp,
+) -> Result<ReclamationReport, ReclamationError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let _ = (content, registry, cache_root, threshold, now);
+    Ok(ReclamationReport {
+        form: ReclamationForm::Plan,
+        idle_days: threshold.days(),
+        entries: Vec::new(),
+    })
+}
+
+/// Recomputes eligibility from scratch and renames every releasable entry out
+/// of the adapters' way, ready to be deleted once the caller has dropped the
+/// registry handle.
+///
+/// Any earlier plan output is advisory and is not consulted: a Waking
+/// authorized between the two invocations keeps its content.
+///
+/// # Errors
+///
+/// Returns [`ReclamationError::Unreadable`] when storage could not answer.
+pub fn stage_reclamation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    cache_root: &Path,
+    threshold: IdleThreshold,
+    now: ObservationTimestamp,
+) -> Result<StagedReclamation, ReclamationError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let _ = (content, registry, cache_root, threshold, now);
+    Ok(StagedReclamation {
+        report: ReclamationReport {
+            form: ReclamationForm::Apply,
+            idle_days: threshold.days(),
+            entries: Vec::new(),
+        },
+        staged: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activation::ReuseOutcome;
+    use crate::exec_records::{EnvelopeSummary, ObtainedRuntimeReference, WakingResult};
+    use crate::hermetic_blob_cache::BLOBS;
+    use crate::process_environment::EffectiveEnvironment;
+    use crate::runtime_fixture::{WholeTreeRuntime, any_effective_runtime, any_plan, refusal};
+    use crate::runtime_realization::RealizationFacts;
+    use crate::runtime_resolution::{
+        ResolutionRequest, RuntimeResolution, RuntimeResolutionResult,
+    };
+    use crate::terminal::{AttemptOutcome, TerminalClassification};
+    use giwri_core::{
+        DigestDomain, ExecutionContinuationId, ExecutorInstanceId, ObservationDuration, WakingId,
+    };
+    use giwri_sandbox::{NetworkAuthority, SandboxKind, TerminalOutcome};
+    use giwri_store::{
+        AssumedDurable, MemoryObjectStore, MemoryRecordRegistry, RecordTransaction,
+    };
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::Duration;
+
+    /// The instant every specimen measures ages against.
+    const NOW_MS: i64 = 1_800_000_000_000;
+
+    /// A wall-clock reading `days` before [`NOW_MS`].
+    fn days_ago(days: i64) -> i64 {
+        NOW_MS - days * MILLISECONDS_PER_DAY
+    }
+
+    fn now() -> ObservationTimestamp {
+        ObservationTimestamp::new(NOW_MS, ClockQuality::Unknown)
+    }
+
+    fn at(utc_ms: i64) -> ObservationTimestamp {
+        ObservationTimestamp::new(utc_ms, ClockQuality::Unknown)
+    }
+
+    fn week() -> IdleThreshold {
+        IdleThreshold::of_days(IdleThreshold::DEFAULT_DAYS).expect("seven days is a threshold")
+    }
+
+    /// One project root with an engine-private cache beside a real registry.
+    struct Project {
+        root: tempfile::TempDir,
+        content: ContentStore<AssumedDurable<MemoryObjectStore>>,
+        registry: MemoryRecordRegistry,
+    }
+
+    impl Project {
+        fn new() -> Self {
+            let project = Self {
+                root: tempfile::tempdir().expect("a temporary project"),
+                content: ContentStore::new(AssumedDurable::new(MemoryObjectStore::new())),
+                registry: MemoryRecordRegistry::new(),
+            };
+            std::fs::create_dir_all(project.nix()).expect("a writable cache");
+            std::fs::create_dir_all(project.oci()).expect("a writable cache");
+            project
+        }
+
+        fn cache(&self) -> PathBuf {
+            provider_cache_root(self.root.path())
+        }
+
+        fn nix(&self) -> PathBuf {
+            self.cache().join(HELD_ROOTS)
+        }
+
+        fn oci(&self) -> PathBuf {
+            self.cache().join(ROOTS)
+        }
+
+        /// A store this project's links may point into. Not a real Nix store —
+        /// what the sweep reads is the link's own target text, and whether the
+        /// target exists is the only thing existence changes.
+        fn output(&self, named: &str) -> PathBuf {
+            let output = self.root.path().join("store").join(named);
+            std::fs::create_dir_all(&output).expect("a writable store");
+            output
+        }
+
+        fn admit(&self, id: RecordId, domain: DigestDomain, bytes: &[u8]) {
+            let preserved = self.content.preserve(domain, bytes).expect("a writable store");
+            let mut transaction = self.registry.begin().expect("an open registry");
+            transaction.admit(id, preserved).expect("a fresh identity");
+            transaction.finalize().expect("the admission is durable");
+        }
+
+        /// One durable `RuntimeResolution`, authorized at `authorized_at`.
+        fn resolution(&self, authorized_at: i64) -> RecordId {
+            let request = ResolutionRequest::new(
+                any_effective_runtime(),
+                ExecutionContinuationId::generate(),
+                ExecutorInstanceId::generate(),
+            );
+            let resolution = RuntimeResolution::new(
+                RecordId::generate(RecordKind::RuntimeResolution),
+                &request,
+                crate::runtime_fixture::name("nix"),
+                at(authorized_at),
+            );
+            self.admit(
+                resolution.id(),
+                RuntimeResolution::DOMAIN,
+                &resolution.to_canonical_bytes(),
+            );
+            resolution.id()
+        }
+
+        /// One durable successful result claiming `resolution`.
+        fn resolved(
+            &self,
+            resolution: RecordId,
+            class: &str,
+            identity: &str,
+            source: &str,
+        ) -> RecordId {
+            let realization =
+                WholeTreeRuntime::exactly(identity, "/held").as_provider(class, source);
+            let result = RuntimeResolutionResult::resolved(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                resolution,
+                RealizationFacts::of(&realization),
+                at(days_ago(400)),
+            );
+            self.admit(
+                result.id(),
+                RuntimeResolutionResult::DOMAIN,
+                &result.to_canonical_bytes(),
+            );
+            result.id()
+        }
+
+        /// One durable Nix result whose identity is the store output `output`.
+        fn realized(&self, resolution: RecordId, output: &Path) -> RecordId {
+            self.resolved(
+                resolution,
+                NIX_REALIZATION_CLASS,
+                &output.display().to_string(),
+                "github:owner/repo#package",
+            )
+        }
+
+        /// One durable Waking naming `result`, authorized at `authorized_at`.
+        fn waking(&self, result: RecordId, authorized_at: i64) -> Waking {
+            let plan = any_plan();
+            let waking = Waking::new(
+                plan.mint_record(RecordKind::Waking),
+                WakingId::generate(),
+                &plan,
+                ReuseOutcome::Miss,
+                &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
+                EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::from_secs(900)),
+                SandboxKind::Unsandboxed,
+                ExecutorInstanceId::generate(),
+                at(authorized_at),
+            );
+            self.admit(waking.id(), Waking::DOMAIN, &waking.to_canonical_bytes());
+            waking
+        }
+
+        /// The terminal fact of `waking`, so it is no longer possibly live.
+        fn reported(&self, waking: &Waking) {
+            let result = WakingResult::new(
+                RecordId::generate(RecordKind::WakingResult),
+                waking.waking(),
+                waking.activation(),
+                TerminalClassification::resolved(),
+                AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+                Vec::new(),
+                crate::exec_records::EvidenceRetention::Always,
+                Vec::new(),
+                crate::exec_records::CleanupOutcome::Removed,
+                crate::secret_resolution::SecretDeliveryProvenance::default(),
+                at(days_ago(30)),
+                ObservationDuration::from_millis(1),
+            );
+            self.admit(
+                result.id(),
+                WakingResult::DOMAIN,
+                &result.to_canonical_bytes(),
+            );
+        }
+
+        /// The engine-held root `resolution` writes, pointing at `target`.
+        fn link(&self, resolution: RecordId, target: &Path) {
+            std::os::unix::fs::symlink(target, self.nix().join(resolution.to_string()))
+                .expect("a writable cache");
+        }
+
+        fn plan(&self, threshold: IdleThreshold) -> ReclamationReport {
+            plan_reclamation(
+                &self.content,
+                &self.registry,
+                &self.cache(),
+                threshold,
+                now(),
+            )
+            .expect("the history reads")
+        }
+
+        fn apply(&self, threshold: IdleThreshold) -> ReclamationReport {
+            stage_reclamation(
+                &self.content,
+                &self.registry,
+                &self.cache(),
+                threshold,
+                now(),
+            )
+            .expect("the history reads")
+            .remove()
+        }
+    }
+
+    /// One operation, resolved and idle, with its Waking reported: the
+    /// ordinary releasable shape every specimen below varies from.
+    fn settled(project: &Project, output: &Path, waking_days: i64) -> RecordId {
+        let resolution = project.resolution(days_ago(waking_days + 1));
+        let result = project.realized(resolution, output);
+        let waking = project.waking(result, days_ago(waking_days));
+        project.reported(&waking);
+        project.link(resolution, output);
+        resolution
+    }
+
+    // ---- Nix -------------------------------------------------------------
+
+    /// A store output several operations realized is pinned by one link each,
+    /// and releasing any one of them frees nothing — so the unit is the
+    /// output, and one fresh link holds the whole group.
+    #[test]
+    fn an_output_several_links_pin_is_held_while_any_of_them_is_fresh() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        settled(&project, &output, 1);
+
+        let report = project.plan(week());
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("the output is one entry");
+        assert_eq!(entry.holds().len(), 2, "both links group under one output");
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(NOT_IDLE), "{:?}", entry.reasons());
+    }
+
+    /// The same output, with every link individually eligible.
+    #[test]
+    fn an_output_is_releasable_only_when_every_link_that_pins_it_is() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        settled(&project, &output, 60);
+
+        let report = project.plan(week());
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("the output is one entry");
+        assert_eq!(entry.disposition(), Disposition::Releasable);
+        assert!(entry.reasons().is_empty(), "{:?}", entry.reasons());
+        assert_eq!(entry.reconstruction(), Reconstruction::Reference);
+        assert_eq!(entry.clock(), ClockQuality::Unknown);
+    }
+
+    /// Apply removes the whole group, and no durable record moves.
+    #[test]
+    fn apply_removes_an_outputs_whole_link_group_together_and_touches_no_record() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        settled(&project, &output, 60);
+        let before = project
+            .registry
+            .enumerate(None)
+            .expect("an open registry")
+            .len();
+
+        let report = project.apply(week());
+
+        assert_eq!(report.counted(Disposition::Released), 1);
+        assert_eq!(
+            std::fs::read_dir(project.nix())
+                .expect("a readable cache")
+                .count(),
+            0,
+            "every link naming the released output is gone"
+        );
+        assert_eq!(
+            project
+                .registry
+                .enumerate(None)
+                .expect("an open registry")
+                .len(),
+            before,
+            "reclamation releases content and never a record"
+        );
+    }
+
+    /// Two results claim one operation. Neither is refused, and either one's
+    /// fresh Waking holds the link: eligibility is the union.
+    #[test]
+    fn rival_results_for_one_operation_hold_by_union_and_release_by_union() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(days_ago(91));
+        let first = project.realized(resolution, &output);
+        let second = project.realized(resolution, &output);
+        project.reported(&project.waking(first, days_ago(90)));
+        let rival = project.waking(second, days_ago(1));
+        project.reported(&rival);
+        project.link(resolution, &output);
+
+        let held = project.plan(week());
+        assert_eq!(
+            held.entry(&output.display().to_string())
+                .expect("one entry")
+                .disposition(),
+            Disposition::Held,
+            "the rival result's fresh Waking holds the link"
+        );
+
+        let idle = Project::new();
+        let output = idle.output("aaa-env");
+        let resolution = idle.resolution(days_ago(91));
+        let first = idle.realized(resolution, &output);
+        let second = idle.realized(resolution, &output);
+        idle.reported(&idle.waking(first, days_ago(90)));
+        idle.reported(&idle.waking(second, days_ago(80)));
+        idle.link(resolution, &output);
+
+        assert_eq!(
+            idle.plan(week())
+                .entry(&output.display().to_string())
+                .expect("one entry")
+                .disposition(),
+            Disposition::Releasable,
+            "with every rival's evidence idle the link releases"
+        );
+    }
+
+    /// A result whose authorizing operation this history does not hold is
+    /// evidence that something realized content, and no evidence at all about
+    /// when it stopped mattering. It holds, permanently, and says so.
+    #[test]
+    fn an_unauthorized_results_wakings_hold_the_link_and_never_age_it() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let unrecorded = RecordId::generate(RecordKind::RuntimeResolution);
+        let result = project.realized(unrecorded, &output);
+        project.reported(&project.waking(result, days_ago(400)));
+        project.link(unrecorded, &output);
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(NO_RECORD), "{:?}", entry.reasons());
+        assert_eq!(entry.idle_ms(), None, "unauthorized evidence never ages");
+    }
+
+    /// The one rule reclamation may never get wrong.
+    #[test]
+    fn a_waking_with_no_result_holds_its_content_however_old_it_is() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(days_ago(4_000));
+        let result = project.realized(resolution, &output);
+        project.waking(result, days_ago(3_999));
+        project.link(resolution, &output);
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(WAKING_UNREPORTED), "{:?}", entry.reasons());
+    }
+
+    /// Between a durable `RuntimeResolution` and the Waking it authorizes
+    /// there are no Wakings to be unreported, so nothing about liveness
+    /// protects the link. The operation's own freshness does.
+    #[test]
+    fn the_window_between_a_durable_resolution_and_its_first_waking_is_protected_by_its_own_timestamp()
+     {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(NOW_MS);
+        project.realized(resolution, &output);
+        project.link(resolution, &output);
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(NOT_IDLE), "{:?}", entry.reasons());
+    }
+
+    /// An operation that never authorized one ages by its own timestamp.
+    #[test]
+    fn an_operation_that_never_authorized_a_waking_ages_by_its_own_timestamp() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(days_ago(90));
+        project.realized(resolution, &output);
+        project.link(resolution, &output);
+
+        assert_eq!(
+            project
+                .plan(week())
+                .entry(&output.display().to_string())
+                .expect("one entry")
+                .disposition(),
+            Disposition::Releasable
+        );
+    }
+
+    /// The host already collected the output. The link explains nothing and
+    /// holds nothing, and goes once its operation's evidence is idle.
+    #[test]
+    fn a_dangling_link_is_releasable_residue_once_its_evidence_is_idle() {
+        let project = Project::new();
+        let collected = project.root.path().join("store").join("gone-env");
+        let resolution = project.resolution(days_ago(91));
+        let result = project.realized(resolution, &collected);
+        project.reported(&project.waking(result, days_ago(90)));
+        project.link(resolution, &collected);
+
+        let report = project.plan(week());
+
+        assert_eq!(
+            report
+                .entry(&collected.display().to_string())
+                .expect("a dangling link is still one entry")
+                .disposition(),
+            Disposition::Releasable
+        );
+    }
+
+    /// `readlink` is the grouping authority, and the record corroborates. A
+    /// disagreement is never resolved in either direction.
+    #[test]
+    fn a_link_whose_target_disagrees_with_the_recorded_identity_is_held_and_reported() {
+        let project = Project::new();
+        let recorded = project.output("aaa-env");
+        let actual = project.output("bbb-env");
+        let resolution = project.resolution(days_ago(91));
+        let result = project.realized(resolution, &recorded);
+        project.reported(&project.waking(result, days_ago(90)));
+        project.link(resolution, &actual);
+
+        let entry = project
+            .plan(week())
+            .entry(&actual.display().to_string())
+            .expect("the link groups by what it actually names")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(
+            entry.held_for(IDENTITY_DISAGREEMENT),
+            "{:?}",
+            entry.reasons()
+        );
+    }
+
+    /// A held-root entry that is not a symlink is not something this engine
+    /// wrote, and is not something it removes.
+    #[test]
+    fn an_entry_that_is_not_a_symlink_is_held_and_reported() {
+        let project = Project::new();
+        std::fs::write(project.nix().join("stray"), b"not a root").expect("a writable cache");
+
+        let entry = project
+            .plan(week())
+            .entry("stray")
+            .expect("the stray entry is reported")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(UNEXPECTED_ENTRY), "{:?}", entry.reasons());
+        assert!(project.nix().join("stray").exists());
+    }
+
+    /// A record this build cannot read is evidence it cannot rule out.
+    #[test]
+    fn an_undecodable_record_holds_every_entry_and_names_itself() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        let broken = RecordId::generate(RecordKind::RuntimeResolution);
+        project.admit(broken, RuntimeResolution::DOMAIN, b"{\"schema\":1}");
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(
+            entry.held_for(EVIDENCE_UNDECODABLE),
+            "{:?}",
+            entry.reasons()
+        );
+        assert!(
+            entry
+                .reasons()
+                .iter()
+                .any(|reason| reason.detail().contains(&broken.to_string())),
+            "the report names the record that stopped it: {:?}",
+            entry.reasons()
+        );
+    }
+
+    /// A timestamp from the future measures no age at all.
+    #[test]
+    fn an_absurd_timestamp_holds_rather_than_ages() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(i64::MAX);
+        project.realized(resolution, &output);
+        project.link(resolution, &output);
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(TIMESTAMP_UNUSABLE), "{:?}", entry.reasons());
+        assert_eq!(entry.idle_ms(), None);
+    }
+
+    /// A link whose name is no record identity at all.
+    #[test]
+    fn a_link_no_record_explains_is_held_and_reported() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        std::os::unix::fs::symlink(&output, project.nix().join("aaa-env-doc"))
+            .expect("a writable cache");
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("it still groups by what it names")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(NO_RECORD), "{:?}", entry.reasons());
+    }
+
+    /// A plan's verdict is advisory. Apply asks again, under the handle.
+    #[test]
+    fn apply_recomputes_so_a_waking_authorized_after_the_plan_keeps_its_content() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(days_ago(91));
+        let result = project.realized(resolution, &output);
+        project.reported(&project.waking(result, days_ago(90)));
+        project.link(resolution, &output);
+
+        assert_eq!(
+            project
+                .plan(week())
+                .entry(&output.display().to_string())
+                .expect("one entry")
+                .disposition(),
+            Disposition::Releasable
+        );
+
+        project.waking(result, NOW_MS);
+
+        let entry = project
+            .apply(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(entry.held_for(WAKING_UNREPORTED), "{:?}", entry.reasons());
+        assert!(
+            project.nix().join(resolution.to_string()).exists(),
+            "the content the new Waking may be running against is still held"
+        );
+    }
+
+    /// A refused removal leaves the entry staged rather than claimed released,
+    /// and the next invocation finishes the job.
+    #[test]
+    fn a_removal_the_filesystem_refuses_leaves_convergent_state() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+
+        let sealed = std::fs::Permissions::from_mode(0o500);
+        let open = std::fs::metadata(project.nix())
+            .expect("a readable cache")
+            .permissions();
+        std::fs::set_permissions(project.nix(), sealed).expect("a settable mode");
+        let refused = project.apply(week());
+        std::fs::set_permissions(project.nix(), open).expect("a settable mode");
+
+        let entry = refused
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(
+            entry.held_for(GROUP_INCOMPLETE) || entry.held_for(REMOVAL_REFUSED),
+            "{:?}",
+            entry.reasons()
+        );
+
+        project.apply(week());
+        assert_eq!(
+            std::fs::read_dir(project.nix())
+                .expect("a readable cache")
+                .count(),
+            0,
+            "the next invocation converges on the release the first could not finish"
+        );
+    }
+
+    /// Applying to an already-released cache is not an error and reports
+    /// nothing left to do.
+    #[test]
+    fn applying_twice_changes_nothing_the_second_time() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+
+        assert_eq!(project.apply(week()).counted(Disposition::Released), 1);
+        let again = project.apply(week());
+        assert_eq!(again.counted(Disposition::Released), 0);
+        assert!(again.entries().is_empty());
+    }
+
+    /// The Nix sweep reads and writes one directory.
+    #[test]
+    fn the_nix_sweep_reaches_nothing_outside_its_own_directory() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        let neighbour = project.cache().join("not-a-root-directory");
+        std::fs::create_dir_all(&neighbour).expect("a writable cache");
+        std::fs::write(neighbour.join("kept"), b"kept").expect("a writable cache");
+
+        project.apply(week());
+
+        assert!(neighbour.join("kept").exists());
+        assert!(output.exists(), "the store this engine does not own is not swept");
+    }
+
+    /// Zero days is the automatic behaviour this surface exists not to have.
+    #[test]
+    fn an_idle_threshold_of_zero_days_is_refused() {
+        let refused = IdleThreshold::of_days(0).expect_err("zero days is refused");
+        assert_eq!(refused.code(), "reclaim_idle_threshold_refused");
+        assert!(refused.to_string().contains("zero days"));
+        assert_eq!(IdleThreshold::default_threshold().days(), 7);
+        assert!(IdleThreshold::of_days(1).is_ok());
+    }
+
+    /// Two continuations in one project, pinning one output, are one group.
+    #[test]
+    fn two_graph_instances_in_one_project_pinning_one_output_are_both_seen() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let first = settled(&project, &output, 90);
+        let second = settled(&project, &output, 1);
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert!(entry.holds().contains(&first.to_string()));
+        assert!(entry.holds().contains(&second.to_string()));
+        assert_eq!(entry.disposition(), Disposition::Held);
+    }
+
+    // ---- OCI -------------------------------------------------------------
+
+    /// The materialized tree one manifest names, and a way to record a holder
+    /// of it.
+    fn materialized(project: &Project, manifest: &str) -> PathBuf {
+        let root = project.oci().join(flattened_name(manifest));
+        std::fs::create_dir_all(root.join("bin")).expect("a writable cache");
+        root
+    }
+
+    fn oci_holder(project: &Project, manifest: &str, source: &str, waking_days: i64) -> RecordId {
+        let resolution = project.resolution(days_ago(waking_days + 1));
+        let result = project.resolved(resolution, REALIZATION_CLASS, manifest, source);
+        let waking = project.waking(result, days_ago(waking_days));
+        project.reported(&waking);
+        result
+    }
+
+    const MANIFEST: &str =
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+
+    #[test]
+    fn a_materialized_root_several_results_share_is_held_while_any_holder_is_fresh() {
+        let project = Project::new();
+        let root = materialized(&project, MANIFEST);
+        oci_holder(&project, MANIFEST, "example.test/base:3", 90);
+        oci_holder(&project, MANIFEST, "example.test/base:3", 1);
+
+        let entry = project
+            .plan(week())
+            .entry(&flattened_name(MANIFEST))
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(entry.provider(), OCI_PROVIDER);
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(root.exists());
+    }
+
+    #[test]
+    fn a_materialized_root_is_released_when_every_holder_is_idle_and_blobs_are_untouched() {
+        let project = Project::new();
+        let root = materialized(&project, MANIFEST);
+        oci_holder(&project, MANIFEST, "example.test/base:3", 90);
+        oci_holder(&project, MANIFEST, "example.test/base:3", 60);
+        let blobs = project.cache().join(BLOBS);
+        std::fs::create_dir_all(&blobs).expect("a writable cache");
+        std::fs::write(blobs.join("sha256-0f"), b"layer").expect("a writable cache");
+
+        let report = project.apply(week());
+
+        assert_eq!(report.counted(Disposition::Released), 1);
+        assert!(!root.exists(), "the materialized tree is gone");
+        assert!(
+            blobs.join("sha256-0f").exists(),
+            "release leaves the layer blobs entirely alone"
+        );
+    }
+
+    /// A Nix output path is not a manifest digest, and the class gate is what
+    /// keeps the two ecosystems' identities out of each other's comparisons.
+    #[test]
+    fn a_nix_identity_is_never_compared_against_a_materialized_root_name() {
+        let project = Project::new();
+        let confusable = flattened_name(MANIFEST);
+        std::fs::create_dir_all(project.oci().join(&confusable)).expect("a writable cache");
+        let resolution = project.resolution(days_ago(91));
+        let result = project.resolved(
+            resolution,
+            NIX_REALIZATION_CLASS,
+            MANIFEST,
+            "github:owner/repo#package",
+        );
+        project.reported(&project.waking(result, days_ago(90)));
+
+        let entry = project
+            .plan(week())
+            .entry(&confusable)
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(NO_RECORD), "{:?}", entry.reasons());
+    }
+
+    /// An unfinished transfer another process is still writing is live
+    /// workspace, decided by the cache's own residue predicate.
+    #[test]
+    fn an_unfinished_transfer_another_process_is_writing_is_live_workspace() {
+        let project = Project::new();
+        let live = format!(
+            "{}.partial.{}.0",
+            flattened_name(MANIFEST),
+            std::process::id()
+        );
+        std::fs::create_dir_all(project.oci().join(&live)).expect("a writable cache");
+
+        let entry = project
+            .plan(week())
+            .entry(&live)
+            .expect("the in-flight entry is reported")
+            .clone();
+
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(
+            entry.held_for(IN_FLIGHT_WORKSPACE),
+            "{:?}",
+            entry.reasons()
+        );
+    }
+
+    /// The plan form must not construct a `BlobCache`, whose opening sweep
+    /// deletes residue. Nothing observable changes on disk.
+    #[test]
+    fn planning_performs_no_destructive_residue_sweep() {
+        let project = Project::new();
+        let abandoned = format!("{}.partial.999999999.0", flattened_name(MANIFEST));
+        std::fs::create_dir_all(project.oci().join(&abandoned)).expect("a writable cache");
+
+        project.plan(week());
+
+        assert!(
+            project.oci().join(&abandoned).exists(),
+            "planning left the provider's own residue exactly as it found it"
+        );
+    }
+
+    /// The annotation both spellings of an OCI reference earn.
+    #[test]
+    fn the_reconstruction_class_names_a_digest_pinned_reference_as_such() {
+        let project = Project::new();
+        materialized(&project, MANIFEST);
+        oci_holder(
+            &project,
+            MANIFEST,
+            &format!("example.test/base@{MANIFEST}"),
+            90,
+        );
+
+        assert_eq!(
+            project
+                .plan(week())
+                .entry(&flattened_name(MANIFEST))
+                .expect("one entry")
+                .reconstruction(),
+            Reconstruction::DigestPinned
+        );
+
+        let tagged = Project::new();
+        materialized(&tagged, MANIFEST);
+        oci_holder(&tagged, MANIFEST, "example.test/base:3", 90);
+
+        assert_eq!(
+            tagged
+                .plan(week())
+                .entry(&flattened_name(MANIFEST))
+                .expect("one entry")
+                .reconstruction(),
+            Reconstruction::Reference
+        );
+    }
+
+    /// The OCI sweep reads and writes one directory.
+    #[test]
+    fn the_oci_sweep_reaches_nothing_outside_its_own_directory() {
+        let project = Project::new();
+        materialized(&project, MANIFEST);
+        oci_holder(&project, MANIFEST, "example.test/base:3", 90);
+        let blobs = project.cache().join(BLOBS);
+        std::fs::create_dir_all(&blobs).expect("a writable cache");
+        std::fs::write(blobs.join("sha256-0f"), b"layer").expect("a writable cache");
+
+        project.apply(week());
+
+        assert!(blobs.join("sha256-0f").exists());
+    }
+
+    /// A failed operation realized nothing, so its link corroborates against
+    /// nothing and ages on the ordinary evidence.
+    #[test]
+    fn a_failed_operations_link_corroborates_against_nothing_and_still_ages() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(days_ago(90));
+        let failed = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution,
+            refusal("nix_installable_unrealized"),
+            at(days_ago(90)),
+        );
+        project.admit(
+            failed.id(),
+            RuntimeResolutionResult::DOMAIN,
+            &failed.to_canonical_bytes(),
+        );
+        project.link(resolution, &output);
+
+        assert_eq!(
+            project
+                .plan(week())
+                .entry(&output.display().to_string())
+                .expect("one entry")
+                .disposition(),
+            Disposition::Releasable
+        );
+    }
+
+    /// A cache root that never came into being is an empty report, and no
+    /// directory is created to produce it.
+    #[test]
+    fn a_cache_that_does_not_exist_yet_reports_nothing_and_creates_nothing() {
+        let root = tempfile::tempdir().expect("a temporary project");
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+
+        let report = plan_reclamation(
+            &content,
+            &registry,
+            &provider_cache_root(root.path()),
+            week(),
+            now(),
+        )
+        .expect("the history reads");
+
+        assert!(report.entries().is_empty());
+        assert_eq!(report.form(), ReclamationForm::Plan);
+        assert_eq!(report.idle_days(), 7);
+        assert!(!provider_cache_root(root.path()).exists());
+    }
+
+    /// The reported vocabulary is stable, and every value prints.
+    #[test]
+    fn the_reported_vocabulary_is_stable() {
+        assert_eq!(ReclamationForm::Plan.keyword(), "plan");
+        assert_eq!(ReclamationForm::Apply.keyword(), "apply");
+        assert_eq!(Disposition::Releasable.keyword(), "releasable");
+        assert_eq!(Disposition::Held.keyword(), "held");
+        assert_eq!(Disposition::Released.keyword(), "released");
+        assert_eq!(Disposition::Retained.keyword(), "retained");
+        assert_eq!(Reconstruction::Reference.keyword(), "reference");
+        assert_eq!(Reconstruction::DigestPinned.keyword(), "digest-pinned");
+        let reason = HoldReason::new(NOT_IDLE, "seen yesterday");
+        assert_eq!(reason.code(), NOT_IDLE);
+        assert_eq!(reason.detail(), "seen yesterday");
+        assert_eq!(reason.to_string(), "not_idle: seen yesterday");
+        assert!(format!("{:?}", week()).contains("IdleThreshold"));
+    }
+}

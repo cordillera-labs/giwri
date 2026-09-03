@@ -97,7 +97,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The provider's own name for what it realizes.
-const REALIZATION_CLASS: &str = "oci-rootfs";
+pub(crate) const REALIZATION_CLASS: &str = "oci-rootfs";
 
 /// The tooling this adapter composes, recorded on every successful result so a
 /// realization can be explained by the versions that produced it.
@@ -365,7 +365,7 @@ impl RuntimeProvider for OciRuntimeProvider {
 /// Deliberately not "rootfs" and not "image": a realized Nix environment is
 /// one output path plus the closure Nix states for it, and calling it a root
 /// filesystem is exactly the mistake M2.3 exists to expose.
-const NIX_REALIZATION_CLASS: &str = "nix-environment";
+pub(crate) const NIX_REALIZATION_CLASS: &str = "nix-environment";
 
 /// One executable environment Nix realized, held on this executor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -521,7 +521,7 @@ impl RuntimeRealization for NixRealization {
 /// Named beside the OCI adapter's `blobs`/`roots` rather than inside them: the
 /// two providers share a parent directory and nothing else, and what is kept
 /// here is a link into a store this engine does not own.
-const HELD_ROOTS: &str = "nix-held-roots";
+pub(crate) const HELD_ROOTS: &str = "nix-held-roots";
 
 /// The Nix Runtime provider: an authored installable in, an exact realized
 /// output and its stated closure out, or a refusal that explains itself.

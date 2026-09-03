@@ -535,17 +535,90 @@ fn admitted<T>(
     decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
 ) -> Result<Vec<(RecordId, T)>, RecoveryFailure> {
     let mut decoded = Vec::new();
-    for admission in history.admissions(kind)? {
-        let bytes = history.body(&admission.digest())?;
+    for (id, body) in read_family(history, kind, decode)? {
         decoded.push((
-            admission.id(),
-            decode(&bytes).map_err(|cause| RecoveryFailure::Undecodable {
-                record: admission.id(),
-                cause,
-            })?,
+            id,
+            body.map_err(|cause| RecoveryFailure::Undecodable { record: id, cause })?,
         ));
     }
     Ok(decoded)
+}
+
+/// One record family, read through the ordinary trusted reads and decoded
+/// without deciding what an undecodable body means.
+///
+/// Storage failing to answer is still a failure — the family was not read at
+/// all, and no caller may pretend it was. What is handed back per record is
+/// what its own family decoder made of its verified body, so the two callers
+/// above can disagree about the *consequence* of a body that would not decode
+/// while sharing the enumeration, the body read, and the decode table.
+fn read_family<T>(
+    history: &dyn RecordedHistory,
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+) -> Result<Vec<(RecordId, Result<T, RecordDecodeError>)>, RecoveryFailure> {
+    let mut read = Vec::new();
+    for admission in history.admissions(kind)? {
+        let bytes = history.body(&admission.digest())?;
+        read.push((admission.id(), decode(&bytes)));
+    }
+    Ok(read)
+}
+
+/// One record family, read tolerantly: every body that decoded, and the
+/// identity of every body that did not.
+///
+/// The frontier fails closed on an undecodable record because an unreadable
+/// history is not one to act on. A reclamation scan must reach the opposite
+/// conclusion from the same fact — an unreadable record is evidence it cannot
+/// rule out, so it *holds* content rather than failing the whole invocation —
+/// and it must reach it from the same reads, not from a second traversal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TolerantFamily<T> {
+    decoded: Vec<T>,
+    undecodable: Vec<RecordId>,
+}
+
+impl<T> TolerantFamily<T> {
+    /// Every body of this family that decoded.
+    pub fn decoded(&self) -> &[T] {
+        &self.decoded
+    }
+
+    /// The identity of every body that did not, in enumeration order.
+    pub fn undecodable(&self) -> &[RecordId] {
+        &self.undecodable
+    }
+}
+
+/// Reads one record family, keeping what decoded and naming what did not.
+///
+/// # Errors
+///
+/// Returns [`RecoveryFailure::Storage`] when the store could not answer. A
+/// body that would not decode is *not* an error here: it is named in
+/// [`TolerantFamily::undecodable`] for the caller to hold content on.
+pub fn tolerantly_recorded_family<P, R, T>(
+    content: &ContentStore<P>,
+    registry: &R,
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+) -> Result<TolerantFamily<T>, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut family = TolerantFamily {
+        decoded: Vec::new(),
+        undecodable: Vec::new(),
+    };
+    for (id, body) in read_family(&Durable { content, registry }, kind, decode)? {
+        match body {
+            Ok(value) => family.decoded.push(value),
+            Err(_) => family.undecodable.push(id),
+        }
+    }
+    Ok(family)
 }
 
 /// Reads one record family and refuses an admission whose body states a
@@ -672,6 +745,34 @@ fn authorized(recorded: &Recorded) -> Result<(), RecoveryFailure> {
     Ok(())
 }
 
+/// Every authorized attempt among `wakings` that no terminal fact in
+/// `results` reports.
+///
+/// The one spelling of "this Waking never reported", shared by the two callers
+/// that must agree about it. The frontier asks it to find the ambiguous
+/// attempt of one Activation; `crate::runtime_cache_reclamation` asks it to
+/// find out whether a provider realization might still be under a live
+/// payload. Two equivalent spellings of this predicate would be two chances to
+/// disagree about whether content a running Waking depends on may be released,
+/// which is the one mistake reclamation must never make.
+///
+/// Neither caller may narrow it: an absent terminal fact is "may still be
+/// running", whatever the attempt's age, disposition, or Activation.
+#[must_use]
+pub fn unreported_wakings<'a>(
+    wakings: &'a [Waking],
+    results: &[WakingResultFacts],
+) -> Vec<&'a Waking> {
+    wakings
+        .iter()
+        .filter(|waking| {
+            !results
+                .iter()
+                .any(|result| result.waking() == waking.waking())
+        })
+        .collect()
+}
+
 /// The row of the inferred-state table one Activation's recorded facts are on.
 ///
 /// The order of the questions is the semantics. Input conflict is asked first
@@ -730,16 +831,9 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
     // The latest attempt that never reported, by the attempt ordinal the
     // Waking recorded: attempt order is a recorded coordinate, never an
     // insertion order or a clock reading.
-    let ambiguous = recorded
-        .wakings
-        .iter()
-        .filter(|waking| {
-            waking.activation() == activation
-                && !recorded
-                    .results
-                    .iter()
-                    .any(|result| result.waking() == waking.waking())
-        })
+    let ambiguous = unreported_wakings(&recorded.wakings, &recorded.results)
+        .into_iter()
+        .filter(|waking| waking.activation() == activation)
         .max_by_key(|waking| waking.coordinates().ordinal());
     if let Some(waking) = ambiguous {
         return Ok(FrontierState::Ambiguous(ReplayDecision::of(

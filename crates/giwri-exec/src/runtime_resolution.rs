@@ -76,7 +76,7 @@
 //! definition and never by a previous Waking, which is why a mutable source may
 //! truthfully resolve to something else and an immutable one must refuse.
 
-use crate::instance_recovery::{RecoveryFailure, recorded_family};
+use crate::instance_recovery::{RecoveryFailure, recorded_family, tolerantly_recorded_family};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, timestamp_value,
 };
@@ -214,6 +214,17 @@ impl RuntimeResolution {
     #[must_use]
     pub const fn executor(&self) -> ExecutorInstanceId {
         self.executor
+    }
+
+    /// When this operation was authorized, as the recording executor's wall
+    /// clock read it.
+    ///
+    /// It is what ages an operation that never authorized a Waking, and it is
+    /// what protects the window between authorization and the first Waking:
+    /// an operation with no Waking yet necessarily has a fresh one.
+    #[must_use]
+    pub const fn authorized_at(&self) -> ObservationTimestamp {
+        self.authorized_at
     }
 
     /// The canonical RFC 8785 bytes of this record body.
@@ -974,6 +985,195 @@ where
                 }),
         })
         .collect())
+}
+
+/// One recorded provider operation as a reclamation scan reads it: the
+/// operation, when it was authorized, and every result claiming it.
+///
+/// Unlike [`ProviderOperation`] this states no single settled state, because
+/// the question it answers is not "what did this operation resolve to?" —
+/// which two rival results genuinely cannot answer — but "is anything still
+/// standing on what this operation realized?", which they answer together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurveyedOperation {
+    resolution: RecordId,
+    authorized_at: ObservationTimestamp,
+}
+
+impl SurveyedOperation {
+    /// The authoritative operation.
+    #[must_use]
+    pub const fn resolution(&self) -> RecordId {
+        self.resolution
+    }
+
+    /// When it was authorized.
+    #[must_use]
+    pub const fn authorized_at(&self) -> ObservationTimestamp {
+        self.authorized_at
+    }
+}
+
+/// One recorded result, kept beside its operation rather than folded into it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurveyedResult {
+    id: RecordId,
+    resolution: RecordId,
+    realization: Option<RealizationFacts>,
+}
+
+impl SurveyedResult {
+    /// The durable identity of this result — what a Waking names.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The operation it claims.
+    #[must_use]
+    pub const fn resolution(&self) -> RecordId {
+        self.resolution
+    }
+
+    /// What it says was realized, when it succeeded.
+    #[must_use]
+    pub const fn realization(&self) -> Option<&RealizationFacts> {
+        self.realization.as_ref()
+    }
+}
+
+/// Every recorded provider operation and result, read tolerantly.
+///
+/// [`provider_operations`] refuses three histories this deliberately keeps:
+/// a result whose operation is not authoritative, two rival results claiming
+/// one operation, and a body that would not decode. Each refusal is right for
+/// the reader it protects — one asking what an operation resolved to must not
+/// be handed a guess — and each is wrong for a reclamation scan, which asks
+/// only whether anything still stands on realized content. A refusal there
+/// would make one unreadable record freeze the whole verb, and rival results
+/// are not even a difficulty: parallel results carry unique identities and pin
+/// their own references, so the union of their Wakings is simply the evidence.
+///
+/// So the difficulties are *reported* rather than refused, and the caller is
+/// obliged to be permissive about them: an unauthorized or undecodable record
+/// is evidence a scan cannot rule out, and content it might explain is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderSurvey {
+    operations: Vec<SurveyedOperation>,
+    results: Vec<SurveyedResult>,
+    unauthorized: Vec<RecordId>,
+    undecodable: Vec<RecordId>,
+}
+
+impl ProviderSurvey {
+    /// Every operation whose authorization decoded.
+    #[must_use]
+    pub fn operations(&self) -> &[SurveyedOperation] {
+        &self.operations
+    }
+
+    /// Every result whose body decoded, authoritative or not.
+    #[must_use]
+    pub fn results(&self) -> &[SurveyedResult] {
+        &self.results
+    }
+
+    /// Every result naming an operation this history does not hold.
+    #[must_use]
+    pub fn unauthorized(&self) -> &[RecordId] {
+        &self.unauthorized
+    }
+
+    /// Every body in either family that would not decode.
+    #[must_use]
+    pub fn undecodable(&self) -> &[RecordId] {
+        &self.undecodable
+    }
+
+    /// The operation `resolution` names, when this history holds it.
+    #[must_use]
+    pub fn operation(&self, resolution: RecordId) -> Option<&SurveyedOperation> {
+        self.operations
+            .iter()
+            .find(|operation| operation.resolution == resolution)
+    }
+
+    /// Every result claiming `resolution` — all of them, rivals included.
+    pub fn claimants(&self, resolution: RecordId) -> impl Iterator<Item = &SurveyedResult> {
+        self.results
+            .iter()
+            .filter(move |result| result.resolution == resolution)
+    }
+}
+
+/// Reads every recorded provider operation and result without refusing a
+/// history that is merely difficult.
+///
+/// Composed from the same trusted reads [`provider_operations`] uses, through
+/// the tolerant mode of the one family reader, so there is no second
+/// traversal and no second decode table here. Nothing is written.
+///
+/// # Errors
+///
+/// Returns [`RecoveryFailure::Storage`] when the store could not answer at
+/// all. Nothing else fails: an unauthorized result and an undecodable body are
+/// both reported.
+pub fn survey_provider_operations<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+) -> Result<ProviderSurvey, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let resolutions = tolerantly_recorded_family(
+        content,
+        registry,
+        RecordKind::RuntimeResolution,
+        RuntimeResolution::decode,
+    )?;
+    let results = tolerantly_recorded_family(
+        content,
+        registry,
+        RecordKind::RuntimeResolutionResult,
+        RuntimeResolutionResult::decode,
+    )?;
+
+    let operations: Vec<SurveyedOperation> = resolutions
+        .decoded()
+        .iter()
+        .map(|resolution| SurveyedOperation {
+            resolution: resolution.id(),
+            authorized_at: resolution.authorized_at(),
+        })
+        .collect();
+    let surveyed: Vec<SurveyedResult> = results
+        .decoded()
+        .iter()
+        .map(|result| SurveyedResult {
+            id: result.id(),
+            resolution: result.resolution(),
+            realization: result.realization().cloned(),
+        })
+        .collect();
+    let unauthorized = surveyed
+        .iter()
+        .filter(|result| {
+            !operations
+                .iter()
+                .any(|operation| operation.resolution == result.resolution)
+        })
+        .map(|result| result.id)
+        .collect();
+    let mut undecodable = resolutions.undecodable().to_vec();
+    undecodable.extend_from_slice(results.undecodable());
+
+    Ok(ProviderSurvey {
+        operations,
+        results: surveyed,
+        unauthorized,
+        undecodable,
+    })
 }
 
 #[cfg(test)]

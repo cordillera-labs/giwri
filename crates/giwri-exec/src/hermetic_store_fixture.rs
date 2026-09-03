@@ -318,7 +318,10 @@ impl ScriptedNix {
                 let realization = realization.unwrap_or(Realization::Fails);
                 script.last = Some(realization.clone());
                 Ok(match realization {
-                    Realization::Prints(printed) => NixAnswer::new(NixStatus::Succeeded, printed),
+                    Realization::Prints(printed) => {
+                        link_out(&arguments, &printed);
+                        NixAnswer::new(NixStatus::Succeeded, printed)
+                    }
                     Realization::Fails => NixAnswer::new(NixStatus::Failed(1), ""),
                     Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, ""),
                     Realization::Overdue => NixAnswer::new(NixStatus::Overdue(FIXTURE_CEILING), ""),
@@ -360,6 +363,34 @@ impl ScriptedNix {
             ))),
         }
     }
+}
+
+/// Writes the garbage-collection root a successful `nix build --out-link`
+/// writes, pointing at the sole output it printed.
+///
+/// The scripted transport substitutes for the *process*, not for what the
+/// process leaves on disk, and the link is not decoration: it is the whole of
+/// what keeps a realization rooted, and it is what
+/// `crate::runtime_cache_reclamation` later releases. A fixture that printed
+/// an output path and wrote no link would let a reclamation test pass over a
+/// cache that never held anything.
+///
+/// Failures are discarded exactly as a fixture's are: a script that printed
+/// something other than one path is measuring GIWRI's refusal, not this.
+fn link_out(arguments: &[&str], printed: &str) {
+    let Some(root) = arguments
+        .iter()
+        .position(|argument| *argument == "--out-link")
+        .and_then(|option| arguments.get(option + 1))
+    else {
+        return;
+    };
+    let mut lines = printed.lines().map(str::trim).filter(|line| !line.is_empty());
+    let (Some(output), None) = (lines.next(), lines.next()) else {
+        return;
+    };
+    drop(std::fs::remove_file(root));
+    drop(std::os::unix::fs::symlink(output, root));
 }
 
 /// A shared fixture is the tooling too, so a test can keep hold of the script
