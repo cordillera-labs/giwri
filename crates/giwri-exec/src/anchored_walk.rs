@@ -722,15 +722,21 @@ impl Directory {
                 child.remove_tree(&child_name)?;
             }
         }
+        self.confirmed_same(name, &identity)?;
+        self.remove(name, identity.state == NodeState::Directory)
+    }
+
+    /// Refuses when `name` no longer names the object `expected` describes.
+    fn confirmed_same(&self, name: &OsStr, expected: &NodeIdentity) -> io::Result<()> {
         if !self
             .identity(name)?
-            .is_some_and(|current| current.same_object(&identity))
+            .is_some_and(|current| current.same_object(expected))
         {
             return Err(io::Error::other(
                 "the entry changed identity before removal",
             ));
         }
-        self.remove(name, identity.state == NodeState::Directory)
+        Ok(())
     }
 }
 
@@ -805,10 +811,7 @@ impl AnchoredDirectory {
     pub(crate) fn modified_unix_millis(&self, name: &OsStr) -> io::Result<i64> {
         self.verify()?;
         let status = self.last().stat(name)?;
-        let seconds = i128::from(status.st_mtime);
-        let nanos = i128::from(status.st_mtime_nsec);
-        i64::try_from(seconds * 1_000 + nanos / 1_000_000)
-            .map_err(|_| io::Error::other("the timestamp is outside millisecond range"))
+        unix_millis(status.st_mtime, status.st_mtime_nsec)
     }
 
     pub(crate) fn rename_within(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
@@ -820,6 +823,12 @@ impl AnchoredDirectory {
         self.verify()?;
         self.last().remove_tree(name)
     }
+}
+
+/// The instant `seconds` and `nanos` name, in unix milliseconds.
+fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
+    i64::try_from(i128::from(seconds) * 1_000 + i128::from(nanos) / 1_000_000)
+        .map_err(|_| io::Error::other("the timestamp is outside millisecond range"))
 }
 
 #[cfg(test)]
@@ -888,6 +897,71 @@ mod tests {
             fs::Permissions::from_mode(0o755),
         )
         .expect("restored");
+    }
+
+    /// The millisecond conversion carries an ordinary instant exactly and
+    /// refuses one no millisecond clock can name.
+    #[test]
+    fn unix_millis_carries_an_instant_and_refuses_the_unnameable() {
+        assert_eq!(
+            super::unix_millis(1_000, 5_000_000).expect("an ordinary instant"),
+            1_000_005
+        );
+        let refused = super::unix_millis(i64::MAX, 999_999_999)
+            .expect_err("an instant past the millisecond range is a refusal");
+        assert!(refused.to_string().contains("outside millisecond range"));
+    }
+
+    /// Removing what is not there is the operating system's own refusal,
+    /// named as the disappearance it is.
+    #[test]
+    fn removing_an_absent_tree_names_the_disappearance() {
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let refused = anchor
+            .remove_tree(OsStr::new("never"))
+            .expect_err("nothing is there");
+        assert_eq!(refused.kind(), io::ErrorKind::NotFound);
+        assert!(refused.to_string().contains("disappeared before removal"));
+    }
+
+    /// The pre-removal recheck refuses an occupant that is a different object
+    /// from the one whose removal was decided — and absence counts.
+    #[test]
+    fn the_removal_recheck_refuses_a_different_object() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("one"), b"1").expect("the fixture file");
+        fs::write(root.path().join("two"), b"2").expect("the fixture file");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let one = anchor
+            .identity(OsStr::new("one"))
+            .expect("read")
+            .expect("present");
+
+        anchor
+            .confirmed_same(OsStr::new("one"), &one)
+            .expect("the same object confirms");
+        let swapped = anchor
+            .confirmed_same(OsStr::new("two"), &one)
+            .expect_err("a different object is a refusal");
+        assert!(swapped.to_string().contains("changed identity"));
+        let gone = anchor
+            .confirmed_same(OsStr::new("never"), &one)
+            .expect_err("absence is a refusal too");
+        assert!(gone.to_string().contains("changed identity"));
+    }
+
+    /// An anchored descent refuses a component that is not a directory,
+    /// naming what it is instead.
+    #[test]
+    fn an_anchored_descent_refuses_a_non_directory_component() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("leaf"), b"x").expect("the fixture file");
+        let anchor = AnchoredDirectory::open(root.path()).expect("the anchor opens");
+        let refused = anchor
+            .descend(OsStr::new("leaf"))
+            .expect_err("a file is not a directory component");
+        assert_eq!(refused.kind(), io::ErrorKind::NotADirectory);
     }
 
     /// The inspect-to-read race, staged at its seam: what `inspect` classified

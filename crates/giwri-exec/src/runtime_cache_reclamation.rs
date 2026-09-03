@@ -1153,9 +1153,12 @@ fn sweep(
     directory: &Arc<AnchoredDirectory>,
     abandoned: &mut Vec<HeldEntry>,
 ) -> Vec<(String, HeldEntry)> {
-    let Ok(entries) = directory.entry_names() else {
-        return Vec::new();
-    };
+    // A listing failure sweeps nothing. The held descriptor was readable when
+    // it was opened and a descriptor's readability does not lapse, so this is
+    // a defensive arm rather than a reachable state — and an empty sweep is
+    // its safe answer either way.
+    #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
+    let entries = directory.entry_names().unwrap_or_default();
     let mut found: Vec<(String, HeldEntry)> = Vec::new();
     for entry in entries {
         let name = entry.to_string_lossy().into_owned();
