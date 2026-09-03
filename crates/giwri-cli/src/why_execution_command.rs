@@ -277,6 +277,10 @@ pub struct WhyWaking {
     pub summon: String,
     pub continuation: String,
     pub executor: String,
+    /// Numeric uid the payload observed.
+    pub effective_uid: u32,
+    /// Numeric gid the payload observed.
+    pub effective_gid: u32,
     pub attempt_ordinal: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_waking: Option<String>,
@@ -1004,6 +1008,8 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         summon: waking.summon().as_str().to_owned(),
         continuation: waking.continuation().to_string(),
         executor: waking.executor().to_string(),
+        effective_uid: waking.effective_uid(),
+        effective_gid: waking.effective_gid(),
         attempt_ordinal: waking.coordinates().ordinal(),
         previous_waking: waking
             .coordinates()
@@ -1158,6 +1164,10 @@ pub fn render_waking(answer: &WhyWaking) -> String {
     lines.push(format!(
         "  authorized as {} by executor {} in continuation {}",
         answer.record, answer.executor, answer.continuation
+    ));
+    lines.push(format!(
+        "  payload identity: uid {} gid {} ({})",
+        answer.effective_uid, answer.effective_gid, answer.envelope.sandbox
     ));
     match &answer.inputs {
         Some(inputs) if inputs.is_empty() => lines.push(format!(
@@ -1775,6 +1785,7 @@ mod tests {
         assert_eq!(answer.inputs, Some(Vec::new()));
         let rendered = render_waking(&answer);
         assert!(rendered.contains("routes no value"), "{rendered}");
+        assert!(rendered.contains("payload identity: uid "), "{rendered}");
     }
 
     #[test]

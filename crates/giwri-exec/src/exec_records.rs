@@ -59,7 +59,8 @@ use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
 use crate::input_conflict::TerminalDisposition;
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, body, decode_timestamp, member, parsed, timestamp_value,
+    BodyReader, RecordDecodeError, body, body_with_schema, decode_timestamp, member, parsed,
+    timestamp_value,
 };
 use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
@@ -269,10 +270,15 @@ pub struct Waking {
     ambiguous_retry: AmbiguousRetry,
     reuse: ReuseOutcome,
     sandbox: SandboxKind,
+    effective_uid: u32,
+    effective_gid: u32,
     executor: ExecutorInstanceId,
     coordinates: AttemptCoordinates,
     authorized_at: ObservationTimestamp,
 }
+
+/// The Waking family's independently owned canonical body layout.
+pub const WAKING_RECORD_SCHEMA: i32 = 2;
 
 impl Waking {
     /// The identity domain this family's canonical bodies are digested in.
@@ -299,6 +305,7 @@ impl Waking {
         executor: ExecutorInstanceId,
         authorized_at: ObservationTimestamp,
     ) -> Self {
+        let payload_identity = sandbox.effective_identity();
         Self {
             id,
             attempt: waking,
@@ -312,6 +319,8 @@ impl Waking {
             ambiguous_retry: plan.ambiguous_retry(),
             reuse,
             sandbox,
+            effective_uid: payload_identity.0,
+            effective_gid: payload_identity.1,
             executor,
             coordinates: plan.coordinates(),
             authorized_at,
@@ -394,6 +403,18 @@ impl Waking {
         self.executor
     }
 
+    /// Numeric uid the payload was authorized to observe.
+    #[must_use]
+    pub const fn effective_uid(&self) -> u32 {
+        self.effective_uid
+    }
+
+    /// Numeric gid the payload was authorized to observe.
+    #[must_use]
+    pub const fn effective_gid(&self) -> u32 {
+        self.effective_gid
+    }
+
     #[must_use]
     pub const fn coordinates(&self) -> AttemptCoordinates {
         self.coordinates
@@ -431,6 +452,14 @@ impl Waking {
             ),
             member("envelope", self.envelope.to_canonical_value()),
             member("executor", CanonicalJson::string(self.executor.to_string())),
+            member(
+                "effective_gid",
+                CanonicalJson::saturating_integer(i128::from(self.effective_gid)),
+            ),
+            member(
+                "effective_uid",
+                CanonicalJson::saturating_integer(i128::from(self.effective_uid)),
+            ),
             member("id", CanonicalJson::string(self.id.to_string())),
             member(
                 "resolved_input_set",
@@ -454,7 +483,7 @@ impl Waking {
                 CanonicalJson::string(previous.to_string()),
             ));
         }
-        body(members)
+        body_with_schema(WAKING_RECORD_SCHEMA, members)
     }
 
     /// The Waking one recorded body states.
@@ -472,7 +501,7 @@ impl Waking {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let reader = BodyReader::of_record(&body)?;
+        let reader = BodyReader::of_record_schema(&body, WAKING_RECORD_SCHEMA)?;
         let ordinal = u32::try_from(reader.count("attempt_ordinal")?).map_err(|_| {
             RecordDecodeError::UnexpectedShape {
                 member: "attempt_ordinal".to_owned(),
@@ -521,6 +550,18 @@ impl Waking {
             ambiguous_retry: reader.named("ambiguous_retry", AmbiguousRetry::of_keyword)?,
             reuse: reader.named("reuse", ReuseOutcome::from_keyword)?,
             sandbox: reader.named("sandbox", SandboxKind::from_keyword)?,
+            effective_uid: u32::try_from(reader.count("effective_uid")?).map_err(|_| {
+                RecordDecodeError::UnexpectedShape {
+                    member: "effective_uid".to_owned(),
+                    expected: "a uid",
+                }
+            })?,
+            effective_gid: u32::try_from(reader.count("effective_gid")?).map_err(|_| {
+                RecordDecodeError::UnexpectedShape {
+                    member: "effective_gid".to_owned(),
+                    expected: "a gid",
+                }
+            })?,
             executor: reader.named("executor", |id| id.parse().ok())?,
             coordinates,
             authorized_at: decode_timestamp(&reader.object("authorized_at")?)?,
@@ -2262,12 +2303,14 @@ mod tests {
             )
             .to_owned(),
             format!(r#""executor":"{}""#, waking.executor()),
+            format!(r#""effective_gid":{}"#, waking.effective_gid()),
+            format!(r#""effective_uid":{}"#, waking.effective_uid()),
             format!(r#""resolved_input_set":"{}""#, plan.resolved_inputs()),
             r#""reuse":"miss""#.to_owned(),
             r#""sandbox":"unsandboxed""#.to_owned(),
             r#""summon":"build""#.to_owned(),
             format!(r#""waking":"{waking_id}""#),
-            r#""schema":1"#.to_owned(),
+            r#""schema":2"#.to_owned(),
         ] {
             assert!(
                 rendered.contains(&expected),
@@ -2428,6 +2471,145 @@ mod tests {
                 expected: "a first attempt (ordinal 0) names no previous_waking",
             }
         );
+    }
+
+    /// The independent-record-family layout law, stated where it can regress.
+    ///
+    /// The Waking body grew the identity the payload observes, so the Waking
+    /// family — and only the Waking family — advanced its own layout. A shared
+    /// constant would have renumbered every sibling record in this crate for a
+    /// change none of them made, which is exactly what
+    /// `docs/gather-population-record-encoding.md` settled against. The
+    /// observation identity is untouched by any of it: it is still the `UUIDv7`
+    /// the Waking was minted as, and a body that names layout 1 is refused
+    /// rather than read as though it were this one.
+    #[test]
+    fn only_the_waking_family_advanced_its_layout() {
+        let plan = planned();
+        let waking_id = WakingId::generate();
+        let waking = waking_of(&plan, waking_id);
+        assert_eq!(WAKING_RECORD_SCHEMA, 2);
+
+        let rendered = encoded(waking.to_canonical_bytes());
+        assert!(rendered.contains(r#""schema":2"#), "{rendered}");
+
+        let candidates = vec![candidate("workspace", b"tree")];
+        for (family, sibling) in [
+            (
+                "WakingResult",
+                encoded(
+                    result_of(
+                        &plan,
+                        waking_id,
+                        TerminalClassification::resolved(),
+                        candidates.clone(),
+                    )
+                    .to_canonical_bytes(),
+                ),
+            ),
+            (
+                "ActivationResolution",
+                encoded(
+                    ActivationResolution::of_candidates(
+                        plan.mint_record(RecordKind::ActivationResolution),
+                        plan.activation(),
+                        waking_id,
+                        &candidates,
+                    )
+                    .to_canonical_bytes(),
+                ),
+            ),
+            (
+                "TerminalDisposition",
+                encoded(
+                    TerminalDisposition::new(
+                        plan.mint_record(RecordKind::TerminalDisposition),
+                        plan.activation(),
+                        Disposition::ExecutionFailed,
+                    )
+                    .to_canonical_bytes(),
+                ),
+            ),
+        ] {
+            assert!(
+                sibling.contains(r#""schema":1"#),
+                "{family} moved with a layout change it did not make: {sibling}"
+            );
+        }
+
+        let superseded = rendered.replace(r#""schema":2"#, r#""schema":1"#);
+        assert_eq!(
+            Waking::decode(superseded.as_bytes())
+                .expect_err("a superseded development layout is refused, not migrated"),
+            RecordDecodeError::UnsupportedSchema(1)
+        );
+
+        let decoded = Waking::decode(&waking.to_canonical_bytes()).expect("a Waking reads back");
+        assert_eq!(decoded, waking);
+        assert_eq!(decoded.waking(), waking_id);
+        assert_eq!(decoded.id().kind(), RecordKind::Waking);
+        assert_eq!(
+            (decoded.effective_uid(), decoded.effective_gid()),
+            SandboxKind::Unsandboxed.effective_identity(),
+            "the recorded identity is the one that realization actually presents"
+        );
+    }
+
+    /// A kernel-sandboxed Waking records the fixed engine invariant rather than
+    /// anything read from the host it happened to run on.
+    #[test]
+    fn a_sandboxed_waking_records_the_fixed_payload_identity() {
+        let plan = planned();
+        let waking = Waking::new(
+            plan.mint_record(RecordKind::Waking),
+            WakingId::generate(),
+            &plan,
+            ReuseOutcome::Miss,
+            &any_obtained_runtime(),
+            envelope(),
+            SandboxKind::LinuxNamespaces,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        );
+        assert_eq!(
+            (waking.effective_uid(), waking.effective_gid()),
+            (
+                giwri_sandbox::SANDBOX_PAYLOAD_UID,
+                giwri_sandbox::SANDBOX_PAYLOAD_GID
+            )
+        );
+        assert_ne!(
+            waking.effective_uid(),
+            0,
+            "no payload observes construction root"
+        );
+        let rendered = encoded(waking.to_canonical_bytes());
+        assert!(rendered.contains(r#""effective_gid":1000"#), "{rendered}");
+        assert!(rendered.contains(r#""effective_uid":1000"#), "{rendered}");
+    }
+
+    #[test]
+    fn a_waking_refuses_an_effective_identity_outside_u32() {
+        let plan = planned();
+        let waking = waking_of(&plan, WakingId::generate());
+        let honest = encoded(waking.to_canonical_bytes());
+        for (member, value, expected) in [
+            ("effective_uid", waking.effective_uid(), "a uid"),
+            ("effective_gid", waking.effective_gid(), "a gid"),
+        ] {
+            let malformed = honest.replace(
+                &format!(r#""{member}":{value}"#),
+                &format!(r#""{member}":4294967296"#),
+            );
+            assert_eq!(
+                Waking::decode(malformed.as_bytes())
+                    .expect_err("an out-of-range identity is refused"),
+                RecordDecodeError::UnexpectedShape {
+                    member: member.to_owned(),
+                    expected,
+                }
+            );
+        }
     }
 
     /// The two terminal families read back the facts the frontier is decided
