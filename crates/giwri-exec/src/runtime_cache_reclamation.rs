@@ -113,6 +113,7 @@
 //! Undecodable evidence and recordless entries are reported and held; handling
 //! them is `DEFERRED.md`'s, not this module's.
 
+use crate::anchored_walk::{AnchoredDirectory, NodeState};
 use crate::exec_records::{Waking, WakingResultFacts};
 use crate::hermetic_blob_cache::{ROOTS, flattened_name, is_dead_residue, is_partial};
 use crate::hermetic_provider::{HELD_ROOTS, NIX_REALIZATION_CLASS, REALIZATION_CLASS};
@@ -123,8 +124,10 @@ use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId
 use giwri_definition::{OciImmutability, OciReference};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Where both provider adapters keep their engine-private storage, beneath the
@@ -565,7 +568,7 @@ struct StagedRemoval {
     /// The report entry a failed removal downgrades, absent for an entry an
     /// earlier invocation staged and this one merely finishes.
     entry: Option<usize>,
-    path: PathBuf,
+    entry_name: HeldEntry,
 }
 
 impl StagedReclamation {
@@ -584,17 +587,7 @@ impl StagedReclamation {
     #[must_use]
     pub fn remove(mut self) -> ReclamationReport {
         for removal in &self.staged {
-            // `symlink_metadata`, never `is_dir`: a Nix root is a symlink into
-            // a store this engine does not own, and following it would ask the
-            // filesystem to delete the realization itself rather than the hold
-            // on it. A link is unlinked; only a real directory is descended.
-            let directory = std::fs::symlink_metadata(&removal.path)
-                .is_ok_and(|entry| entry.file_type().is_dir());
-            let removed = if directory {
-                std::fs::remove_dir_all(&removal.path)
-            } else {
-                std::fs::remove_file(&removal.path)
-            };
+            let removed = removal.entry_name.remove();
             if let (Err(error), Some(entry)) = (
                 removed,
                 removal
@@ -605,7 +598,10 @@ impl StagedReclamation {
                     entry.disposition = Disposition::Retained;
                     entry.reasons.push(HoldReason::new(
                         REMOVAL_REFUSED,
-                        format!("{} could not be removed: {error}", removal.path.display()),
+                        format!(
+                            "{} could not be removed: {error}",
+                            removal.entry_name.display()
+                        ),
                     ));
                 }
             }
@@ -666,8 +662,8 @@ where
     R: RecordRegistry,
 {
     let (assessed, abandoned) = assess_cache(content, registry, cache_root, threshold, now)?;
-    Ok(stage(assessed, abandoned, threshold, &|from, to| {
-        std::fs::rename(from, to)
+    Ok(stage(assessed, abandoned, threshold, &|entry, from, to| {
+        entry.directory.rename_within(from, to)
     }))
 }
 
@@ -679,19 +675,22 @@ where
 /// group frees nothing until it frees everything — is reachable only when one
 /// sibling of a group moves and another does not, and every link of one group
 /// shares a directory, so no permission this test suite can set refuses one
-/// rename without refusing them all. The production caller passes
-/// [`std::fs::rename`] and nothing else does.
+/// rename without refusing them all. The production caller uses the held
+/// directory descriptor; only tests inject another outcome.
 fn stage(
     assessed: Vec<Assessed>,
-    abandoned: Vec<PathBuf>,
+    abandoned: Vec<HeldEntry>,
     threshold: IdleThreshold,
-    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    rename: &dyn Fn(&HeldEntry, &OsStr, &OsStr) -> std::io::Result<()>,
 ) -> StagedReclamation {
     // An entry an earlier invocation renamed and could not delete holds
     // nothing and explains nothing. It goes, whoever staged it.
     let mut staged: Vec<StagedRemoval> = abandoned
         .into_iter()
-        .map(|path| StagedRemoval { entry: None, path })
+        .map(|entry_name| StagedRemoval {
+            entry: None,
+            entry_name,
+        })
         .collect();
     let mut entries = Vec::with_capacity(assessed.len());
 
@@ -705,12 +704,12 @@ fn stage(
         }
 
         let mut refused: Option<HoldReason> = None;
-        let mut renamed: Vec<(&PathBuf, PathBuf)> = Vec::with_capacity(paths.len());
+        let mut renamed: Vec<(&HeldEntry, OsString)> = Vec::with_capacity(paths.len());
         for path in &paths {
             // The name is minted once and used twice: renaming to one name and
             // then deleting another would leave every release half-done.
-            let staging = staging_beside(path);
-            match rename(path, &staging) {
+            let staging = staging_beside(&path.name);
+            match rename(path, &path.name, &staging) {
                 Ok(()) => renamed.push((path, staging)),
                 Err(error) => {
                     refused.get_or_insert_with(|| {
@@ -737,23 +736,26 @@ fn stage(
             entry.disposition = Disposition::Retained;
             entry.reasons.push(reason);
             for (path, staging) in renamed {
-                if let Err(error) = rename(&staging, path) {
+                if let Err(error) = rename(path, &staging, &path.name) {
                     entry.reasons.push(HoldReason::new(
                         RESTORE_REFUSED,
                         format!(
                             "{} was moved aside and could not be moved back from {}, so this \
                              link pins nothing until the next invocation clears it: {error}",
                             path.display(),
-                            staging.display()
+                            staging.to_string_lossy()
                         ),
                     ));
                 }
             }
         } else {
             entry.disposition = Disposition::Released;
-            staged.extend(renamed.into_iter().map(|(_, path)| StagedRemoval {
+            staged.extend(renamed.into_iter().map(|(entry, name)| StagedRemoval {
                 entry: Some(index),
-                path,
+                entry_name: HeldEntry {
+                    directory: Arc::clone(&entry.directory),
+                    name,
+                },
             }));
         }
         entries.push(entry);
@@ -769,23 +771,39 @@ fn stage(
     }
 }
 
-/// The engine-private name `path` wears between being decided releasable and
+/// The engine-private name one entry wears between being decided releasable and
 /// being gone. No adapter writes or reads it, and no two writes anywhere share
 /// one.
-fn staging_beside(path: &Path) -> PathBuf {
-    let name = format!(
+fn staging_beside(_name: &OsStr) -> OsString {
+    OsString::from(format!(
         "{RELEASING}{}.{}",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    );
-    path.with_file_name(name)
+    ))
 }
 
 /// One assessed unit of residency: what the report will say, and what would
 /// have to be renamed to make it true.
 struct Assessed {
     entry: ReclamationEntry,
-    paths: Vec<PathBuf>,
+    paths: Vec<HeldEntry>,
+}
+
+/// One entry beneath a directory whose ancestry remains held and verified.
+#[derive(Debug, Clone)]
+struct HeldEntry {
+    directory: Arc<AnchoredDirectory>,
+    name: OsString,
+}
+
+impl HeldEntry {
+    fn remove(&self) -> std::io::Result<()> {
+        self.directory.remove_tree(&self.name)
+    }
+
+    fn display(&self) -> String {
+        self.name.to_string_lossy().into_owned()
+    }
 }
 
 impl Assessed {
@@ -1090,28 +1108,31 @@ fn assess_cache<P, R>(
     cache_root: &Path,
     threshold: IdleThreshold,
     now: ObservationTimestamp,
-) -> Result<(Vec<Assessed>, Vec<PathBuf>), ReclamationError>
+) -> Result<(Vec<Assessed>, Vec<HeldEntry>), ReclamationError>
 where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
     let evidence = Evidence::read(content, registry)?;
     let unreadable = evidence.unreadable();
-    let mut abandoned = Vec::new();
-    let mut assessed = assess_held_roots(
-        &cache_root.join(HELD_ROOTS),
-        &evidence,
-        threshold,
-        now,
-        &mut abandoned,
-    );
-    assessed.extend(assess_materializations(
-        &cache_root.join(ROOTS),
-        &evidence,
-        threshold,
-        now,
-        &mut abandoned,
-    ));
+    let mut abandoned: Vec<HeldEntry> = Vec::new();
+    let Ok(cache) = AnchoredDirectory::open(cache_root) else {
+        return Ok((Vec::new(), abandoned));
+    };
+    let held = cache.descend(OsStr::new(HELD_ROOTS)).ok().map(Arc::new);
+    let roots = cache.descend(OsStr::new(ROOTS)).ok().map(Arc::new);
+    let mut assessed = held.map_or_else(Vec::new, |directory| {
+        assess_held_roots(&directory, &evidence, threshold, now, &mut abandoned)
+    });
+    if let Some(directory) = roots {
+        assessed.extend(assess_materializations(
+            &directory,
+            &evidence,
+            threshold,
+            now,
+            &mut abandoned,
+        ));
+    }
 
     if let Some(reason) = unreadable {
         for entry in &mut assessed {
@@ -1128,25 +1149,27 @@ where
 /// A directory that does not exist is not an error and is not created: a
 /// project that never realized anything holds nothing, and saying so must not
 /// bring an engine-private tree into being.
-fn sweep(directory: &Path, abandoned: &mut Vec<PathBuf>) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(directory) else {
+fn sweep(
+    directory: &Arc<AnchoredDirectory>,
+    abandoned: &mut Vec<HeldEntry>,
+) -> Vec<(String, HeldEntry)> {
+    let Ok(entries) = directory.entry_names() else {
         return Vec::new();
     };
-    let mut found: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+    let mut found: Vec<(String, HeldEntry)> = Vec::new();
+    for entry in entries {
+        let name = entry.to_string_lossy().into_owned();
+        let held = HeldEntry {
+            directory: Arc::clone(directory),
+            name: entry,
+        };
         if name.starts_with(RELEASING) {
-            abandoned.push(path);
+            abandoned.push(held);
         } else {
-            found.push((name, path));
+            found.push((name, held));
         }
     }
-    found.sort();
+    found.sort_by(|one, other| one.0.cmp(&other.0));
     found
 }
 
@@ -1167,13 +1190,10 @@ fn in_flight(name: &str) -> Option<bool> {
 /// will not say, or says something no wall-clock reading represents, simply
 /// witnesses nothing: this is corroboration for one window, never the only
 /// thing standing between content and release.
-fn written_at(path: &Path) -> Option<ObservationTimestamp> {
-    let written = std::fs::symlink_metadata(path)
-        .and_then(|entry| entry.modified())
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    i64::try_from(written.as_millis())
+fn written_at(entry: &HeldEntry) -> Option<ObservationTimestamp> {
+    entry
+        .directory
+        .modified_unix_millis(&entry.name)
         .ok()
         .map(|utc_ms| ObservationTimestamp::new(utc_ms, ClockQuality::Unknown))
 }
@@ -1199,7 +1219,7 @@ fn standalone(provider: &'static str, name: &str, reason: HoldReason) -> Assesse
 /// One link's contribution to the output it names.
 struct HeldLink {
     name: String,
-    path: PathBuf,
+    path: HeldEntry,
     reasons: Vec<HoldReason>,
     clock: ClockQuality,
     idle_ms: Option<i64>,
@@ -1208,11 +1228,11 @@ struct HeldLink {
 /// The Nix sweep: every engine-held root, grouped by the store output it
 /// actually names.
 fn assess_held_roots(
-    directory: &Path,
+    directory: &Arc<AnchoredDirectory>,
     evidence: &Evidence,
     threshold: IdleThreshold,
     now: ObservationTimestamp,
-    abandoned: &mut Vec<PathBuf>,
+    abandoned: &mut Vec<HeldEntry>,
 ) -> Vec<Assessed> {
     let mut grouped: BTreeMap<String, Vec<HeldLink>> = BTreeMap::new();
     let mut standalones = Vec::new();
@@ -1235,7 +1255,7 @@ fn assess_held_roots(
         // `readlink` is the authority, because it answers for the two states a
         // record cannot see: an operation that failed after `nix build` wrote
         // the link, and an output the host has already collected.
-        let Ok(target) = std::fs::read_link(&path) else {
+        let Ok(target) = path.directory.read_symlink(&path.name) else {
             standalones.push(standalone(
                 NIX_PROVIDER,
                 &name,
@@ -1367,11 +1387,11 @@ fn grouped_output(output: &str, links: Vec<HeldLink>) -> Assessed {
 /// The OCI sweep: every materialized root filesystem, and the recorded results
 /// that hold it.
 fn assess_materializations(
-    directory: &Path,
+    directory: &Arc<AnchoredDirectory>,
     evidence: &Evidence,
     threshold: IdleThreshold,
     now: ObservationTimestamp,
-    abandoned: &mut Vec<PathBuf>,
+    abandoned: &mut Vec<HeldEntry>,
 ) -> Vec<Assessed> {
     let mut assessed = Vec::new();
     for (name, path) in sweep(directory, abandoned) {
@@ -1388,7 +1408,11 @@ fn assess_materializations(
             }
             continue;
         }
-        if !std::fs::symlink_metadata(&path).is_ok_and(|entry| entry.is_dir()) {
+        if !path
+            .directory
+            .inspect(&path.name)
+            .is_ok_and(|entry| entry.state() == NodeState::Directory)
+        {
             assessed.push(standalone(
                 OCI_PROVIDER,
                 &name,
@@ -1756,7 +1780,7 @@ mod tests {
     /// not its sibling, which share a directory.
     fn staged_with(
         project: &Project,
-        rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+        rename: &dyn Fn(&HeldEntry, &OsStr, &OsStr) -> std::io::Result<()>,
     ) -> StagedReclamation {
         let (assessed, abandoned) = assess_cache(
             &project.content,
@@ -2233,12 +2257,12 @@ mod tests {
         settled(&project, &output, 60);
 
         let attempts = std::cell::Cell::new(0_u32);
-        let report = staged_with(&project, &|from, to| {
+        let report = staged_with(&project, &|entry, from, to| {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 2 {
                 return Err(std::io::Error::other("this link is not moving"));
             }
-            std::fs::rename(from, to)
+            entry.directory.rename_within(from, to)
         })
         .remove();
 
@@ -2276,10 +2300,10 @@ mod tests {
         settled(&project, &output, 60);
 
         let attempts = std::cell::Cell::new(0_u32);
-        let report = staged_with(&project, &|from, to| {
+        let report = staged_with(&project, &|entry, from, to| {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 1 {
-                return std::fs::rename(from, to);
+                return entry.directory.rename_within(from, to);
             }
             Err(std::io::Error::other("this link is not moving"))
         })
@@ -2642,6 +2666,46 @@ mod tests {
             "nothing named by an adapter is left where the adapter looks"
         );
         assert_eq!(staged.remove().counted(Disposition::Released), 1);
+    }
+
+    /// The descriptor chain is checked again after staging: exchanging the
+    /// sweep parent for a link cannot redirect delayed deletion outside the
+    /// cache, and is reported as a refused removal instead.
+    #[test]
+    fn a_parent_swap_between_staging_and_removal_is_refused_without_touching_its_target() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        let outside = tempfile::tempdir().expect("an external directory");
+        let sentinel = outside.path().join("must-survive");
+        std::fs::write(&sentinel, b"outside the cache").expect("a sentinel");
+        let displaced = project.root.path().join("displaced-held-roots");
+
+        let staged = staged_with(&project, &|entry, from, to| {
+            entry.directory.rename_within(from, to)?;
+            std::fs::rename(project.nix(), &displaced)?;
+            std::os::unix::fs::symlink(outside.path(), project.nix())?;
+            Ok(())
+        });
+        assert_eq!(staged.decided().counted(Disposition::Released), 1);
+
+        let report = staged.remove();
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(entry.held_for(REMOVAL_REFUSED), "{entry:?}");
+        assert!(
+            sentinel.exists(),
+            "the external directory was never traversed"
+        );
+        assert!(
+            std::fs::read_dir(&displaced)
+                .expect("the original held directory remains")
+                .next()
+                .is_some(),
+            "the staged entry remains in the detached original directory"
+        );
     }
 
     /// Storage that cannot answer is not an empty cache, and says so.

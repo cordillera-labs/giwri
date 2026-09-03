@@ -65,6 +65,7 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The flags every descent shares: a directory, opened for reading, never
 /// through a link, and never inherited across an exec.
@@ -289,6 +290,18 @@ enum Held {
 /// writes through.
 pub struct Directory {
     held: Held,
+}
+
+/// A directory reached from an anchor through a chain of held descriptors.
+///
+/// Before every operation the chain is checked from its anchor: a component
+/// that no longer names the directory originally descended is a refusal.  The
+/// operation itself still uses the held final descriptor, so a check can never
+/// race into a replacement tree.
+#[derive(Debug, Clone)]
+pub(crate) struct AnchoredDirectory {
+    directories: Vec<Arc<Directory>>,
+    components: Vec<(OsString, NodeIdentity)>,
 }
 
 impl std::fmt::Debug for Directory {
@@ -645,17 +658,148 @@ impl Directory {
         }
         Ok(names)
     }
+
+    fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
+        let identity = self.identity(name)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the entry disappeared before removal",
+            )
+        })?;
+        if identity.state == NodeState::Directory {
+            let child = self.descend(name)?;
+            for child_name in child.entry_names()? {
+                child.remove_tree(&child_name)?;
+            }
+        }
+        if self.identity(name)? != Some(identity) {
+            return Err(io::Error::other(
+                "the entry changed identity before removal",
+            ));
+        }
+        self.remove(name, identity.state == NodeState::Directory)
+    }
+}
+
+impl AnchoredDirectory {
+    /// Opens the caller-named anchor once.  Components beneath it are always
+    /// descended with no-follow descriptors.
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            directories: vec![Arc::new(Directory::open(path)?)],
+            components: Vec::new(),
+        })
+    }
+
+    /// Descends one component while retaining every parent descriptor.
+    pub(crate) fn descend(&self, name: &OsStr) -> io::Result<Self> {
+        self.verify()?;
+        let parent = self.last();
+        let identity = parent.identity(name)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "the directory component is absent")
+        })?;
+        if identity.state != NodeState::Directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "the component is not a directory",
+            ));
+        }
+        let mut directories = self.directories.clone();
+        directories.push(Arc::new(parent.descend(name)?));
+        let mut components = self.components.clone();
+        components.push((name.to_os_string(), identity));
+        Ok(Self {
+            directories,
+            components,
+        })
+    }
+
+    fn last(&self) -> &Directory {
+        self.directories
+            .last()
+            .expect("an anchored directory has its anchor")
+    }
+
+    fn verify(&self) -> io::Result<()> {
+        for (at, (name, identity)) in self.components.iter().enumerate() {
+            if self.directories[at].identity(name)? != Some(*identity) {
+                return Err(io::Error::other(
+                    "an anchored directory component changed identity",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn entry_names(&self) -> io::Result<Vec<OsString>> {
+        self.verify()?;
+        self.last().entry_names()
+    }
+
+    pub(crate) fn inspect(&self, name: &OsStr) -> io::Result<Node> {
+        self.verify()?;
+        self.last().inspect(name)
+    }
+
+    pub(crate) fn read_symlink(&self, name: &OsStr) -> io::Result<OsString> {
+        self.verify()?;
+        self.last().read_symlink(name)
+    }
+
+    pub(crate) fn modified_unix_millis(&self, name: &OsStr) -> io::Result<i64> {
+        self.verify()?;
+        let status = self.last().stat(name)?;
+        let seconds = i128::from(status.st_mtime);
+        let nanos = i128::from(status.st_mtime_nsec);
+        i64::try_from(seconds * 1_000 + nanos / 1_000_000)
+            .map_err(|_| io::Error::other("the timestamp is outside millisecond range"))
+    }
+
+    pub(crate) fn rename_within(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        self.verify()?;
+        self.last().rename_within(from, to)
+    }
+
+    pub(crate) fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
+        self.verify()?;
+        self.last().remove_tree(name)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::anchored_walk::{Created, Directory, NodeState, ReservedNamePolicy};
+    use crate::anchored_walk::{
+        AnchoredDirectory, Created, Directory, NodeState, ReservedNamePolicy,
+    };
     use posix::errno::Errno;
     use std::ffi::OsStr;
     use std::fs;
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
     use tempfile::TempDir;
+
+    #[test]
+    fn an_anchored_directory_refuses_a_parent_that_changed_identity() {
+        let workspace = tempfile::tempdir().expect("a workspace");
+        let managed = workspace.path().join("managed");
+        fs::create_dir(&managed).expect("a managed directory");
+        let outside = tempfile::tempdir().expect("an external directory");
+        let sentinel = outside.path().join("must-survive");
+        fs::write(&sentinel, b"external").expect("a sentinel");
+        let held = AnchoredDirectory::open(workspace.path())
+            .expect("an anchor")
+            .descend(OsStr::new("managed"))
+            .expect("a held child");
+        let displaced = workspace.path().join("displaced");
+        fs::rename(&managed, &displaced).expect("move the original parent aside");
+        std::os::unix::fs::symlink(outside.path(), &managed).expect("replace it with a link");
+
+        assert!(
+            held.entry_names().is_err(),
+            "the changed parent is a refusal"
+        );
+        assert!(sentinel.exists(), "the link target was never listed");
+    }
 
     /// The inspect-to-read race, staged at its seam: what `inspect` classified
     /// as a file may be a FIFO by the time the read opens it. A blocking open
