@@ -47,6 +47,30 @@ use std::process::{Command, Stdio};
 /// The program that answers for a Git-backed project.
 const GIT: &str = "git";
 
+/// Configuration this build overrides on every Git question it asks.
+///
+/// A Capture observes a project directory that GIWRI does not own, and a Git
+/// repository carries its own configuration inside the very directory being
+/// observed. `core.fsmonitor` names a *program* Git spawns before it answers an
+/// ordinary read question, so a repository handed to GIWRI could otherwise
+/// choose what runs merely by being Captured. The setting is forced off for the
+/// duration of each question rather than read and refused, because a Capture of
+/// such a project is still an ordinary Capture: the observation is taken
+/// without the repository's program, not abandoned because of it.
+///
+/// `core.pager` is forced to a program that cannot be a pager's worth of
+/// trouble for the same reason. Git already declines to page when its output is
+/// a pipe, as it always is here, so this closes a door that is currently shut
+/// rather than one standing open.
+///
+/// What this does *not* close: `git status` may run a `filter.<driver>.clean`
+/// program for a path whose gitattributes ask for one, and no single setting
+/// turns filters off. That residue is bounded by the same trust the surrounding
+/// Capture already extends to the directory's contents, and closing it would
+/// mean answering the dirty-state question without Git — the reimplementation
+/// this module exists to avoid.
+const SANITIZED_CONFIGURATION: [&str; 2] = ["core.fsmonitor=false", "core.pager=cat"];
+
 /// Where the repository's HEAD is, as a closed vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeadState {
@@ -254,12 +278,19 @@ fn observe_using(program: &str, root: &Path) -> Option<GitProvenance> {
 /// Runs one Git question against `root`, or `None` when the program is absent,
 /// could not run, or answered with a failure.
 ///
+/// Every question is asked with [`SANITIZED_CONFIGURATION`] forced on, so the
+/// repository being observed cannot decide what this process runs.
+///
 /// The answer is read leniently: Git renders paths in the encoding the
 /// filesystem gave it, and a summary that could not be counted because one
 /// entry's name was not UTF-8 would be worse annotation than one that counts it
 /// under a replacement character. Nothing here becomes an identity.
 fn ask(program: &str, root: &Path, arguments: &[&str]) -> Option<String> {
-    let output = Command::new(program)
+    let mut command = Command::new(program);
+    for setting in SANITIZED_CONFIGURATION {
+        command.arg("-c").arg(setting);
+    }
+    let output = command
         .arg("-C")
         .arg(root)
         .args(arguments)
@@ -395,6 +426,55 @@ mod tests {
         .expect("canonical");
         assert!(
             GitProvenance::decode(&BodyReader::item("git", &bogus).expect("an object")).is_err()
+        );
+    }
+
+    /// A repository decides its own configuration, and that configuration can
+    /// name a program. Observing a project must not hand the observed directory
+    /// the ability to choose what this process runs.
+    ///
+    /// The test first proves it is not vacuous: asked *without* the sanitizer,
+    /// this Git does run the repository's `core.fsmonitor` program. Only then is
+    /// the sentinel cleared and the same question asked through [`observe_git`],
+    /// which must answer about the repository while leaving the sentinel unwritten.
+    #[test]
+    fn a_repository_cannot_choose_what_observing_it_runs() {
+        let root = repository();
+        let sentinel = root.path().join("fsmonitor-ran");
+        let program = root.path().join("fsmonitor.sh");
+        fs::write(
+            &program,
+            format!("#!/bin/sh\n: > '{}'\nprintf '/\\0'\n", sentinel.display()),
+        )
+        .expect("the hook program is written");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+                .expect("the hook program is executable");
+        }
+        run(
+            root.path(),
+            &["config", "core.fsmonitor", &program.display().to_string()],
+        );
+
+        // Not vacuous: unsanitized, this Git really does run it.
+        run(root.path(), &["status", "--porcelain=v1"]);
+        assert!(
+            sentinel.exists(),
+            "the fixture must actually reach Git's fsmonitor path, or it proves nothing"
+        );
+        fs::remove_file(&sentinel).expect("the sentinel is cleared");
+
+        let observed = observe_git(root.path()).expect("the repository still answers");
+        assert_eq!(
+            observed.head(),
+            &HeadState::Ref("refs/heads/main".to_owned()),
+            "sanitizing configuration does not cost the observation"
+        );
+        assert!(
+            !sentinel.exists(),
+            "observing a project ran a program the observed repository named"
         );
     }
 
