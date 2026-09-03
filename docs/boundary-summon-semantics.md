@@ -272,7 +272,7 @@ publish = { from = "build.artifacts", destination = "dist/" }
 
 The three keys `command`, `capture`, and `publish` are mutually exclusive. Boundary Summons reject command-only fields such as Runtime selection, filesystem bindings, timeout, `ambiguous_retry`, and reuse.
 
-The exact parser/normalizer implementation remains pending. Until it lands, the current pre-alpha `0.2.4` parser and standalone `giwri capture` / `giwri publish` operations remain the implementation truth.
+The parser, normalizer, and elaboration of this surface have landed at `0.3.0`, together with the instance-admission Capture of §2. The engine-side *execution* of a boundary Activation has not: a Capture or Publish Summon reached during `awaken` has no behaviour to run yet, and the standalone `giwri capture` / `giwri publish` operations remain the implementation truth for the transitions themselves. The race-resistant containment §5 requires is part of that outstanding work. Both are tracked in `DEFERRED.md`.
 
 ---
 

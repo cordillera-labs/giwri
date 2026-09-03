@@ -1520,6 +1520,84 @@ mod tests {
         }
     }
 
+    /// Every authored boundary path is a `CapturePattern`, which is where the
+    /// reserved-path and project-root rules already live: an absolute path,
+    /// an upward escape, and the two engine-reserved first segments have no
+    /// pattern at all. Consuming that type is the whole mechanism — there is
+    /// no second reserved-name list on the Summon surface for the two to
+    /// disagree about.
+    #[test]
+    fn boundary_paths_are_project_relative_and_reserved_paths_have_no_pattern() {
+        for body in [
+            "capture = { source = \"/absolute\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \"../outside\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \".git/\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \".giwri/\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \"results/\", include = [\".git/hooks\"] }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \"results/\", exclude = [\".giwri/cas\"] }\nslots.s = { kind = \"tree\" }\n",
+            "publish = { from = \"a.b\", destination = \"/absolute\" }\n",
+            "publish = { from = \"a.b\", destination = \"../outside\" }\n",
+            "publish = { from = \"a.b\", destination = \".git/\" }\n",
+            "publish = { from = \"a.b\", destination = \".giwri/\" }\n",
+        ] {
+            let refused = matches!(
+                kindless_kind_of(body),
+                DefinitionErrorKind::InvalidCapturePattern(_)
+            );
+            assert_eq!(
+                (body, refused),
+                (body, true),
+                "a boundary path is a permitted project-relative capture pattern"
+            );
+        }
+    }
+
+    /// A Capture Summon observes current mutable state, which is the whole
+    /// point of asking for one — so there is no authored way to substitute a
+    /// previous observation for it. `reuse` is refused as a command-only
+    /// field, so every Activation of a Capture Summon performs a fresh
+    /// observation by construction rather than by a runtime rule.
+    #[test]
+    fn a_capture_summon_has_no_authored_way_to_reuse_an_earlier_observation() {
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\" }\n",
+                "slots.s = { kind = \"tree\" }\n",
+                "reuse = \"exact\"\n"
+            )),
+            DefinitionErrorKind::CommandFieldOnBoundarySummon
+        );
+        let parsed = kindless_summon(concat!(
+            "capture = { source = \"results/\" }\n",
+            "slots.s = { kind = \"tree\" }\n"
+        ))
+        .expect("a Capture Summon is admitted");
+        assert_eq!(
+            parsed.reuse, None,
+            "no authored reuse, and no settled default that could elide an observation"
+        );
+    }
+
+    /// The initial Publish surface is safe/create-only, and there is no
+    /// authored `mode` while `safe` is the only executable one: a document
+    /// that is known in advance to be unexecutable is refused rather than
+    /// accepted and disappointed later.
+    #[test]
+    fn publish_admits_no_authored_mode_key() {
+        assert!(matches!(
+            kindless_kind_of(
+                "publish = { from = \"a.b\", destination = \"dist/\", mode = \"safe\" }\n"
+            ),
+            DefinitionErrorKind::UnknownKey(_)
+        ));
+        assert!(matches!(
+            kindless_kind_of(
+                "publish = { from = \"a.b\", destination = \"dist/\", mode = \"force\" }\n"
+            ),
+            DefinitionErrorKind::UnknownKey(_)
+        ));
+    }
+
     /// Publish is a dataflow sink: it consumes one immutable value and
     /// produces none, so any declared slot is an authored value edge that
     /// could never be satisfied.

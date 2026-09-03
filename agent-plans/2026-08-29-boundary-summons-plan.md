@@ -72,25 +72,25 @@ Every implementation slice is red-first. Do not begin B1 or later without explic
 ### B2 — GraphInstance admission and elaboration
 
 - [x] Write tests first proving GraphInstance admission Capture occurs exactly once before any entry Activation, is independent of first reference/scheduler order, pins `project.capture`, and prevents graph execution when admission Capture cannot be recorded.
-- [ ] Write graph tests for explicit Capture Summons as entry or later nodes, fresh Capture per Activation, project-grant refinement, Publish as a no-slot dataflow sink with permitted control successors, and prohibition on automatic Publish-to-Publish recovery from `publish_ambiguous`.
+- [ ] Write graph tests for explicit Capture Summons as entry or later nodes, fresh Capture per Activation, project-grant refinement, Publish as a no-slot dataflow sink with permitted control successors, and prohibition on automatic Publish-to-Publish recovery from `publish_ambiguous`. _(deferred)_ The graph-level half has landed: entry-or-later placement, the absence of any authored way to reuse an earlier observation, the no-slot sink with routed control successors, `publish_ambiguous` routable only by a Publish, and no automatic Publish-to-Publish recovery. Proving a *fresh* observation per Activation and refinement of the project `[capture]` grant needs the executor B3 defers.
 - [x] Remove `Origin::External`, generic effect scope/refinement participation, effect `ScopeGrant` conversion, and effect contribution to `ambiguous_retry`; derive Waking ambiguity only from Runtime effect-capable authority plus future typed interfaces.
-- [ ] Run the slice gate.
+- [x] Run the slice gate.
 
 ### B3 — boundary execution and provenance
 
-- [ ] Write executor tests first: explicit Capture performs a fresh authorized observation and resolves one file/tree slot; safe Publish creates absent destinations, refuses collisions without mutation, records partial progress, and yields `publish_ambiguous` when complete external state cannot be established.
-- [ ] Prove project-root and reserved-path containment against symlink/path races using a race-resistant descriptor-relative mechanism rather than check-then-use canonicalization.
-- [ ] Thread existing Capture/Publish implementations through boundary Activations rather than reimplementing codecs; record Activation cause, principal/authority context, and executor identity; create no Waking.
-- [ ] Run the slice gate.
+- [ ] Write executor tests first: explicit Capture performs a fresh authorized observation and resolves one file/tree slot; safe Publish creates absent destinations, refuses collisions without mutation, records partial progress, and yields `publish_ambiguous` when complete external state cannot be established. _(deferred)_
+- [ ] Prove project-root and reserved-path containment against symlink/path races using a race-resistant descriptor-relative mechanism rather than check-then-use canonicalization. _(deferred)_
+- [ ] Thread existing Capture/Publish implementations through boundary Activations rather than reimplementing codecs; record Activation cause, principal/authority context, and executor identity; create no Waking. _(deferred)_
+- [ ] Run the slice gate. _(deferred)_
 
 ### B4 — persistence, inspection, examples, final reconciliation
 
-- [ ] Widen the generic terminal-disposition persistence model with `publish_ambiguous` and give PublishAttempt/Activation resolution an exact durable association.
+- [ ] Widen the generic terminal-disposition persistence model with `publish_ambiguous` and give PublishAttempt/Activation resolution an exact durable association. _(deferred)_
 - [x] Before changing `GatherPopulation` canonical encoding, decide whether Capture/Publish Summons may be expansion templates. `0.3.0` freezes both boundary action kinds out of expansion templates, so schema-1 GatherPopulation remains unchanged; see `docs/boundary-summon-expansion-template-decision.md`.
-- [ ] Extend `why` and awaken summaries for admission Capture and boundary Activations, including established partial-Publish progress and `publish_ambiguous` operator guidance.
-- [ ] Keep standalone `giwri capture` / `giwri publish` as direct operations sharing the same underlying implementation.
+- [ ] Extend `why` and awaken summaries for admission Capture and boundary Activations, including established partial-Publish progress and `publish_ambiguous` operator guidance. _(deferred)_
+- [ ] Keep standalone `giwri capture` / `giwri publish` as direct operations sharing the same underlying implementation. _(deferred)_
 - [x] Ship an example where instance `project.capture` feeds work, a later explicit Capture demonstrates causal re-observation, and selected immutable artifacts pass a Vigil before Publish.
-- [ ] Reconcile the docs against landed implementation, move the reserved `0.3.0` row into the published mapping table, mark the DEFERRED entry complete, and run the full repository gate.
+- [ ] Reconcile the docs against landed implementation, move the reserved `0.3.0` row into the published mapping table, mark the DEFERRED entry complete, and run the full repository gate. _(deferred)_ The `0.3.0` row is in the published mapping table and the worked example is regenerated; the remaining prose reconciliation and the DEFERRED closure wait on B3.
 
 ## 4. Deferred adjacent work
 
