@@ -43,8 +43,9 @@ mod worked_example;
 
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use authority_envelope::{
-    ASSURANCES, AuthorityEnvelopeError, CLOCK_QUALITIES, INTERFACES, PRINCIPAL_KINDS,
-    SELECTION_SOURCES, authority_envelope, principal_ref_value,
+    ASSURANCES, AuthorityEnvelopeError, CLOCK_QUALITIES, EnvelopeReader, INTERFACES,
+    PRINCIPAL_KINDS, SELECTION_SOURCES, authority_envelope, principal_ref_value,
+    read_authority_envelope,
 };
 pub use canonical_json::{CanonicalJson, CanonicalJsonError};
 pub use capture_refinement::{RefinementError, validate_refinement};

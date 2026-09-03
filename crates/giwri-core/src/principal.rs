@@ -9,7 +9,8 @@
 //! way to establish those dimensions so that no record family invents a second.
 
 use crate::{
-    ActivationId, ExecutorInstanceId, GraphInstanceId, ObservationTimestamp, PrincipalId, WakingId,
+    ActivationId, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
+    ObservationTimestamp, PrincipalId, WakingId,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -280,6 +281,14 @@ pub enum Interface {
 /// For a workflow-caused action the Waking is the immediate causal fact. The
 /// chain is retained rather than flattened into a claim that whoever started
 /// the graph personally performed every downstream effect.
+///
+/// A boundary Activation has no Waking to name: `docs/boundary-summon-semantics.md`
+/// §§4–5 make Capture and Publish engine-side transitions that create none. Its
+/// cause therefore names the Activation directly, together with the run identity
+/// the engine actually mints for it — the [`ExecutionContinuationId`] — rather
+/// than a `GraphInstanceId` nothing in the engine ever generates. The variant is
+/// additive over the serde keyword tag, so `direct` and `workflow` bodies keep
+/// the bytes they already recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cause", rename_all = "snake_case")]
 pub enum InvocationCause {
@@ -290,6 +299,12 @@ pub enum InvocationCause {
         graph_instance: GraphInstanceId,
         activation: ActivationId,
         waking: WakingId,
+    },
+    /// An engine-side boundary Activation of one workflow run. No Waking
+    /// exists, and the run identity is the continuation the engine minted.
+    Boundary {
+        continuation: ExecutionContinuationId,
+        activation: ActivationId,
     },
 }
 
@@ -453,7 +468,10 @@ impl AuthorityContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ActivationId, ClockQuality, ExecutorInstanceId, GraphInstanceId, WakingId};
+    use crate::{
+        ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
+        WakingId,
+    };
 
     fn human(label: &str) -> PrincipalRef {
         PrincipalRef::new(
@@ -671,6 +689,59 @@ mod tests {
             workflow
         );
         assert!(serde_json::from_str::<InvocationCause>(r#"{"cause":"cron"}"#).is_err());
+    }
+
+    /// The boundary cause names the identities the engine actually mints for a
+    /// boundary Activation — the run's continuation and the Activation itself.
+    /// No Waking exists, so none is named, and no `GraphInstanceId` is invented.
+    #[test]
+    fn a_boundary_cause_names_the_continuation_and_activation_and_no_waking() {
+        let continuation = ExecutionContinuationId::generate();
+        let activation = ActivationId::generate();
+        let boundary = InvocationCause::Boundary {
+            continuation,
+            activation,
+        };
+        let encoded = serde_json::to_string(&boundary).unwrap();
+        assert_eq!(
+            encoded,
+            format!(
+                r#"{{"cause":"boundary","continuation":"{continuation}","activation":"{activation}"}}"#
+            )
+        );
+        assert_eq!(
+            serde_json::from_str::<InvocationCause>(&encoded).unwrap(),
+            boundary
+        );
+        assert!(!encoded.contains("waking"));
+        assert!(!encoded.contains("graph_instance"));
+    }
+
+    /// The two causes that predate boundary execution keep the byte-streams
+    /// they already recorded: the variant is additive over a keyword tag.
+    #[test]
+    fn widening_the_cause_vocabulary_moves_no_existing_bytes() {
+        assert_eq!(
+            serde_json::to_string(&InvocationCause::Direct {
+                interface: Interface::Cli
+            })
+            .unwrap(),
+            r#"{"cause":"direct","interface":"cli"}"#
+        );
+        let graph_instance = GraphInstanceId::generate();
+        let activation = ActivationId::generate();
+        let waking = WakingId::generate();
+        assert_eq!(
+            serde_json::to_string(&InvocationCause::Workflow {
+                graph_instance,
+                activation,
+                waking,
+            })
+            .unwrap(),
+            format!(
+                r#"{{"cause":"workflow","graph_instance":"{graph_instance}","activation":"{activation}","waking":"{waking}"}}"#
+            )
+        );
     }
 
     #[test]

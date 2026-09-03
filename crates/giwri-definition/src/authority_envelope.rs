@@ -35,10 +35,13 @@
 
 use crate::canonical_json::CanonicalJson;
 use giwri_core::{
-    Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, PrincipalKind,
-    PrincipalRef, SelectionSource,
+    ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
+    ExecutorInstanceId, GraphInstanceId, Interface, InvocationCause, ObservationTimestamp,
+    OperationMessage, PrincipalId, PrincipalKind, PrincipalRef, PrincipalUse, SelectionSource,
+    WakingId,
 };
 use std::fmt;
+use std::str::FromStr;
 
 /// The canonical spelling of every [`ClockQuality`].
 pub const CLOCK_QUALITIES: [(ClockQuality, &str); 3] = [
@@ -203,6 +206,20 @@ pub fn authority_envelope(
                 CanonicalJson::string(waking.to_string()),
             ),
         ]),
+        InvocationCause::Boundary {
+            continuation,
+            activation,
+        } => CanonicalJson::object_of_distinct_members(vec![
+            (
+                "activation".to_owned(),
+                CanonicalJson::string(activation.to_string()),
+            ),
+            ("cause".to_owned(), CanonicalJson::string("boundary")),
+            (
+                "continuation".to_owned(),
+                CanonicalJson::string(continuation.to_string()),
+            ),
+        ]),
     };
 
     let mut members = vec![
@@ -225,12 +242,226 @@ pub fn authority_envelope(
     Ok(CanonicalJson::object_of_distinct_members(members))
 }
 
+/// One record body's members, as the envelope reader needs to ask for them.
+///
+/// The envelope is written by exactly one encoder above and must be read back
+/// by exactly one reader, but the two crates that read it hold their bodies in
+/// different shapes: `giwri-history` claims members out of a scanned body and
+/// refuses any it did not claim, while `giwri-exec` reads named members out of
+/// a parsed [`CanonicalJson`] value. This trait is the narrow surface those two
+/// shapes have in common, so the *interpretation* of the envelope — which
+/// members exist, which vocabulary each spells, which are optional, and what a
+/// cause keyword implies — lives here beside [`authority_envelope`] and is
+/// never written twice.
+pub trait EnvelopeReader: Sized {
+    /// What this reader reports when a member is missing, is the wrong shape,
+    /// or says something the envelope does not admit.
+    type Error;
+
+    /// The object this member is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is absent or is not an object.
+    fn nested_object(&mut self, name: &str) -> Result<Self, Self::Error>;
+
+    /// The string this member is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is absent or is not a string.
+    fn required_text(&mut self, name: &str) -> Result<String, Self::Error>;
+
+    /// The string this member is, when the body states it at all.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is present and is not a string.
+    fn optional_text(&mut self, name: &str) -> Result<Option<String>, Self::Error>;
+
+    /// The whole number this member is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] when the member is absent or is not a whole
+    /// number.
+    fn whole_number(&mut self, name: &str) -> Result<i64, Self::Error>;
+
+    /// Closes this object, however the implementing reader accounts for
+    /// members nothing claimed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] for a reader whose discipline refuses an
+    /// unclaimed member.
+    fn close(self) -> Result<(), Self::Error>;
+
+    /// The refusal this reader reports for a member whose value the envelope
+    /// vocabulary does not admit.
+    fn malformed(&self, name: &str, detail: String) -> Self::Error;
+}
+
+/// The value `text` names in `table`, or this reader's refusal.
+fn spelled<R: EnvelopeReader, T: Copy>(
+    reader: &R,
+    name: &str,
+    table: &[(T, &'static str)],
+    text: &str,
+) -> Result<T, R::Error> {
+    table
+        .iter()
+        .find(|(_, spelling)| *spelling == text)
+        .map(|(value, _)| *value)
+        .ok_or_else(|| reader.malformed(name, format!("'{text}' names no known keyword")))
+}
+
+/// The identity `text` renders, or this reader's refusal.
+fn identity<R: EnvelopeReader, T>(reader: &R, name: &str, text: &str) -> Result<T, R::Error>
+where
+    T: FromStr,
+    T::Err: fmt::Display,
+{
+    text.parse()
+        .map_err(|error: T::Err| reader.malformed(name, error.to_string()))
+}
+
+/// The principal reference one `principal`-shaped member states.
+fn read_principal_reference<R: EnvelopeReader>(
+    reader: &mut R,
+    name: &str,
+) -> Result<PrincipalRef, R::Error> {
+    let mut actor = reader.nested_object(name)?;
+    let kind_text = actor.required_text("kind")?;
+    let kind = spelled(&actor, "kind", &PRINCIPAL_KINDS, &kind_text)?;
+    let stable_id = match actor.optional_text("stable_id")? {
+        None => None,
+        Some(text) => Some(
+            PrincipalId::new(&text)
+                .map_err(|error| actor.malformed("stable_id", error.to_string()))?,
+        ),
+    };
+    let label = actor.optional_text("label")?;
+    actor.close()?;
+    Ok(PrincipalRef::new(kind, stable_id, label))
+}
+
+/// The provenance envelope [`authority_envelope`] wrote, read back.
+///
+/// This is the sole inverse of that encoder. Every vocabulary it consults is
+/// one of the tables above — the same tables the writer spelled from — so a
+/// reader can never admit a keyword the writer cannot produce, and a cause the
+/// writer gained is a cause this reader gains with it.
+///
+/// # Errors
+///
+/// Returns the reader's own refusal for a member that is absent, is the wrong
+/// shape, spells a keyword no table lists, renders an identity that will not
+/// parse, or carries annotation text no [`OperationMessage`] admits.
+pub fn read_authority_envelope<R: EnvelopeReader>(
+    reader: &mut R,
+    name: &str,
+) -> Result<AuthorityContext, R::Error> {
+    let mut authority = reader.nested_object(name)?;
+
+    let mut timestamp = authority.nested_object("timestamp")?;
+    let utc_ms = timestamp.whole_number("utc_ms")?;
+    let clock_text = timestamp.required_text("clock")?;
+    let clock = spelled(&timestamp, "clock", &CLOCK_QUALITIES, &clock_text)?;
+    timestamp.close()?;
+
+    let mut principal = authority.nested_object("principal")?;
+    let actor = read_principal_reference(&mut principal, "principal")?;
+    let selection_text = principal.required_text("selection_source")?;
+    let selection_source = spelled(
+        &principal,
+        "selection_source",
+        &SELECTION_SOURCES,
+        &selection_text,
+    )?;
+    let assurance_text = principal.required_text("assurance")?;
+    let assurance = spelled(&principal, "assurance", &ASSURANCES, &assurance_text)?;
+    principal.close()?;
+
+    let mut invocation = authority.nested_object("invocation")?;
+    let cause_text = invocation.required_text("cause")?;
+    let cause = match cause_text.as_str() {
+        "direct" => {
+            let interface_text = invocation.required_text("interface")?;
+            InvocationCause::Direct {
+                interface: spelled(&invocation, "interface", &INTERFACES, &interface_text)?,
+            }
+        }
+        "workflow" => {
+            let graph_text = invocation.required_text("graph_instance")?;
+            let activation_text = invocation.required_text("activation")?;
+            let waking_text = invocation.required_text("waking")?;
+            InvocationCause::Workflow {
+                graph_instance: identity::<R, GraphInstanceId>(
+                    &invocation,
+                    "graph_instance",
+                    &graph_text,
+                )?,
+                activation: identity::<R, ActivationId>(
+                    &invocation,
+                    "activation",
+                    &activation_text,
+                )?,
+                waking: identity::<R, WakingId>(&invocation, "waking", &waking_text)?,
+            }
+        }
+        "boundary" => {
+            let continuation_text = invocation.required_text("continuation")?;
+            let activation_text = invocation.required_text("activation")?;
+            InvocationCause::Boundary {
+                continuation: identity::<R, ExecutionContinuationId>(
+                    &invocation,
+                    "continuation",
+                    &continuation_text,
+                )?,
+                activation: identity::<R, ActivationId>(
+                    &invocation,
+                    "activation",
+                    &activation_text,
+                )?,
+            }
+        }
+        other => {
+            return Err(invocation.malformed("cause", format!("'{other}' names no known cause")));
+        }
+    };
+    invocation.close()?;
+
+    let executor = match authority.optional_text("executor")? {
+        None => None,
+        Some(text) => Some(identity::<R, ExecutorInstanceId>(
+            &authority, "executor", &text,
+        )?),
+    };
+    let message = match authority.optional_text("message")? {
+        None => None,
+        Some(text) => Some(
+            OperationMessage::new(text)
+                .map_err(|error| authority.malformed("message", error.to_string()))?,
+        ),
+    };
+    authority.close()?;
+
+    Ok(AuthorityContext::new(
+        ObservationTimestamp::new(utc_ms, clock),
+        PrincipalUse::new(actor, selection_source, assurance),
+        cause,
+    )
+    .with_executor(executor)
+    .with_message(message))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use giwri_core::{
-        ActivationId, ExecutorInstanceId, GraphInstanceId, ObservationTimestamp, OperationMessage,
-        PrincipalCandidates, PrincipalId, PrincipalUse, WakingId,
+        ActivationId, ExecutionContinuationId, ExecutorInstanceId, GraphInstanceId,
+        ObservationTimestamp, OperationMessage, PrincipalCandidates, PrincipalId, PrincipalUse,
+        WakingId,
     };
 
     fn narrow() -> AuthorityContext {
@@ -287,6 +518,39 @@ mod tests {
                 r#""timestamp":{"clock":"synchronized","utc_ms":1724700000000}}"#,
             )
         );
+    }
+
+    /// A boundary Activation's cause is pinned to exactly these bytes: the
+    /// Activation and the run's continuation, no Waking, and no
+    /// `graph_instance` the engine never mints.
+    #[test]
+    fn the_boundary_cause_is_pinned_to_the_identities_the_engine_mints() {
+        let continuation = ExecutionContinuationId::generate();
+        let activation = ActivationId::generate();
+        let rendered = encoded(&AuthorityContext::new(
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Boundary {
+                continuation,
+                activation,
+            },
+        ));
+        assert_eq!(
+            rendered,
+            format!(
+                concat!(
+                    r#"{{"invocation":{{"activation":"{activation}","cause":"boundary","#,
+                    r#""continuation":"{continuation}"}},"#,
+                    r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
+                    r#""selection_source":"unknown"}},"#,
+                    r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}}"#,
+                ),
+                activation = activation,
+                continuation = continuation,
+            )
+        );
+        assert!(!rendered.contains("waking"), "{rendered}");
+        assert!(!rendered.contains("graph_instance"), "{rendered}");
     }
 
     /// An absent optional dimension has no member at all, because absence is

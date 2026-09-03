@@ -39,13 +39,12 @@
 
 use crate::history_error::{HistoryError, HistoryErrorKind, HistoryResult};
 use giwri_core::{
-    ActivationId, Assurance, AuthorityContext, ContentDigest, DigestDomain, ExecutorInstanceId,
-    GraphInstanceId, InvocationCause, ObservationTimestamp, OperationMessage, PrincipalId,
-    PrincipalRef, PrincipalUse, RecordId, RecordKind, WakingId,
+    Assurance, AuthorityContext, ContentDigest, DigestDomain, PrincipalId, PrincipalRef, RecordId,
+    RecordKind,
 };
 use giwri_definition::{
-    ASSURANCES, CANONICAL_RECORD_SCHEMA, CLOCK_QUALITIES, CanonicalJson, INTERFACES,
-    PRINCIPAL_KINDS, SELECTION_SOURCES, SchemaVersion, authority_envelope, principal_ref_value,
+    ASSURANCES, CANONICAL_RECORD_SCHEMA, CanonicalJson, EnvelopeReader, PRINCIPAL_KINDS,
+    SchemaVersion, authority_envelope, principal_ref_value, read_authority_envelope,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -789,92 +788,50 @@ fn read_principal_ref(reader: &mut BodyReader, name: &str) -> HistoryResult<Prin
     Ok(PrincipalRef::new(kind, stable_id, label))
 }
 
-/// Reads the provenance envelope back.
+/// This reader, as the one canonical authority-envelope reader sees it.
+///
+/// The envelope's *interpretation* — its members, its vocabularies, and what a
+/// cause keyword implies — belongs to `giwri-definition` beside the encoder
+/// that writes it. What belongs here is only how this crate's claiming reader
+/// answers those questions, so the two readers of one envelope cannot drift
+/// apart by a member name or a keyword.
+impl EnvelopeReader for BodyReader {
+    type Error = HistoryError;
+
+    fn nested_object(&mut self, name: &str) -> HistoryResult<Self> {
+        self.nested(name)
+    }
+
+    fn required_text(&mut self, name: &str) -> HistoryResult<String> {
+        self.text(name)
+    }
+
+    fn optional_text(&mut self, name: &str) -> HistoryResult<Option<String>> {
+        Self::optional_text(self, name)
+    }
+
+    fn whole_number(&mut self, name: &str) -> HistoryResult<i64> {
+        self.integer(name)
+    }
+
+    /// The claiming discipline: a member no reader claimed is an error, which
+    /// is exactly what keeps a widened envelope from being read as a narrower
+    /// one that silently ignored the difference.
+    fn close(self) -> HistoryResult<()> {
+        self.finish()
+    }
+
+    fn malformed(&self, name: &str, detail: String) -> HistoryError {
+        self.fault(name, HistoryErrorKind::MalformedMemberValue(detail))
+    }
+}
+
+/// Reads the provenance envelope back, through the one canonical reader.
 pub(crate) fn read_authority(
     reader: &mut BodyReader,
     name: &str,
 ) -> HistoryResult<AuthorityContext> {
-    let mut authority = reader.nested(name)?;
-
-    let mut timestamp = authority.nested("timestamp")?;
-    let utc_ms = timestamp.integer("utc_ms")?;
-    let clock_text = timestamp.text("clock")?;
-    let clock = from_keyword(&timestamp, "clock", &CLOCK_QUALITIES, &clock_text)?;
-    timestamp.finish()?;
-
-    let mut principal = authority.nested("principal")?;
-    let actor = read_principal_ref(&mut principal, "principal")?;
-    let selection_text = principal.text("selection_source")?;
-    let selection_source = from_keyword(
-        &principal,
-        "selection_source",
-        &SELECTION_SOURCES,
-        &selection_text,
-    )?;
-    let assurance_text = principal.text("assurance")?;
-    let assurance = from_keyword(&principal, "assurance", &ASSURANCES, &assurance_text)?;
-    principal.finish()?;
-
-    let mut invocation = authority.nested("invocation")?;
-    let cause = invocation.text("cause")?;
-    let invocation_cause = match cause.as_str() {
-        "direct" => {
-            let interface_text = invocation.text("interface")?;
-            InvocationCause::Direct {
-                interface: from_keyword(&invocation, "interface", &INTERFACES, &interface_text)?,
-            }
-        }
-        "workflow" => {
-            let graph_text = invocation.text("graph_instance")?;
-            let activation_text = invocation.text("activation")?;
-            let waking_text = invocation.text("waking")?;
-            InvocationCause::Workflow {
-                graph_instance: parse_member::<GraphInstanceId>(
-                    &invocation,
-                    "graph_instance",
-                    &graph_text,
-                )?,
-                activation: parse_member::<ActivationId>(
-                    &invocation,
-                    "activation",
-                    &activation_text,
-                )?,
-                waking: parse_member::<WakingId>(&invocation, "waking", &waking_text)?,
-            }
-        }
-        other => {
-            return Err(invocation.fault(
-                "cause",
-                HistoryErrorKind::MalformedMemberValue(format!("'{other}' names no known cause")),
-            ));
-        }
-    };
-    invocation.finish()?;
-
-    let executor = match authority.optional_text("executor")? {
-        None => None,
-        Some(text) => Some(parse_member::<ExecutorInstanceId>(
-            &authority, "executor", &text,
-        )?),
-    };
-    let message = match authority.optional_text("message")? {
-        None => None,
-        Some(text) => Some(OperationMessage::new(text).map_err(|error| {
-            authority.fault(
-                "message",
-                HistoryErrorKind::MalformedMemberValue(error.to_string()),
-            )
-        })?),
-    };
-    authority.finish()?;
-
-    Ok(AuthorityContext::new(
-        ObservationTimestamp::new(utc_ms, clock),
-        PrincipalUse::new(actor, selection_source, assurance),
-        invocation_cause,
-    )
-    .with_executor(executor)
-    .with_message(message))
+    read_authority_envelope(reader, name)
 }
 
 /// Writes the optional authorship evidence a revision may carry.
@@ -1004,7 +961,8 @@ mod tests {
     use super::*;
     use crate::history_fixture::{authority, identity_at, rich_authority, uuid_at};
     use giwri_core::RecordId;
-    use giwri_core::{ClockQuality, PrincipalKind};
+    use giwri_core::{ClockQuality, ObservationTimestamp, PrincipalKind};
+    use giwri_definition::{CLOCK_QUALITIES, INTERFACES, SELECTION_SOURCES};
 
     fn read(bytes: &[u8]) -> HistoryResult<BodyReader> {
         BodyReader::body("grimoire:one", bytes)
@@ -1514,6 +1472,80 @@ mod tests {
         let mut writer = BodyWriter::body("grimoire:one");
         writer.authority("authority", authority);
         String::from_utf8(writer.finish().expect("encodes")).expect("UTF-8")
+    }
+
+    /// The one canonical reader reads every cause the one canonical encoder
+    /// writes — the boundary cause included, which no history record produces
+    /// but every reader of an envelope must be able to read.
+    #[test]
+    fn an_authority_envelope_survives_a_round_trip_in_every_shape() {
+        let continuation = giwri_core::ExecutionContinuationId::generate();
+        let activation = giwri_core::ActivationId::generate();
+        let boundary = AuthorityContext::new(
+            ObservationTimestamp::new(7, ClockQuality::Unsynchronized),
+            authority().principal().clone(),
+            giwri_core::InvocationCause::Boundary {
+                continuation,
+                activation,
+            },
+        );
+        let bytes = enveloped(&boundary).into_bytes();
+        let mut reader = read(&bytes).expect("reads");
+        assert_eq!(
+            read_authority(&mut reader, "authority").expect("decodes"),
+            boundary
+        );
+        reader.finish().expect("claimed");
+
+        // Each identity the boundary cause names is read strictly, and an
+        // absent one is a missing member rather than a defaulted identity.
+        let text = String::from_utf8(bytes).expect("UTF-8");
+        let cases = [
+            (continuation.to_string(), "not-a-uuid".to_owned()),
+            (activation.to_string(), "not-a-uuid".to_owned()),
+            (
+                format!(r#","continuation":"{continuation}""#),
+                String::new(),
+            ),
+        ];
+        for (from, to) in cases {
+            let corrupted = text.replace(&from, &to);
+            assert_ne!(corrupted, text, "the case rewrites something: {from}");
+            let mut reader = read(corrupted.as_bytes()).expect("still well-formed JSON");
+            assert!(
+                read_authority(&mut reader, "authority").is_err(),
+                "'{to}' is not read generously"
+            );
+        }
+    }
+
+    /// An authorship envelope's principal reference is read by this crate's
+    /// own reader, and it refuses a stable identity that is not one.
+    #[test]
+    fn an_authorship_principal_with_an_unreadable_identity_is_refused() {
+        let mut writer = BodyWriter::body("grimoire:one");
+        writer.nest(
+            "authorship",
+            write_authorship(
+                "grimoire:one:authorship",
+                &AuthorshipEvidence::new(
+                    PrincipalRef::new(
+                        PrincipalKind::Human,
+                        Some(giwri_core::PrincipalId::new("H7").expect("canonical")),
+                        None,
+                    ),
+                    Assurance::Asserted,
+                ),
+            ),
+        );
+        let encoded = String::from_utf8(writer.finish().expect("encodes")).expect("UTF-8");
+        let corrupted = encoded.replace(r#""stable_id":"H7""#, r#""stable_id":" H7""#);
+        assert_ne!(corrupted, encoded);
+
+        let mut reader = read(corrupted.as_bytes()).expect("still well-formed JSON");
+        let refused = read_authorship(&mut reader, "authorship")
+            .expect_err("a padded identity is not a canonical one");
+        assert_eq!(refused.code(), "malformed_member_value");
     }
 
     #[test]
