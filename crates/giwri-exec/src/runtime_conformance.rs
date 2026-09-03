@@ -142,7 +142,7 @@ fn specimen_graph() -> ValidatedRitual {
 /// under.
 fn graph_with_repair(repair: &str) -> ValidatedRitual {
     let document = format!(
-        r#"giwri_schema = "0.2.4"
+        r#"giwri_schema = "0.3.0"
 
 [ritual]
 name = "least-authority"

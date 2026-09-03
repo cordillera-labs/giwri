@@ -39,8 +39,15 @@ pub enum DefinitionErrorKind {
     },
     ConflictingInputSource,
     MissingInputSource,
-    MissingSlotPath,
+    MissingCommandSlotPath(Name),
     UnexpectedSlotPath,
+    MissingSummonKind,
+    ConflictingSummonKind,
+    CommandFieldOnBoundarySummon,
+    CaptureSlotCardinality,
+    CaptureSlotPath,
+    CaptureSlotKind,
+    PublishHasSlots,
     /// A Summon's `timeout` is not an authored duration.
     InvalidTimeout(crate::authored_duration::AuthoredDurationError),
     /// Capabilities were declared on a Summon rather than on the named Runtime
@@ -106,6 +113,7 @@ pub enum DefinitionErrorKind {
 }
 
 impl fmt::Display for DefinitionErrorKind {
+    #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax(message) => write!(f, "invalid TOML: {message}"),
@@ -142,11 +150,33 @@ impl fmt::Display for DefinitionErrorKind {
             Self::MissingInputSource => {
                 f.write_str("input entry must declare either 'from' or 'evidence-from'")
             }
-            Self::MissingSlotPath => {
-                f.write_str("a Summon slot is observed through the filesystem and requires a path")
-            }
+            Self::MissingCommandSlotPath(name) => write!(
+                f,
+                "command Summon slot '{name}' is observed through the private filesystem and requires a path"
+            ),
             Self::UnexpectedSlotPath => f.write_str(
                 "a gather slot is engine-produced and has no filesystem path adapter",
+            ),
+            Self::MissingSummonKind => f.write_str(
+                "a Summon declares exactly one of 'command', 'capture', or 'publish'",
+            ),
+            Self::ConflictingSummonKind => f.write_str(
+                "'command', 'capture', and 'publish' are mutually exclusive Summon kinds",
+            ),
+            Self::CommandFieldOnBoundarySummon => f.write_str(
+                "Capture and Publish are engine-side boundary Summons and cannot declare command-only runtime, retry, timeout, input, or binding fields",
+            ),
+            Self::CaptureSlotCardinality => f.write_str(
+                "a Capture Summon declares exactly one immutable file or tree slot",
+            ),
+            Self::CaptureSlotPath => f.write_str(
+                "a Capture Summon slot is engine-produced and therefore has no authored view path",
+            ),
+            Self::CaptureSlotKind => f.write_str(
+                "a Capture Summon slot must be 'file' or 'tree', never 'collection'",
+            ),
+            Self::PublishHasSlots => f.write_str(
+                "a Publish Summon is a dataflow sink and declares no value slots",
             ),
             Self::InvalidTimeout(error) => write!(f, "{error}"),
             Self::CapabilitiesOnSummon => f.write_str(
@@ -292,7 +322,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.2.4'",
+                "unsupported schema version '0.0.2'; this build accepts '0.3.0'",
             ),
             (
                 DefinitionErrorKind::EmptyList,
@@ -330,6 +360,62 @@ mod tests {
                     expected: "\"never\", \"exact\"",
                 },
                 "unknown value 'always'; expected one of \"never\", \"exact\"",
+            ),
+        ];
+
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// The kinds that reject a boundary Summon's authored shape.
+    ///
+    /// Boundary Summons are engine-side transitions rather than payload
+    /// launches, so each refusal has to say *which* command-shaped assumption
+    /// does not apply rather than reporting a generic unknown key.
+    #[test]
+    fn every_boundary_summon_error_kind_has_a_stable_message() {
+        let cases = [
+            (
+                DefinitionErrorKind::MissingCommandSlotPath(Name::new("report").unwrap()),
+                concat!(
+                    "command Summon slot 'report' is observed through the private ",
+                    "filesystem and requires a path"
+                ),
+            ),
+            (
+                DefinitionErrorKind::MissingSummonKind,
+                "a Summon declares exactly one of 'command', 'capture', or 'publish'",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonKind,
+                "'command', 'capture', and 'publish' are mutually exclusive Summon kinds",
+            ),
+            (
+                DefinitionErrorKind::CommandFieldOnBoundarySummon,
+                concat!(
+                    "Capture and Publish are engine-side boundary Summons and cannot ",
+                    "declare command-only runtime, retry, timeout, input, or binding fields"
+                ),
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotCardinality,
+                "a Capture Summon declares exactly one immutable file or tree slot",
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotPath,
+                concat!(
+                    "a Capture Summon slot is engine-produced and therefore has no ",
+                    "authored view path"
+                ),
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotKind,
+                "a Capture Summon slot must be 'file' or 'tree', never 'collection'",
+            ),
+            (
+                DefinitionErrorKind::PublishHasSlots,
+                "a Publish Summon is a dataflow sink and declares no value slots",
             ),
         ];
 
@@ -455,10 +541,6 @@ mod tests {
             (
                 DefinitionErrorKind::MissingInputSource,
                 "input entry must declare either 'from' or 'evidence-from'",
-            ),
-            (
-                DefinitionErrorKind::MissingSlotPath,
-                "a Summon slot is observed through the filesystem and requires a path",
             ),
             (
                 DefinitionErrorKind::UnexpectedSlotPath,

@@ -172,7 +172,7 @@ mod tests {
     /// One Summon, one Runtime table, everything else held still.
     fn ritual(runtimes: &str, default: &str, selection: &str) -> String {
         format!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
+            "giwri_schema = \"0.3.0\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n\
              command = [\"make\"]\n{selection}"
         )

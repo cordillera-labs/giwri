@@ -93,8 +93,8 @@ use crate::document::{DomainSchemas, RitualDocument};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
 use crate::ritual::{
-    Binding, Expansion, Gather, InputEntry, InputSource, OutputPolicy, RuntimeDefinition, Summon,
-    SummonSlot,
+    Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
+    OutputPolicy, PublishSummon, RuntimeDefinition, Summon, SummonSlot,
 };
 use crate::scope::ViewPath;
 use std::fmt;
@@ -322,12 +322,60 @@ pub(crate) fn canonical_set(items: Vec<CanonicalJson>) -> Vec<CanonicalJson> {
     keyed.into_iter().map(|(_, item)| item).collect()
 }
 
-fn summon_record(summon: &Summon) -> CanonicalJson {
+pub(crate) fn capture_summon_record(capture: &CaptureSummon) -> CanonicalJson {
     let mut members = vec![member(
-        "command",
-        // Argv order is semantic and is never reordered.
-        CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
+        "source",
+        CanonicalJson::string(capture.source.to_authored()),
     )];
+    push_unless_empty(
+        &mut members,
+        "include",
+        canonical_set(
+            capture
+                .include
+                .iter()
+                .map(|p| CanonicalJson::string(p.to_authored()))
+                .collect(),
+        ),
+    );
+    push_unless_empty(
+        &mut members,
+        "exclude",
+        canonical_set(
+            capture
+                .exclude
+                .iter()
+                .map(|p| CanonicalJson::string(p.to_authored()))
+                .collect(),
+        ),
+    );
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+pub(crate) fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("from", CanonicalJson::string(publish.from.to_string())),
+        member(
+            "destination",
+            CanonicalJson::string(publish.destination.to_authored()),
+        ),
+    ])
+}
+
+fn summon_record(summon: &Summon) -> CanonicalJson {
+    let mut members = match summon.boundary() {
+        None => vec![member(
+            "command",
+            // Argv order is semantic and is never reordered.
+            CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
+        )],
+        Some(BoundarySummon::Capture(capture)) => {
+            vec![member("capture", capture_summon_record(capture))]
+        }
+        Some(BoundarySummon::Publish(publish)) => {
+            vec![member("publish", publish_summon_record(publish))]
+        }
+    };
 
     if let Some(reuse) = summon.reuse {
         members.push(member("reuse", CanonicalJson::string(reuse.keyword())));
@@ -507,10 +555,12 @@ pub(crate) fn input_record(input: &InputEntry, spelling: PathSpelling) -> Canoni
 }
 
 pub(crate) fn summon_slot_record(slot: &SummonSlot, spelling: PathSpelling) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![
-        member("path", CanonicalJson::string(spelling.of(&slot.path))),
-        member("kind", CanonicalJson::string(slot.kind.keyword())),
-    ])
+    let mut members = Vec::new();
+    if let Some(path) = &slot.path {
+        members.push(member("path", CanonicalJson::string(spelling.of(path))));
+    }
+    members.push(member("kind", CanonicalJson::string(slot.kind.keyword())));
+    CanonicalJson::object_of_distinct_members(members)
 }
 
 pub(crate) fn binding_record(binding: &Binding, spelling: PathSpelling) -> CanonicalJson {
@@ -656,7 +706,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.2.4\"\n",
+                "giwri_schema = \"0.3.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -673,7 +723,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.2.4\"\n",
+        "giwri_schema = \"0.3.0\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -690,7 +740,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.2.4","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.0","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "a Runtime declaring nothing records an empty definition",
@@ -701,11 +751,95 @@ mod tests {
         );
     }
 
+    /// A boundary Summon records the transition it is, under the same key the
+    /// author wrote, and records no `command` — the record says what the
+    /// Summon *is* rather than describing it as a command that happens to be
+    /// empty.
+    ///
+    /// The refinement lists are set-like: authored order is not identity, so
+    /// two Rituals that list one Capture's excludes in different orders are
+    /// one definition and one digest.
+    #[test]
+    fn a_boundary_summon_records_its_transition_rather_than_an_empty_command() {
+        let boundary = |body: &str| {
+            format!(
+                concat!(
+                    "giwri_schema = \"0.3.0\"\n",
+                    "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                    "name = \"r\"\n",
+                    "entries = [\"only\"]\n",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n",
+                    "slots.out = {{ path = \"/out\", kind = \"file\" }}\n",
+                    "{}"
+                ),
+                body
+            )
+        };
+
+        let captured = ritual_record(&boundary(concat!(
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\", include = [\"results/reports\"], ",
+            "exclude = [\"results/logs\", \"results/cache\"] }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "after = [\"only\"]\n"
+        )));
+        assert!(
+            captured.contains(concat!(
+                r#""snapshot":{"after":["only"],"capture":{"exclude":["results/cache","results/logs"],"#,
+                r#""include":["results/reports"],"source":"results/"},"slots":{"tree":{"kind":"tree"}}}"#
+            )),
+            "the Capture records its source and both refinement lists: {captured}"
+        );
+        assert!(
+            !captured.contains(r#""snapshot":{"after":["only"],"command""#),
+            "a Capture Summon launches nothing and records no command: {captured}"
+        );
+
+        let reordered = ritual_record(&boundary(concat!(
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\", include = [\"results/reports\"], ",
+            "exclude = [\"results/cache\", \"results/logs\"] }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "after = [\"only\"]\n"
+        )));
+        assert_eq!(
+            reordered, captured,
+            "a refinement list is a set, so authored order is not identity"
+        );
+
+        let omitted = ritual_record(&boundary(concat!(
+            "[ritual.summon.snapshot]\n",
+            "capture = { source = \"results/\" }\n",
+            "slots.tree = { kind = \"tree\" }\n",
+            "after = [\"only\"]\n"
+        )));
+        assert!(
+            omitted.contains(r#""capture":{"source":"results/"}"#),
+            "an omitted refinement list is absent rather than empty: {omitted}"
+        );
+
+        let published = ritual_record(&boundary(concat!(
+            "[ritual.summon.release]\n",
+            "publish = { from = \"only.out\", destination = \"dist/report.txt\" }\n"
+        )));
+        assert!(
+            published.contains(
+                r#""release":{"publish":{"destination":"dist/report.txt","from":"only.out"}}"#
+            ),
+            "the Publish records exactly its one source and its destination: {published}"
+        );
+        assert!(
+            !published.contains(r#""slots":{},"#),
+            "a sink records no slot table at all: {published}"
+        );
+    }
+
     /// Every authored key of a Summon, in the record's own vocabulary.
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n",
+            "giwri_schema = \"0.3.0\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
@@ -746,7 +880,7 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.2.4","#,
+                r#""name":"r","ritual_schema":"0.3.0","#,
                 r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""ambiguous_retry":"safe","#,
@@ -766,7 +900,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n",
+            "giwri_schema = \"0.3.0\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -881,23 +1015,24 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes moved to `0.2.4`, and the overlay domain — which that
+    /// the author writes moved to `0.3.0`, and the overlay domain — which that
     /// row deliberately did not move — still records `0.0.1`, so every stored
     /// `normalized-fault-overlay` digest survives the bump byte for byte. The
     /// Ritual domain, which the row did move, records the new version and
     /// therefore deliberately changes every normalized-Ritual identity.
     ///
     /// The overlay bytes below are the byte-identity claim itself: they are the
-    /// same literal this test pinned before the Runtime bump and before the
-    /// second provider tag joined `source`, unedited across both.
+    /// same literal this test pinned before the Runtime bump, before the
+    /// second provider tag joined `source`, and before boundary Summons moved
+    /// the Ritual surface, unedited across all three.
     #[test]
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use crate::document::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.2.4");
+        assert_eq!(SCHEMA_VERSION, "0.3.0");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
-        assert_eq!(schemas.ritual.to_string(), "0.2.4");
+        assert_eq!(schemas.ritual.to_string(), "0.3.0");
 
         let overlay = FaultOverlay {
             root_seed: "b7f2".to_owned(),
@@ -922,7 +1057,7 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.2.4""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.0""#),
             "while the moved domain carries the new surface version"
         );
     }
@@ -939,7 +1074,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.2.4","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.0","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "neither `env` nor `secrets` was authored, so neither member appears"
@@ -954,7 +1089,7 @@ mod tests {
     #[test]
     fn runtime_secret_requirements_record_reference_and_delivery_as_a_set() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n",
+            "giwri_schema = \"0.3.0\"\n",
             "[ritual]\n",
             "default-runtime = \"publish\"\n",
             "name = \"r\"\n",
@@ -1015,7 +1150,7 @@ mod tests {
         let sourced = |declaration: &str| {
             ritual_record(&format!(
                 concat!(
-                    "giwri_schema = \"0.2.4\"\n",
+                    "giwri_schema = \"0.3.0\"\n",
                     "[ritual]\n",
                     "default-runtime = \"local\"\n",
                     "name = \"minimal\"\n",
@@ -1057,7 +1192,7 @@ mod tests {
     #[test]
     fn runtime_env_is_a_keyed_map_absent_when_omitted() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n",
+            "giwri_schema = \"0.3.0\"\n",
             "[ritual]\n",
             "runtime.local.capabilities = []\n",
             "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",

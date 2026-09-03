@@ -239,7 +239,7 @@ mod tests {
     use std::cell::Cell;
 
     fn graph() -> ValidatedRitual {
-        let document = "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\n\
+        let document = "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n";
         let ritual = RitualDocument::parse(document)

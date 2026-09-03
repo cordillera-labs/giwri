@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.4\"\n",
+        "giwri_schema = \"0.3.0\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.4\"\n",
+        "giwri_schema = \"0.3.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -353,8 +353,8 @@ mod tests {
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
     ///
-    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, `0.2.3`, and `0.2.4`
-    /// bumps were such decisions, and
+    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, `0.2.3`, `0.2.4`, and
+    /// `0.3.0` bumps were such decisions, and
     /// their shape is visible here: the definition text changed each time (the
     /// document declares a new constant) and the normalized Ritual changed
     /// each time (its row moved the `ritual` domain version, which is inside
@@ -367,11 +367,11 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:d724ffc36e14e494ab84629d930f38fd95a02dd44341161fca300237e860cd31"
+            "definition-text:b3:9aec6492a56916679c5866690a01b989717fb1ee156aaaeb0445d127f22b09de"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:c953d07583389566c53909561fc4f08f8985b30fab2aa2c5a82c873388b56f27"
+            "normalized-definition:b3:3a48ac0d2110271ffb4c791a04cef16509c7f5d34b7c0d09d0d65a591e3f5c4c"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),

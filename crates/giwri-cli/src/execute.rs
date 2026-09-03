@@ -652,7 +652,7 @@ mod tests {
     fn validate_reports_a_human_summary_on_success() {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
-        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stdout.starts_with("valid: 12 summon(s)"));
         assert!(stderr.is_empty());
     }
 
@@ -663,7 +663,7 @@ mod tests {
             run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["protocol_version"], 1);
-        assert_eq!(value["payload"]["summon_count"], 9);
+        assert_eq!(value["payload"]["summon_count"], 12);
         assert!(stderr.is_empty());
     }
 
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.2.4\"\n");
+        let broken_project = fixture("giwri_schema = \"0.3.0\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -774,7 +774,7 @@ mod tests {
     #[test]
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let project = fixture("giwri_schema = \"0.2.4\"\n[project]\nname = \"p\"\n");
+        let project = fixture("giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -789,7 +789,7 @@ mod tests {
     /// A `giwri.toml` whose `exclude` entry refines none of its `include`
     /// entries: valid path-scope algebra that narrows nothing.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.2.4\"\n[project]\nname = \"p\"\n",
+        "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
         "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/\"]\n",
     );
 
@@ -814,7 +814,7 @@ mod tests {
                 "and narrows nothing\n"
             )
         );
-        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stdout.starts_with("valid: 12 summon(s)"));
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
@@ -833,7 +833,7 @@ mod tests {
         );
 
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(value["payload"]["summon_count"], 9);
+        assert_eq!(value["payload"]["summon_count"], 12);
         assert_eq!(value["warnings"][0]["code"], "exclude_refines_no_include");
         assert_eq!(value["warnings"][0]["location"], "capture.exclude[0]");
         assert_eq!(
@@ -884,7 +884,7 @@ mod tests {
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.2.4\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -895,7 +895,7 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.2.4\"\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -1054,7 +1054,7 @@ mod tests {
             .map(OsString::from)
             .collect();
         let (stdout, stderr) = run_os_args(args_os);
-        assert!(stdout.starts_with("valid: 9 summon(s)"));
+        assert!(stdout.starts_with("valid: 12 summon(s)"));
         assert!(stderr.is_empty());
     }
 
@@ -1100,11 +1100,11 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.4\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.3.0\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.2.4\"\n\n",
+            "giwri_schema = \"0.3.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -1276,11 +1276,11 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.4\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.3.0\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.2.4\"\n\n",
+            "giwri_schema = \"0.3.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -1633,11 +1633,11 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.2.4\"\n\n[project]\nname = \"p\"\n",
+            "giwri_schema = \"0.3.0\"\n\n[project]\nname = \"p\"\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.2.4\"\n\n",
+            "giwri_schema = \"0.3.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );

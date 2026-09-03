@@ -1160,7 +1160,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
 /// authority they carry, which is the whole of what is being measured.
 fn separated_graph() -> ValidatedRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.2.4\"\n\
+        "giwri_schema = \"0.3.0\"\n\
          [ritual]\nname = \"nix-authority\"\ndefault-runtime = \"offline\"\n\
          entries = [\"agent\", \"offline\"]\n\
          [ritual.runtime.agent]\n\

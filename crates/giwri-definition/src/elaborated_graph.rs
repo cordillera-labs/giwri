@@ -89,15 +89,15 @@
 
 use crate::canonical_json::CanonicalJson;
 use crate::document_normalization::{
-    PathSpelling, binding_record, canonical_set, expansion_record, gather_record, input_record,
-    member, names, push_keyed_constructs, push_unless_empty, runtime_definition_record,
-    schema_marker, summon_slot_record,
+    PathSpelling, binding_record, canonical_set, capture_summon_record, expansion_record,
+    gather_record, input_record, member, names, publish_summon_record, push_keyed_constructs,
+    push_unless_empty, runtime_definition_record, schema_marker, summon_slot_record,
 };
 use crate::graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, StructuralRelation, ValidatedRitual,
 };
 use crate::name::Name;
-use crate::ritual::{Disposition, RuntimeDefinition, Summon};
+use crate::ritual::{BoundarySummon, Disposition, RuntimeDefinition, Summon};
 use giwri_core::{ContentDigest, DigestDomain};
 
 /// The canonical record of the elaborated graph `graph` describes, digested
@@ -132,11 +132,16 @@ pub fn elaborated_graph_record(graph: &ValidatedRitual) -> CanonicalJson {
             // effective Runtime, so indexing states that invariant rather than
             // adding a branch that only restates it.
             let policy = &graph.policies()[name];
-            let runtime = &graph.runtime_selection()[name];
-            let definition = &ritual.runtimes[runtime];
+            // A boundary Summon runs in the engine and selects no Runtime, so
+            // the two maps that are total over *command* Summons are consulted
+            // only for one. Its record is the transition and its routing.
+            let selection = graph.runtime_selection().get(name).map(|runtime| {
+                let definition = &ritual.runtimes[runtime];
+                (runtime, definition)
+            });
             member(
                 name.as_str(),
-                elaborated_summon_record(summon, runtime, definition, policy),
+                elaborated_summon_record(summon, selection, policy),
             )
         })
         .collect();
@@ -174,39 +179,57 @@ pub fn elaborated_graph_digest(graph: &ValidatedRitual) -> ContentDigest {
 
 fn elaborated_summon_record(
     summon: &Summon,
-    runtime: &Name,
-    definition: &RuntimeDefinition,
+    selection: Option<(&Name, &RuntimeDefinition)>,
     policy: &EffectivePolicy,
 ) -> CanonicalJson {
-    let mut members = vec![member(
-        "command",
-        CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
-    )];
+    // A boundary Summon has no command to state, no Runtime to pin, no reuse
+    // substitution to resolve, and no Waking whose ambiguity could be
+    // classified. Recording those keys as filled-in defaults would state
+    // resolutions that were never available, so the record carries the
+    // transition itself and the routing that transition may take.
+    let mut members = match summon.boundary() {
+        Some(BoundarySummon::Capture(capture)) => {
+            vec![member("capture", capture_summon_record(capture))]
+        }
+        Some(BoundarySummon::Publish(publish)) => {
+            vec![member("publish", publish_summon_record(publish))]
+        }
+        None => {
+            let (runtime, definition) =
+                selection.expect("validation gives every command Summon an effective Runtime");
+            let mut members = vec![member(
+                "command",
+                CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
+            )];
+            members.push(member(
+                "reuse",
+                CanonicalJson::string(summon.reuse.unwrap_or_default().keyword()),
+            ));
 
-    members.push(member(
-        "reuse",
-        CanonicalJson::string(summon.reuse.unwrap_or_default().keyword()),
-    ));
+            // The effective policy is always recorded, whether declared or
+            // derived: the elaborated graph is what an instance executes, and
+            // recovery consults one value rather than re-deriving it. Which of
+            // the two produced it is a fact of the authored document, and
+            // stays in the normalized record.
+            members.push(member(
+                "ambiguous_retry",
+                CanonicalJson::string(summon.effective_ambiguous_retry(definition).keyword()),
+            ));
 
-    // The effective policy is always recorded, whether declared or derived:
-    // the elaborated graph is what an instance executes, and recovery consults
-    // one value rather than re-deriving it. Which of the two produced it is a
-    // fact of the authored document, and stays in the normalized record.
-    members.push(member(
-        "ambiguous_retry",
-        CanonicalJson::string(summon.effective_ambiguous_retry(definition).keyword()),
-    ));
-
-    // The pinned Runtime reference sits beside the effective policy whose
-    // derivation consumed it, so that policy stays explainable from the record
-    // without re-resolving a name whose meaning may since have changed.
-    members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
-    if let Some(timeout) = &summon.timeout {
-        members.push(member(
-            "timeout",
-            CanonicalJson::string(timeout.to_string()),
-        ));
-    }
+            // The pinned Runtime reference sits beside the effective policy
+            // whose derivation consumed it, so that policy stays explainable
+            // from the record without re-resolving a name whose meaning may
+            // since have changed.
+            members.push(member("runtime", CanonicalJson::string(runtime.as_str())));
+            if let Some(timeout) = &summon.timeout {
+                members.push(member(
+                    "timeout",
+                    CanonicalJson::string(timeout.to_string()),
+                ));
+            }
+            members
+        }
+    };
 
     // The elaborated record is the resolved graph's identity, so every path is
     // stated as the node it names: `/dist` and `/dist/` are one elaborated
@@ -304,7 +327,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.4\"\n",
+        "giwri_schema = \"0.3.0\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -325,7 +348,7 @@ mod tests {
     /// tables, reordered keys, a differently ordered set, array-of-tables
     /// instead of an inline table, and different whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.2.4\"\n",
+        "giwri_schema = \"0.3.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -366,9 +389,9 @@ mod tests {
     fn an_explicit_default_and_an_omitted_field_elaborate_identically() {
         use crate::document_identity::DocumentIdentity;
 
-        let omitted = "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+        let omitted = "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
                         [ritual.summon.only]\ncommand = [\"true\"]\n";
-        let explicit = "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+        let explicit = "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
                          [ritual.summon.only]\ncommand = [\"true\"]\nreuse = \"never\"\n";
 
         let omitted_digest = elaborated_graph_digest(&graph(omitted));
@@ -396,7 +419,7 @@ mod tests {
 
         let text = |slot: &str, target: &str| {
             format!(
-                "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n\
+                "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n\
                  [ritual.summon.a]\ncommand = [\"true\"]\n\
                  slots.tree = {{ path = \"{slot}\", kind = \"tree\" }}\n\
                  [ritual.summon.b]\ncommand = [\"true\"]\n\
@@ -433,7 +456,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_records_resolved_defaults_rather_than_absence() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let record = rendered(&graph(text));
@@ -460,7 +483,7 @@ mod tests {
         assert!(
             record.contains(concat!(
                 r#""policy":{"abandoned":[],"contract_failed":[],"#,
-                r#""execution_failed":[],"input_conflicted":[],"resolved":[],"skipped":[]}"#
+                r#""execution_failed":[],"input_conflicted":[],"publish_ambiguous":[],"resolved":[],"skipped":[]}"#
             )),
             "an omitted policy is elaborated to its explicit default: {record}"
         );
@@ -490,7 +513,7 @@ mod tests {
 
         let summon = |body: &str| {
             format!(
-                "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\n\
+                "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\n\
                  runtime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\n\
                  name = \"r\"\nentries = [\"only\"]\n\
                  [ritual.summon.only]\ncommand = [\"true\"]\n{body}"
@@ -557,16 +580,6 @@ mod tests {
             "and selecting that Runtime explicitly is the same elaborated graph"
         );
 
-        // An effect binding still grants the authority on its own, with the
-        // Runtime contributing nothing.
-        let effect_binding = rendered(&graph(&summon(
-            "binding = [{ kind = \"effect\", path = \"/external/registry\" }]\n",
-        )));
-        assert!(
-            effect_binding.contains(r#""ambiguous_retry":"unsafe""#),
-            "the union takes either declaration: {effect_binding}"
-        );
-
         // The authored ceiling reaches the elaborated Summon rather than the
         // Runtime it selects.
         let timed = rendered(&graph(&summon("timeout = \"90s\"\n")));
@@ -582,7 +595,7 @@ mod tests {
 
         let ritual = |body: &str| {
             let text = format!(
-                "giwri_schema = \"0.2.4\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n{body}"
+                "giwri_schema = \"0.3.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n{body}"
             );
             let document = RitualDocument::parse(&text).expect("fixture must parse");
             ValidatedRitual::validate(document.ritual)
@@ -662,7 +675,7 @@ mod tests {
     #[test]
     fn a_wired_pair_elaborates_its_edge_with_no_kind_discriminator() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -681,7 +694,7 @@ mod tests {
     #[test]
     fn an_order_only_edge_elaborates_with_an_empty_binding_list() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\n"
         );
@@ -718,7 +731,7 @@ mod tests {
     #[test]
     fn edge_bindings_are_a_canonical_set_independent_of_authored_order() {
         let forward = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",
@@ -728,7 +741,7 @@ mod tests {
             "]\n"
         );
         let reversed = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.first = { path = \"/first\", kind = \"file\" }\n",
             "slots.second = { path = \"/second\", kind = \"file\" }\n",

@@ -17,7 +17,7 @@ use crate::error::DefinitionErrorKind;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
 use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
-use crate::scope::ViewPath;
+use crate::scope::{CapturePattern, ViewPath};
 use crate::secret_requirement::{
     EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
     secret_path_variable,
@@ -205,7 +205,7 @@ impl fmt::Display for Capability {
 /// no Runtime-definition identity can hold one.
 ///
 /// `source` is the Runtime's optional declared provider source (Milestone 2.2
-/// O1, `giwri_schema = "0.2.4"`): a tagged table naming which provider
+/// O1, `giwri_schema = "0.3.0"`): a tagged table naming which provider
 /// realizes this Runtime's userspace and that provider's own reference. A
 /// Runtime with no `source` keeps meaning today's bootstrap/host realization,
 /// unchanged. See [`RuntimeSource`].
@@ -466,25 +466,18 @@ impl Keyword for AccessMode {
     }
 }
 
-/// The closed five filesystem binding kinds.
+/// The closed four filesystem binding kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BindingKind {
     Read,
     Edit,
     Create,
     Scratch,
-    Effect,
 }
 
 impl BindingKind {
     /// Every declarable binding kind, in the order the vocabulary is stated.
-    const ALL: [Self; 5] = [
-        Self::Read,
-        Self::Edit,
-        Self::Create,
-        Self::Scratch,
-        Self::Effect,
-    ];
+    const ALL: [Self; 4] = [Self::Read, Self::Edit, Self::Create, Self::Scratch];
 
     /// The authored `kind` keyword this binding is written as, and the
     /// spelling every canonical record carries.
@@ -495,7 +488,6 @@ impl BindingKind {
             Self::Edit => "edit",
             Self::Create => "create",
             Self::Scratch => "scratch",
-            Self::Effect => "effect",
         }
     }
 
@@ -510,7 +502,7 @@ impl BindingKind {
 }
 
 impl Keyword for BindingKind {
-    const EXPECTED: &'static str = "\"read\", \"edit\", \"create\", \"scratch\", \"effect\"";
+    const EXPECTED: &'static str = "\"read\", \"edit\", \"create\", \"scratch\"";
 
     fn from_keyword(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.keyword() == value)
@@ -596,17 +588,17 @@ impl fmt::Display for SlotKind {
 /// the spelling of `path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummonSlot {
-    pub path: ViewPath,
+    pub path: Option<ViewPath>,
     pub kind: SlotKind,
 }
 
 impl SummonSlot {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let path = reader
-            .optional("path")
-            .ok_or_else(|| value.error(DefinitionErrorKind::MissingSlotPath))?
-            .view_path()?;
+        let path = match reader.optional("path") {
+            Some(path) => Some(path.view_path()?),
+            None => None,
+        };
         let kind = reader.required("kind")?.keyword()?;
         reader.finish()?;
         Ok(Self { path, kind })
@@ -699,19 +691,21 @@ pub enum Disposition {
     InputConflicted,
     Abandoned,
     Skipped,
+    PublishAmbiguous,
 }
 
 impl Disposition {
     /// Every terminal disposition an output policy may route, in a fixed
     /// order so that effective-policy iteration never depends on which
     /// classes an author happened to declare.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
         Self::InputConflicted,
         Self::Abandoned,
         Self::Skipped,
+        Self::PublishAmbiguous,
     ];
 
     /// The authored `policy` key that routes this disposition.
@@ -724,6 +718,7 @@ impl Disposition {
             Self::InputConflicted => "input_conflicted",
             Self::Abandoned => "abandoned",
             Self::Skipped => "skipped",
+            Self::PublishAmbiguous => "publish_ambiguous",
         }
     }
 
@@ -766,11 +761,94 @@ impl OutputPolicy {
     }
 }
 
+/// One explicit mutable-filesystem observation performed by the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureSummon {
+    pub source: CapturePattern,
+    pub include: Vec<CapturePattern>,
+    pub exclude: Vec<CapturePattern>,
+}
+
+impl CaptureSummon {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let source = reader.required("source")?.capture_pattern()?;
+        let mut include = Vec::new();
+        if let Some(entry) = reader.optional("include") {
+            for pattern in entry.array()? {
+                include.push(pattern.capture_pattern()?);
+            }
+        }
+        let mut exclude = Vec::new();
+        if let Some(entry) = reader.optional("exclude") {
+            for pattern in entry.array()? {
+                exclude.push(pattern.capture_pattern()?);
+            }
+        }
+        reader.finish()?;
+        Ok(Self {
+            source,
+            include,
+            exclude,
+        })
+    }
+}
+
+/// One safe/create-only publication of an immutable value to project-relative mutable state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishSummon {
+    pub from: SlotRef,
+    pub destination: CapturePattern,
+}
+
+impl PublishSummon {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let from = reader.required("from")?.slot_ref()?;
+        let destination = reader.required("destination")?.capture_pattern()?;
+        reader.finish()?;
+        Ok(Self { from, destination })
+    }
+}
+
+/// Engine-side mutable/immutable boundary transition. Boundary Summons never create a Waking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundarySummon {
+    Capture(CaptureSummon),
+    Publish(PublishSummon),
+}
+
+impl BoundarySummon {
+    /// The Capture this transition is, or `None` when it publishes instead.
+    ///
+    /// The two boundary directions have nothing in common but their engine
+    /// locality, so a caller almost always wants exactly one of them. Asking
+    /// through an accessor keeps that question a value rather than a match a
+    /// caller has to write a nonsense arm for.
+    #[must_use]
+    pub const fn capture(&self) -> Option<&CaptureSummon> {
+        match self {
+            Self::Capture(capture) => Some(capture),
+            Self::Publish(_) => None,
+        }
+    }
+
+    /// The Publish this transition is, or `None` when it captures instead.
+    #[must_use]
+    pub const fn publish(&self) -> Option<&PublishSummon> {
+        match self {
+            Self::Publish(publish) => Some(publish),
+            Self::Capture(_) => None,
+        }
+    }
+}
+
 /// One authored action: a command, its view, its result contract, and its
 /// activation routing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summon {
     pub command: Vec<String>,
+    pub boundary: Option<BoundarySummon>,
     /// `None` selects the settled [`ReusePolicy::Never`] default rather than
     /// declaring it: normalization must be able to tell an omitted field from
     /// an explicitly authored one.
@@ -802,14 +880,41 @@ pub struct Summon {
 }
 
 impl Summon {
+    #[allow(clippy::too_many_lines)]
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
 
-        let command = reader.required("command")?.non_empty_array()?;
-        let command = command
-            .iter()
-            .map(|argument| argument.string().map(str::to_owned))
-            .collect::<Result<Vec<_>>>()?;
+        let command_entry = reader.optional("command");
+        let capture_entry = reader.optional("capture");
+        let publish_entry = reader.optional("publish");
+        let kinds = usize::from(command_entry.is_some())
+            + usize::from(capture_entry.is_some())
+            + usize::from(publish_entry.is_some());
+        if kinds == 0 {
+            return Err(value.error(DefinitionErrorKind::MissingSummonKind));
+        }
+        if kinds != 1 {
+            return Err(value.error(DefinitionErrorKind::ConflictingSummonKind));
+        }
+        let (command, boundary) = if let Some(entry) = command_entry {
+            let command = entry
+                .non_empty_array()?
+                .iter()
+                .map(|argument| argument.string().map(str::to_owned))
+                .collect::<Result<Vec<_>>>()?;
+            (command, None)
+        } else if let Some(entry) = capture_entry {
+            (
+                Vec::new(),
+                Some(BoundarySummon::Capture(CaptureSummon::parse(&entry)?)),
+            )
+        } else {
+            let entry = publish_entry.expect("exactly one Summon kind is present");
+            (
+                Vec::new(),
+                Some(BoundarySummon::Publish(PublishSummon::parse(&entry)?)),
+            )
+        };
 
         let reuse = match reader.optional("reuse") {
             Some(entry) => Some(entry.keyword()?),
@@ -872,9 +977,57 @@ impl Summon {
             }
         }
 
+        match &boundary {
+            None => {
+                for (name, slot) in &slots {
+                    if slot.path.is_none() {
+                        return Err(
+                            value.error(DefinitionErrorKind::MissingCommandSlotPath(name.clone()))
+                        );
+                    }
+                }
+            }
+            Some(BoundarySummon::Capture(_)) => {
+                if reuse.is_some()
+                    || ambiguous_retry.is_some()
+                    || runtime.is_some()
+                    || timeout.is_some()
+                    || !inputs.is_empty()
+                    || !bindings.is_empty()
+                {
+                    return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
+                }
+                if slots.len() != 1 {
+                    return Err(value.error(DefinitionErrorKind::CaptureSlotCardinality));
+                }
+                let slot = slots.values().next().expect("one Capture slot");
+                if slot.path.is_some() {
+                    return Err(value.error(DefinitionErrorKind::CaptureSlotPath));
+                }
+                if slot.kind == SlotKind::Collection {
+                    return Err(value.error(DefinitionErrorKind::CaptureSlotKind));
+                }
+            }
+            Some(BoundarySummon::Publish(_)) => {
+                if reuse.is_some()
+                    || ambiguous_retry.is_some()
+                    || runtime.is_some()
+                    || timeout.is_some()
+                    || !inputs.is_empty()
+                    || !bindings.is_empty()
+                {
+                    return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
+                }
+                if !slots.is_empty() {
+                    return Err(value.error(DefinitionErrorKind::PublishHasSlots));
+                }
+            }
+        }
+
         reader.finish()?;
         Ok(Self {
             command,
+            boundary,
             reuse,
             ambiguous_retry,
             runtime,
@@ -902,11 +1055,13 @@ impl Summon {
     /// grew no second branch for the two ways a Runtime can be selected.
     #[must_use]
     pub fn has_external_effect_authority(&self, runtime: &RuntimeDefinition) -> bool {
-        let effect_binding = self
-            .bindings
-            .iter()
-            .any(|binding| binding.kind == BindingKind::Effect);
-        effect_binding || runtime.grants_external_effect()
+        runtime.grants_external_effect()
+    }
+
+    /// The engine-side boundary transition, if this is not a command Summon.
+    #[must_use]
+    pub const fn boundary(&self) -> Option<&BoundarySummon> {
+        self.boundary.as_ref()
     }
 
     /// The [`AmbiguousRetry`] policy this Summon actually has under `runtime`.
@@ -1143,14 +1298,14 @@ mod tests {
     /// Runtime of its own, for the tests whose subject *is* the Runtime
     /// declaration.
     fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-        let text = format!("giwri_schema = \"0.2.4\"\n[ritual]\n{body}\n");
+        let text = format!("giwri_schema = \"0.3.0\"\n[ritual]\n{body}\n");
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
 
     /// Wraps an authored `[ritual]` body in the smallest valid document.
     fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
         let text = format!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
         );
         RitualDocument::parse(&text).map(|document| document.ritual)
     }
@@ -1182,6 +1337,297 @@ mod tests {
 
     fn kind_of(body: &str) -> DefinitionErrorKind {
         summon(body).err().unwrap().kind().clone()
+    }
+
+    /// Wraps an authored Summon body that declares its own kind, so a
+    /// boundary Summon is not silently given a `command` it must then reject.
+    fn kindless_summon(body: &str) -> std::result::Result<Summon, DefinitionError> {
+        let text = format!("name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n{body}");
+        ritual(&text).map(|parsed| parsed.summons[&name("only")].clone())
+    }
+
+    fn kindless_kind_of(body: &str) -> DefinitionErrorKind {
+        kindless_summon(body).err().unwrap().kind().clone()
+    }
+
+    /// A Capture Summon's refinement lists are ordinary path scopes, parsed
+    /// into the same `CapturePattern` the project grant is written in, so the
+    /// refinement and the grant are comparable rather than two vocabularies.
+    #[test]
+    fn a_capture_summon_parses_its_source_and_both_refinement_lists() {
+        let parsed = kindless_summon(concat!(
+            "capture = { source = \"external-results/\", ",
+            "include = [\"external-results/reports\", \"external-results/logs\"], ",
+            "exclude = [\"external-results/logs/scratch\"] }\n",
+            "slots.snapshot = { kind = \"tree\" }\n"
+        ))
+        .expect("a Capture Summon declaring only Capture keys is admitted");
+
+        let boundary = parsed
+            .boundary()
+            .expect("the `capture` key declares a boundary transition");
+        assert_eq!(
+            boundary.publish(),
+            None,
+            "a Capture is not also the other direction"
+        );
+        let capture = boundary
+            .capture()
+            .expect("the `capture` key selects a Capture boundary Summon");
+        assert_eq!(capture.source.to_authored(), "external-results/");
+        assert_eq!(
+            capture
+                .include
+                .iter()
+                .map(CapturePattern::to_authored)
+                .collect::<Vec<_>>(),
+            vec![
+                "external-results/reports".to_owned(),
+                "external-results/logs".to_owned()
+            ],
+            "authored order is retained here; canonicalization is normalization's job"
+        );
+        assert_eq!(
+            capture
+                .exclude
+                .iter()
+                .map(CapturePattern::to_authored)
+                .collect::<Vec<_>>(),
+            vec!["external-results/logs/scratch".to_owned()]
+        );
+        assert!(
+            parsed.command.is_empty(),
+            "a boundary Summon launches no payload"
+        );
+        assert_eq!(
+            parsed.slots[&name("snapshot")].path,
+            None,
+            "an engine-produced slot has no private-view path to observe it through"
+        );
+    }
+
+    /// A malformed refinement entry is refused at the entry rather than
+    /// silently dropped from the scope algebra.
+    #[test]
+    fn a_capture_refinement_entry_is_a_located_capture_pattern() {
+        assert!(matches!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\", include = [\"/absolute\"] }\n",
+                "slots.snapshot = { kind = \"tree\" }\n"
+            )),
+            DefinitionErrorKind::InvalidCapturePattern(_)
+        ));
+        assert!(matches!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\", exclude = [\"../escape\"] }\n",
+                "slots.snapshot = { kind = \"tree\" }\n"
+            )),
+            DefinitionErrorKind::InvalidCapturePattern(_)
+        ));
+    }
+
+    /// The three Summon kinds are mutually exclusive, and declaring none is
+    /// as much an error as declaring two: a Summon that names no transition
+    /// has no execution meaning to fall back on.
+    #[test]
+    fn the_three_summon_kinds_are_exclusive_and_one_is_required() {
+        assert_eq!(kindless_kind_of(""), DefinitionErrorKind::MissingSummonKind);
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "command = [\"true\"]\n",
+                "capture = { source = \"results/\" }\n"
+            )),
+            DefinitionErrorKind::ConflictingSummonKind
+        );
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "command = [\"true\"]\n",
+                "publish = { from = \"a.b\", destination = \"dist/\" }\n"
+            )),
+            DefinitionErrorKind::ConflictingSummonKind
+        );
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\" }\n",
+                "publish = { from = \"a.b\", destination = \"dist/\" }\n"
+            )),
+            DefinitionErrorKind::ConflictingSummonKind
+        );
+    }
+
+    /// Every command-only key is refused on both boundary kinds. A boundary
+    /// Summon has no Runtime, no sandbox, and no Waking, so a `timeout` or an
+    /// `ambiguous_retry` on one would be an authored instruction nothing could
+    /// ever carry out.
+    #[test]
+    fn both_boundary_kinds_refuse_every_command_only_field() {
+        let capture = "capture = { source = \"results/\" }\nslots.s = { kind = \"tree\" }\n";
+        let publish = "publish = { from = \"a.b\", destination = \"dist/\" }\n";
+        let command_only = [
+            "reuse = \"never\"\n",
+            "ambiguous_retry = \"safe\"\n",
+            "runtime = \"local\"\n",
+            "timeout = \"90s\"\n",
+            "input = [{ from = \"a.b\", target = \"/in\", access = \"read\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+        ];
+        for field in command_only {
+            for kind in [capture, publish] {
+                assert_eq!(
+                    kindless_kind_of(&format!("{kind}{field}")),
+                    DefinitionErrorKind::CommandFieldOnBoundarySummon,
+                    "a boundary Summon cannot declare {field}"
+                );
+            }
+        }
+    }
+
+    /// A Capture Summon resolves exactly one immutable value, and its slot is
+    /// engine-produced: no view path, and never a collection.
+    #[test]
+    fn a_capture_summon_declares_exactly_one_pathless_file_or_tree_slot() {
+        let capture = "capture = { source = \"results/\" }\n";
+        assert_eq!(
+            kindless_kind_of(capture),
+            DefinitionErrorKind::CaptureSlotCardinality,
+            "a Capture with no slot resolves nothing"
+        );
+        assert_eq!(
+            kindless_kind_of(&format!(
+                "{capture}slots.a = {{ kind = \"tree\" }}\nslots.b = {{ kind = \"file\" }}\n"
+            )),
+            DefinitionErrorKind::CaptureSlotCardinality,
+            "one observation resolves one value"
+        );
+        assert_eq!(
+            kindless_kind_of(&format!(
+                "{capture}slots.a = {{ path = \"/snapshot\", kind = \"tree\" }}\n"
+            )),
+            DefinitionErrorKind::CaptureSlotPath
+        );
+        assert_eq!(
+            kindless_kind_of(&format!("{capture}slots.a = {{ kind = \"collection\" }}\n")),
+            DefinitionErrorKind::CaptureSlotKind
+        );
+        for slot_kind in ["file", "tree"] {
+            assert!(
+                kindless_summon(&format!(
+                    "{capture}slots.a = {{ kind = \"{slot_kind}\" }}\n"
+                ))
+                .is_ok(),
+                "a Capture resolves the {slot_kind} kind its source is"
+            );
+        }
+    }
+
+    /// Every authored boundary path is a `CapturePattern`, which is where the
+    /// reserved-path and project-root rules already live: an absolute path,
+    /// an upward escape, and the two engine-reserved first segments have no
+    /// pattern at all. Consuming that type is the whole mechanism — there is
+    /// no second reserved-name list on the Summon surface for the two to
+    /// disagree about.
+    #[test]
+    fn boundary_paths_are_project_relative_and_reserved_paths_have_no_pattern() {
+        for body in [
+            "capture = { source = \"/absolute\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \"../outside\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \".git/\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \".giwri/\" }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \"results/\", include = [\".git/hooks\"] }\nslots.s = { kind = \"tree\" }\n",
+            "capture = { source = \"results/\", exclude = [\".giwri/cas\"] }\nslots.s = { kind = \"tree\" }\n",
+            "publish = { from = \"a.b\", destination = \"/absolute\" }\n",
+            "publish = { from = \"a.b\", destination = \"../outside\" }\n",
+            "publish = { from = \"a.b\", destination = \".git/\" }\n",
+            "publish = { from = \"a.b\", destination = \".giwri/\" }\n",
+        ] {
+            let refused = matches!(
+                kindless_kind_of(body),
+                DefinitionErrorKind::InvalidCapturePattern(_)
+            );
+            assert_eq!(
+                (body, refused),
+                (body, true),
+                "a boundary path is a permitted project-relative capture pattern"
+            );
+        }
+    }
+
+    /// A Capture Summon observes current mutable state, which is the whole
+    /// point of asking for one — so there is no authored way to substitute a
+    /// previous observation for it. `reuse` is refused as a command-only
+    /// field, so every Activation of a Capture Summon performs a fresh
+    /// observation by construction rather than by a runtime rule.
+    #[test]
+    fn a_capture_summon_has_no_authored_way_to_reuse_an_earlier_observation() {
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "capture = { source = \"results/\" }\n",
+                "slots.s = { kind = \"tree\" }\n",
+                "reuse = \"exact\"\n"
+            )),
+            DefinitionErrorKind::CommandFieldOnBoundarySummon
+        );
+        let parsed = kindless_summon(concat!(
+            "capture = { source = \"results/\" }\n",
+            "slots.s = { kind = \"tree\" }\n"
+        ))
+        .expect("a Capture Summon is admitted");
+        assert_eq!(
+            parsed.reuse, None,
+            "no authored reuse, and no settled default that could elide an observation"
+        );
+    }
+
+    /// The initial Publish surface is safe/create-only, and there is no
+    /// authored `mode` while `safe` is the only executable one: a document
+    /// that is known in advance to be unexecutable is refused rather than
+    /// accepted and disappointed later.
+    #[test]
+    fn publish_admits_no_authored_mode_key() {
+        assert!(matches!(
+            kindless_kind_of(
+                "publish = { from = \"a.b\", destination = \"dist/\", mode = \"safe\" }\n"
+            ),
+            DefinitionErrorKind::UnknownKey(_)
+        ));
+        assert!(matches!(
+            kindless_kind_of(
+                "publish = { from = \"a.b\", destination = \"dist/\", mode = \"force\" }\n"
+            ),
+            DefinitionErrorKind::UnknownKey(_)
+        ));
+    }
+
+    /// Publish is a dataflow sink: it consumes one immutable value and
+    /// produces none, so any declared slot is an authored value edge that
+    /// could never be satisfied.
+    #[test]
+    fn a_publish_summon_declares_no_value_slots() {
+        let parsed =
+            kindless_summon("publish = { from = \"build.artifacts\", destination = \"dist/\" }\n")
+                .expect("a Publish Summon declaring only Publish keys is admitted");
+        let boundary = parsed
+            .boundary()
+            .expect("the `publish` key declares a boundary transition");
+        assert_eq!(
+            boundary.capture(),
+            None,
+            "a Publish is not also the other direction"
+        );
+        let publish = boundary
+            .publish()
+            .expect("the `publish` key selects a Publish boundary Summon");
+        assert_eq!(publish.from.to_string(), "build.artifacts");
+        assert_eq!(publish.destination.to_authored(), "dist/");
+        assert!(parsed.slots.is_empty());
+
+        assert_eq!(
+            kindless_kind_of(concat!(
+                "publish = { from = \"build.artifacts\", destination = \"dist/\" }\n",
+                "slots.published = { kind = \"tree\" }\n"
+            )),
+            DefinitionErrorKind::PublishHasSlots
+        );
     }
 
     #[test]
@@ -1231,8 +1677,8 @@ mod tests {
         ))
         .err()
         .unwrap();
-        assert_eq!(missing.location(), "ritual.summon.only.command");
-        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
+        assert_eq!(missing.location(), "ritual.summon.only");
+        assert_eq!(missing.kind(), &DefinitionErrorKind::MissingSummonKind);
 
         assert_eq!(
             ritual(concat!(
@@ -1277,7 +1723,7 @@ mod tests {
             kind_of("binding = [{ kind = \"delete\", path = \"/x\" }]\n"),
             DefinitionErrorKind::UnknownValue {
                 value: "delete".to_owned(),
-                expected: "\"read\", \"edit\", \"create\", \"scratch\", \"effect\"",
+                expected: "\"read\", \"edit\", \"create\", \"scratch\"",
             }
         );
         assert_eq!(
@@ -1304,7 +1750,6 @@ mod tests {
             "  { kind = \"edit\",    path = \"/workspace/generated/\" },\n",
             "  { kind = \"create\",  path = \"/dist/\" },\n",
             "  { kind = \"scratch\", path = \"/scratch/\" },\n",
-            "  { kind = \"effect\",  path = \"/external/registry\" },\n",
             "]\n"
         ))
         .unwrap();
@@ -1319,7 +1764,6 @@ mod tests {
                 BindingKind::Edit,
                 BindingKind::Create,
                 BindingKind::Scratch,
-                BindingKind::Effect,
             ]
         );
 
@@ -1979,7 +2423,6 @@ mod tests {
     #[test]
     fn the_effective_ambiguous_retry_follows_declared_authority_unless_overridden() {
         let inert = "binding = [{ kind = \"create\", path = \"/dist/\" }]\n";
-        let effect_binding = "binding = [{ kind = \"effect\", path = \"/external/registry\" }]\n";
         let offline = RuntimeDefinition::default();
         let networked = RuntimeDefinition {
             capabilities: vec![Capability::Network],
@@ -1989,15 +2432,11 @@ mod tests {
         };
 
         for (body, runtime, authority, expected) in [
-            // AR-01: private execution is replayable by construction.
             ("", &offline, false, AmbiguousRetry::Safe),
             (inert, &offline, false, AmbiguousRetry::Safe),
             ("timeout = \"5m\"\n", &offline, false, AmbiguousRetry::Safe),
-            // AR-02: any effect-capable authority makes the default unsafe,
-            // whichever of the two declarations supplies it.
-            (effect_binding, &offline, true, AmbiguousRetry::Unsafe),
             ("", &networked, true, AmbiguousRetry::Unsafe),
-            (effect_binding, &networked, true, AmbiguousRetry::Unsafe),
+            (inert, &networked, true, AmbiguousRetry::Unsafe),
         ] {
             let parsed = summon(body).unwrap();
             assert_eq!(
@@ -2010,33 +2449,19 @@ mod tests {
             );
         }
 
-        // AR-03: an explicit `safe` authorizes replay despite declared effects.
-        let overridden_safe =
-            summon(&format!("{effect_binding}ambiguous_retry = \"safe\"\n")).unwrap();
-        assert!(overridden_safe.has_external_effect_authority(&offline));
-        assert_eq!(
-            overridden_safe.effective_ambiguous_retry(&offline),
-            AmbiguousRetry::Safe
-        );
         assert_eq!(
             summon("ambiguous_retry = \"safe\"\n")
                 .unwrap()
                 .effective_ambiguous_retry(&networked),
             AmbiguousRetry::Safe,
-            "the override wins over Runtime-granted authority just as it does over a binding"
+            "an explicit safe override wins over Runtime-granted authority"
         );
-
-        // AR-04: an explicit `unsafe` is not silently reinterpreted merely
-        // because the sandbox would make replay mechanically safe.
         let overridden_unsafe = summon("ambiguous_retry = \"unsafe\"\n").unwrap();
         assert!(!overridden_unsafe.has_external_effect_authority(&offline));
         assert_eq!(
             overridden_unsafe.effective_ambiguous_retry(&offline),
             AmbiguousRetry::Unsafe
         );
-
-        // An explicit declaration equal to the derived value still wins by the
-        // same rule; only the authored record can tell the two apart.
         assert_eq!(
             overridden_unsafe.effective_ambiguous_retry(&networked),
             AmbiguousRetry::Unsafe
@@ -2156,14 +2581,14 @@ mod tests {
         assert_eq!(
             parsed.slots[&name("report")],
             SummonSlot {
-                path: ViewPath::new("/report.json").unwrap(),
+                path: Some(ViewPath::new("/report.json").unwrap()),
                 kind: SlotKind::File,
             }
         );
 
         assert_eq!(
             kind_of("slots.report = { kind = \"file\" }\n"),
-            DefinitionErrorKind::MissingSlotPath
+            DefinitionErrorKind::MissingCommandSlotPath(name("report"))
         );
         assert_eq!(
             kind_of("slots.report = { path = \"/report.json\" }\n"),
@@ -2194,7 +2619,8 @@ mod tests {
             "policy.contract_failed  = [\"diagnose\"]\n",
             "policy.input_conflicted = [\"reconcile\"]\n",
             "policy.abandoned        = [\"audit\"]\n",
-            "policy.skipped          = [\"audit\"]\n"
+            "policy.skipped          = [\"audit\"]\n",
+            "policy.publish_ambiguous = [\"audit\"]\n"
         ))
         .unwrap()
         .policy
@@ -2211,7 +2637,7 @@ mod tests {
             parsed.successors[&Disposition::ExecutionFailed].is_empty(),
             "an explicitly empty class activates nothing"
         );
-        assert_eq!(parsed.successors.len(), 6);
+        assert_eq!(parsed.successors.len(), 7);
 
         assert_eq!(
             kind_of("policy.retried = [\"x\"]\n"),
@@ -2556,7 +2982,7 @@ mod tests {
             }
         );
         assert_eq!(
-            RitualDocument::parse("giwri_schema = \"0.2.4\"\nritual = 1\n")
+            RitualDocument::parse("giwri_schema = \"0.3.0\"\nritual = 1\n")
                 .err()
                 .unwrap()
                 .kind(),
@@ -2679,7 +3105,6 @@ mod tests {
             (BindingKind::Edit, "edit"),
             (BindingKind::Create, "create"),
             (BindingKind::Scratch, "scratch"),
-            (BindingKind::Effect, "effect"),
         ] {
             assert_eq!(kind.to_string(), spelling);
         }
@@ -2700,7 +3125,8 @@ mod tests {
             "policy.contract_failed  = []\n",
             "policy.input_conflicted = []\n",
             "policy.abandoned        = []\n",
-            "policy.skipped          = []\n"
+            "policy.skipped          = []\n",
+            "policy.publish_ambiguous = []\n"
         ))
         .unwrap()
         .policy

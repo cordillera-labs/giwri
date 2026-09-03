@@ -70,9 +70,10 @@ pub use project::{
     Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
 };
 pub use ritual::{
-    AccessMode, AmbiguousRetry, Binding, BindingKind, Capability, CapabilityClass, Disposition,
-    Expansion, Gather, GatherSlot, InputEntry, InputSource, ItemBinding, OutputPolicy, ReusePolicy,
-    Ritual, RuntimeDefinition, SlotKind, Summon, SummonSlot,
+    AccessMode, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability, CapabilityClass,
+    CaptureSummon, Disposition, Expansion, Gather, GatherSlot, InputEntry, InputSource,
+    ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual, RuntimeDefinition, SlotKind,
+    Summon, SummonSlot,
 };
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use runtime_source::{

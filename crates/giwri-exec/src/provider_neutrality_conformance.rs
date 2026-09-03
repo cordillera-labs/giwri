@@ -261,7 +261,7 @@ fn nix_workload(ground: &Path) -> (Arc<ScriptedNix>, NixRuntimeProvider, Validat
 /// the one difference the comparison is about.
 fn authored(source: &str) -> ValidatedRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.2.4\"\n[ritual]\n\
+        "giwri_schema = \"0.3.0\"\n[ritual]\n\
          runtime.local = {{ source = {source}, capabilities = [], \
          env = {{ {AUTHORED} = \"equivalent\" }} }}\n\
          default-runtime = \"local\"\nname = \"neutrality\"\nentries = [\"{SUMMON}\"]\n\

@@ -27,7 +27,7 @@ There is no filesystem `effect` binding in the settled model.
 
 > **If a thing is a filesystem binding, it is private Waking state. If it is an effect, its semantic authority is modeled separately.**
 
-The currently implemented pre-alpha `0.2.4` parser and sandbox still contain the legacy `BindingKind::Effect` plumbing. That code is implementation debt, not surviving architecture. Because GIWRI has never had a public compatibility commitment, removal is a breaking pre-1.0 surface correction rather than a compatibility migration. The next authored Ritual-surface version that implements this correction is reserved as `giwri_schema = "0.3.0"`.
+The legacy `BindingKind::Effect` plumbing is gone from the parser and the sandbox. Because GIWRI has never had a public compatibility commitment, its removal was a breaking pre-1.0 surface correction rather than a compatibility migration, and it landed with the authored Ritual-surface version `giwri_schema = "0.3.0"`.
 
 ---
 
@@ -197,7 +197,7 @@ capabilities = ["network"]
 
 No generic replacement `effect = [...]` syntax is introduced by this decision. New Waking-authority syntax appears with a concrete typed capability/interface, not before. The separate filesystem-boundary surface is Capture/Publish under [`boundary-summon-semantics.md`](boundary-summon-semantics.md), not a generic effect escape hatch.
 
-Because removal of an accepted key value is breaking while the major version is zero, implementation of this decision advances the Ritual authored surface to `0.3.0`. Existing pre-alpha `0.2.4` documents are not promised automatic migration; development stores/fixtures may be regenerated under the repository's accepted pre-1.0 compatibility policy.
+Because removal of an accepted key value is breaking while the major version is zero, this decision advanced the Ritual authored surface to `0.3.0`. Pre-alpha `0.2.4` documents are not promised automatic migration; development stores and fixtures were regenerated under the repository's accepted pre-1.0 compatibility policy.
 
 ---
 

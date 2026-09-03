@@ -35,9 +35,10 @@ pub enum ExecErrorKind {
     /// A `collection` slot was routed into a downstream input. This slice
     /// resolves `file`/`tree` dataflow only.
     UnsupportedCollectionInput { producer: String, slot: String },
-    /// A `from = "project.capture"` input was routed. This slice's Awaken
-    /// composition does not perform or bind an initial project Capture.
-    UnsupportedProjectCaptureInput { consumer: String },
+    /// The `GraphInstance`'s admission Capture could not be completed and
+    /// recorded, so graph execution never began. This is an instance-admission
+    /// failure, not a failed Activation and not a Waking outcome.
+    GraphInstanceAdmission(String),
     /// The declared inputs of one Activation could not be composed into one
     /// coherent execution view.
     InputResolution(String),
@@ -180,10 +181,10 @@ impl fmt::Display for ExecErrorKind {
                 "'{producer}.{slot}' is a collection slot, which this slice does not route into \
                  a downstream input"
             ),
-            Self::UnsupportedProjectCaptureInput { consumer } => write!(
+            Self::GraphInstanceAdmission(message) => write!(
                 f,
-                "'{consumer}' routes an input from 'project.capture', which this Awaken \
-                 composition does not bind"
+                "the GraphInstance's admission Capture did not complete, so no entry ran: \
+                 {message}"
             ),
             Self::InputResolution(message) => write!(f, "input resolution failed: {message}"),
             Self::InputConflicted(message) => {
@@ -381,11 +382,9 @@ mod tests {
                  downstream input",
             ),
             (
-                ExecErrorKind::UnsupportedProjectCaptureInput {
-                    consumer: "fetch".to_owned(),
-                },
-                "'fetch' routes an input from 'project.capture', which this Awaken composition \
-                 does not bind",
+                ExecErrorKind::GraphInstanceAdmission("the root is unreadable".to_owned()),
+                "the GraphInstance's admission Capture did not complete, so no entry ran: the \
+                 root is unreadable",
             ),
             (
                 ExecErrorKind::InputResolution("bad".to_owned()),
@@ -569,9 +568,7 @@ mod tests {
                 producer: "list".to_owned(),
                 slot: "items".to_owned(),
             },
-            ExecErrorKind::UnsupportedProjectCaptureInput {
-                consumer: "fetch".to_owned(),
-            },
+            ExecErrorKind::GraphInstanceAdmission("bad".to_owned()),
             ExecErrorKind::InputResolution("bad".to_owned()),
             ExecErrorKind::InputConflicted("bad".to_owned()),
             ExecErrorKind::ExecutionStaging("bad".to_owned()),

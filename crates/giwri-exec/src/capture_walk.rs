@@ -456,7 +456,7 @@ mod tests {
 
     fn config(capture: &str) -> ProjectConfig {
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.2.4\"\n[project]\nname = \"p\"\n{capture}"
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n{capture}"
         ))
         .expect("the fixture configuration parses")
     }
@@ -675,7 +675,7 @@ mod tests {
         for attempt in [".giwri/", ".git/", ".git/config"] {
             assert!(
                 ProjectConfig::parse(&format!(
-                    "giwri_schema = \"0.2.4\"\n[project]\nname = \"p\"\n[capture]\ninclude = [\"{attempt}\"]\n"
+                    "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n[capture]\ninclude = [\"{attempt}\"]\n"
                 ))
                 .is_err(),
                 "{attempt} must not be listable"

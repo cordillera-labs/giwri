@@ -9,6 +9,17 @@ afterward. They are ordered: each assumes you have run the previous one.
 | [`hermetic-hello/`](hermetic-hello/) | An OCI-realized Runtime executing under the real sandbox, with retained provenance |
 | [`secret-delivery/`](secret-delivery/) | A declared payload secret resolved through engine-private authority, and the truthful refusal when none is configured |
 | [`least-authority/`](least-authority/) | Three Runtimes with three authority envelopes: each Summon receives only what its own Runtime declares |
+| [`boundary-summons/`](boundary-summons/) | The 0.3.0 mutable/immutable boundary: instance `project.capture` feeds ordinary work, a later explicit Capture re-observes mutable state, a Vigil checks the selected immutable artifact, and Publish is a no-Waking sink |
+
+The Boundary Summons example is intentionally causal rather than merely a
+syntax sampler. The graph distinguishes the GraphInstance admission snapshot
+from a later explicit Capture, keeps the build artifact immutable through the
+Vigil, and orders Publish after that check without turning mutable filesystem
+state into an implicit data dependency. That later Capture's slot is
+deliberately never consumed as data — a causal-only checkpoint, in contrast to
+the dual-input Vigil in the `ci-pipeline` example in
+`docs/authored-surface-schema.md`, which consumes both of its immutable
+inputs.
 
 ## Prerequisites
 

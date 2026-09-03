@@ -294,6 +294,10 @@ impl From<StoreError> for SlotObservationError {
 /// path that is there and unreadable, a tree that could not be walked, or a
 /// value that could not be preserved. A slot the contract simply did not
 /// satisfy is a [`SlotFailure`] in the returned observations, never an error.
+/// # Panics
+///
+/// Panics only if an invalid command Summon reaches execution with a slot lacking
+/// its structurally required path; definition validation excludes that state.
 pub fn observe_slots<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
     view: &ExecutionView,
@@ -301,7 +305,11 @@ pub fn observe_slots<P: PhysicalObjectStore>(
 ) -> Result<Vec<SlotObservation>, SlotObservationError> {
     let mut observed = Vec::with_capacity(slots.len());
     for (name, slot) in slots {
-        let host = view.host_path(&slot.path);
+        let host = view.host_path(
+            slot.path
+                .as_ref()
+                .expect("command Summon slots always have a path"),
+        );
         observed.push(observe_one(store, name, slot, &host)?);
     }
     Ok(observed)
@@ -473,7 +481,7 @@ mod tests {
                 (
                     name(slot),
                     SummonSlot {
-                        path: view_path(path),
+                        path: Some(view_path(path)),
                         kind: *kind,
                     },
                 )

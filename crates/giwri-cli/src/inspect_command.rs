@@ -10,8 +10,10 @@ use std::fmt::Write as _;
 
 /// One declared slot of a Summon or a gather, as reported by `inspect`.
 ///
-/// `path` is absent for a gather slot: gather slots are engine-produced and
-/// have no filesystem path adapter.
+/// `path` is absent for a gather slot, which is engine-produced and has no
+/// filesystem path adapter, and also for a boundary Capture Summon's slot,
+/// whose value the engine produces directly rather than through a private
+/// filesystem view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotPayload {
     pub name: String,
@@ -114,7 +116,7 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
                 .map(|(slot_name, slot)| SlotPayload {
                     name: slot_name.to_string(),
                     kind: slot_kind(slot.kind),
-                    path: Some(slot.path.as_node().to_owned()),
+                    path: slot.path.as_ref().map(|path| path.as_node().to_owned()),
                 })
                 .collect();
             SummonPayload {
@@ -206,8 +208,9 @@ pub fn inspect_payload(loaded: &Loaded) -> InspectPayload {
 ///
 /// Never, for a payload [`inspect_payload`] produced: every `write!`/
 /// `writeln!` here writes into an in-memory `String`, which cannot fail, and
-/// every Summon slot in `payload.plan` carries a path (only gather slots,
-/// rendered separately, do not).
+/// the loop over `summon.slots` matches `slot.path.as_deref()` explicitly on
+/// both `Some` and `None`, rather than assuming every Summon slot carries a
+/// path.
 #[must_use]
 pub fn render_table(payload: &InspectPayload) -> String {
     let mut out = String::new();
@@ -222,11 +225,16 @@ pub fn render_table(payload: &InspectPayload) -> String {
         }
         writeln!(out, "  rank {}: {}{}", summon.rank, summon.name, role).unwrap();
         for slot in &summon.slots {
-            let path = slot
-                .path
-                .as_deref()
-                .expect("a Summon slot always declares a path");
-            writeln!(out, "    slot {} ({}) @ {}", slot.name, slot.kind, path).unwrap();
+            // A boundary Capture's slot is engine-produced and observed through
+            // no private view, so there is no path to point at. The line says
+            // the slot and its kind and stops, rather than inventing a
+            // filesystem location the operator could go looking for.
+            match slot.path.as_deref() {
+                Some(path) => {
+                    writeln!(out, "    slot {} ({}) @ {}", slot.name, slot.kind, path).unwrap();
+                }
+                None => writeln!(out, "    slot {} ({})", slot.name, slot.kind).unwrap(),
+            }
         }
     }
 
@@ -320,7 +328,7 @@ mod tests {
     fn the_worked_examples_payload_lists_every_domain() {
         let payload = inspect_payload(&loaded(WORKED_EXAMPLE));
 
-        assert_eq!(payload.plan.len(), 9, "run-scenario is a template");
+        assert_eq!(payload.plan.len(), 12, "run-scenario is a template");
         let fetch = payload
             .plan
             .iter()
@@ -343,7 +351,7 @@ mod tests {
         assert!(run_scenario.is_template);
         assert!(!run_scenario.is_entry);
 
-        assert_eq!(payload.edges.len(), 9);
+        assert_eq!(payload.edges.len(), 14);
         let evidence_edge = payload
             .edges
             .iter()
@@ -388,7 +396,7 @@ mod tests {
     #[test]
     fn the_entry_and_template_markers_render_on_the_rows_that_carry_them() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"provider\"]\n",
             "[ritual.summon.provider]\ncommand = [\"true\"]\n",
             "slots.items = { path = \"/list.json\", kind = \"collection\" }\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -420,7 +428,7 @@ mod tests {
     #[test]
     fn a_minimal_ritual_renders_with_no_wiring_section_and_no_optional_digests() {
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n"
         );
         let payload = inspect_payload(&loaded(text));

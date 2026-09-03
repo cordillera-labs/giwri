@@ -69,7 +69,6 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
-        DefinitionErrorKind::MissingSlotPath => "missing_slot_path",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
@@ -94,6 +93,14 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",
         DefinitionErrorKind::InvalidNixInstallable(_) => "invalid_nix_installable",
         DefinitionErrorKind::ConflictingRuntimeSources => "conflicting_runtime_sources",
+        DefinitionErrorKind::MissingCommandSlotPath(_) => "missing_command_slot_path",
+        DefinitionErrorKind::MissingSummonKind => "missing_summon_kind",
+        DefinitionErrorKind::ConflictingSummonKind => "conflicting_summon_kind",
+        DefinitionErrorKind::CommandFieldOnBoundarySummon => "command_field_on_boundary_summon",
+        DefinitionErrorKind::CaptureSlotCardinality => "capture_slot_cardinality",
+        DefinitionErrorKind::CaptureSlotPath => "capture_slot_path",
+        DefinitionErrorKind::CaptureSlotKind => "capture_slot_kind",
+        DefinitionErrorKind::PublishHasSlots => "publish_has_slots",
     }
 }
 
@@ -130,6 +137,12 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::OverlappingInputTargets { .. } => "overlapping_input_targets",
         GraphErrorKind::ContradictoryScopes { .. } => "contradictory_scopes",
         GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
+        GraphErrorKind::EvidenceProducerIsNotAWaking(_) => "evidence_producer_is_not_a_waking",
+        GraphErrorKind::CollectionCannotBePublished(_) => "collection_cannot_be_published",
+        GraphErrorKind::PublishAmbiguousOnNonPublishSummon => {
+            "publish_ambiguous_on_non_publish_summon"
+        }
+        GraphErrorKind::AutomaticPublishRecovery(_) => "automatic_publish_recovery",
     }
 }
 
@@ -181,7 +194,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
         ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
-        ExecErrorKind::UnsupportedProjectCaptureInput { .. } => "unsupported_project_capture_input",
+        ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
         ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
@@ -348,7 +361,6 @@ mod tests {
                 DefinitionErrorKind::MissingInputSource,
                 "missing_input_source",
             ),
-            (DefinitionErrorKind::MissingSlotPath, "missing_slot_path"),
             (
                 DefinitionErrorKind::UnexpectedSlotPath,
                 "unexpected_slot_path",
@@ -447,6 +459,70 @@ mod tests {
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The boundary-Summon surface's own refusals, each with the code an
+    /// operator's tooling matches on.
+    #[test]
+    fn every_boundary_summon_error_kind_has_a_stable_code() {
+        let cases: &[(DefinitionErrorKind, &str)] = &[
+            (
+                DefinitionErrorKind::MissingCommandSlotPath(name("report")),
+                "missing_command_slot_path",
+            ),
+            (
+                DefinitionErrorKind::MissingSummonKind,
+                "missing_summon_kind",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonKind,
+                "conflicting_summon_kind",
+            ),
+            (
+                DefinitionErrorKind::CommandFieldOnBoundarySummon,
+                "command_field_on_boundary_summon",
+            ),
+            (
+                DefinitionErrorKind::CaptureSlotCardinality,
+                "capture_slot_cardinality",
+            ),
+            (DefinitionErrorKind::CaptureSlotPath, "capture_slot_path"),
+            (DefinitionErrorKind::CaptureSlotKind, "capture_slot_kind"),
+            (DefinitionErrorKind::PublishHasSlots, "publish_has_slots"),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The two graph-level refusals boundary Summons add.
+    #[test]
+    fn every_boundary_summon_graph_error_kind_has_a_stable_code() {
+        let cases: &[(GraphErrorKind, &str)] = &[
+            (
+                GraphErrorKind::EvidenceProducerIsNotAWaking(name("snapshot")),
+                "evidence_producer_is_not_a_waking",
+            ),
+            (
+                GraphErrorKind::CollectionCannotBePublished(
+                    giwri_definition::SlotRef::parse("a.b").unwrap(),
+                ),
+                "collection_cannot_be_published",
+            ),
+            (
+                GraphErrorKind::PublishAmbiguousOnNonPublishSummon,
+                "publish_ambiguous_on_non_publish_summon",
+            ),
+            (
+                GraphErrorKind::AutomaticPublishRecovery(name("retry")),
+                "automatic_publish_recovery",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
         }
     }
@@ -671,7 +747,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.2.4\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.3.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -897,10 +973,8 @@ mod tests {
                 "unsupported_collection_input",
             ),
             (
-                ExecErrorKind::UnsupportedProjectCaptureInput {
-                    consumer: String::new(),
-                },
-                "unsupported_project_capture_input",
+                ExecErrorKind::GraphInstanceAdmission(String::new()),
+                "graph_instance_admission",
             ),
             (
                 ExecErrorKind::InputResolution(String::new()),

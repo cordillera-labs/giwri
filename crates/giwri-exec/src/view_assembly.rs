@@ -21,7 +21,7 @@
 //! What assembly adds is what only runtime resolution knows: whether each scope
 //! actually carries the immutable value its binding kind requires. `read` and
 //! `edit` begin from inherited content and must have a resolved source;
-//! `create`, `scratch`, and `effect` begin from no content at all and must not.
+//! `create` and `scratch` begin from no content at all and must not.
 //!
 //! # Nothing partial is ever handed onward
 //!
@@ -73,8 +73,7 @@ const READ_ONLY_PLAIN: u32 = 0o444;
 /// The resolved immutable value a scope is materialized from.
 ///
 /// Only `read` and `edit` carry one. A `create` or `scratch` scope begins from
-/// a fresh namespace and an `effect` binding is not ordinary CAS materialization
-/// at all, so for those the absence of a source is the declaration.
+/// a fresh namespace, so for those the absence of a source is the declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MaterializationSource {
     /// A Merkle tree, materialized recursively as ordinary directories, files,
@@ -338,8 +337,6 @@ enum Origin {
     Inherited(MaterializationSource),
     /// `create` and `scratch`: a fresh private namespace.
     Fresh,
-    /// `effect`: external mutable reality, materialized here as nothing.
-    External,
 }
 
 /// One scope after equal-scope composition, ready to be placed.
@@ -416,7 +413,6 @@ fn build<P: PhysicalObjectStore>(
 
     let coverage: Vec<(PathBuf, BindingKind)> = scopes
         .iter()
-        .filter(|scope| scope.kind != BindingKind::Effect)
         .map(|scope| (scope.host.clone(), scope.kind))
         .collect();
     apply_authority(root, &coverage).view_write(root)?;
@@ -489,7 +485,6 @@ fn compose(spec: &ViewSpec, root: &Path) -> Result<Vec<EffectiveScope>, Assembly
                     AssemblyErrorKind::MissingInput(scope.kind),
                 ));
             }
-            (BindingKind::Effect, None) => Origin::External,
             (BindingKind::Create | BindingKind::Scratch, None) => Origin::Fresh,
             (kind, Some(_)) => {
                 return Err(AssemblyError::new(
@@ -538,9 +533,6 @@ fn place<P: PhysicalObjectStore>(
     cache: &MaterializationCache,
 ) -> Result<(), AssemblyError> {
     match &scope.origin {
-        // §7: an effect binding addresses external mutable reality. It is not
-        // ordinary CAS materialization and contributes no content here.
-        Origin::External => Ok(()),
         Origin::Inherited(source) => materialize(source, store, cache, &scope.host),
         // §9 and §10: a fresh namespace hides whatever a broader scope already
         // placed here, so inherited content is removed rather than merged into.
@@ -1232,7 +1224,6 @@ mod tests {
             ),
             BoundScope::fresh(BindingKind::Create, path("/app/src/generated")),
             BoundScope::fresh(BindingKind::Scratch, path("/app/src/generated/tmp")),
-            BoundScope::fresh(BindingKind::Effect, path("/app/publish")),
             BoundScope::fresh(BindingKind::Scratch, path("/detached")),
         ]);
 
@@ -1247,16 +1238,12 @@ mod tests {
             [
                 "/app",
                 "/detached",
-                "/app/publish",
                 "/app/src",
                 "/app/src/generated",
                 "/app/src/generated/tmp"
             ],
             "scopes are ordered broadest first so a narrower one can hide what a broader one placed"
         );
-
-        // An effect binding materializes nothing at all.
-        assert!(!view.host_path(&path("/app/publish")).exists());
 
         let roots: Vec<&str> = view
             .harvest_roots()
@@ -1296,11 +1283,7 @@ mod tests {
     fn a_fresh_scope_handed_a_value_is_a_declaration_failure() {
         let store = store();
         let tree = app_tree(&store);
-        for kind in [
-            BindingKind::Create,
-            BindingKind::Scratch,
-            BindingKind::Effect,
-        ] {
+        for kind in [BindingKind::Create, BindingKind::Scratch] {
             let fixture = fixture(CopyMechanism::Cloning);
             let spec = ViewSpec::new([BoundScope::inheriting(
                 kind,

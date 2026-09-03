@@ -49,10 +49,7 @@ impl Writability {
     pub const fn of_binding(kind: BindingKind) -> Self {
         match kind {
             BindingKind::Read => Self::ReadOnly,
-            BindingKind::Edit
-            | BindingKind::Create
-            | BindingKind::Scratch
-            | BindingKind::Effect => Self::Writable,
+            BindingKind::Edit | BindingKind::Create | BindingKind::Scratch => Self::Writable,
         }
     }
 
@@ -1010,21 +1007,15 @@ mod tests {
         )
     }
 
-    /// Read is the only binding kind that grants nothing, and effect is
-    /// writable because reaching an authorized external destination is its
-    /// entire purpose.
+    /// Read is the only binding kind that grants nothing; edit/create/scratch
+    /// are the complete private-filesystem write-authority vocabulary.
     #[test]
     fn writability_follows_the_binding_algebra() {
         assert_eq!(
             Writability::of_binding(BindingKind::Read),
             Writability::ReadOnly
         );
-        for kind in [
-            BindingKind::Edit,
-            BindingKind::Create,
-            BindingKind::Scratch,
-            BindingKind::Effect,
-        ] {
+        for kind in [BindingKind::Edit, BindingKind::Create, BindingKind::Scratch] {
             assert_eq!(
                 Writability::of_binding(kind),
                 Writability::Writable,
