@@ -43,7 +43,7 @@
 use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
-use crate::sandbox_warning_report::{shadowed_helper_warning, unconfined_helper_warning};
+use crate::sandbox_warning_report::shadowed_helper_warning;
 use giwri_core::{
     ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
@@ -141,12 +141,13 @@ fn select_sandbox(
 /// [`select_sandbox`]'s default path, taking the helper resolution rather than
 /// performing it.
 ///
-/// Split out because the two failures this path can produce are different
-/// facts an operator acts on differently — no helper could be *named*, versus a
-/// named helper the host would not *run* — and only one of them is reachable in
-/// a given environment. Handing the resolution in makes both directly testable
-/// without the test depending on whether a helper binary happens to have been
-/// built beside the test that is asserting about it.
+/// Split out because the failures this path can produce are different facts an
+/// operator acts on differently — no helper could be *named*, a named helper
+/// the host would not *confine*, a named helper the host would not *run* — and
+/// only some of them are reachable in a given environment. Handing the
+/// resolution in makes all of them directly testable without the test
+/// depending on whether a helper binary happens to have been built beside the
+/// test that is asserting about it.
 fn select_resolved_sandbox(
     resolved: Result<InstalledHelper, HelperResolutionError>,
     workspace: &Path,
@@ -162,27 +163,53 @@ fn select_resolved_sandbox(
     // The inspection is `LinuxNamespaceSandbox::confined`'s own — the library
     // constructor is the enforcement point, not a policy this function keeps
     // a second copy of — and what remains here is what each refusal means for
-    // this invocation. A packaged helper the host will not confine is a
-    // tamper indicator and refuses; an override or development build is the
-    // operator's explicit insecure choice and proceeds unconfined with a
-    // warning, so no unconfined helper is selected silently. A helper that is
-    // simply *not there* is not a tamper case — it is unavailability, which
-    // the probe reports truthfully — so absence proceeds to the probe with no
-    // trust verdict at all.
+    // this invocation.
+    //
+    // A helper the host will not confine ends the default path, whatever its
+    // origin, because `docs/execution-sandbox-isolation.md` admits no third,
+    // degraded sandbox kind: launching through such a helper would record
+    // `SandboxKind::LinuxNamespaces` for an attempt that never had the
+    // boundary that kind names, and evidence that says the wrong thing is
+    // worse than no run. What the origin decides is which *fact* the operator
+    // is told, because the two are acted on differently. A packaged helper
+    // that fails the same inspection is a tamper indicator — that path is
+    // supposed to be root-owned and unwritable, so something is wrong with the
+    // installation — and it is located at the helper. An override or a
+    // development build failing it is not tamper and must not be dressed up as
+    // it: no profile attaches to either path, so this is the ordinary,
+    // expected state of a helper outside a package. Its refusal is located at
+    // `--unsandboxed`, because that is the operator's actual remedy short of
+    // installing the package: an explicitly chosen run, recorded under
+    // `SandboxKind::Unsandboxed`, which is the truth about what it was. This
+    // deliberately costs the from-source workflow an extra flag on any host
+    // that will not confine a build-tree helper; the alternative was running
+    // payloads outside the boundary while claiming otherwise.
+    //
+    // A helper that is simply *not there* is neither case — it is
+    // unavailability, which the probe reports truthfully — so absence, like
+    // every other reason, proceeds to the probe with no trust verdict at all.
     let real = match LinuxNamespaceSandbox::confined(&installed) {
         Ok(real) => real,
         Err(refusal) => {
             if refusal.reason() == giwri_sandbox::UnavailableReason::HelperUnconfined {
-                if installed.origin() == giwri_sandbox::HelperOrigin::Packaged {
-                    return Err(GiwriError::from(ExecError::new(
-                        "sandbox-helper",
-                        ExecErrorKind::SandboxHelperUnauthenticated(refusal.diagnosis().to_owned()),
-                    )));
-                }
-                warnings.push(unconfined_helper_warning(
-                    installed.origin(),
-                    &installed.path().display().to_string(),
-                    refusal.diagnosis(),
+                return Err(GiwriError::from(
+                    if installed.origin() == giwri_sandbox::HelperOrigin::Packaged {
+                        ExecError::new(
+                            "sandbox-helper",
+                            ExecErrorKind::SandboxHelperUnauthenticated(
+                                refusal.diagnosis().to_owned(),
+                            ),
+                        )
+                    } else {
+                        ExecError::new(
+                            "--unsandboxed",
+                            ExecErrorKind::SandboxHelperUnconfined {
+                                origin: installed.origin().keyword().to_owned(),
+                                path: installed.path().display().to_string(),
+                                diagnosis: refusal.diagnosis().to_owned(),
+                            },
+                        )
+                    },
                 ));
             }
             LinuxNamespaceSandbox::unconfined_at(installed.path())
@@ -2430,6 +2457,26 @@ mod tests {
             !outcome.contains("sandbox: \"unsandboxed\""),
             "without the flag a run is isolated or refused, never degraded: {outcome}"
         );
+
+        // BSIE-S1 strengthens the same law one step further, and states the
+        // stronger half deterministically rather than leaving it to whatever
+        // this host happens to provide: "isolated" now means a helper the host
+        // will actually confine, so *no* origin admits one it will not. The
+        // helper below is a file this test created, which is therefore owned by
+        // the test user rather than root — the honest state of any helper
+        // outside a package — and every origin in the resolution order is
+        // asked about it, so a future fourth origin that quietly warned and ran
+        // would fail here rather than pass unnoticed.
+        let dir = TempDir::new().unwrap();
+        let helper = dir.path().join("giwri-sandbox-helper");
+        std::fs::write(&helper, b"#!/bin/sh\n").unwrap();
+        for origin in giwri_sandbox::HelperOrigin::ALL {
+            let installed = InstalledHelper::new(&helper, origin);
+            assert!(
+                select_resolved_sandbox(Ok(installed), project.path(), &mut Vec::new()).is_err(),
+                "a {origin} helper this host will not confine must never run a payload by default"
+            );
+        }
     }
 
     #[test]
@@ -3482,12 +3529,14 @@ mod tests {
         );
     }
 
-    /// SHI-S1: a helper the host will not confine is never selected silently.
-    /// A packaged helper that fails authentication is a tamper indicator and
-    /// refuses; an override or development build is the operator's explicit
-    /// choice and proceeds with an unconfined warning.
+    /// BSIE-S1: a helper the host will not confine never runs a payload on the
+    /// default path, whatever its origin. A packaged one is a tamper indicator
+    /// and refuses as `sandbox_helper_unauthenticated`; an override or
+    /// development one is not tamper but is equally unconfinable, and refuses
+    /// as `sandbox_helper_unconfined` located at the flag that is the
+    /// operator's actual remedy.
     #[test]
-    fn an_unconfinable_helper_is_refused_when_packaged_and_warned_otherwise() {
+    fn an_unconfinable_helper_is_refused_whatever_its_origin() {
         // A file this test can create is owned by the test user, not root, so
         // it fails authentication — the honest state of any helper on a dev
         // host, which is exactly what the policy must decide on.
@@ -3508,22 +3557,46 @@ mod tests {
         );
         assert!(refused.to_string().contains("will confine"));
 
-        // Override and development: used as an explicit choice, with a warning
-        // rather than a refusal. The probe then decides availability on its own
-        // boundary, which on this host refuses for lack of namespaces — but the
-        // unconfined warning is appended before that, so it survives.
+        // Override and development: also refused, and refused before the probe,
+        // because whether this host could otherwise establish namespaces is not
+        // the question — the helper it would establish them through is one no
+        // profile can attach to. The refusal is a different fact from the
+        // packaged one and says so, and it is located at `--unsandboxed`
+        // because that flag is the remedy: an explicitly chosen run whose
+        // recorded sandbox kind is the truth about it.
         for origin in [
             giwri_sandbox::HelperOrigin::Override,
             giwri_sandbox::HelperOrigin::Development,
         ] {
             let installed = InstalledHelper::new(helper.clone(), origin);
             let mut warnings = Vec::new();
-            let _ = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings);
+            let refused = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings)
+                .expect_err("an unconfinable helper never runs a payload by default");
+            assert_eq!(
+                crate::error_code::code(&refused),
+                "sandbox_helper_unconfined",
+                "{origin} is unconfinable but is not the tamper case"
+            );
+            let rendered = refused.to_string();
             assert!(
-                warnings
-                    .iter()
-                    .any(|warning| warning.code == "sandbox_helper_unconfined"),
-                "{origin} must warn that it is not kernel-confined: {warnings:?}"
+                rendered.contains("--unsandboxed"),
+                "the refusal is located at the operator's remedy: {rendered}"
+            );
+            assert!(
+                rendered.contains(origin.keyword()),
+                "the refusal names the origin it decided on: {rendered}"
+            );
+            assert!(
+                rendered.contains(&helper.display().to_string()),
+                "the refusal names the helper it inspected: {rendered}"
+            );
+            assert!(
+                rendered.contains("not root"),
+                "the refusal carries the library's own diagnosis: {rendered}"
+            );
+            assert!(
+                warnings.is_empty(),
+                "an unconfinable helper is refused, not warned about and used: {warnings:?}"
             );
         }
     }

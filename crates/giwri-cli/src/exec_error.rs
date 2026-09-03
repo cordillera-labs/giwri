@@ -71,6 +71,20 @@ pub enum ExecErrorKind {
     /// symlink, not root-owned, or writable by an unprivileged user — so it is
     /// refused as a tamper indicator rather than trusted to isolate a payload.
     SandboxHelperUnauthenticated(String),
+    /// The selected sandbox helper is not one the host will confine, and its
+    /// origin — an override, or a development build — makes that an ordinary
+    /// fact about where it came from rather than a tamper indicator: no
+    /// `AppArmor` profile attaches to either path, so neither can carry the
+    /// kernel boundary. Refused rather than warned about, because running a
+    /// payload through it would record `SandboxKind::LinuxNamespaces` for an
+    /// attempt that had no such boundary; the operator's remedy is to install
+    /// the packaged helper, or to select the unsandboxed realization on
+    /// purpose so the evidence says what actually happened.
+    SandboxHelperUnconfined {
+        origin: String,
+        path: String,
+        diagnosis: String,
+    },
     /// An explicit Capture selection would observe content the project's own
     /// Capture grant does not authorize.
     CaptureRefinement(String),
@@ -238,6 +252,18 @@ impl fmt::Display for ExecErrorKind {
                  packaged helper must be a root-owned, non-symlink file no unprivileged user can \
                  replace, or a payload could run outside the kernel boundary"
             ),
+            Self::SandboxHelperUnconfined {
+                origin,
+                path,
+                diagnosis,
+            } => write!(
+                f,
+                "the {origin} sandbox helper at {path} is not one this host will confine: \
+                 {diagnosis}; a helper the host will not confine cannot establish the kernel \
+                 boundary a sandboxed Waking claims, so install the packaged helper under its \
+                 profile, or select the weak, unsandboxed bootstrap Runtime realization \
+                 deliberately and let the Waking record that it ran without one"
+            ),
             // Every one of these wraps a foreign crate's own, already
             // located `Display` rendering (the executor, sandbox, Capture,
             // and Publish infrastructure failures this module composes),
@@ -385,6 +411,10 @@ mod tests {
     }
 
     #[test]
+    // One entry per variant, and the table is the point: a rendering that
+    // changed silently is what this catches, so it grows with the vocabulary
+    // rather than being split into halves nobody reads together.
+    #[allow(clippy::too_many_lines)]
     fn every_exec_error_kind_has_a_stable_message() {
         let cases: Vec<(ExecErrorKind, &str)> = vec![
             (
@@ -463,6 +493,19 @@ mod tests {
                 "the packaged sandbox helper is not one this host will confine: world-writable; a \
                  packaged helper must be a root-owned, non-symlink file no unprivileged user can \
                  replace, or a payload could run outside the kernel boundary",
+            ),
+            (
+                ExecErrorKind::SandboxHelperUnconfined {
+                    origin: "development".to_owned(),
+                    path: "/build/giwri-sandbox-helper".to_owned(),
+                    diagnosis: "owned by uid 1000, not root".to_owned(),
+                },
+                "the development sandbox helper at /build/giwri-sandbox-helper is not one this \
+                 host will confine: owned by uid 1000, not root; a helper the host will not \
+                 confine cannot establish the kernel boundary a sandboxed Waking claims, so \
+                 install the packaged helper under its profile, or select the weak, unsandboxed \
+                 bootstrap Runtime realization deliberately and let the Waking record that it \
+                 ran without one",
             ),
             (
                 ExecErrorKind::Storage("bad".to_owned()),
@@ -632,6 +675,12 @@ mod tests {
             ExecErrorKind::ExecutionUnobserved("bad".to_owned()),
             ExecErrorKind::EventStream("bad".to_owned()),
             ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
+            ExecErrorKind::SandboxHelperUnauthenticated("world-writable".to_owned()),
+            ExecErrorKind::SandboxHelperUnconfined {
+                origin: "override".to_owned(),
+                path: "/tmp/helper".to_owned(),
+                diagnosis: "not root-owned".to_owned(),
+            },
             ExecErrorKind::CaptureRefinement("bad".to_owned()),
             ExecErrorKind::CaptureObservation("bad".to_owned()),
             ExecErrorKind::CaptureEncoding("bad".to_owned()),

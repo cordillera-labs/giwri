@@ -46,11 +46,6 @@ pub fn warning_code(kind: &CaptureWarningKind) -> &'static str {
 /// resolved.
 pub const SANDBOX_HELPER_SHADOWED_CODE: &str = "sandbox_helper_shadowed";
 
-/// The stable machine code for the warning raised when the selected sandbox
-/// helper is one the host will not confine — an override or a development
-/// build — and is used anyway as the operator's explicit insecure choice.
-pub const SANDBOX_HELPER_UNCONFINED_CODE: &str = "sandbox_helper_unconfined";
-
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
         DefinitionErrorKind::Syntax(_) => "syntax",
@@ -206,6 +201,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::EventStream(_) => "event_stream_unwritable",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
         ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
+        ExecErrorKind::SandboxHelperUnconfined { .. } => "sandbox_helper_unconfined",
         ExecErrorKind::CaptureRefinement(_) => "capture_refinement_refused",
         ExecErrorKind::CaptureObservation(_) => "capture_observation_failed",
         ExecErrorKind::CaptureEncoding(_) => "capture_encoding_failed",
@@ -1037,6 +1033,14 @@ mod tests {
             (
                 ExecErrorKind::SandboxHelperUnauthenticated(String::new()),
                 "sandbox_helper_unauthenticated",
+            ),
+            (
+                ExecErrorKind::SandboxHelperUnconfined {
+                    origin: String::new(),
+                    path: String::new(),
+                    diagnosis: String::new(),
+                },
+                "sandbox_helper_unconfined",
             ),
             (
                 ExecErrorKind::CaptureRefinement(String::new()),

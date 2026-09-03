@@ -32,9 +32,10 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Unconfined helper classification contradiction (2026-09-03)
 - **Deferred from:** PR #65 BSIE-S1; confirmed pre-existing by `3624294`.
-- **What remains:** Reconcile warning-and-run behavior for unconfined override/development helpers with the refusal-not-degradation sandbox document and durable sandbox-kind evidence.
-- **Why deferred:** This predates the boundary-execution branch and is flagged for the author rather than changed in this slice.
-- **Status:** Pending
+- **What remains:** Nothing.
+- **Why deferred:** This predates the boundary-execution branch and was flagged for the author rather than changed in that slice.
+- **Completion:** The author chose refusal over the warning. Insecure execution now runs through `--unsandboxed` or does not run: `select_resolved_sandbox` no longer reaches `LinuxNamespaceSandbox::unconfined_at` for a `HelperUnconfined` verdict at any origin, so no unconfined helper ever runs a payload on the default path and the durable `SandboxKind::LinuxNamespaces` is true by construction there. The packaged case keeps its tamper reading unchanged (`sandbox_helper_unauthenticated`, located at the helper). An override or development helper the host will not confine becomes the new, honest `ExecErrorKind::SandboxHelperUnconfined { origin, path, diagnosis }` — code `sandbox_helper_unconfined`, located at `--unsandboxed`, because that flag is the operator's remedy rather than a recommendation: an explicitly chosen run whose recorded `SandboxKind::Unsandboxed` states what actually happened. The retired `unconfined_helper_warning` and its warning code are gone rather than left inert, other unavailability reasons keep their truthful fall-through to the probe, and the deliberate cost is stated in `docs/execution-sandbox-isolation.md` and `docs/packaging-and-host-integration.md`: a from-source run on a host that will not confine a build-tree helper now requires the flag. Full context in `agent-plans/2026-09-03-unconfined-helper-refusal.md`.
+- **Status:** Completed
 
 ## Nested payload-identity kernel measurement on a profiled host (2026-09-02)
 - **Deferred from:** `agent-plans/2026-08-29-payload-user-identity-plan.md` U1.
