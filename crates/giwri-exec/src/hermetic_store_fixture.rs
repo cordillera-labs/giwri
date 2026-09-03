@@ -169,10 +169,12 @@ impl ScriptedNix {
 
     /// Engine-private storage for this fixture's engine-held roots.
     ///
-    /// A scripted Nix creates no link — the transport is substituted at the
-    /// process boundary, so nothing here runs `nix build` — but the argument
-    /// vector GIWRI builds names this path, and a test asserting on that
-    /// vector asserts on a real one.
+    /// The scripted `nix` process writes no link of its own — the transport is
+    /// substituted at the process boundary, so nothing here runs `nix build` —
+    /// but the argument vector GIWRI builds names this path, and a successful
+    /// realization still writes a real out-link at it through [`link_out`]. So
+    /// a test asserting on that vector asserts on a real path, and the held
+    /// root a reclamation sweep later reads there is a real symlink.
     pub(crate) fn roots(&self) -> &Path {
         self.roots.path()
     }
@@ -309,7 +311,8 @@ impl ScriptedNix {
         }
         let arguments: Vec<&str> = invocation.arguments().iter().map(String::as_str).collect();
         match (invocation.tool(), arguments.as_slice()) {
-            (NixTool::Nix, ["build", ..]) => {
+            (NixTool::Nix, ["build", "--out-link", root, ..]) => {
+                let root = (*root).to_owned();
                 let realization = if script.queued.is_empty() {
                     script.last.clone()
                 } else {
@@ -318,7 +321,10 @@ impl ScriptedNix {
                 let realization = realization.unwrap_or(Realization::Fails);
                 script.last = Some(realization.clone());
                 Ok(match realization {
-                    Realization::Prints(printed) => NixAnswer::new(NixStatus::Succeeded, printed),
+                    Realization::Prints(printed) => {
+                        link_out(&root, &printed);
+                        NixAnswer::new(NixStatus::Succeeded, printed)
+                    }
                     Realization::Fails => NixAnswer::new(NixStatus::Failed(1), ""),
                     Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, ""),
                     Realization::Overdue => NixAnswer::new(NixStatus::Overdue(FIXTURE_CEILING), ""),
@@ -360,6 +366,35 @@ impl ScriptedNix {
             ))),
         }
     }
+}
+
+/// Writes the garbage-collection root a successful `nix build --out-link`
+/// writes, pointing at the sole output it printed.
+///
+/// The scripted transport substitutes for the *process*, not for what the
+/// process leaves on disk, and the link is not decoration: it is the whole of
+/// what keeps a realization rooted, and it is what
+/// `crate::runtime_cache_reclamation` later releases. A fixture that printed
+/// an output path and wrote no link would let a reclamation test pass over a
+/// cache that never held anything.
+///
+/// `root` is the `--out-link` argument of the frozen realization invocation,
+/// matched positionally where the answer is composed rather than searched for
+/// here: GIWRI always spells it, and a build that did not would not be the
+/// command surface under test.
+///
+/// Failures are discarded exactly as a fixture's are: a script that printed
+/// something other than one path is measuring GIWRI's refusal, not this.
+fn link_out(root: &str, printed: &str) {
+    let mut lines = printed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let (Some(output), None) = (lines.next(), lines.next()) else {
+        return;
+    };
+    drop(std::fs::remove_file(root));
+    drop(std::os::unix::fs::symlink(output, root));
 }
 
 /// A shared fixture is the tooling too, so a test can keep hold of the script

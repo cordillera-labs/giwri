@@ -122,7 +122,7 @@ pub use durability::{
     synchronize_file,
 };
 pub use durable_content_index::{CONTENT_INDEX_LOCATION, DurableContentIndex};
-pub use durable_registry::{DurableRecordRegistry, DurableTransaction};
+pub use durable_registry::{DurableRecordRegistry, DurableTransaction, REGISTRY_HELD_ELSEWHERE};
 pub use local_objects::LocalObjectStore;
 pub use memory_objects::MemoryObjectStore;
 pub use memory_registry::{MemoryRecordRegistry, MemoryTransaction};

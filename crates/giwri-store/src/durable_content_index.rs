@@ -46,8 +46,10 @@ impl DurableContentIndex {
             .join(EnginePrivateRoot::giwri_state().location().as_str())
             .join(REGISTRY_DIRECTORY);
         std::fs::create_dir_all(&directory).registry_write(CONTENT_INDEX_LOCATION)?;
-        let database = Database::create(directory.join(REGISTRY_FILE))
-            .registry_write(CONTENT_INDEX_LOCATION)?;
+        let database = crate::durable_registry::opened_registry(
+            Database::create(directory.join(REGISTRY_FILE)),
+            CONTENT_INDEX_LOCATION,
+        )?;
         Ok(Self {
             database: Arc::new(database),
         })

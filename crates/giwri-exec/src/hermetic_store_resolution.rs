@@ -51,13 +51,17 @@
 //! A root names a closure, not a path, so rooting the output roots every
 //! member N3 goes on to project.
 //!
-//! The root is never released in V1. A recorded realization outlives the
-//! Waking that used it, `docs/boundary-summon-semantics.md`'s preservation
-//! stance is that GIWRI does not quietly discard what its history explains,
-//! and deciding *when* an engine-held root may be dropped is the same question
-//! as when a durable result may be reclaimed — retention, Interment, and
-//! Cremation, none of which V1 answers. `DEFERRED.md` records it as that
-//! question rather than as an omission here.
+//! The root is released only when an operator asks for it, by name, through
+//! `giwri reclaim runtime-cache apply` — see
+//! [`crate::runtime_cache_reclamation`]. The owner settled the question on
+//! 2026-09-03: reconstructibility is **reference-level**, so a released root
+//! leaves its `RuntimeResolutionResult` exactly as it was — still explaining
+//! every Waking that used it, still naming the output path realized — and the
+//! next ordinary authoritative operation re-realizes and roots it again
+//! through these same four commands, with no reconciliation step. What that
+//! release may never do is unpin content a live Waking depends on, which is
+//! why it is computed from the recorded history rather than from this
+//! module's own view of a directory.
 //!
 //! GIWRI supplies every option itself, and the authored installable arrives as
 //! one argument after `--`. Nothing here ever passes `--impure`, `--expr`,

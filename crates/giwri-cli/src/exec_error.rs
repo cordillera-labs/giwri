@@ -135,6 +135,15 @@ pub enum ExecErrorKind {
     UnreadableRecordedHistory(String),
     /// The shared engine substrate beneath `--project` could not be opened.
     Storage(String),
+    /// `reclaim runtime-cache`: the operator asked for an idle threshold this
+    /// surface will not act on.
+    IdleThresholdRefused(String),
+    /// `reclaim runtime-cache`: the project's one exclusive registry handle is
+    /// held by something else.
+    RegistryBusy(String),
+    /// `reclaim runtime-cache`: the recorded history explaining the cache
+    /// could not be read, so nothing may be released.
+    ReclaimHistoryUnreadable(String),
 }
 
 impl fmt::Display for ExecErrorKind {
@@ -212,7 +221,12 @@ impl fmt::Display for ExecErrorKind {
             | Self::PublishSource(message)
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
-            | Self::PublishStorage(message) => write!(f, "{message}"),
+            | Self::PublishStorage(message)
+            // Both reclamation refusals below are the library's own already
+            // -explanatory prose, so they render the same way for the same
+            // reason: this module adds nothing beyond `ExecError`'s location.
+            | Self::IdleThresholdRefused(message)
+            | Self::ReclaimHistoryUnreadable(message) => write!(f, "{message}"),
             Self::UnpublishableContentKind(message) => {
                 write!(
                     f,
@@ -266,6 +280,12 @@ impl fmt::Display for ExecErrorKind {
                 write!(f, "recorded history could not be read: {message}")
             }
             Self::Storage(message) => write!(f, "could not open the engine substrate: {message}"),
+            Self::RegistryBusy(message) => write!(
+                f,
+                "another giwri invocation holds this project's record registry, and reclamation \
+                 needs it exclusively; wait for that invocation to finish and ask again \
+                 ({message})"
+            ),
         }
     }
 }
@@ -405,6 +425,12 @@ mod tests {
             (
                 ExecErrorKind::Storage("bad".to_owned()),
                 "could not open the engine substrate: bad",
+            ),
+            (
+                ExecErrorKind::RegistryBusy("held by pid 41".to_owned()),
+                "another giwri invocation holds this project's record registry, and reclamation \
+                 needs it exclusively; wait for that invocation to finish and ask again \
+                 (held by pid 41)",
             ),
         ];
         for (kind, message) in cases {

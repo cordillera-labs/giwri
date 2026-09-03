@@ -1123,3 +1123,89 @@ fn entrypoint_cmd_volumes_workingdir_and_user_are_never_adopted() {
 // suite the coverage gate measures — are `#[ignore]`d, and print why they
 // skipped, exactly as `crates/giwri-sandbox/tests/kernel_isolation.rs` does
 // for measurements a host may refuse to supply.
+
+/// The reclamation half of the materialized root's story, over the real
+/// registry.
+///
+/// Releasing `roots/<manifest>` leaves `blobs/` entirely alone, so the next
+/// realization rebuilds the tree from bytes already verified here. With the
+/// blobs gone too, it re-pulls them from the authored reference. Which of
+/// those two happened is invisible to the Waking either way: it gets the same
+/// realization identity, or a truthful refusal from a registry that can no
+/// longer serve it.
+#[test]
+fn a_released_materialization_is_rebuilt_from_cached_blobs_and_repulled_when_they_are_not() {
+    let cache = workspace();
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+    let records = MemoryRecordRegistry::new();
+    let registry = FixtureRegistry::start();
+    registry.publish_image(Some("v1"), layered_deletion());
+    let graph = sourced_graph(&registry.reference("v1"));
+    let provider = provider(cache.path());
+
+    let obtained = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &ResolutionRequest::new(
+            effective_runtime(&graph, &name("only")).expect("declared Summon"),
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        ),
+        ClockQuality::Unknown,
+    )
+    .expect("the reference realizes");
+    let root = obtained.realization().userspace()[0].source().to_path_buf();
+    let blobs = cache.path().join("blobs");
+    assert!(root.is_dir() && blobs.is_dir());
+
+    let long_after = ObservationTimestamp::new(
+        ObservationTimestamp::observe(ClockQuality::Unknown).utc_ms() + 365 * 86_400_000,
+        ClockQuality::Unknown,
+    );
+    let threshold =
+        crate::runtime_cache_reclamation::IdleThreshold::of_days(7).expect("a threshold");
+    let released = crate::runtime_cache_reclamation::stage_reclamation(
+        &content,
+        &records,
+        cache.path(),
+        threshold,
+        long_after,
+    )
+    .expect("the recorded history reads")
+    .remove();
+
+    assert_eq!(
+        released.counted(crate::runtime_cache_reclamation::Disposition::Released),
+        1
+    );
+    assert!(!root.exists(), "the materialized tree is released");
+    assert!(
+        std::fs::read_dir(&blobs).expect("a readable cache").count() > 0,
+        "and every verified layer blob is exactly where it was"
+    );
+
+    let rebuilt = realize(&provider, &graph).expect("the tree is materialized again");
+    assert_eq!(rebuilt.identity(), obtained.realization().identity());
+
+    fs::remove_dir_all(&root).expect("the cache is ours");
+    fs::remove_dir_all(&blobs).expect("the cache is ours");
+    let repulled = realize(&provider, &graph).expect("the layers are fetched again");
+    assert_eq!(repulled.identity(), obtained.realization().identity());
+
+    let unreachable = {
+        let gone = FixtureRegistry::start();
+        let reference = gone.reference("v1");
+        drop(gone);
+        reference
+    };
+    fs::remove_dir_all(&root).expect("the cache is ours");
+    assert_eq!(
+        realize(&provider, &sourced_graph(&unreachable))
+            .expect_err("a registry that no longer serves it")
+            .code(),
+        &name(UNREACHABLE),
+        "a reference that can no longer be served refuses truthfully rather than \
+         yielding an approximation"
+    );
+}

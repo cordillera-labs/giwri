@@ -135,6 +135,45 @@ const BY_KIND: TableDefinition<'_, (&str, &str), ()> = TableDefinition::new("giw
 /// The location a registry-wide failure is reported at.
 const REGISTRY_LOCATION: &str = "store/registry.giwri";
 
+/// What a registry-opening refusal says when the project's one exclusive
+/// handle is simply held by another invocation.
+///
+/// The backend permits exactly one open handle per registry file and reports a
+/// second open as its own typed `DatabaseAlreadyOpen`. That variant is
+/// recognised in [`opened_registry`], where it is still typed, and restated in
+/// GIWRI's own words here — so a reader that must tell contention apart from
+/// an ordinary unwritable substrate matches this constant rather than a
+/// backend's prose, and a reword of the sentence moves both ends at once.
+///
+/// `giwri-cli`'s `reclaim_command::busy_or` is that reader. It is the only one
+/// today; the coupling is named at both ends deliberately, because a
+/// classification that drifted apart silently is exactly the failure this
+/// constant exists to prevent.
+pub const REGISTRY_HELD_ELSEWHERE: &str =
+    "another invocation holds this project's exclusive registry handle";
+
+/// One opened registry file, or the located refusal that explains why not.
+///
+/// The one place a backend open is turned into a GIWRI rejection, shared by
+/// both roles that open the file, so contention is recognised identically
+/// whichever role reached it first.
+pub(crate) fn opened_registry(
+    opened: Result<Database, redb::DatabaseError>,
+    location: &str,
+) -> StoreResult<Database> {
+    match opened {
+        Ok(database) => Ok(database),
+        Err(redb::DatabaseError::DatabaseAlreadyOpen) => Err(StoreError::new(
+            location,
+            StoreErrorKind::UnwritableRecordRegistry(REGISTRY_HELD_ELSEWHERE.to_owned()),
+        )),
+        Err(refused) => Err(StoreError::new(
+            location,
+            StoreErrorKind::UnwritableRecordRegistry(refused.to_string()),
+        )),
+    }
+}
+
 /// What a registry over an embedded transactional file can honestly promise.
 ///
 /// Durability is claimed because finalization crosses the backend's own barrier
@@ -195,8 +234,10 @@ impl DurableRecordRegistry {
             .join(EnginePrivateRoot::giwri_state().location().as_str())
             .join(REGISTRY_DIRECTORY);
         std::fs::create_dir_all(&directory).registry_write(REGISTRY_LOCATION)?;
-        let database =
-            Database::create(directory.join(REGISTRY_FILE)).registry_write(REGISTRY_LOCATION)?;
+        let database = opened_registry(
+            Database::create(directory.join(REGISTRY_FILE)),
+            REGISTRY_LOCATION,
+        )?;
         Ok(Self {
             database: Arc::new(database),
             bodies,
@@ -1176,6 +1217,64 @@ mod tests {
             registry.enumerate(Some(RecordKind::Grimoire)),
             Ok(Vec::new()),
             "a registry with admissions and no index yet has nothing to discover, and is not broken"
+        );
+    }
+
+    /// A second open of one project's registry is contention, and it says so
+    /// in GIWRI's own words rather than the backend's, so a reader can tell it
+    /// apart without matching a dependency's prose.
+    #[test]
+    fn a_registry_already_held_is_refused_in_giwris_own_words() {
+        let project = Project::new();
+        let held = DurableRecordRegistry::create(
+            project.root.path(),
+            Arc::clone(&project.bodies) as Arc<dyn PreservedContent>,
+        )
+        .expect("the first open");
+
+        let refused = DurableRecordRegistry::create(
+            project.root.path(),
+            Arc::clone(&project.bodies) as Arc<dyn PreservedContent>,
+        )
+        .expect_err("the handle is already held");
+
+        assert_kind(
+            &refused,
+            &StoreErrorKind::UnwritableRecordRegistry(String::new()),
+        );
+        assert!(
+            refused.to_string().contains(REGISTRY_HELD_ELSEWHERE),
+            "contention names itself: {refused}"
+        );
+        drop(held);
+    }
+
+    /// Every other refusal keeps the backend's own account of it, so
+    /// contention is the only thing the shared sentence ever means.
+    #[test]
+    fn a_registry_refused_for_another_reason_is_not_named_as_contention() {
+        let project = Project::new();
+        let occupied = project
+            .root
+            .path()
+            .join(EnginePrivateRoot::giwri_state().location().as_str())
+            .join(REGISTRY_DIRECTORY)
+            .join(REGISTRY_FILE);
+        std::fs::create_dir_all(&occupied).expect("a directory where the registry file belongs");
+
+        let refused = DurableRecordRegistry::create(
+            project.root.path(),
+            Arc::clone(&project.bodies) as Arc<dyn PreservedContent>,
+        )
+        .expect_err("a directory is no registry file");
+
+        assert_kind(
+            &refused,
+            &StoreErrorKind::UnwritableRecordRegistry(String::new()),
+        );
+        assert!(
+            !refused.to_string().contains(REGISTRY_HELD_ELSEWHERE),
+            "an ordinary refusal is not contention: {refused}"
         );
     }
 

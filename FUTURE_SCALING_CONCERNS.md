@@ -168,21 +168,33 @@ The platform-manifest digest is not a byte-for-byte digest of an extracted root 
 **Migration path:**
 Add an executor-local derived tree-integrity digest/manifest, verified immutable-filesystem mechanism, or a provider/cache implementation whose published realization is mechanically immutable. A shared cache may use copy-on-write snapshots or a content-addressed extracted-tree representation. This hardening verifies physical materialization only: it must **not** replace the provider-native OCI platform-manifest identity recorded in `RuntimeResolutionResult`, and it must not change the per-Waking provenance model.
 
-## Nix Held Roots: One Root per Authoritative Realization, Never Released → Result-Lifetime Root Reclamation
+## Nix Held Roots: One Root per Authoritative Realization → Shared or Indexed Residency Accounting
 
 **Current approach:**
-The Nix provider builds every realization with `--out-link` into engine-private storage, at a path keyed by the durable operation that authorized it. Nix registers that link as an indirect garbage-collection root, so the realized output and its whole runtime closure survive `nix-collect-garbage` for as long as the engine keeps the link. Nothing releases a link in V1.
+The Nix provider builds every realization with `--out-link` into engine-private storage, at a path keyed by the durable operation that authorized it. Nix registers that link as an indirect garbage-collection root, so the realized output and its whole runtime closure survive `nix-collect-garbage` for as long as the engine keeps the link.
+
+A root is released only by explicit operator action: `giwri reclaim runtime-cache apply`, over entries the recorded history says nothing is standing on and whose newest evidence is older than an operator-stated threshold. There is no timer, no daemon, and no configuration surface, and the same verb releases the OCI provider's materialized root filesystems.
 
 **Why this was chosen:**
-An unrooted realization is one the host may collect between the invocations that record it and the projection that uses it, which turns a successful build into a `nix_closure_unstated` refusal or hands a Waking a closure member that is no longer there. Rooting is the only mechanism Nix offers for saying "not this one", and preservation-first is the same stance the rest of GIWRI takes toward what its history explains. A root is one symlink; what it retains is store space Nix would otherwise have reclaimed.
+An unrooted realization is one the host may collect between the invocations that record it and the projection that uses it, which turns a successful build into a `nix_closure_unstated` refusal or hands a Waking a closure member that is no longer there. Rooting is the only mechanism Nix offers for saying "not this one".
+
+The owner settled the release question on 2026-09-03. **Reconstructibility is reference-level**: the durable result keeps the authored reference and the provider-native identity, and under ordinary circumstances those re-realize the same environment. Bit-identical re-realization is not a release precondition, and indefinite content retention is not default behaviour. What survives of the original preservation-first stance is exact, and is what the implementation enforces:
+
+> Release is never silent, never automatic, and never able to unpin content a live Waking depends on; history's records never change.
+
+A root's release is therefore *decoupled* from its result's retention: a released root leaves the `RuntimeResolutionResult` exactly as it was, still explaining every Waking that used it, still naming the output path that was realized. What it stops doing is asking the host to keep those bytes.
 
 **Trigger conditions:**
-- Store growth on an executor is dominated by closures no live result still names — measured as the difference between what `nix-store --gc --print-dead` would reclaim with the engine's roots present and with them absent.
-- The count of engine-held links on one executor reaches a scale where enumerating or auditing them is itself awkward (order 10^5).
+- Store growth on an executor is dominated by closures no live result still names *and* no operator is running the verb — measured as the difference between what `nix-store --gc --print-dead` would reclaim with the engine's roots present and with them absent.
+- The count of engine-held links on one executor reaches a scale where enumerating or auditing them is itself awkward (order 10^5). One reclamation invocation reads all of a project's recorded provider history and both cache directories, so the scan is linear in the history plus the entries — the four record families are read once and indexed by identity, and every per-entry question is answered from those indices rather than by walking the history again, so the cost is their *sum* and not their product (PR #61 finding RCR-F1). At present scale that is correct and cheap, and at that count it stops being either — a linear scan of a history that large is still a scan of a history that large.
 - An executor is shared, so one project's held roots hold store space another project's work needs.
 
 **Migration path:**
-Release a held root exactly when the durable `RuntimeResolutionResult` it belongs to is reclaimed — which is retention, residency, and Cremation, none of which V1 answers (`DEFERRED.md`, "Release of engine-held Nix garbage-collection roots"). The invariant that must survive: a root is dropped only after the result naming that output is, so no retained history ever names a store path the host is free to collect. Never released on a timer, on a count, or on the mere absence of a recent Waking — a result explains every Waking that used it, and those outlive the last one.
+Either an index that answers "what still stands on this output?" without a full history scan, or a shared per-executor residency accounting that several projects' histories contribute to.
+
+The invariant that must survive either: **the scan's completeness depends on the per-project provider cache root sitting beside the one per-project record registry that explains it.** `<project>/.giwri/runtime` is read against `<project>/.giwri`'s registry and nothing else, which is exactly why a scan can be sure that an entry no record explains is unexplained rather than explained elsewhere. A shared-cache topology must preserve that pairing or replace it with something that answers the same question — otherwise one project's reclamation may release content another project's live Waking is running against, which is the one mistake this surface must never make.
+
+Two further invariants, whatever the accounting: eligibility is computed permissively toward holding and strictly toward releasing (any readable evidence holds; only cleanly decoded evidence ages), and the destructive half of a release happens outside the project-wide lock, so a large removal never blocks the project.
 
 ---
 

@@ -67,6 +67,27 @@ pub(crate) fn any_obtained_runtime() -> crate::exec_records::ObtainedRuntimeRefe
     )
 }
 
+/// One Activation plan over the shared graph's only Summon, for a fixture
+/// whose point is not what is being run.
+///
+/// Several test modules need *a* plan to authorize *a* Waking against, and
+/// each had been assembling the same seven arguments from the same shared
+/// graph. It is stated once here so what a test reads is the claim it makes.
+pub(crate) fn any_plan() -> crate::activation::ActivationPlan {
+    let graph = shared_graph();
+    crate::activation::ActivationPlan::of_summon(
+        giwri_core::ActivationId::generate(),
+        giwri_core::ExecutionContinuationId::generate(),
+        name("only"),
+        &graph.ritual().summons[&name("only")],
+        graph
+            .runtime(&name("only"))
+            .expect("every declared Summon resolves to one Runtime"),
+        giwri_core::RecordId::generate(giwri_core::RecordKind::ResolvedInputSet),
+        crate::view_assembly::ViewSpec::new([]),
+    )
+}
+
 /// A canonical name, for a fixture that has no reason to handle a refusal.
 pub(crate) fn name(text: &str) -> Name {
     Name::new(text).expect("a canonical fixture name")
@@ -100,6 +121,20 @@ pub(crate) struct WholeTreeRuntime {
 }
 
 impl WholeTreeRuntime {
+    /// The same realization, restated in one real provider's own class and
+    /// authored source.
+    ///
+    /// Reclamation compares a recorded class and identity against a cache
+    /// directory's contents, so a test of it needs a realization wearing a
+    /// real provider's class rather than a fixture's own. Everything else
+    /// about the fixture is unchanged, because nothing else about it is what
+    /// such a test turns on.
+    pub(crate) fn stated_by(mut self, class: &str, source: &str) -> Self {
+        self.class = name(class);
+        self.provenance = ProviderFacts::stating([(name("source"), text(source))]);
+        self
+    }
+
     /// A realization identified exactly as `identity`, projected from the
     /// executor-local directory `from`.
     pub(crate) fn exactly(identity: &str, from: &str) -> Self {

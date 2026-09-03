@@ -286,6 +286,77 @@ Hosts outside the Ubuntu family — Fedora, Arch, Debian without the Ubuntu patc
 generally permit unprivileged user namespaces and need neither remedy; check
 `/proc/sys/user/max_user_namespaces > 0`.
 
+### Reclaiming provider cache residency
+
+Every Waking that resolves a Nix or OCI Runtime leaves realization content
+behind on the host: a garbage-collection root holding a store output and its
+whole closure, or a materialized root filesystem beneath the project's
+engine-private cache. Both are deliberate — an unrooted realization is one the
+host may collect out from under a running Waking — and neither is released on a
+timer, by a daemon, or by any configuration key. An operator asks:
+
+```sh
+giwri reclaim runtime-cache plan --project /srv/project
+giwri reclaim runtime-cache apply --project /srv/project --idle-days 30
+```
+
+`plan` reports and changes nothing. `apply` recomputes from scratch — whatever
+an earlier plan printed is advisory, and content a Waking started using in
+between stays — and releases what is left. Both take the project's exclusive
+record registry, so neither runs while a Waking is executing in that project;
+the refusal says so (`reclaim_registry_busy`) and does not retry.
+
+Releasing a Nix root does not free disk by itself. It stops GIWRI asking the
+host to keep that output, and the host's own collection reclaims the bytes on
+its own schedule:
+
+```sh
+nix-store --gc --print-roots | grep /srv/project/.giwri   # before and after
+nix-collect-garbage                                       # when the host chooses
+```
+
+Releasing an OCI materialization does free disk immediately, and leaves
+`blobs/` untouched, so the next Waking rebuilds the tree from bytes already
+verified locally rather than re-pulling them.
+
+**Choosing `--idle-days` per host.** The threshold is the operator's judgement
+about how long an environment is likely to be wanted again, and the right answer
+differs by what the host is:
+
+| Host | Suggested | Why |
+|---|---|---|
+| Ephemeral CI runner | not worth running | the whole machine goes away; releasing first buys nothing |
+| Persistent CI runner | 3–7 | environments churn with dependency updates, and a re-realization is a cache hit far more often than a rebuild |
+| Shared build host | 7–14 | one project's roots hold store space another project's work needs, but a re-realization costs everyone |
+| Developer workstation | 30–90 | disk is usually the cheaper resource, and re-realizing a large environment on a laptop is not |
+| Air-gapped or slow-network host | as long as tolerable | a released reference may be unobtainable; the report's `reconstruction` column says which entries are digest-pinned and which are not |
+
+**Two different risks live behind `reconstruction: reference`, and only one of
+them is about the network.** A released entry whose authored reference is not
+digest-pinned may be *unobtainable* when it is next wanted — the row above — and
+it may also **re-realize to different content than before**, because a mutable
+reference such as an OCI tag or an unlocked Nix input is a name for whatever it
+resolves to *now*. That is not something reclamation introduces: a mutable
+source resolving to a different realization on a later Waking is already
+[`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md)'s
+documented behaviour, and cache loss and executor migration already trigger it.
+What an idle threshold changes is how often: it makes re-resolution a routine,
+operator-scheduled event rather than an occasional one. The mitigation is the
+one that document already gives — pin an immutable digest (`@sha256:…`) or lock
+the Nix inputs — and the `reconstruction` column exists to say which entries
+have taken it. Operators who need exact runtime constancy should pin first and
+choose a threshold second.
+
+`0` is refused. Releasing content the moment nothing is using it is automatic
+reclamation, which is exactly what this surface exists not to perform.
+
+An entry the report holds is telling you something. `waking_unreported` means a
+Waking never recorded a terminal fact and a payload may still be running;
+`no_record` means nothing in this project's history explains that entry, which
+is worth looking at rather than working around; `evidence_undecodable` means a
+durable record would not decode and the verb has correctly gone quiet until
+somebody looks.
+
 ## Building the package
 
 ### Linux libc and Rust target policy

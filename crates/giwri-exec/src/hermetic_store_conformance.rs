@@ -1516,3 +1516,111 @@ fn assert_no_durable_byte_holds(root: &Path, secret: &str) {
         );
     });
 }
+
+/// The reclamation half of the root's story, measured against the production
+/// realization path rather than against a hand-built directory.
+///
+/// `crate::hermetic_store_resolution`'s "what holds the realization still"
+/// section used to end "the root is never released in V1". It is released now,
+/// by explicit operator action and nothing else, and what makes that safe is
+/// this: the next ordinary authoritative operation writes the root again, at
+/// the same output, through the same four commands, with no reconciliation
+/// step anywhere. Nothing about the released operation's durable records
+/// changes, and the second operation is constrained by the pinned Runtime
+/// definition rather than by the first.
+#[test]
+fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
+    let nix = Arc::new(ScriptedNix::start());
+    let output = nix.realizing("aaa-env", 3);
+    let cache = tempfile::tempdir().expect("a temporary provider cache");
+    let roots = cache.path().join(crate::hermetic_provider::HELD_ROOTS);
+    let provider = NixRuntimeProvider::composing(
+        Box::new(Arc::clone(&nix)),
+        nix.store().to_path_buf(),
+        roots.clone(),
+    );
+    let (content, records) = stores();
+    let graph = graph();
+
+    let obtained = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &request(&graph),
+        ClockQuality::Unknown,
+    )
+    .expect("the installable realizes");
+    assert_eq!(held_roots(&roots), vec![output.clone()]);
+    let before = giwri_store::RecordRegistry::enumerate(&records, None)
+        .expect("an open registry")
+        .len();
+
+    // No Waking ever named this operation's result, so it ages by its own
+    // authorization — and a year is well past any threshold an operator
+    // would state.
+    let long_after = ObservationTimestamp::new(
+        ObservationTimestamp::observe(ClockQuality::Unknown).utc_ms() + 365 * 86_400_000,
+        ClockQuality::Unknown,
+    );
+    let released = crate::runtime_cache_reclamation::stage_reclamation(
+        &content,
+        &records,
+        cache.path(),
+        crate::runtime_cache_reclamation::IdleThreshold::of_days(7).expect("a threshold"),
+        long_after,
+    )
+    .expect("the recorded history reads")
+    .remove();
+
+    assert_eq!(
+        released.counted(crate::runtime_cache_reclamation::Disposition::Released),
+        1
+    );
+    assert!(
+        held_roots(&roots).is_empty(),
+        "the engine holds nothing now"
+    );
+    assert_eq!(
+        giwri_store::RecordRegistry::enumerate(&records, None)
+            .expect("an open registry")
+            .len(),
+        before,
+        "releasing a root records nothing and removes nothing from history"
+    );
+
+    let again = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &request(&graph),
+        ClockQuality::Unknown,
+    )
+    .expect("the same installable realizes again");
+
+    assert_eq!(
+        again.realization().identity(),
+        obtained.realization().identity(),
+        "a locked installable realizes to the same output after the root is released"
+    );
+    assert_eq!(
+        held_roots(&roots),
+        vec![output],
+        "and the ordinary production path roots it again, with no repair step"
+    );
+}
+
+/// What each engine-held root beneath `roots` points at, sorted.
+///
+/// The directory is read rather than probed for: the adapter establishes it
+/// before Nix is asked for anything, so a specimen that could not read it has
+/// measured something other than what it meant to.
+#[cfg(test)]
+fn held_roots(roots: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut targets: Vec<std::path::PathBuf> = std::fs::read_dir(roots)
+        .expect("the adapter established this directory before building")
+        .flatten()
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+        .collect();
+    targets.sort();
+    targets
+}

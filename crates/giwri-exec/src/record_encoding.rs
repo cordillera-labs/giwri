@@ -294,7 +294,13 @@ pub(crate) fn timestamp_value(timestamp: ObservationTimestamp) -> CanonicalJson 
     ])
 }
 
-fn clock_keyword(timestamp: ObservationTimestamp) -> &'static str {
+/// The stable keyword one wall-clock reading's self-reported quality is
+/// recorded as.
+///
+/// Shared with `crate::runtime_cache_reclamation`, which reports the same
+/// quality to an operator: two spellings of one vocabulary would be two
+/// chances for a report and a record to disagree about the same value.
+pub(crate) fn clock_keyword(timestamp: ObservationTimestamp) -> &'static str {
     match timestamp.clock() {
         ClockQuality::Synchronized => "synchronized",
         ClockQuality::Unsynchronized => "unsynchronized",

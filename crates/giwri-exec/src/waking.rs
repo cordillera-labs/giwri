@@ -387,7 +387,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
         let provider = select_provider(
             runtime.definition(),
-            &self.cache.engine_root().join("runtime"),
+            &crate::runtime_cache_reclamation::provider_cache_beneath(self.cache.engine_root()),
         );
         let obtained =
             resolve_runtime(self.content, self.registry, &provider, &request, self.clock)

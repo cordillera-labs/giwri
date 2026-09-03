@@ -1132,7 +1132,13 @@ mod tests {
     /// rescue it. `hermetic_provider.rs` is the one module that legitimately
     /// speaks both, because selecting among providers by name is exactly what
     /// it does, so it states both and must keep both.
-    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 12] = [
+    /// `runtime_cache_reclamation.rs` is the second such module and for the
+    /// same kind of reason: releasing provider residency means reading both
+    /// adapters' own on-disk layouts, and the entries it reports are named per
+    /// provider because an operator releasing a Nix garbage-collection root
+    /// and an operator releasing a materialized image tree are doing
+    /// physically different things.
+    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 13] = [
         ("hermetic_blob_cache.rs", &["oci"]),
         ("hermetic_conformance.rs", &["oci"]),
         ("hermetic_least_authority_conformance.rs", &["oci"]),
@@ -1145,6 +1151,7 @@ mod tests {
         ("hermetic_store_resolution.rs", &["nix"]),
         ("hermetic_store_tooling.rs", &["nix"]),
         ("provider_neutrality_conformance.rs", &["oci", "nix"]),
+        ("runtime_cache_reclamation.rs", &["oci", "nix"]),
     ];
 
     /// The vocabulary this crate is held to.
