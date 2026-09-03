@@ -385,7 +385,10 @@ fn link_out(arguments: &[&str], printed: &str) {
     else {
         return;
     };
-    let mut lines = printed.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut lines = printed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
     let (Some(output), None) = (lines.next(), lines.next()) else {
         return;
     };

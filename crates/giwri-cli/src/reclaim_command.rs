@@ -147,8 +147,7 @@ fn release(
     threshold: IdleThreshold,
 ) -> Result<ReclamationReport, GiwriError> {
     let observation = DurabilityObservation::unobserved();
-    let (content, index) =
-        open_content_substrate(project_root, &observation).map_err(|error| busy_or(error))?;
+    let (content, index) = open_content_substrate(project_root, &observation).map_err(busy_or)?;
     let registry = DurableRecordRegistry::observed_by_with_content_index(
         content.clone(),
         observation,
@@ -379,7 +378,10 @@ mod tests {
         assert_eq!(code(&error), "reclaim_registry_busy");
         assert!(error.to_string().contains("another giwri invocation"));
         drop(held);
-        assert!(run(false, root.path(), Form::Plan, 7).is_ok(), "and it recovers");
+        assert!(
+            run(false, root.path(), Form::Plan, 7).is_ok(),
+            "and it recovers"
+        );
     }
 
     /// An ordinary unwritable substrate keeps its own code rather than being
@@ -452,13 +454,20 @@ mod tests {
         assert!(rendered.contains("nix /nix/store/aaa-env (2 entry/entries, reference"));
         assert!(rendered.contains("oci sha256-0f (1 entry/entries, digest-pinned"));
         assert!(rendered.contains("waking_unreported: a payload may still be running"));
-        let after_released = rendered.split("released: 1").nth(1).expect("a released section");
+        let after_released = rendered
+            .split("released: 1")
+            .nth(1)
+            .expect("a released section");
         assert!(
             after_released.contains(RELIQUARIAN),
             "the line stands over what stayed"
         );
         assert!(
-            !rendered.split("retained: 1").next().unwrap_or_default().contains(RELIQUARIAN),
+            !rendered
+                .split("retained: 1")
+                .next()
+                .unwrap_or_default()
+                .contains(RELIQUARIAN),
             "and not over what went"
         );
 

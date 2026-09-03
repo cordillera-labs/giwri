@@ -422,8 +422,7 @@ mod tests {
     /// one the library states rather than to a second copy of it.
     #[test]
     fn reclaim_names_its_target_and_its_form() {
-        let planned =
-            Cli::try_parse_from(["giwri", "reclaim", "runtime-cache", "plan"]).unwrap();
+        let planned = Cli::try_parse_from(["giwri", "reclaim", "runtime-cache", "plan"]).unwrap();
         assert_eq!(shape(&planned.command), "reclaim.runtime-cache.plan");
 
         let applied = Cli::try_parse_from([

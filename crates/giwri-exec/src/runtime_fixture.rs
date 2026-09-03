@@ -129,7 +129,7 @@ impl WholeTreeRuntime {
     /// real provider's class rather than a fixture's own. Everything else
     /// about the fixture is unchanged, because nothing else about it is what
     /// such a test turns on.
-    pub(crate) fn as_provider(mut self, class: &str, source: &str) -> Self {
+    pub(crate) fn stated_by(mut self, class: &str, source: &str) -> Self {
         self.class = name(class);
         self.provenance = ProviderFacts::stating([(name("source"), text(source))]);
         self

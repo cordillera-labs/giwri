@@ -156,32 +156,8 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
             };
         }
-        Command::Awaken {
-            path,
-            entry,
-            events,
-            unsandboxed,
-            secret,
-        } => {
-            if cli.json && *events {
-                let _ = writeln!(err, "--json and --events cannot both be given");
-                return ExitCode::from(EXIT_USAGE);
-            }
-            let project_root = match resolved_project(&cli, out, err) {
-                Ok(root) => root,
-                Err(reported) => return reported,
-            };
-            return report_awaken(
-                cli.json,
-                &project_root,
-                path,
-                entry,
-                *events,
-                *unsandboxed,
-                secret,
-                out,
-                err,
-            );
+        Command::Awaken { .. } => {
+            return dispatch_awaken(&cli, out, err);
         }
         Command::Init => {
             let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
@@ -200,17 +176,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Reclaim {
             target: crate::cli::ReclaimTarget::RuntimeCache { form },
         } => {
-            let (asked, idle_days) = form.asked();
-            return match crate::project_resolution::resolve_project(cli.project.as_deref()) {
-                Ok(root) => report_rendered(
-                    crate::reclaim_command::run(cli.json, &root, asked, idle_days)
-                        .map(|(rendered, _)| rendered),
-                    cli.json,
-                    out,
-                    err,
-                ),
-                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
-            };
+            return report_reclaim(&cli, form, out, err);
         }
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
@@ -324,6 +290,67 @@ fn report_awaken(
         &mut warnings,
     );
     render_awaken_result(render_json, result, warnings, out, err)
+}
+
+/// Resolves the project root an `awaken` invocation runs against and runs it.
+///
+/// Split out of [`execute`] so the dispatch table stays a table: the two
+/// mutually exclusive output modes and the project resolution are this
+/// invocation's own concerns rather than the argument dispatcher's.
+fn dispatch_awaken(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let Command::Awaken {
+        path,
+        entry,
+        events,
+        unsandboxed,
+        secret,
+    } = &cli.command
+    else {
+        unreachable!("only the awaken arm reaches this")
+    };
+    if cli.json && *events {
+        let _ = writeln!(err, "--json and --events cannot both be given");
+        return ExitCode::from(EXIT_USAGE);
+    }
+    let project_root = match resolved_project(cli, out, err) {
+        Ok(root) => root,
+        Err(reported) => return reported,
+    };
+    report_awaken(
+        cli.json,
+        &project_root,
+        path,
+        entry,
+        *events,
+        *unsandboxed,
+        secret,
+        out,
+        err,
+    )
+}
+
+/// Releases provider cache residency and reports it.
+///
+/// `--project` names a project root here, exactly as it does for the other
+/// execution-surface verbs, so an uninitialized one is the existing refusal
+/// rather than a new one.
+fn report_reclaim(
+    cli: &Cli,
+    form: &crate::cli::RuntimeCacheForm,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let (asked, idle_days) = form.asked();
+    match crate::project_resolution::resolve_project(cli.project.as_deref()) {
+        Ok(root) => report_rendered(
+            crate::reclaim_command::run(cli.json, &root, asked, idle_days)
+                .map(|(rendered, _)| rendered),
+            cli.json,
+            out,
+            err,
+        ),
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
 }
 
 /// [`report_awaken`]'s rendering half, taking the already-computed result and

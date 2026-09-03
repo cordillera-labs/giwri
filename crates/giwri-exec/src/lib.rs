@@ -354,20 +354,19 @@ pub use runtime_realization::{
 };
 pub use runtime_resolution::{
     HeldRuntimes, ObtainedRuntime, ProviderOperation, ProviderOperationState,
-    ProviderRecoveryError, ResolutionOutcome, ResolutionRequest, RuntimeAcquisition,
-    ProviderSurvey, RuntimeResolution, RuntimeResolutionError, RuntimeResolutionResult,
+    ProviderRecoveryError, ProviderSurvey, ResolutionOutcome, ResolutionRequest,
+    RuntimeAcquisition, RuntimeResolution, RuntimeResolutionError, RuntimeResolutionResult,
     SurveyedOperation, SurveyedResult, provider_operations, record_runtime_resolution,
     record_runtime_resolution_result, resolve_runtime, survey_provider_operations,
 };
 
 #[cfg(target_os = "linux")]
 pub use runtime_cache_reclamation::{
-    Disposition as ReclamationDisposition, EVIDENCE_UNDECODABLE, GROUP_INCOMPLETE,
-    HoldReason, IDENTITY_DISAGREEMENT, IN_FLIGHT_WORKSPACE, IdleThreshold, NIX_PROVIDER,
-    NO_RECORD, NOT_IDLE, OCI_PROVIDER, REMOVAL_REFUSED, ReclamationEntry, ReclamationError,
-    ReclamationForm, ReclamationRefusal, ReclamationReport, Reconstruction, StagedReclamation,
-    TIMESTAMP_UNUSABLE, UNEXPECTED_ENTRY, WAKING_UNREPORTED, plan_reclamation,
-    provider_cache_root, stage_reclamation,
+    Disposition as ReclamationDisposition, EVIDENCE_UNDECODABLE, GROUP_INCOMPLETE, HoldReason,
+    IDENTITY_DISAGREEMENT, IN_FLIGHT_WORKSPACE, IdleThreshold, NIX_PROVIDER, NO_RECORD, NOT_IDLE,
+    OCI_PROVIDER, REMOVAL_REFUSED, ReclamationEntry, ReclamationError, ReclamationForm,
+    ReclamationRefusal, ReclamationReport, Reconstruction, StagedReclamation, TIMESTAMP_UNUSABLE,
+    UNEXPECTED_ENTRY, WAKING_UNREPORTED, plan_reclamation, provider_cache_root, stage_reclamation,
 };
 
 pub use projection::{

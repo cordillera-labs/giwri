@@ -580,10 +580,12 @@ impl StagedReclamation {
             } else {
                 std::fs::remove_file(&removal.path)
             };
-            if let Err(error) = removed {
-                if let Some(entry) = removal
+            if let (Err(error), Some(entry)) = (
+                removed,
+                removal
                     .entry
-                    .and_then(|index| self.report.entries.get_mut(index))
+                    .and_then(|index| self.report.entries.get_mut(index)),
+            ) {
                 {
                     entry.disposition = Disposition::Retained;
                     entry.reasons.push(HoldReason::new(
@@ -805,11 +807,7 @@ impl Evidence {
         if self.undecodable.is_empty() {
             return None;
         }
-        let named: Vec<String> = self
-            .undecodable
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let named: Vec<String> = self.undecodable.iter().map(ToString::to_string).collect();
         Some(HoldReason::new(
             EVIDENCE_UNDECODABLE,
             format!(
@@ -1020,11 +1018,7 @@ fn in_flight(name: &str) -> Option<bool> {
 
 /// One entry that stands alone: it groups with nothing, and holds for a reason
 /// the recorded history had no part in.
-fn standalone(
-    provider: &'static str,
-    name: &str,
-    reason: HoldReason,
-) -> Assessed {
+fn standalone(provider: &'static str, name: &str, reason: HoldReason) -> Assessed {
     Assessed {
         entry: ReclamationEntry {
             provider,
@@ -1166,9 +1160,9 @@ fn grouped_output(output: &str, links: Vec<HeldLink>) -> Assessed {
             }
         }
     }
-    let idle_ms = links
-        .iter()
-        .try_fold(i64::MAX, |least, link| link.idle_ms.map(|idle| least.min(idle)));
+    let idle_ms = links.iter().try_fold(i64::MAX, |least, link| {
+        link.idle_ms.map(|idle| least.min(idle))
+    });
     let clock = links
         .iter()
         .filter(|link| link.idle_ms == idle_ms)
@@ -1333,7 +1327,6 @@ thread_local! {
         giwri_definition::Name::new("source").expect("a canonical fact name");
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1351,9 +1344,7 @@ mod tests {
         DigestDomain, ExecutionContinuationId, ExecutorInstanceId, ObservationDuration, WakingId,
     };
     use giwri_sandbox::{NetworkAuthority, SandboxKind, TerminalOutcome};
-    use giwri_store::{
-        AssumedDurable, MemoryObjectStore, MemoryRecordRegistry, RecordTransaction,
-    };
+    use giwri_store::{AssumedDurable, MemoryObjectStore, MemoryRecordRegistry, RecordTransaction};
     use std::os::unix::fs::PermissionsExt as _;
     use std::time::Duration;
 
@@ -1418,7 +1409,10 @@ mod tests {
         }
 
         fn admit(&self, id: RecordId, domain: DigestDomain, bytes: &[u8]) {
-            let preserved = self.content.preserve(domain, bytes).expect("a writable store");
+            let preserved = self
+                .content
+                .preserve(domain, bytes)
+                .expect("a writable store");
             let mut transaction = self.registry.begin().expect("an open registry");
             transaction.admit(id, preserved).expect("a fresh identity");
             transaction.finalize().expect("the admission is durable");
@@ -1453,8 +1447,7 @@ mod tests {
             identity: &str,
             source: &str,
         ) -> RecordId {
-            let realization =
-                WholeTreeRuntime::exactly(identity, "/held").as_provider(class, source);
+            let realization = WholeTreeRuntime::exactly(identity, "/held").stated_by(class, source);
             let result = RuntimeResolutionResult::resolved(
                 RecordId::generate(RecordKind::RuntimeResolutionResult),
                 resolution,
@@ -1488,7 +1481,11 @@ mod tests {
                 &plan,
                 ReuseOutcome::Miss,
                 &ObtainedRuntimeReference::new(result, &EffectiveEnvironment::default()),
-                EnvelopeSummary::new(Vec::new(), NetworkAuthority::Denied, Duration::from_secs(900)),
+                EnvelopeSummary::new(
+                    Vec::new(),
+                    NetworkAuthority::Denied,
+                    Duration::from_secs(900),
+                ),
                 SandboxKind::Unsandboxed,
                 ExecutorInstanceId::generate(),
                 at(authorized_at),
@@ -1994,7 +1991,10 @@ mod tests {
         project.apply(week());
 
         assert!(neighbour.join("kept").exists());
-        assert!(output.exists(), "the store this engine does not own is not swept");
+        assert!(
+            output.exists(),
+            "the store this engine does not own is not swept"
+        );
     }
 
     /// Zero days is the automatic behaviour this surface exists not to have.
@@ -2130,11 +2130,7 @@ mod tests {
             .clone();
 
         assert_eq!(entry.disposition(), Disposition::Held);
-        assert!(
-            entry.held_for(IN_FLIGHT_WORKSPACE),
-            "{:?}",
-            entry.reasons()
-        );
+        assert!(entry.held_for(IN_FLIGHT_WORKSPACE), "{:?}", entry.reasons());
     }
 
     /// The plan form must not construct a `BlobCache`, whose opening sweep

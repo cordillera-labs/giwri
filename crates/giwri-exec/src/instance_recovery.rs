@@ -544,6 +544,10 @@ fn admitted<T>(
     Ok(decoded)
 }
 
+/// One record family as it was read: each admitted identity, beside whatever
+/// its own family decoder made of its verified body.
+type ReadFamily<T> = Vec<(RecordId, Result<T, RecordDecodeError>)>;
+
 /// One record family, read through the ordinary trusted reads and decoded
 /// without deciding what an undecodable body means.
 ///
@@ -556,7 +560,7 @@ fn read_family<T>(
     history: &dyn RecordedHistory,
     kind: RecordKind,
     decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
-) -> Result<Vec<(RecordId, Result<T, RecordDecodeError>)>, RecoveryFailure> {
+) -> Result<ReadFamily<T>, RecoveryFailure> {
     let mut read = Vec::new();
     for admission in history.admissions(kind)? {
         let bytes = history.body(&admission.digest())?;
@@ -581,11 +585,13 @@ pub struct TolerantFamily<T> {
 
 impl<T> TolerantFamily<T> {
     /// Every body of this family that decoded.
+    #[must_use]
     pub fn decoded(&self) -> &[T] {
         &self.decoded
     }
 
     /// The identity of every body that did not, in enumeration order.
+    #[must_use]
     pub fn undecodable(&self) -> &[RecordId] {
         &self.undecodable
     }

@@ -1533,9 +1533,7 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
     let nix = Arc::new(ScriptedNix::start());
     let output = nix.realizing("aaa-env", 3);
     let cache = tempfile::tempdir().expect("a temporary provider cache");
-    let roots = cache
-        .path()
-        .join(crate::hermetic_provider::HELD_ROOTS);
+    let roots = cache.path().join(crate::hermetic_provider::HELD_ROOTS);
     let provider = NixRuntimeProvider::composing(
         Box::new(Arc::clone(&nix)),
         nix.store().to_path_buf(),
@@ -1578,7 +1576,10 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
         released.counted(crate::runtime_cache_reclamation::Disposition::Released),
         1
     );
-    assert!(held_roots(&roots).is_empty(), "the engine holds nothing now");
+    assert!(
+        held_roots(&roots).is_empty(),
+        "the engine holds nothing now"
+    );
     assert_eq!(
         giwri_store::RecordRegistry::enumerate(&records, None)
             .expect("an open registry")

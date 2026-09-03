@@ -221,7 +221,12 @@ impl fmt::Display for ExecErrorKind {
             | Self::PublishSource(message)
             | Self::PublishDestination(message)
             | Self::PublishEncoding(message)
-            | Self::PublishStorage(message) => write!(f, "{message}"),
+            | Self::PublishStorage(message)
+            // Both reclamation refusals below are the library's own already
+            // -explanatory prose, so they render the same way for the same
+            // reason: this module adds nothing beyond `ExecError`'s location.
+            | Self::IdleThresholdRefused(message)
+            | Self::ReclaimHistoryUnreadable(message) => write!(f, "{message}"),
             Self::UnpublishableContentKind(message) => {
                 write!(
                     f,
@@ -275,12 +280,10 @@ impl fmt::Display for ExecErrorKind {
                 write!(f, "recorded history could not be read: {message}")
             }
             Self::Storage(message) => write!(f, "could not open the engine substrate: {message}"),
-            Self::IdleThresholdRefused(message) => write!(f, "{message}"),
             Self::RegistryBusy(message) => write!(
                 f,
                 "another giwri invocation holds this project's record registry, and reclamation                  needs it exclusively; wait for that invocation to finish and ask again                  ({message})"
             ),
-            Self::ReclaimHistoryUnreadable(message) => write!(f, "{message}"),
         }
     }
 }

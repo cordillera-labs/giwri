@@ -2462,9 +2462,15 @@ mod tests {
         );
 
         let survey = survey_provider_operations(&content, &registry).expect("the survey reads");
-        assert_eq!(survey.operations().len(), 1, "the unreadable one is not one");
         assert_eq!(
-            survey.operation(resolution.id()).map(SurveyedOperation::authorized_at),
+            survey.operations().len(),
+            1,
+            "the unreadable one is not one"
+        );
+        assert_eq!(
+            survey
+                .operation(resolution.id())
+                .map(SurveyedOperation::authorized_at),
             Some(ObservationTimestamp::new(
                 1_724_700_000_000,
                 ClockQuality::Synchronized
@@ -2484,5 +2490,4 @@ mod tests {
         assert_eq!(survey.clone(), survey);
         assert!(format!("{survey:?}").contains("ProviderSurvey"));
     }
-
 }

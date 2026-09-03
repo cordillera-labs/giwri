@@ -1181,10 +1181,7 @@ fn a_released_materialization_is_rebuilt_from_cached_blobs_and_repulled_when_the
     );
     assert!(!root.exists(), "the materialized tree is released");
     assert!(
-        std::fs::read_dir(&blobs)
-            .expect("a readable cache")
-            .count()
-            > 0,
+        std::fs::read_dir(&blobs).expect("a readable cache").count() > 0,
         "and every verified layer blob is exactly where it was"
     );
 
