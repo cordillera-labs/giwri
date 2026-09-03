@@ -26,6 +26,7 @@ giwri-definition = { path = "../giwri-definition" }
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 nix = { workspace = true }
+caps = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -91,8 +91,8 @@ use std::time::Duration;
 /// Revision 2 moved the request from `argv[1]` to the standard-input pipe so
 /// a delivered secret is never published through `/proc/<pid>/cmdline`;
 /// revision 3 added the payload-started marker between the request and the
-/// report.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// report; revision 4 introduced the fixed non-root payload-identity boundary.
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));

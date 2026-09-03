@@ -55,9 +55,9 @@ fn main() -> ExitCode {
 mod linux {
     use giwri_sandbox::{
         HelperReport, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
-        ResourceCeiling, SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep,
-        Writability, decode_request, encode_payload_started, encode_report, encode_request,
-        projected_entries,
+        ResourceCeiling, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxSpec, ScopeGrant,
+        SecretDelivery, SetupStage, SetupStep, Writability, decode_request, encode_payload_started,
+        encode_report, encode_request, projected_entries,
     };
     use std::fs::{self, File};
     use std::io::{Read as _, Write as _};
@@ -609,9 +609,24 @@ mod linux {
         Ok(())
     }
 
+    /// The order here is load-bearing in both directions.
+    ///
+    /// The ceilings and the host name come first, while this process still
+    /// holds the construction namespace's authority: `sethostname` needs
+    /// `CAP_SYS_ADMIN` over a UTS namespace owned by *that* user namespace, and
+    /// the capabilities the identity boundary clears would not be there to
+    /// spend afterwards.
+    ///
+    /// Landlock comes last, after the identity boundary, and that is a measured
+    /// constraint rather than a preference. The ruleset grants write access to
+    /// `/tmp`, `/dev` and the writable scopes only, so once `restrict_self` has
+    /// run, opening `/proc/self/setgroups`, `/proc/self/uid_map` or
+    /// `/proc/self/gid_map` for write is denied with `EACCES` — the nested map
+    /// can only be written before the ruleset exists. Landlock itself needs no
+    /// privilege and is inherited across the transition, so applying it as the
+    /// payload identity confines the payload exactly as applying it earlier
+    /// would have.
     fn confine(spec: &SandboxSpec) -> Staged<()> {
-        apply_landlock(spec)?;
-
         for (ceiling, value) in spec.ceilings() {
             let resource = match ceiling {
                 ResourceCeiling::CpuSeconds => Resource::RLIMIT_CPU,
@@ -628,10 +643,55 @@ mod linux {
         }
 
         at(SetupStep::HostName, sethostname(SANDBOX_HOST_NAME))?;
+        enter_payload_identity()?;
+        apply_landlock(spec)?;
         at(
             SetupStep::WorkingDirectory,
             chdir(spec.working_directory().as_node()),
         )?;
+        Ok(())
+    }
+
+    /// Separates construction-root from the identity handed to arbitrary payload
+    /// code. Every setup action that spends namespace authority has run by this
+    /// point; the nested map turns stage 2's namespace-local root into the one
+    /// fixed non-root identity while preserving the outer invoking-account
+    /// mapping, so a write through a writable scope still lands owned by the
+    /// invoking host account.
+    ///
+    /// Only Landlock and the working directory follow, and neither needs
+    /// authority this gives up. The single map line is what makes the residual
+    /// host supplementary groups unmapped: `setgroups` is denied first, so no
+    /// host group is ever mapped into the identity the payload observes.
+    fn enter_payload_identity() -> Staged<()> {
+        at(
+            SetupStep::PayloadUserNamespace,
+            unshare(CloneFlags::CLONE_NEWUSER),
+        )?;
+        at(
+            SetupStep::PayloadSetgroupsDeny,
+            fs::write("/proc/self/setgroups", b"deny"),
+        )?;
+        at(
+            SetupStep::PayloadUidMap,
+            fs::write("/proc/self/uid_map", format!("{SANDBOX_PAYLOAD_UID} 0 1")),
+        )?;
+        at(
+            SetupStep::PayloadGidMap,
+            fs::write("/proc/self/gid_map", format!("{SANDBOX_PAYLOAD_GID} 0 1")),
+        )?;
+
+        // A newly created user namespace grants construction capabilities to
+        // its creator. The payload boundary has no use for them: clear every
+        // process-visible set except the separately observed bounding set.
+        for set in [
+            caps::CapSet::Inheritable,
+            caps::CapSet::Ambient,
+            caps::CapSet::Effective,
+            caps::CapSet::Permitted,
+        ] {
+            at(SetupStep::PayloadCapabilities, caps::clear(None, set))?;
+        }
         Ok(())
     }
 
