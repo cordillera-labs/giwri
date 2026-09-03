@@ -39,6 +39,7 @@
 //! Nothing here mutates the repository. Capture observes the mutable root and
 //! does not write to it, and that includes not writing to Git.
 
+use crate::record_encoding::{BodyReader, RecordDecodeError};
 use giwri_definition::CanonicalJson;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -69,6 +70,18 @@ impl HeadState {
                 "kind".to_owned(),
                 CanonicalJson::string("detached"),
             )]),
+        }
+    }
+
+    /// The head state one recorded object states.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        match reader.text("kind")? {
+            "ref" => Ok(Self::Ref(reader.text("ref")?.to_owned())),
+            "detached" => Ok(Self::Detached),
+            other => Err(RecordDecodeError::UnreadableValue {
+                member: "kind".to_owned(),
+                value: other.to_owned(),
+            }),
         }
     }
 }
@@ -115,6 +128,18 @@ impl DirtySummary {
                 CanonicalJson::integer(clamped(self.untracked)),
             ),
         ])
+    }
+
+    /// The summary one recorded object states.
+    ///
+    /// The counts were clamped into an exactly representable number when they
+    /// were written, so reading them back can only fail on a body that never
+    /// came from this encoder.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            changed: usize::try_from(reader.count("changed")?).unwrap_or(usize::MAX),
+            untracked: usize::try_from(reader.count("untracked")?).unwrap_or(usize::MAX),
+        })
     }
 }
 
@@ -166,6 +191,23 @@ impl GitProvenance {
             members.push(("revision".to_owned(), CanonicalJson::string(revision)));
         }
         CanonicalJson::object_of_distinct_members(members)
+    }
+
+    /// The provenance one recorded `git` object states.
+    ///
+    /// Beside the encoder it inverts, so a member can never be written in one
+    /// place and interpreted in another.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits.
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            revision: reader.optional_text("revision")?.map(str::to_owned),
+            head: HeadState::decode(&reader.object("head")?)?,
+            dirty: DirtySummary::decode(&reader.object("dirty")?)?,
+        })
     }
 }
 
@@ -317,6 +359,43 @@ mod tests {
             ],
         );
         root
+    }
+
+    /// Every annotation shape survives the round trip through the decoder that
+    /// sits beside the encoder: a named ref, a detached head, an unrecorded
+    /// repository with no revision, and a working tree that has moved.
+    #[test]
+    fn every_provenance_shape_decodes_back_to_the_annotation_it_was() {
+        let recorded = repository();
+        fs::write(recorded.path().join("moved.txt"), b"untracked\n").expect("the fixture");
+        let on_a_ref = observe_git(recorded.path()).expect("the repository answers");
+        assert!(matches!(on_a_ref.head(), HeadState::Ref(_)));
+        assert!(!on_a_ref.dirty().is_clean());
+
+        let revision = on_a_ref.revision().expect("a recorded repository has one");
+        run(recorded.path(), &["checkout", "--quiet", revision]);
+        let detached = observe_git(recorded.path()).expect("the repository answers");
+        assert_eq!(detached.head(), &HeadState::Detached);
+
+        let empty = fresh();
+        let unrecorded = observe_git(empty.path()).expect("a fresh repository still answers");
+        assert!(unrecorded.revision().is_none());
+
+        for provenance in [on_a_ref, detached, unrecorded] {
+            let bytes = provenance.to_canonical_value().to_canonical_bytes();
+            let value = giwri_definition::CanonicalJson::parse(&bytes).expect("canonical");
+            let reader = BodyReader::item("git", &value).expect("an object");
+            assert_eq!(GitProvenance::decode(&reader).expect("decodes"), provenance);
+        }
+
+        // A head kind this build does not know is refused rather than guessed.
+        let bogus = giwri_definition::CanonicalJson::parse(
+            br#"{"dirty":{"changed":0,"untracked":0},"head":{"kind":"floating"}}"#,
+        )
+        .expect("canonical");
+        assert!(
+            GitProvenance::decode(&BodyReader::item("git", &bogus).expect("an object")).is_err()
+        );
     }
 
     /// Invariant 7: absence is never an error. A project with no `.git`, a

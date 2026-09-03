@@ -331,7 +331,8 @@ pub use harvest::{
 };
 pub use input_conflict::{
     ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
-    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
+    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_boundary_terminal,
+    record_input_conflict,
 };
 pub use input_resolution::{
     InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
@@ -349,6 +350,7 @@ pub use process_environment::{
 pub use publish::{
     Collision, DestinationEvidence, PublicationMode, PublishAttempt, PublishAttemptOutcome,
     PublishFailure, PublishOutcome, Refusal, publish_safe, publish_safe_file,
+    safe_publish_disposition,
 };
 
 pub use record_encoding::RecordDecodeError;

@@ -35,7 +35,9 @@
 //! never be written in one module and interpreted in another.
 
 use giwri_core::{ClockQuality, ObservationTimestamp};
-use giwri_definition::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
+use giwri_definition::{
+    CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError, EnvelopeReader,
+};
 use std::fmt;
 
 /// One named member of a canonical record body.
@@ -285,6 +287,47 @@ impl<'body> BodyReader<'body> {
             member: member.to_owned(),
             value: value.to_owned(),
         })
+    }
+}
+
+/// This reader, as the one canonical authority-envelope reader sees it.
+///
+/// The envelope's members and vocabularies belong to `giwri-definition`, beside
+/// the encoder that writes them; what belongs here is only how this crate's
+/// parsed-value reader answers for them. The alternative would be a second
+/// reading of one envelope inside this crate, which is exactly what the
+/// one-canonical-implementation rule forbids for a digested provenance shape.
+impl EnvelopeReader for BodyReader<'_> {
+    type Error = RecordDecodeError;
+
+    fn nested_object(&mut self, name: &str) -> Result<Self, RecordDecodeError> {
+        self.object(name)
+    }
+
+    fn required_text(&mut self, name: &str) -> Result<String, RecordDecodeError> {
+        self.text(name).map(str::to_owned)
+    }
+
+    fn optional_text(&mut self, name: &str) -> Result<Option<String>, RecordDecodeError> {
+        Ok(Self::optional_text(self, name)?.map(str::to_owned))
+    }
+
+    fn whole_number(&mut self, name: &str) -> Result<i64, RecordDecodeError> {
+        self.integral(name)
+    }
+
+    /// Nothing to close: this reader asks a parsed value for the members it
+    /// wants and keeps no claim ledger, so a member nothing asked for is
+    /// simply a member nothing asked for.
+    fn close(self) -> Result<(), RecordDecodeError> {
+        Ok(())
+    }
+
+    fn malformed(&self, name: &str, detail: String) -> RecordDecodeError {
+        RecordDecodeError::UnreadableValue {
+            member: name.to_owned(),
+            value: detail,
+        }
     }
 }
 

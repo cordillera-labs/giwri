@@ -65,13 +65,13 @@ use crate::capture_walk::{
     CaptureBoundary, CaptureError, RefinedBoundary, preserve_root, preserve_subtree,
 };
 use crate::git_provenance::{GitProvenance, observe_git};
-use crate::record_encoding::{body, member};
+use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
 use giwri_core::{
     AuthorityContext, CaptureObservationId, ContentDigest, DigestDomain, RecordId, RecordKind,
 };
 use giwri_definition::{
     AuthorityEnvelopeError, CanonicalJson, Capture, CaptureSummon, CaptureWarning, ProjectConfig,
-    RefinementError, authority_envelope, validate_refinement,
+    RefinementError, authority_envelope, read_authority_envelope, validate_refinement,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -154,6 +154,36 @@ impl SourceRootEvidence {
             ));
         }
         CanonicalJson::object_of_distinct_members(members)
+    }
+
+    /// The evidence one recorded `source` object states.
+    ///
+    /// Absence and an empty list stay different across the round trip, because
+    /// they are different boundaries: an omitted `include` is the whole-root
+    /// default, and an empty one authorizes nothing.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let strings = |member: &str| -> Result<Vec<String>, RecordDecodeError> {
+            reader
+                .array(member)?
+                .iter()
+                .map(|entry| {
+                    entry.text().map(str::to_owned).ok_or_else(|| {
+                        RecordDecodeError::UnexpectedShape {
+                            member: member.to_owned(),
+                            expected: "an array of strings",
+                        }
+                    })
+                })
+                .collect()
+        };
+        Ok(Self {
+            root: PathBuf::from(reader.text("root")?),
+            include: match reader.optional_member("include") {
+                None => None,
+                Some(_) => Some(strings("include")?),
+            },
+            exclude: strings("exclude")?,
+        })
     }
 }
 
@@ -259,6 +289,47 @@ impl CaptureRecord {
             members.push(member("git", git.to_canonical_value()));
         }
         Ok(body(members))
+    }
+
+    /// The observation one recorded body states.
+    ///
+    /// Beside [`CaptureRecord::to_canonical_bytes`], which it inverts exactly:
+    /// the identity is read back out of `id` and the observation identity is
+    /// derived from it by the same one-identity-two-vocabularies rule
+    /// [`CaptureRecord::id`] writes it under. The authority envelope is read by
+    /// the one canonical reader that sits beside the encoder that wrote it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits — an `id` from
+    /// another record family included.
+    ///
+    /// # Panics
+    ///
+    /// Cannot panic: a [`RecordId`] that parsed is already a validated version
+    /// 7 UUID, which is exactly what [`CaptureObservationId::from_uuid`]
+    /// requires.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let parsed_body = parsed(bytes)?;
+        let mut reader = BodyReader::of_record(&parsed_body)?;
+        let id: RecordId = reader.named("id", |id| {
+            id.parse()
+                .ok()
+                .filter(|id: &RecordId| id.kind() == RecordKind::Capture)
+        })?;
+        let observation = CaptureObservationId::from_uuid(id.as_uuid())
+            .expect("a record identity is already a version 7 UUID");
+        Ok(Self {
+            observation,
+            tree: reader.named("tree", |tree| tree.parse().ok())?,
+            source: SourceRootEvidence::decode(&reader.object("source")?)?,
+            git: match reader.optional_member("git") {
+                None => None,
+                Some(_) => Some(GitProvenance::decode(&reader.object("git")?)?),
+            },
+            authority: read_authority_envelope(&mut reader, "authority")?,
+        })
     }
 }
 
@@ -630,6 +701,105 @@ mod tests {
         );
     }
 
+    /// Every recorded observation shape survives the round trip through the
+    /// decoder that sits beside the encoder: an omitted `include` stays absent,
+    /// an empty one stays empty, Git annotation travels when there is any, and
+    /// the authority envelope is read by the one canonical reader.
+    #[test]
+    fn every_recorded_observation_shape_decodes_back_to_the_record_it_was() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+
+        let plain = capture(root.path(), &config(""), authority(), &store, &registry)
+            .expect("the Capture completes");
+        assert!(plain.record().source().include().is_none());
+
+        let narrowed = capture(
+            root.path(),
+            &config("[capture]\ninclude = [\"src/\"]\nexclude = [\"src/lib.rs\"]\n"),
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+        assert_eq!(
+            narrowed.record().source().include(),
+            Some(&["src/".to_owned()][..])
+        );
+
+        // The one caused by a boundary Activation, with the executor that
+        // physically performed it.
+        let caused = capture(
+            root.path(),
+            &config(""),
+            AuthorityContext::new(
+                ObservationTimestamp::new(7, ClockQuality::Unsynchronized),
+                PrincipalCandidates::none().select(),
+                InvocationCause::Boundary {
+                    continuation: giwri_core::ExecutionContinuationId::generate(),
+                    activation: giwri_core::ActivationId::generate(),
+                },
+            )
+            .with_executor(Some(giwri_core::ExecutorInstanceId::generate())),
+            &store,
+            &registry,
+        )
+        .expect("the Capture completes");
+
+        for record in [plain.record(), narrowed.record(), caused.record()] {
+            let bytes = record.to_canonical_bytes().expect("encodes");
+            assert_eq!(&CaptureRecord::decode(&bytes).expect("decodes"), record);
+        }
+
+        // Annotation travels when there is any: a repository with nothing
+        // recorded in it yet still answers about its ref, which is the
+        // narrowest shape `git` can take.
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "--quiet", "--initial-branch=main"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .status()
+            .expect("the fixture needs a working git program");
+        let annotated = capture(root.path(), &config(""), authority(), &store, &registry)
+            .expect("the Capture completes");
+        assert!(
+            annotated.record().git().is_some(),
+            "the fixture repository answers"
+        );
+        let bytes = annotated.record().to_canonical_bytes().expect("encodes");
+        assert_eq!(
+            &CaptureRecord::decode(&bytes).expect("decodes"),
+            annotated.record()
+        );
+
+        // Every member is read strictly: an `id` from another family, an
+        // authored entry that is not a string, and a vocabulary the envelope
+        // does not admit are each refused rather than read generously.
+        let text = String::from_utf8(narrowed.record().to_canonical_bytes().expect("encodes"))
+            .expect("UTF-8");
+        for (from, to) in [
+            (
+                narrowed.record().id().to_string(),
+                format!("publish_attempt:{}", narrowed.record().id().as_uuid()),
+            ),
+            (r#"["src/"]"#.to_owned(), "[7]".to_owned()),
+            (
+                r#""clock":"synchronized""#.to_owned(),
+                r#""clock":"sundial""#.to_owned(),
+            ),
+        ] {
+            let corrupted = text.replace(&from, &to);
+            assert_ne!(corrupted, text, "the case rewrites something: {from}");
+            assert!(
+                CaptureRecord::decode(corrupted.as_bytes()).is_err(),
+                "'{to}' is not read generously"
+            );
+        }
+    }
+
     /// Invariant 5: identical content converges, distinct observations do not.
     #[test]
     fn two_captures_of_one_content_share_a_tree_and_stay_distinct_observations() {
@@ -885,6 +1055,12 @@ mod tests {
         )
         .expect_err("a symlinked source is an execution refusal");
         assert!(
+            refused
+                .to_string()
+                .contains("is not a directory a Capture source may descend"),
+            "a link is refused by name rather than as a bare errno: {refused}"
+        );
+        assert!(
             refused.to_string().contains("linked"),
             "the refusal names the alias: {refused}"
         );
@@ -893,6 +1069,48 @@ mod tests {
             !refused.to_string().contains("secret"),
             "and nothing outside the project was observed"
         );
+    }
+
+    /// A `source` naming a regular file is refused by name too.
+    ///
+    /// A `CapturePattern` is a path scope and says nothing about what stands
+    /// at the path, and refinement is lexical, so this can only be decided
+    /// against live filesystem state. It is decided at the descent itself,
+    /// which is where the walk would have read through the descriptor, so
+    /// there is no window between deciding and acting — and the refusal names
+    /// the component rather than handing back `ENOTDIR`.
+    #[test]
+    fn a_file_source_is_refused_by_name_rather_than_as_a_bare_errno() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let refused = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("README.md"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect_err("a Capture observes a subtree, and a file is not one");
+
+        let rendered = refused.to_string();
+        assert!(
+            rendered.contains("is not a directory a Capture source may descend"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("README.md"), "{rendered}");
+        assert!(
+            std::error::Error::source(&refused).is_some(),
+            "the operating system's own answer stays reachable"
+        );
+        assert!(registry.is_empty(), "nothing was recorded");
     }
 
     /// Invariant 4 under interruption: the observation is admitted only after

@@ -112,6 +112,21 @@ pub enum CaptureError {
         /// The entry with no canonical tree kind.
         path: PathBuf,
     },
+    /// A component of an explicit Capture's `source` is not a directory this
+    /// walk may descend.
+    ///
+    /// A boundary Capture observes a subtree, and the observation it records
+    /// names a tree. A regular file, a symbolic link — never followed, so a
+    /// link is refused rather than resolved through — or any other object at
+    /// a source component is therefore refused by name rather than observed as
+    /// something it is not, or reported as a bare operating-system errno the
+    /// author has to decode.
+    UndescendableSource {
+        /// The component that is not a directory.
+        path: PathBuf,
+        /// What the operating system said when the descent was refused.
+        source: io::Error,
+    },
     /// Preserving observed content did not complete durably.
     Storage(StoreError),
 }
@@ -140,6 +155,12 @@ impl fmt::Display for CaptureError {
                 "{} is not a file, executable file, symbolic link, or directory",
                 path.display()
             ),
+            Self::UndescendableSource { path, source } => write!(
+                f,
+                "{} is not a directory a Capture source may descend, so nothing was observed: \
+                 {source}",
+                path.display()
+            ),
             Self::Storage(error) => error.fmt(f),
         }
     }
@@ -148,7 +169,9 @@ impl fmt::Display for CaptureError {
 impl std::error::Error for CaptureError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Unreadable { source, .. } => Some(source),
+            Self::Unreadable { source, .. } | Self::UndescendableSource { source, .. } => {
+                Some(source)
+            }
             Self::Unnameable { source, .. } => Some(source),
             Self::Unlocatable { source, .. } => Some(source),
             Self::Storage(error) => Some(error),
@@ -371,7 +394,26 @@ pub fn preserve_subtree<P: PhysicalObjectStore, B: Boundary + Copy>(
     for component in Path::new(prefix.path().as_str()).components() {
         let name = component.as_os_str();
         at.push(name);
-        held = held.descend(name).map_err(unreadable(&at))?;
+        // The kernel's own answer, not a pre-check: the descent is
+        // `O_DIRECTORY|O_NOFOLLOW`, so a regular file, a symbolic link, or
+        // any other object is refused here by the same descriptor the walk
+        // would have gone on to read through. Naming that refusal is the
+        // whole of the difference between this and a bare errno — there is
+        // no second look at the name, and therefore no race.
+        held = held.descend(name).map_err(|error| {
+            let refused = error.raw_os_error().is_some_and(|errno| {
+                errno == posix::errno::Errno::ENOTDIR as i32
+                    || errno == posix::errno::Errno::ELOOP as i32
+            });
+            if refused {
+                CaptureError::UndescendableSource {
+                    path: at.clone(),
+                    source: error,
+                }
+            } else {
+                unreadable(&at)(error)
+            }
+        })?;
     }
     preserve_directory(store, &held, &at, prefix.path().as_str(), boundary, policy)
         .map(|subtree| subtree.preserved)
@@ -985,6 +1027,28 @@ mod tests {
         )
         .expect_err("there is no such root");
         assert_eq!(refusal(&missing), ("unreadable", true));
+
+        // A component that exists and is not a directory is a refusal of its
+        // own, distinct from one that is not there at all: the descent is
+        // `O_DIRECTORY|O_NOFOLLOW`, so a regular file and a symbolic link are
+        // both refused by name rather than reported as unreadable.
+        std::fs::write(root.path().join("absent"), b"a file, not a directory\n")
+            .expect("the fixture file");
+        let occupied = preserve_subtree(
+            &store,
+            root.path(),
+            &pattern("absent"),
+            RefinedBoundary::new(&grant.capture, &selection),
+            ReservedNamePolicy::FirstSegment,
+        )
+        .expect_err("a file is not a subtree");
+        assert_eq!(refusal(&occupied), ("undescendable_source", true));
+        assert!(
+            occupied
+                .to_string()
+                .contains("is not a directory a Capture source may descend"),
+            "{occupied}"
+        );
     }
 
     /// A link pointing outside the root is captured as its target bytes and is
@@ -1361,6 +1425,7 @@ mod tests {
             CaptureError::Unnameable { .. } => "unnameable",
             CaptureError::Unlocatable { .. } => "unlocatable",
             CaptureError::Unrepresentable { .. } => "unrepresentable",
+            CaptureError::UndescendableSource { .. } => "undescendable_source",
             CaptureError::Storage(_) => "storage",
         };
         (named, std::error::Error::source(error).is_some())

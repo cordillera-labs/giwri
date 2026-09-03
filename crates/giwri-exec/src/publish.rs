@@ -79,12 +79,14 @@
 
 use crate::anchored_walk::{Created, Directory, FileCreation, NodeState};
 use crate::materialization_cache::{CacheError, MaterializationCache};
-use crate::record_encoding::{body, member};
+use crate::record_encoding::{BodyReader, RecordDecodeError, body, member, parsed};
 use giwri_core::{
     AuthorityContext, ContentDigest, DigestDomain, PublishAttemptId, RecordId, RecordKind,
     TreeEntryKind,
 };
-use giwri_definition::{AuthorityEnvelopeError, CanonicalJson, authority_envelope};
+use giwri_definition::{
+    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
+};
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreErrorKind,
@@ -130,6 +132,23 @@ impl fmt::Display for PublicationMode {
     }
 }
 
+/// The destination state one recorded keyword names.
+///
+/// The inverse of [`NodeState::keyword`], and the only one: every recorded
+/// member that spells a node state reads it back through here rather than
+/// restating the vocabulary.
+fn node_state_of(keyword: &str) -> Option<NodeState> {
+    [
+        NodeState::Absent,
+        NodeState::Directory,
+        NodeState::File,
+        NodeState::Symlink,
+        NodeState::Other,
+    ]
+    .into_iter()
+    .find(|state| state.keyword() == keyword)
+}
+
 /// One destination path the attempt would have had to overwrite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Collision {
@@ -163,6 +182,15 @@ impl Collision {
             member("needed", CanonicalJson::string(self.needed.keyword())),
             member("path", CanonicalJson::string(self.path.to_string_lossy())),
         ])
+    }
+
+    /// The collision one recorded object states.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            path: PathBuf::from(reader.text("path")?),
+            found: reader.named("found", node_state_of)?,
+            needed: reader.named("needed", node_state_of)?,
+        })
     }
 }
 
@@ -203,6 +231,14 @@ impl Refusal {
             member("message", CanonicalJson::string(&self.message)),
             member("path", CanonicalJson::string(self.path.to_string_lossy())),
         ])
+    }
+
+    /// The refusal one recorded object states.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            path: PathBuf::from(reader.text("path")?),
+            message: reader.text("message")?.to_owned(),
+        })
     }
 }
 
@@ -322,6 +358,45 @@ impl PublishAttemptOutcome {
         }
         CanonicalJson::object_of_distinct_members(members)
     }
+
+    /// The outcome one recorded object states.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let created = |member: &'static str| -> Result<Vec<PathBuf>, RecordDecodeError> {
+            reader
+                .array(member)?
+                .iter()
+                .map(|entry| {
+                    entry
+                        .text()
+                        .map(PathBuf::from)
+                        .ok_or(RecordDecodeError::UnexpectedShape {
+                            member: member.to_owned(),
+                            expected: "an array of strings",
+                        })
+                })
+                .collect()
+        };
+        match reader.text("kind")? {
+            "created" => Ok(Self::Created {
+                created: created("created")?,
+            }),
+            "refused_collision" => Ok(Self::RefusedCollision {
+                collisions: reader
+                    .array("collisions")?
+                    .iter()
+                    .map(|entry| Collision::decode(&BodyReader::item("collisions", entry)?))
+                    .collect::<Result<Vec<_>, _>>()?,
+            }),
+            "partial" => Ok(Self::Partial {
+                created: created("created")?,
+                refusal: Refusal::decode(&reader.object("refusal")?)?,
+            }),
+            other => Err(RecordDecodeError::UnreadableValue {
+                member: "kind".to_owned(),
+                value: other.to_owned(),
+            }),
+        }
+    }
 }
 
 impl fmt::Display for PublishAttemptOutcome {
@@ -379,6 +454,14 @@ impl DestinationEvidence {
             member("pre_state", CanonicalJson::string(self.pre_state.keyword())),
             member("root", CanonicalJson::string(self.root.to_string_lossy())),
         ])
+    }
+
+    /// The evidence one recorded `destination` object states.
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        Ok(Self {
+            root: PathBuf::from(reader.text("root")?),
+            pre_state: reader.named("pre_state", node_state_of)?,
+        })
     }
 }
 
@@ -470,6 +553,81 @@ impl PublishAttempt {
             member("outcome", self.outcome.to_canonical_value()),
             member("source", CanonicalJson::string(self.source.to_string())),
         ]))
+    }
+
+    /// The attempt one recorded body states.
+    ///
+    /// Beside [`PublishAttempt::to_canonical_bytes`], which it inverts exactly.
+    /// The publication mode is read through the same closed vocabulary the
+    /// encoder spelled: a body naming a mode this build does not implement is
+    /// refused rather than read as `safe`, because a merge or force attempt
+    /// misread as create-only would misreport what happened at a destination.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordDecodeError`] naming the first member that is missing,
+    /// is the wrong shape, or names nothing this build admits — an `id` from
+    /// another record family included.
+    ///
+    /// # Panics
+    ///
+    /// Cannot panic: a [`RecordId`] that parsed is already a validated version
+    /// 7 UUID, which is exactly what [`PublishAttemptId::from_uuid`] requires.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let parsed_body = parsed(bytes)?;
+        let mut reader = BodyReader::of_record(&parsed_body)?;
+        let id: RecordId = reader.named("id", |id| {
+            id.parse()
+                .ok()
+                .filter(|id: &RecordId| id.kind() == RecordKind::PublishAttempt)
+        })?;
+        Ok(Self {
+            attempt: PublishAttemptId::from_uuid(id.as_uuid())
+                .expect("a record identity is already a version 7 UUID"),
+            source: reader.named("source", |source| source.parse().ok())?,
+            destination: DestinationEvidence::decode(&reader.object("destination")?)?,
+            mode: reader.named("mode", |mode| {
+                (mode == PublicationMode::Safe.keyword()).then_some(PublicationMode::Safe)
+            })?,
+            outcome: PublishAttemptOutcome::decode(&reader.object("outcome")?)?,
+            authority: read_authority_envelope(&mut reader, "authority")?,
+        })
+    }
+}
+
+/// The terminal disposition one completed safe-Publish outcome determines.
+///
+/// `docs/boundary-summon-semantics.md` §6 draws the line, and this is the only
+/// place it is drawn: `execution_failed` is used only when the attempt can
+/// establish a failed outcome *without uncertain external mutation*, and where
+/// that distinction cannot be established the disposition must be
+/// `publish_ambiguous`.
+///
+/// - `created` — the whole source is at the destination. `resolved`.
+/// - `refused_collision` — the pre-flight established occupied paths and wrote
+///   nothing, so the destination is exactly as the caller left it.
+///   `execution_failed`, and the destination is unchanged.
+/// - `partial` — creation had already begun when something refused it. Whatever
+///   `created` lists is at the destination and stays there, and GIWRI cannot
+///   establish the destination as either the prior state or the intended one.
+///   `publish_ambiguous`, with its progress retained and no automatic replay.
+///
+/// A Publish that never reached an outcome at all is not this function's
+/// business: every [`PublishFailure`] is refused before the destination is
+/// touched, so it is an `execution_failed` with no attempt record to map.
+///
+/// The match is exhaustive over the whole outcome vocabulary rather than
+/// defaulted, so a future merge or force mode that widens
+/// [`PublishAttemptOutcome`] cannot inherit a mapping written for create-only
+/// semantics: it fails to compile here, at the one function that decides what
+/// an outcome means, which is the strongest refusal a defaulted arm could not
+/// give.
+#[must_use]
+pub const fn safe_publish_disposition(outcome: &PublishAttemptOutcome) -> Disposition {
+    match outcome {
+        PublishAttemptOutcome::Created { .. } => Disposition::Resolved,
+        PublishAttemptOutcome::RefusedCollision { .. } => Disposition::ExecutionFailed,
+        PublishAttemptOutcome::Partial { .. } => Disposition::PublishAmbiguous,
     }
 }
 
@@ -2867,6 +3025,214 @@ mod tests {
         assert_eq!(NodeState::Symlink.to_string(), "symlink");
         assert_eq!(NodeState::Other.to_string(), "other");
         assert!(verify(&store, &registry).is_clean());
+    }
+
+    /// An attempt caused by a boundary Activation carries the Activation and
+    /// the run's continuation in the envelope it digests, pinned to exactly
+    /// these bytes. The safe-mode pin above is untouched: it encodes a `direct`
+    /// cause, and this variant is additive over the cause keyword.
+    #[test]
+    fn a_boundary_caused_attempt_is_pinned_to_exactly_these_bytes() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let source = store
+            .preserve(DigestDomain::FileContent, b"released\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let destination = workspace.path().join("released.txt");
+        let continuation = giwri_core::ExecutionContinuationId::generate();
+        let activation = giwri_core::ActivationId::generate();
+        let executor = giwri_core::ExecutorInstanceId::generate();
+        let caused = AuthorityContext::new(
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Boundary {
+                continuation,
+                activation,
+            },
+        )
+        .with_executor(Some(executor));
+
+        let published =
+            publish_safe_file(source, &destination, caused.clone(), &store, &registry).unwrap();
+
+        assert_eq!(
+            encoded(published.record()),
+            format!(
+                concat!(
+                    r#"{{"authority":{{"executor":"{executor}","#,
+                    r#""invocation":{{"activation":"{activation}","cause":"boundary","#,
+                    r#""continuation":"{continuation}"}},"#,
+                    r#""principal":{{"assurance":"asserted","principal":{{"kind":"unknown"}},"#,
+                    r#""selection_source":"unknown"}},"#,
+                    r#""timestamp":{{"clock":"synchronized","utc_ms":1724700000000}}}},"#,
+                    r#""destination":{{"pre_state":"absent","root":"{destination}"}},"#,
+                    r#""id":"{id}","mode":"safe","#,
+                    r#""outcome":{{"created":["{destination}"],"kind":"created"}},"#,
+                    r#""schema":1,"source":"{source}"}}"#
+                ),
+                executor = executor,
+                activation = activation,
+                continuation = continuation,
+                destination = destination.display(),
+                id = published.record().id(),
+                source = source,
+            )
+        );
+        assert_eq!(published.record().authority(), &caused);
+    }
+
+    /// Every outcome shape survives the round trip through the decoder that
+    /// sits beside the encoder — including the authority envelope, which is
+    /// read by the one canonical reader rather than a second one here.
+    #[test]
+    fn every_recorded_attempt_shape_decodes_back_to_the_record_it_was() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        let expansion = cache(workspace.path());
+        let tree = source(&store, root.path());
+        let destination = workspace.path().join("out");
+
+        let created = publish_safe(
+            &tree,
+            &destination,
+            authority(),
+            &store,
+            &expansion,
+            &registry,
+        )
+        .expect("the attempt completes");
+        let refused = publish_safe(
+            &tree,
+            &destination,
+            authority(),
+            &store,
+            &expansion,
+            &registry,
+        )
+        .expect("a refusal is an outcome");
+
+        let sealed = workspace.path().join("sealed");
+        fs::create_dir(&sealed).expect("the fixture directory");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).expect("sealed");
+        let partial = publish_safe(
+            &tree,
+            &sealed,
+            authority(),
+            &store,
+            &cache(&sealed),
+            &registry,
+        )
+        .expect("a partial is an outcome");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+
+        for attempt in [created.record(), refused.record(), partial.record()] {
+            let shape = attempt.outcome().keyword();
+            let bytes = attempt.to_canonical_bytes().expect("encodes");
+            assert_eq!(
+                &PublishAttempt::decode(&bytes).expect("decodes"),
+                attempt,
+                "the round trip is lossless for {shape}"
+            );
+        }
+
+        // A body from another family is refused rather than adopted, and so is
+        // a mode this build cannot execute.
+        let bytes = created.record().to_canonical_bytes().expect("encodes");
+        let text = String::from_utf8(bytes.clone()).expect("UTF-8");
+        for (from, to) in [
+            (
+                created.record().id().to_string(),
+                format!("capture:{}", created.record().id().as_uuid()),
+            ),
+            (
+                r#""mode":"safe""#.to_owned(),
+                r#""mode":"force""#.to_owned(),
+            ),
+            (
+                r#""kind":"created""#.to_owned(),
+                r#""kind":"merged""#.to_owned(),
+            ),
+            (
+                r#""pre_state":"absent""#.to_owned(),
+                r#""pre_state":"haunted""#.to_owned(),
+            ),
+        ] {
+            let corrupted = text.replace(&from, &to);
+            assert_ne!(corrupted, text, "the case rewrites something: {from}");
+            assert!(
+                PublishAttempt::decode(corrupted.as_bytes()).is_err(),
+                "'{to}' is not read generously"
+            );
+        }
+    }
+
+    /// The outcome-to-disposition mapping, row by row over the whole outcome
+    /// vocabulary. A refused collision established its failure without
+    /// mutating anything; a partial did not, and is therefore ambiguous rather
+    /// than failed.
+    #[test]
+    fn every_safe_publish_outcome_maps_to_exactly_one_disposition() {
+        let rows = [
+            (
+                PublishAttemptOutcome::Created {
+                    created: vec![PathBuf::from("out")],
+                },
+                Disposition::Resolved,
+            ),
+            (
+                PublishAttemptOutcome::Created {
+                    created: Vec::new(),
+                },
+                Disposition::Resolved,
+            ),
+            (
+                PublishAttemptOutcome::RefusedCollision {
+                    collisions: vec![Collision {
+                        path: PathBuf::from("out"),
+                        found: NodeState::File,
+                        needed: NodeState::Directory,
+                    }],
+                },
+                Disposition::ExecutionFailed,
+            ),
+            (
+                PublishAttemptOutcome::Partial {
+                    created: vec![PathBuf::from("out")],
+                    refusal: Refusal {
+                        path: PathBuf::from("out/one"),
+                        message: "refused".to_owned(),
+                    },
+                },
+                Disposition::PublishAmbiguous,
+            ),
+            (
+                PublishAttemptOutcome::Partial {
+                    created: Vec::new(),
+                    refusal: Refusal {
+                        path: PathBuf::from("out"),
+                        message: "refused".to_owned(),
+                    },
+                },
+                Disposition::PublishAmbiguous,
+            ),
+        ];
+        let mut seen: Vec<&'static str> = Vec::new();
+        for (outcome, expected) in rows {
+            let shape = outcome.keyword();
+            assert_eq!(safe_publish_disposition(&outcome), expected, "for {shape}");
+            seen.push(shape);
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(
+            seen,
+            ["created", "partial", "refused_collision"],
+            "every outcome the vocabulary admits has a row"
+        );
     }
 
     /// Every admitted identity of one record family.

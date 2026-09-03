@@ -499,24 +499,77 @@ where
         ));
     }
 
-    let conflict_body = content
-        .preserve(InputConflictFact::DOMAIN, &conflict.to_canonical_bytes())
-        .map_err(InputResolutionError::from)?;
-    let disposition_body = content
-        .preserve(
-            TerminalDisposition::DOMAIN,
-            &disposition.to_canonical_bytes(),
-        )
-        .map_err(InputResolutionError::from)?;
+    record_disposition(
+        content,
+        registry,
+        Some(&(
+            conflict.id(),
+            InputConflictFact::DOMAIN,
+            conflict.to_canonical_bytes(),
+        )),
+        disposition,
+    )
+    .map_err(ConflictGroupOutcome::from)
+}
 
-    let mut transaction = registry.begin().map_err(InputResolutionError::from)?;
-    transaction
-        .admit(conflict.id(), conflict_body)
-        .map_err(InputResolutionError::from)?;
-    transaction
-        .admit(disposition.id(), disposition_body)
-        .map_err(InputResolutionError::from)?;
-    Ok(transaction.finalize().map_err(InputResolutionError::from)?)
+/// Records one Activation's terminal disposition with no Waking and no
+/// evidence body — the shape a boundary Activation reaches.
+///
+/// A boundary Capture or Publish is decided in the engine, before and without
+/// any Waking, exactly as an input conflict is; what it does *not* have is a
+/// second body determining the disposition. So it shares the recording
+/// sequence rather than restating it: preserve first, admit second, finalize
+/// once, with the same durability boundary an interruption is read against.
+///
+/// # Errors
+///
+/// Returns [`InputResolutionError`] when the disposition could not be
+/// preserved or admitted.
+pub fn record_boundary_terminal<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    disposition: &TerminalDisposition,
+) -> Result<Finalized, InputResolutionError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    record_disposition(content, registry, None, disposition)
+}
+
+/// The one preserve-then-admit sequence every Waking-free terminal disposition
+/// is recorded through, with the evidence body that determines it when one
+/// exists.
+///
+/// Both bodies are preserved before either identity is admitted and the
+/// admissions finalize together, so the one invalid recovered state — an
+/// authoritative record whose body the store cannot produce — has no moment at
+/// which it could be created, and a group is either wholly visible or wholly
+/// absent. Two spellings of that sequence would be two chances to get the
+/// order wrong for one of the two callers.
+fn record_disposition<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    evidence: Option<&(RecordId, DigestDomain, Vec<u8>)>,
+    disposition: &TerminalDisposition,
+) -> Result<Finalized, InputResolutionError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let preserved_evidence = match evidence {
+        None => None,
+        Some((id, domain, bytes)) => Some((*id, content.preserve(*domain, bytes)?)),
+    };
+    let stated = disposition.to_canonical_bytes();
+    let disposition_body = content.preserve(TerminalDisposition::DOMAIN, &stated)?;
+
+    let mut transaction = registry.begin()?;
+    if let Some((id, body)) = preserved_evidence {
+        transaction.admit(id, body)?;
+    }
+    transaction.admit(disposition.id(), disposition_body)?;
+    Ok(transaction.finalize()?)
 }
 
 /// Why recording a conflict group did not succeed: the group would not have
