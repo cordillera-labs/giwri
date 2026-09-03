@@ -186,6 +186,18 @@ pub struct Node {
     executable: bool,
 }
 
+/// Kernel identity of one no-follow directory entry.
+///
+/// It is deliberately available only inside this crate: callers use it to
+/// prove that a later destructive operation still addresses the node they
+/// observed, never as durable filesystem evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NodeIdentity {
+    state: NodeState,
+    device: u64,
+    inode: u64,
+}
+
 impl Node {
     /// What kind of node it is.
     #[must_use]
@@ -352,6 +364,19 @@ impl Directory {
             Err(posix::errno::Errno::ENOENT | posix::errno::Errno::ENOTDIR) => {
                 Ok(NodeState::Absent)
             }
+            Err(errno) => Err(errno.into()),
+        }
+    }
+
+    /// The no-follow identity of `name`, or `None` when it is absent.
+    pub(crate) fn identity(&self, name: &OsStr) -> io::Result<Option<NodeIdentity>> {
+        match self.stat(name) {
+            Ok(status) => Ok(Some(NodeIdentity {
+                state: NodeState::of(&status),
+                device: status.st_dev,
+                inode: status.st_ino,
+            })),
+            Err(posix::errno::Errno::ENOENT | posix::errno::Errno::ENOTDIR) => Ok(None),
             Err(errno) => Err(errno.into()),
         }
     }

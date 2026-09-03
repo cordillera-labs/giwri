@@ -1689,7 +1689,7 @@ where
                         source: *source_tree,
                         destination,
                         pre_state,
-                        preserved: Some(preserved),
+                        preserved,
                         merged: None,
                         outcome: PublishAttemptOutcome::MergeConflicted { conflicts },
                     },
@@ -1741,7 +1741,7 @@ where
             source: *source_tree,
             destination,
             pre_state,
-            preserved: Some(preserved),
+            preserved,
             merged: merged_result,
             outcome,
         },
@@ -1780,22 +1780,25 @@ fn resolve<P: PhysicalObjectStore>(
     current: &Projection,
     content: &ContentStore<P>,
 ) -> Result<Resolution, PublishFailure> {
-    if mode != PublicationMode::Merge {
-        return Ok(Resolution::Applicable(
+    match mode {
+        PublicationMode::Safe | PublicationMode::Force => Ok(Resolution::Applicable(
             Transition::forced(target, based),
             None,
-        ));
+        )),
+        PublicationMode::Merge => {
+            let empty = Projection::new();
+            let resolved = match three_way(based.unwrap_or(&empty), target, current) {
+                Ok(resolved) => resolved,
+                Err(conflicts) => return Ok(Resolution::Conflicted(conflicts)),
+            };
+            let merged =
+                preserve_projection(content, &resolved).map_err(PublishFailure::Storage)?;
+            Ok(Resolution::Applicable(
+                Transition::merged(resolved, current),
+                Some(merged),
+            ))
+        }
     }
-    let empty = Projection::new();
-    let resolved = match three_way(based.unwrap_or(&empty), target, current) {
-        Ok(resolved) => resolved,
-        Err(conflicts) => return Ok(Resolution::Conflicted(conflicts)),
-    };
-    let merged = preserve_projection(content, &resolved).map_err(PublishFailure::Storage)?;
-    Ok(Resolution::Applicable(
-        Transition::merged(resolved, current),
-        Some(merged),
-    ))
 }
 
 /// Everything the transition needs before it can decide what to do, obtained
@@ -1812,7 +1815,7 @@ struct Reached {
     /// The recorded state both sides came from, when one was given.
     based: Option<Projection>,
     /// The destination's own current state, now immutable content.
-    preserved: ContentDigest,
+    preserved: Option<ContentDigest>,
     /// And the same state, as a projection to plan against.
     current: Projection,
 }
@@ -1861,26 +1864,33 @@ fn reach<P: PhysicalObjectStore>(
             ),
         }));
     }
-    let mut ancestors = Vec::new();
-    place_all(content, cache, &anchor, &steps, descent, &mut ancestors)
-        .map_err(PublishFailure::Destination)?;
-    let root = open_destination(destination)?;
-
     // 3. Preserve. The data-loss law is absolute and grant-independent: the
     //    project's authored `[capture]` boundary governs what a Capture of the
     //    project takes and has no authority to make somebody else's file
     //    unrecoverable.
-    let preserved = preserve_destination(content, destination)
-        .map_err(|error| {
-            PublishFailure::Destination(Refusal::at(
-                destination.to_path_buf(),
-                format!(
-                    "its current state could not be preserved, so nothing was displaced: {error}"
-                ),
-            ))
-        })?
-        .digest();
-    let current = projected(content, &preserved)?;
+    let preserved = if pre_state == NodeState::Absent {
+        None
+    } else {
+        Some(preserve_destination(content, destination)
+            .map_err(|error| {
+                PublishFailure::Destination(Refusal::at(
+                    destination.to_path_buf(),
+                    format!(
+                        "its current state could not be preserved, so nothing was displaced: {error}"
+                    ),
+                ))
+            })?
+            .digest())
+    };
+    let current = match preserved {
+        Some(digest) => projected(content, &digest)?,
+        None => Projection::new(),
+    };
+
+    let mut ancestors = Vec::new();
+    place_all(content, cache, &anchor, &steps, descent, &mut ancestors)
+        .map_err(PublishFailure::Destination)?;
+    let root = open_destination(destination)?;
     let _ = mode;
     Ok(Reached {
         root,
@@ -1910,15 +1920,12 @@ fn open_destination(destination: &Path) -> Result<Directory, PublishFailure> {
         .map_err(PublishFailure::Destination)
 }
 
-/// Removes abandoned staging residue from an earlier publish here, reporting
-/// what it removed.
-///
-/// Residue whose owning process is still alive belongs to a publication that is
-/// still running and is left strictly alone. Residue whose owner is gone held
-/// state that publication displaced, is already immutable in the CAS under that
-/// attempt's preserved pre-state, and explains nothing where it is.
+/// Reports staging-shaped occupants from an earlier publish without removing
+/// them. A name cannot prove GIWRI ownership, so cleanup belongs to the
+/// operator who can inspect the residue.
 fn sweep(root: &Directory, destination: &Path, ops: &dyn Mutations) -> Vec<PathBuf> {
-    let mut removed = Vec::new();
+    let _ = ops;
+    let mut reported = Vec::new();
     // Deliberately a fallback rather than a propagation, and reachable only if
     // it were not: the destination has already been listed in full by the
     // preservation that ran before this, so a directory this cannot enumerate
@@ -1928,14 +1935,9 @@ fn sweep(root: &Directory, destination: &Path, ops: &dyn Mutations) -> Vec<PathB
     // the one it gives for every node whose owner may still be running.
     #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
     for name in residue(root).unwrap_or_default() {
-        let is_directory = root
-            .observe(&name)
-            .is_ok_and(|state| state == NodeState::Directory);
-        if ops.remove(root, &name, is_directory).is_ok() {
-            removed.push(destination.join(&name));
-        }
+        reported.push(destination.join(&name));
     }
-    removed
+    reported
 }
 
 /// One displacing attempt, ready to be preserved and admitted.
@@ -4773,6 +4775,7 @@ mod tests {
         occupy_restores: std::cell::Cell<bool>,
         refuse_removals: std::cell::Cell<bool>,
         swap_at: std::cell::Cell<Option<(PathBuf, PathBuf)>>,
+        swap_before_displace: std::cell::Cell<Option<usize>>,
     }
 
     impl Scripted {
@@ -4785,6 +4788,7 @@ mod tests {
                 occupy_restores: std::cell::Cell::new(false),
                 refuse_removals: std::cell::Cell::new(false),
                 swap_at: std::cell::Cell::new(None),
+                swap_before_displace: std::cell::Cell::new(None),
             }
         }
 
@@ -4815,9 +4819,23 @@ mod tests {
                 ..Self::new()
             }
         }
+
+        fn swapping_before_displace(index: usize) -> Self {
+            Self {
+                swap_before_displace: std::cell::Cell::new(Some(index)),
+                ..Self::new()
+            }
+        }
     }
 
     impl Mutations for Scripted {
+        fn before_displace(&self, directory: &Directory, name: &OsStr) {
+            if self.swap_before_displace.get() == Some(self.seen.get()) {
+                self.swap_before_displace.set(None);
+                outside_writer(directory, name, name, After::Rewrite);
+            }
+        }
+
         fn rename(&self, directory: &Directory, from: &OsStr, to: &OsStr) -> io::Result<()> {
             let index = self.seen.get();
             self.seen.set(index + 1);
@@ -5067,11 +5085,11 @@ mod tests {
         );
     }
 
-    /// Abandoned staging residue from a publication whose process is gone is
-    /// swept and reported. Residue whose owner is still alive belongs to a
-    /// publication that is still running and is left strictly alone.
+    /// Staging-shaped occupants are never ownership proof. They remain for an
+    /// operator to inspect, regardless of whether a name happens to contain a
+    /// dead process id.
     #[test]
-    fn abandoned_staging_residue_is_swept_and_reported_while_live_residue_stands() {
+    fn staging_shaped_residue_is_reported_and_never_removed() {
         let bench = Bench::new();
         let target = tree_of(&bench.store, &[("one.txt", Laid::File(b"target\n"))]);
         let mut dead = std::process::Command::new("true")
@@ -5106,15 +5124,15 @@ mod tests {
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert!(
-            removed.contains(&abandoned) && removed.contains(&unowned.to_owned()),
-            "residue with no living owner is swept and reported: {removed:?}"
+            removed.is_empty(),
+            "an unknown occupant is never swept: {removed:?}"
         );
-        assert!(
-            !removed.contains(&running),
-            "residue of a publication that is still running is left alone: {removed:?}"
-        );
-        assert!(destination.join(&running).exists(), "and it is still there");
-        assert!(!destination.join(&abandoned).exists());
+        for name in [&abandoned, &running, &unowned.to_owned()] {
+            assert!(
+                destination.join(name).exists(),
+                "the unproven occupant remains: {name}"
+            );
+        }
     }
 
     /// Force with a base is convergent — applying it twice reaches the same
@@ -5684,6 +5702,79 @@ mod tests {
         assert!(
             named,
             "the rollback names what it could not clear: {reported:?}"
+        );
+    }
+
+    /// The projection preserved before mutation is the only occupant GIWRI may
+    /// displace. A replacement at the seam remains untouched and makes the
+    /// attempt ambiguous rather than reclassifying another writer's node.
+    #[test]
+    fn a_preserved_occupant_replaced_before_displacement_is_left_in_place() {
+        let bench = Bench::new();
+        let target = tree_of(&bench.store, &[("a.txt", Laid::File(b"target\n"))]);
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &Scripted::swapping_before_displace(0),
+            )
+            .expect("an ambiguous attempt is recorded");
+        assert_eq!(outcome.outcome().keyword(), "ambiguous");
+        assert_eq!(
+            fs::read(destination.join("a.txt")).unwrap(),
+            b"tampered with\n"
+        );
+        assert!(
+            outcome
+                .outcome()
+                .refusal()
+                .unwrap()
+                .message()
+                .contains("preserved occupant")
+        );
+    }
+
+    /// Rollback removes only the inode it placed. A concurrent replacement is
+    /// left exactly where it landed and makes the incomplete attempt ambiguous.
+    #[test]
+    fn a_placed_node_replaced_before_rollback_is_left_in_place() {
+        let bench = Bench::new();
+        let target = tree_of(
+            &bench.store,
+            &[
+                ("a.txt", Laid::File(b"target\n")),
+                ("made/b.txt", Laid::File(b"target\n")),
+            ],
+        );
+        let destination = bench.destination("out", &[("a.txt", Laid::File(b"before\n"))]);
+        let scripted = Scripted {
+            after: Some((1, After::Rewrite)),
+            stop_at: Some(2),
+            ..Scripted::new()
+        };
+        let outcome = bench
+            .through(
+                PublicationMode::Force,
+                &target,
+                None,
+                &destination,
+                &scripted,
+            )
+            .expect("an ambiguous attempt is recorded");
+        assert_eq!(outcome.outcome().keyword(), "ambiguous");
+        assert_eq!(
+            fs::read(destination.join("a.txt")).unwrap(),
+            b"tampered with\n"
+        );
+        assert!(
+            outcome
+                .outcome()
+                .unresolved()
+                .iter()
+                .any(|refusal| refusal.message().contains("replaced before rollback"))
         );
     }
 

@@ -305,7 +305,9 @@ pub use activation::{
     ActivationPlan, AttemptCoordinates, DEFAULT_CEILING, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
-pub use anchored_walk::{Created, Directory, FileCreation, Node, NodeState, ReservedNamePolicy};
+/// Public boundary vocabulary; descriptor capabilities are crate-private so
+/// every filesystem mutation retains the anchored-walk invariant.
+pub use anchored_walk::{NodeState, ReservedNamePolicy};
 pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
