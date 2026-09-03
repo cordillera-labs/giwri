@@ -25,10 +25,10 @@ use crate::hermetic_provider::{
     NixRuntimeProvider, SelectedProvider, SelectedRealization, select_provider,
 };
 use crate::hermetic_store_fixture::{
-    FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix, authorized_waking,
+    FIXTURE_SAID_CEILING, FIXTURE_SYSTEM, FIXTURE_VERSION, ScriptedNix, authorized_waking,
 };
 use crate::hermetic_store_resolution::{
-    AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, OVERDUE, PROVENANCE_UNSTATED,
+    AMBIGUOUS_OUTPUT, CLOSURE_UNSTATED, INTERRUPTED, OVERDUE, OVERSAID, PROVENANCE_UNSTATED,
     TOOLING_UNAVAILABLE, UNREALIZED,
 };
 use crate::hermetic_store_tooling::{
@@ -675,6 +675,65 @@ fn an_overdue_realization_is_provider_trouble_and_replays_ordinarily() {
         recorded(&RealizationFacts::of(replayed.realization()))
             .contains(&output.display().to_string()),
         "the replay realizes the ordinary way, with nothing to reconcile"
+    );
+}
+
+/// A tool that says more than the transport accepts is provider trouble in its
+/// own vocabulary, and the refusal names the ceiling it exceeded.
+///
+/// The engine's side of the byte ceiling is what is measured here: an
+/// invocation ended for saying too much decided nothing about the installable,
+/// so it records a failed result and authorizes no Waking — and its durable
+/// detail is GIWRI's own words, naming the invocation it built and the number
+/// of bytes past which it stopped listening. Whether the transport really
+/// stops such a tool, and stops it at once, is measured against a real child
+/// in `crate::hermetic_store_tooling::tests`.
+#[test]
+fn an_oversaid_realization_is_provider_trouble_and_names_its_ceiling() {
+    let nix = Arc::new(ScriptedNix::start());
+    let (content, records) = stores();
+    let graph = graph();
+    let provider = provider(&nix);
+
+    nix.oversaid();
+    let failure = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &request(&graph),
+        ClockQuality::Synchronized,
+    )
+    .expect_err("the tool said more than the transport accepts");
+    assert!(
+        failure.to_string().contains(OVERSAID),
+        "a tool GIWRI stopped listening to has its own code: {failure}"
+    );
+
+    let operations = provider_operations(&content, &records).expect("recorded history reads");
+    assert_eq!(operations.len(), 1);
+    assert!(matches!(
+        operations[0].state(),
+        ProviderOperationState::Failed { .. }
+    ));
+    assert!(!operations[0].state().authorizes_waking());
+    assert!(
+        !operations[0].state().proves_payload_ran(),
+        "an invocation nothing read to its end proves no workflow payload ran"
+    );
+
+    let refusal = refusal_of(operations[0].state()).expect("the operation refused");
+    assert_eq!(refusal.code(), &name(OVERSAID));
+    let detail = refusal
+        .provenance()
+        .get(&name("detail"))
+        .expect("a stated detail")
+        .to_string();
+    assert!(
+        detail.contains("nix build --out-link")
+            && detail.contains(INSTALLABLE)
+            && detail.contains(&FIXTURE_SAID_CEILING.to_string())
+            && detail.contains("bytes"),
+        "a refusal names the invocation and the byte ceiling it exceeded: {detail}"
     );
 }
 

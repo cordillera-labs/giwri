@@ -75,6 +75,13 @@ pub(crate) const FIXTURE_VERSION: &str = "nix (Nix) 2.35.2";
 /// this fixture runs no invocation at all.
 pub(crate) const FIXTURE_CEILING: std::time::Duration = std::time::Duration::from_secs(3_600);
 
+/// The byte ceiling a scripted oversaid realization reports having exceeded.
+///
+/// Stated by the fixture for the reason [`FIXTURE_CEILING`] is: what a refusal
+/// must carry is the ceiling the invocation actually ran under, and this
+/// fixture reads no stream at all.
+pub(crate) const FIXTURE_SAID_CEILING: usize = 64 * 1024 * 1024;
+
 /// One scripted realization.
 #[derive(Debug, Clone)]
 enum Realization {
@@ -94,6 +101,9 @@ enum Realization {
     /// there. What the ceiling *is* stays the transport's; a fixture only says
     /// that one was reached.
     Overdue,
+    /// `nix build` says more than the transport accepts and is ended there.
+    /// What the ceiling *is* stays the transport's, as above.
+    Oversaid,
 }
 
 #[derive(Debug, Default)]
@@ -238,6 +248,12 @@ impl ScriptedNix {
         self.queue(Realization::Overdue);
     }
 
+    /// The next realization says more than the transport accepts and is ended
+    /// there, mid-statement.
+    pub(crate) fn oversaid(&self) {
+        self.queue(Realization::Oversaid);
+    }
+
     /// The located tooling stops running at all — the executable is there and
     /// the process will not start. Unavailability, never an answer.
     pub(crate) fn breaking(&self) {
@@ -328,6 +344,9 @@ impl ScriptedNix {
                     Realization::Fails => NixAnswer::new(NixStatus::Failed(1), ""),
                     Realization::Interrupted => NixAnswer::new(NixStatus::Interrupted, ""),
                     Realization::Overdue => NixAnswer::new(NixStatus::Overdue(FIXTURE_CEILING), ""),
+                    Realization::Oversaid => {
+                        NixAnswer::new(NixStatus::Oversaid(FIXTURE_SAID_CEILING), "")
+                    }
                 })
             }
             (NixTool::NixStore, ["--query", "--requisites", queried]) => {

@@ -150,6 +150,32 @@
 //! hour is past anything this provider's V1 contract asks for and short of
 //! forever, which is the whole of what it is for.
 //!
+//! # And neither is a tool that will not stop talking
+//!
+//! The wall-clock ceiling bounds how long a tool may run; it says nothing
+//! about how much it may say. The located executable is whatever a host
+//! installed — and `GIWRI_NIX` lets an operator name one outright — so a tool
+//! that prints without end would be read into this process's memory without
+//! end, and would exhaust it long before an hour of clock had passed. A
+//! transport that reads a stream it does not control needs a bound in bytes as
+//! well as in seconds, and [`SAID_CEILING`] is it.
+//!
+//! Reaching it is a refusal rather than a shortened answer. The stream is read
+//! through a reader that stops one byte past the ceiling, so a breach is
+//! observed rather than inferred from a length that might have been the whole
+//! truth, and the invocation becomes [`NixStatus::Oversaid`]. Nothing
+//! downstream is ever handed a truncated statement as if it were complete: a
+//! closure that stops mid-list is not a small closure, and an adapter that
+//! accepted one would record a runtime environment missing members it needs.
+//!
+//! The breach ends the tool at once rather than leaving it to the clock. Once
+//! this side stops reading, a tool still writing blocks on a pipe nothing
+//! drains, and the only thing left to end it would be the wall-clock ceiling —
+//! an hour spent waiting for a process already known to be unusable. So the
+//! reader thread raises a flag the waiting thread watches, and the wait ends
+//! the process group by the same path and for the same reason the deadline
+//! does.
+//!
 //! The kill is addressed to the process group rather than to the child,
 //! because `nix` shells out — that is `giwri_sandbox`'s `Supervised`'s reason
 //! too, and the idiom is deliberately the same one. The supervision itself is
@@ -470,6 +496,11 @@ pub(crate) enum NixStatus {
     /// process group and all. It decided nothing either, and the ceiling it
     /// outlasted is carried so a refusal can name it.
     Overdue(Duration),
+    /// The tool said more than the transport accepts and was ended, whole
+    /// process group and all, at the byte ceiling it carries. What it had
+    /// printed is not an answer: a statement cut off partway is not a shorter
+    /// statement, so this is a refusal and never a success.
+    Oversaid(usize),
 }
 
 /// What one invocation said — which is its exit status and its standard
@@ -559,6 +590,20 @@ pub(crate) trait LocatedNix {
 /// surface for how long the engine may spend on it.
 const INVOCATION_CEILING: Duration = Duration::from_secs(3_600);
 
+/// How much one Nix invocation may say before it is ended as unbounded.
+///
+/// A bound on a stream this process does not control rather than a budget for
+/// an answer, argued in the module's "will not stop talking" section. The
+/// largest honest answer this provider's V1 command surface asks for is a
+/// closure query, which prints one store path per line — around a hundred
+/// bytes each — and tens of thousands of members is an ordinary runtime
+/// closure. Sixty-four mebibytes is hundreds of thousands of members past
+/// that, and is still a fraction of the memory an engine holding one string
+/// can spare, which is the whole of what it is for. Like the wall-clock
+/// ceiling it is stated here rather than authored: nothing about an engine's
+/// own transport is an authored surface.
+const SAID_CEILING: usize = 64 * 1024 * 1024;
+
 /// How often the transport asks whether the tool has ended.
 ///
 /// A realization is measured in seconds at its very fastest, so a poll this
@@ -623,6 +668,7 @@ pub(crate) struct HostNix {
     search: NixSearch,
     environment: NixEnvironment,
     ceiling: Duration,
+    said_ceiling: usize,
 }
 
 impl HostNix {
@@ -633,6 +679,7 @@ impl HostNix {
             search: NixSearch::of_this_process(),
             environment: NixEnvironment::of_this_process(),
             ceiling: INVOCATION_CEILING,
+            said_ceiling: SAID_CEILING,
         }
     }
 
@@ -645,6 +692,7 @@ impl HostNix {
             search,
             environment: NixEnvironment::passing(Vec::new()),
             ceiling: INVOCATION_CEILING,
+            said_ceiling: SAID_CEILING,
         }
     }
 
@@ -668,6 +716,20 @@ impl HostNix {
         self.ceiling = ceiling;
         self
     }
+
+    /// The same tooling accepting `said_ceiling` bytes of standard output
+    /// rather than the stated ceiling.
+    ///
+    /// Only a test states this, and for the reason [`HostNix::waiting`] gives:
+    /// the stated ceiling is measured in mebibytes on purpose, so the breach
+    /// *mechanism* is measured against a real overprinting child under a
+    /// ceiling of kibibytes while the ceiling *value* stays stated in one
+    /// place.
+    #[cfg(test)]
+    pub(crate) const fn accepting(mut self, said_ceiling: usize) -> Self {
+        self.said_ceiling = said_ceiling;
+        self
+    }
 }
 
 impl NixTooling for HostNix {
@@ -676,6 +738,7 @@ impl NixTooling for HostNix {
             installation: self.search.resolve().map_err(NixUnavailable::new)?,
             environment: &self.environment,
             ceiling: self.ceiling,
+            said_ceiling: self.said_ceiling,
         }))
     }
 }
@@ -688,6 +751,7 @@ struct HostInstallation<'tooling> {
     installation: NixInstallation,
     environment: &'tooling NixEnvironment,
     ceiling: Duration,
+    said_ceiling: usize,
 }
 
 impl LocatedNix for HostInstallation<'_> {
@@ -723,9 +787,21 @@ impl LocatedNix for HostInstallation<'_> {
         // Read while the tool runs rather than after it ends: a closure query
         // prints a line per member, and a large one would fill the pipe and
         // stop the tool at a write nothing was draining.
-        let mut stream = child.stdout.take().expect("a piped standard output");
+        let stream = child.stdout.take().expect("a piped standard output");
+        // The reader is bounded one byte past what this transport accepts, so
+        // a stream that reaches that length is known to have had more to say
+        // rather than merely having filled the ceiling exactly. Raising the
+        // flag is what ends the tool: the wait below is watching it.
+        let said_ceiling = self.said_ceiling;
+        // One byte past the ceiling. A `usize` length is never wider than the
+        // `u64` a bounded reader counts in, on this or any target GIWRI runs
+        // on, so the bound is exactly what it says.
+        let bound = said_ceiling.saturating_add(1) as u64;
+        let breached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let raising = std::sync::Arc::clone(&breached);
         let reading = std::thread::spawn(move || {
             let mut said = Vec::new();
+            let mut bounded = stream.take(bound);
             // A stream this process cannot finish reading leaves what it read,
             // and the status below is what the answer is judged on either way.
             // Nothing downstream trusts a partial statement: an output list, a
@@ -733,39 +809,61 @@ impl LocatedNix for HostInstallation<'_> {
             // exact shape `crate::hermetic_store_resolution` checks, so a
             // truncated one is refused there rather than believed here.
             #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-            let _ = stream.read_to_end(&mut said);
+            let _ = bounded.read_to_end(&mut said);
+            if said.len() > said_ceiling {
+                raising.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             said
         });
 
-        let ended = self.wait(&mut child);
+        let ended = self.wait(&mut child, &breached);
         // The tool and everything it started are gone by now in the overdue
-        // case, and ended on their own in every other, so the write end of the
-        // pipe is closed and this read has reached its end.
+        // and oversaid cases, and ended on their own in every other, so the
+        // write end of the pipe is closed and this read has reached its end.
         let said = reading.join().unwrap_or_default();
-        let status = match ended {
-            None => NixStatus::Overdue(self.ceiling),
-            Some(ended) if ended.success() => NixStatus::Succeeded,
-            Some(ended) => ended
-                .code()
-                .map_or(NixStatus::Interrupted, NixStatus::Failed),
+        // A breach outranks whatever the wait saw. The group was killed for
+        // it, so the exit status is this transport's own doing rather than
+        // anything the tool decided, and reporting it as a signal or an exit
+        // code would attribute GIWRI's decision to the tool.
+        let status = if breached.load(std::sync::atomic::Ordering::SeqCst) {
+            NixStatus::Oversaid(self.said_ceiling)
+        } else {
+            match ended {
+                None => NixStatus::Overdue(self.ceiling),
+                Some(ended) if ended.success() => NixStatus::Succeeded,
+                Some(ended) => ended
+                    .code()
+                    .map_or(NixStatus::Interrupted, NixStatus::Failed),
+            }
         };
         Ok(NixAnswer::new(status, String::from_utf8_lossy(&said)))
     }
 }
 
 impl HostInstallation<'_> {
-    /// Waits for `child` until it ends or the ceiling is reached, and says how
-    /// it ended — or nothing at all, which is the ceiling having ended it.
+    /// Waits for `child` until it ends, either ceiling is reached, and says
+    /// how it ended — or nothing at all, which is a ceiling having ended it.
     ///
-    /// A wait that cannot be answered is read as "not yet", so the ceiling
+    /// `breached` is raised by the reader thread when the tool has said more
+    /// than this transport accepts. It is watched here rather than acted on
+    /// there because ending the process group is the waiting thread's job in
+    /// both cases, and because a tool this side has stopped reading would
+    /// otherwise block on a full pipe until the wall-clock ceiling — an hour
+    /// spent on a process already known to be unusable.
+    ///
+    /// A wait that cannot be answered is read as "not yet", so a ceiling
     /// remains the one thing that always ends this loop.
-    fn wait(&self, child: &mut Child) -> Option<std::process::ExitStatus> {
+    fn wait(
+        &self,
+        child: &mut Child,
+        breached: &std::sync::atomic::AtomicBool,
+    ) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + self.ceiling;
         loop {
             if let Some(ended) = child.try_wait().ok().flatten() {
                 return Some(ended);
             }
-            if Instant::now() >= deadline {
+            if breached.load(std::sync::atomic::Ordering::SeqCst) || Instant::now() >= deadline {
                 terminate_group(child);
                 // The direct child is reaped so the ceiling leaves no zombie;
                 // the rest of its group is already unreachable from here.
@@ -1222,6 +1320,110 @@ mod tests {
         assert_eq!(answered.status(), NixStatus::Succeeded);
         assert_eq!(answered.stdout().lines().count(), LINES);
         assert!(answered.stdout().ends_with("/nix/store/member-19999\n"));
+    }
+
+    /// A tool that says more than the transport accepts is ended there and
+    /// then, with everything it started, and is answered as oversaid rather
+    /// than as a success holding a truncated statement.
+    ///
+    /// The wall-clock ceiling here is many times the measurement's own budget,
+    /// so what the assertions prove is that the *byte* ceiling ended this
+    /// invocation: an invocation that had to wait out the clock would not
+    /// return in time to make them. The child forks a heartbeat before hanging
+    /// for the same reason the overdue specimen does — a kill addressed to the
+    /// tool alone would leave a real `nix`'s fetcher running.
+    #[test]
+    fn a_tool_that_says_more_than_the_transport_accepts_is_ended_and_refused() {
+        const SAYS: usize = 8_192;
+        const ACCEPTS: usize = 4_096;
+
+        let root = temporary();
+        let beats = root.path().join("beats");
+        let nix = installation(
+            root.path(),
+            &format!(
+                "head -c {SAYS} /dev/zero | tr '\\0' x\n( while : ; do printf x >> {beats} ; \
+                 sleep 0.02 ; done ) &\nsleep 300",
+                beats = beats.display()
+            ),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(120))
+            .accepting(ACCEPTS);
+
+        let began = Instant::now();
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(
+                NixTool::NixStore,
+                &["--query", "--requisites", "/nix/store/aaa-env"],
+            ))
+            .expect("the tool ran, and said too much");
+        let took = began.elapsed();
+
+        assert_eq!(
+            answered.status(),
+            NixStatus::Oversaid(ACCEPTS),
+            "a tool that outsays the transport is refused in its own vocabulary, and the refusal \
+             carries the ceiling it exceeded"
+        );
+        assert!(
+            took < Duration::from_secs(30),
+            "the breach ends the invocation at once rather than leaving it to the wall-clock \
+             ceiling: {took:?}"
+        );
+
+        let at_kill = fs::read(&beats).expect("the fork really ran").len();
+        assert!(at_kill > 0, "the forked child must have been running");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            fs::read(&beats).expect("the file outlives the group").len(),
+            at_kill,
+            "the whole process group stops dead at the byte ceiling too"
+        );
+    }
+
+    /// A tool that says exactly what the transport accepts is not a breach,
+    /// and neither is an ordinary short statement.
+    ///
+    /// The ceiling is a limit on what may be held, not a limit one byte below
+    /// it, and the boundary is where an off-by-one would live.
+    #[test]
+    fn a_statement_at_the_ceiling_and_a_short_one_are_both_answered_entire() {
+        const ACCEPTS: usize = 4_096;
+
+        let root = temporary();
+        let nix = installation(
+            root.path(),
+            &format!("head -c {ACCEPTS} /dev/zero | tr '\\0' x"),
+        );
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(60))
+            .accepting(ACCEPTS);
+        let answered = tooling
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        assert_eq!(answered.status(), NixStatus::Succeeded);
+        assert_eq!(
+            answered.stdout().len(),
+            ACCEPTS,
+            "a statement of exactly the accepted size arrives whole"
+        );
+
+        let brief = temporary();
+        let nix = installation(brief.path(), "echo /nix/store/aaa-env");
+        let answered = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .waiting(Duration::from_secs(60))
+            .accepting(ACCEPTS)
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        assert_eq!(answered.status(), NixStatus::Succeeded);
+        assert_eq!(answered.stdout().trim(), "/nix/store/aaa-env");
     }
 
     /// A located executable that will not start, and a host with no

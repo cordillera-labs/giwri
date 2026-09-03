@@ -12,9 +12,10 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Bounded transport for provider tool stdout (2026-09-03)
 - **Deferred from:** PR #65 EPR-S1, `hermetic_store_tooling.rs`.
-- **What remains:** Cap provider-tool stdout and report a typed ceiling refusal once the byte cap is reached.
-- **Why deferred:** This behavior predates the boundary-execution slice and needs a transport-policy decision shared by providers.
-- **Status:** Pending
+- **What remains:** Nothing.
+- **Why deferred:** This behavior predates the boundary-execution slice and needed a transport-policy decision shared by providers.
+- **Completion:** The Nix transport now states a byte ceiling beside its wall-clock one. `SAID_CEILING` (64 MiB, argued against the largest honest answer the V1 command surface asks for — a closure query at roughly a hundred bytes per member) bounds the reader thread through `Read::take(ceiling + 1)`, so a breach is observed rather than inferred from a length that might have been the whole truth. The reader raises a flag the wait loop watches, so the process group is ended at once by the same path the deadline takes rather than after an hour of a tool blocked on a pipe nothing drains. The invocation becomes `NixStatus::Oversaid(usize)` and the refusal `nix_realization_oversaid`, which names the invocation GIWRI built and the byte ceiling it exceeded; the variant outranks whatever the wait observed, so GIWRI's own decision is never attributed to the tool, and nothing downstream is ever handed a statement cut off partway as if it were complete. Full context in `agent-plans/2026-09-03-provider-stdout-ceiling.md`.
+- **Status:** Completed
 
 ## giwri-exec platform posture (2026-09-03)
 - **Deferred from:** PR #65 DACR-F1.

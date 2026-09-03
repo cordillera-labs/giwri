@@ -116,13 +116,17 @@
 //!
 //! # An interrupted tool decided nothing, and neither did an overdue one
 //!
-//! Every invocation goes through [`ask`], which keeps four answers apart: the
+//! Every invocation goes through [`ask`], which keeps five answers apart: the
 //! tooling could not be run, the tool ran and refused, the tool was terminated
-//! by a signal, and the tool was still running at the transport's ceiling and
-//! was ended there. The last two are [`INTERRUPTED`] and [`OVERDUE`] rather
-//! than an ordinary failure, because neither realization finished: one was
-//! ended by somebody else, the other by this engine declining to wait past
-//! `crate::hermetic_store_tooling`'s stated ceiling. N0 measured the recovery
+//! by a signal, the tool was still running at the transport's wall-clock
+//! ceiling and was ended there, and the tool said more than the transport
+//! accepts and was ended there. The last three are [`INTERRUPTED`], [`OVERDUE`]
+//! and [`OVERSAID`] rather than an ordinary failure, because none of those
+//! realizations finished: the first was ended by somebody else, the other two
+//! by this engine declining to wait past `crate::hermetic_store_tooling`'s
+//! stated ceilings. An oversaid invocation is never accepted as a short
+//! answer: what it printed is a statement cut off partway, and this module
+//! refuses it rather than parsing it. N0 measured the recovery
 //! for the first: an ordinary replay of the identical locked installable
 //! converged on the identical output path with no reconciliation step, and an
 //! overdue invocation replays by the same ordinary path. Either way it is
@@ -174,6 +178,16 @@ pub(crate) const INTERRUPTED: &str = "nix_realization_interrupted";
 /// declining to wait forever, and the two ask an operator to look at different
 /// things.
 pub(crate) const OVERDUE: &str = "nix_realization_overdue";
+
+/// A tool said more than the transport accepts and was ended there. It refused
+/// nothing either, and it was GIWRI that stopped listening.
+///
+/// Distinct from [`OVERDUE`] for the reason that one is distinct from
+/// [`INTERRUPTED`]: an operator reading this looks at what the located tool
+/// printed, which is a different question from what it was waiting on. What
+/// this code never means is a shortened answer — a statement cut off partway
+/// is refused here rather than parsed.
+pub(crate) const OVERSAID: &str = "nix_realization_oversaid";
 
 /// Nix realized something other than exactly one output.
 pub(crate) const AMBIGUOUS_OUTPUT: &str = "nix_output_ambiguous";
@@ -380,6 +394,13 @@ fn ask(
                 "`{invocation}` was still running after {} seconds and was ended, so it decided \
                  nothing",
                 ceiling.as_secs()
+            ),
+        )),
+        NixStatus::Oversaid(ceiling) => Err(Unrealized::new(
+            OVERSAID,
+            format!(
+                "`{invocation}` printed more than the {ceiling} bytes this transport accepts and \
+                 was ended, so what it said is incomplete and it decided nothing"
             ),
         )),
         NixStatus::Failed(code) => Err(Unrealized::new(
