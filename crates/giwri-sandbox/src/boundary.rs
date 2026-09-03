@@ -16,6 +16,22 @@ use crate::spec::SandboxSpec;
 use std::fmt;
 use std::time::Duration;
 
+/// The portable identity every kernel-sandboxed V1 payload receives.
+///
+/// This is a sandbox execution invariant rather than anything a Ritual author
+/// or a Runtime provider chooses: there is exactly one V1 sandbox identity, so
+/// there is nothing to author, and an OCI image's `Config.User` cannot move it.
+/// Construction is a different job done by a different identity — stage 2 builds
+/// the private root as uid 0 of its own user namespace — and this is the
+/// identity that construction root is finally mapped down to, once every
+/// privileged setup step is complete and before any payload code runs.
+pub const SANDBOX_PAYLOAD_UID: u32 = 1000;
+/// The portable primary group every kernel-sandboxed V1 payload receives.
+///
+/// The payload namespace maps this one gid and denies `setgroups` before it, so
+/// no host supplementary group is ever mapped into the sandbox identity.
+pub const SANDBOX_PAYLOAD_GID: u32 = 1000;
+
 #[cfg(target_os = "linux")]
 use crate::failure::{Unavailability, UnavailableReason};
 #[cfg(target_os = "linux")]
@@ -59,6 +75,39 @@ impl SandboxKind {
     pub const fn is_kernel_enforced(self) -> bool {
         matches!(self, Self::LinuxNamespaces)
     }
+
+    /// Numeric identity the payload actually observes for this realization.
+    ///
+    /// Kernel-sandboxed execution is the fixed engine invariant, which is why it
+    /// is a constant rather than a measurement. Unsandboxed execution cannot
+    /// synthesize that identity and does not pretend to: the payload is an
+    /// ordinary child of the engine process and observes the invoking host
+    /// account, which is one of the reasons that realization stays weak.
+    #[must_use]
+    pub fn effective_identity(self) -> (u32, u32) {
+        match self {
+            Self::LinuxNamespaces => (SANDBOX_PAYLOAD_UID, SANDBOX_PAYLOAD_GID),
+            Self::Unsandboxed => unsandboxed_identity(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn unsandboxed_identity() -> (u32, u32) {
+    (
+        nix::unistd::getuid().as_raw(),
+        nix::unistd::getgid().as_raw(),
+    )
+}
+
+/// A non-Linux build compiles this crate — `scripts/portable-check.sh` proves
+/// the Linux-only helper and executor stay behind their `cfg` gates — but it
+/// provides no path that executes a payload at all, so no identity is ever
+/// observed there. Saying so with the kernel's own spelling for an identity
+/// that maps to nothing is truthful; claiming uid 0 would not be.
+#[cfg(not(target_os = "linux"))]
+const fn unsandboxed_identity() -> (u32, u32) {
+    (65_534, 65_534)
 }
 
 impl fmt::Display for SandboxKind {
@@ -297,6 +346,32 @@ mod tests {
         );
         assert_ne!(SandboxKind::LinuxNamespaces, SandboxKind::Unsandboxed);
         assert!(format!("{:?}", SandboxKind::Unsandboxed).contains("Unsandboxed"));
+    }
+
+    /// The two realizations answer the identity question differently, and the
+    /// difference is the point: one is a fixed engine invariant a host cannot
+    /// perturb, the other is whatever account the engine itself is running as.
+    #[test]
+    fn each_realization_states_the_identity_its_payload_observes() {
+        assert_eq!(
+            SandboxKind::LinuxNamespaces.effective_identity(),
+            (SANDBOX_PAYLOAD_UID, SANDBOX_PAYLOAD_GID),
+            "the kernel realization's identity is fixed, never read from the host"
+        );
+        assert_ne!(
+            SANDBOX_PAYLOAD_UID, 0,
+            "construction root is mechanism; a payload never observes it"
+        );
+        assert_ne!(SANDBOX_PAYLOAD_GID, 0);
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            SandboxKind::Unsandboxed.effective_identity(),
+            (
+                nix::unistd::getuid().as_raw(),
+                nix::unistd::getgid().as_raw()
+            ),
+            "the development realization observes the invoking account, truthfully"
+        );
     }
 
     #[test]

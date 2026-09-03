@@ -123,11 +123,27 @@ pub enum SetupStep {
     HostName,
     /// Entering the payload's working directory.
     WorkingDirectory,
+    /// Creating the nested payload user namespace after root construction.
+    PayloadUserNamespace,
+    /// Denying supplementary-group changes in the payload user namespace.
+    PayloadSetgroupsDeny,
+    /// Mapping the fixed payload uid through construction uid 0.
+    PayloadUidMap,
+    /// Mapping the fixed payload gid through construction gid 0.
+    PayloadGidMap,
+    /// Clearing construction-derived payload capability sets.
+    PayloadCapabilities,
 }
 
 impl SetupStep {
     /// Every step, in the order the composition performs them.
-    pub const ALL: [Self; 24] = [
+    ///
+    /// Two adjacencies are laws rather than incidental orderings. The host name
+    /// precedes the payload identity boundary because `sethostname` spends
+    /// authority that boundary gives up. Landlock follows it because the
+    /// ruleset grants no write access under `/proc`, so the nested identity
+    /// maps can only be written while no ruleset is enforced yet.
+    pub const ALL: [Self; 29] = [
         Self::ProtocolDecode,
         Self::DeathSignal,
         Self::Unshare,
@@ -148,9 +164,14 @@ impl SetupStep {
         Self::MountProc,
         Self::PivotRoot,
         Self::DetachOldRoot,
-        Self::Landlock,
         Self::ResourceCeiling,
         Self::HostName,
+        Self::PayloadUserNamespace,
+        Self::PayloadSetgroupsDeny,
+        Self::PayloadUidMap,
+        Self::PayloadGidMap,
+        Self::PayloadCapabilities,
+        Self::Landlock,
         Self::WorkingDirectory,
     ];
 
@@ -182,6 +203,11 @@ impl SetupStep {
             Self::ResourceCeiling => "resource-ceiling",
             Self::HostName => "host-name",
             Self::WorkingDirectory => "working-directory",
+            Self::PayloadUserNamespace => "payload-user-namespace",
+            Self::PayloadSetgroupsDeny => "payload-setgroups-deny",
+            Self::PayloadUidMap => "payload-uid-map",
+            Self::PayloadGidMap => "payload-gid-map",
+            Self::PayloadCapabilities => "payload-capabilities",
         }
     }
 
@@ -266,7 +292,12 @@ impl UnavailableReason {
             SetupStep::Unshare
             | SetupStep::SetgroupsDeny
             | SetupStep::UidMap
-            | SetupStep::GidMap => Self::UsernsDenied,
+            | SetupStep::GidMap
+            | SetupStep::PayloadUserNamespace
+            | SetupStep::PayloadSetgroupsDeny
+            | SetupStep::PayloadUidMap
+            | SetupStep::PayloadGidMap
+            | SetupStep::PayloadCapabilities => Self::UsernsDenied,
             SetupStep::PrivateRoot
             | SetupStep::RootTmpfs
             | SetupStep::BindSource
@@ -589,6 +620,19 @@ mod tests {
             UnavailableReason::of_step(SetupStep::GidMap),
             UnavailableReason::UsernsDenied
         );
+        for step in [
+            SetupStep::PayloadUserNamespace,
+            SetupStep::PayloadSetgroupsDeny,
+            SetupStep::PayloadUidMap,
+            SetupStep::PayloadGidMap,
+            SetupStep::PayloadCapabilities,
+        ] {
+            assert_eq!(
+                UnavailableReason::of_step(step),
+                UnavailableReason::UsernsDenied,
+                "{step} is refused by the same host restriction as the namespace it nests in"
+            );
+        }
         for step in [
             SetupStep::PrivateRoot,
             SetupStep::RootTmpfs,

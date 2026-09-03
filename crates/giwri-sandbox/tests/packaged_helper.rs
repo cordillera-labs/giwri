@@ -177,7 +177,12 @@ fn a_packaged_installation_isolates_a_real_payload() {
     assert!(!root.exists(), "exactly what the engine hands the helper");
 
     let outcome = sandbox
-        .launch(&fixture.running("hostname; ls -a / | tr '\\n' ' '; printf packaged > /out/wrote"))
+        .launch(&fixture.running(
+            "hostname; ls -a / | tr '\\n' ' '; printf packaged > /out/wrote; \
+             printf ' uid=%s gid=%s ' \"$(id -u)\" \"$(id -g)\"; \
+             sed -n 's/^\\(CapPrm\\|CapEff\\|CapInh\\|CapAmb\\):/\\1=/p' /proc/self/status \
+             | tr '\\n' ' '",
+        ))
         .and_then(SandboxHandle::wait)
         .unwrap_or_else(|error| panic!("the packaged sandbox did not run: {error}"));
     assert_eq!(
@@ -208,4 +213,27 @@ fn a_packaged_installation_isolates_a_real_payload() {
         "packaged",
         "a writable scope really does land outside the sandbox"
     );
+
+    // The grant this helper holds is what lets it build a private root at all,
+    // and the deployment's law is that it stops there. A packaged host is the
+    // only place that law can be measured end to end: the profile is real, the
+    // transition into the payload's stripped domain is real, and what the
+    // payload observes here is the identity boundary rather than the
+    // construction one.
+    assert!(
+        said.contains("uid=1000 gid=1000"),
+        "the packaged payload observes the fixed non-root identity: {said}"
+    );
+    for cleared in [
+        "CapPrm=0000000000000000",
+        "CapEff=0000000000000000",
+        "CapInh=0000000000000000",
+        "CapAmb=0000000000000000",
+    ] {
+        assert!(
+            said.contains(cleared),
+            "the helper's construction grant is not inherited by payload code, \
+             missing {cleared}: {said}"
+        );
+    }
 }

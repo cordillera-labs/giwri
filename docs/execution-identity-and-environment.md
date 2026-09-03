@@ -155,6 +155,10 @@ These facts can later be selected as analysis dimensions without contaminating t
 
 ## Executor identity
 
+### Payload-visible credentials
+
+Effective numeric uid/gid are per-Waking execution provenance, distinct from executor identity and its coarse profile. Sandboxed V1 records the fixed `1000:1000`; unsandboxed execution records the invoking host uid/gid. User names, group names, and supplementary-group inventories are not retained.
+
 Longitudinal analysis often needs to distinguish observations such as:
 
 - runs from one developer's laptop;

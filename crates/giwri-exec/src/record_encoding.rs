@@ -8,6 +8,13 @@
 //! a top-level object already carrying the layout schema marker — so the three
 //! modules above it state their own fields and nothing else.
 //!
+//! The marker is the *owning family's* layout version, not one number shared by
+//! everything: families move independently, so a family that changes its body
+//! shape names its own layout constant and every other family's recorded bytes
+//! stay exactly as they were. Most families are still on the shared pre-Waking
+//! layout [`body`] stamps; the Waking family, whose body carries the identity
+//! its payload observed, names its own.
+//!
 //! It exists rather than being inlined into one of those modules because the
 //! frame belongs to none of them in particular. It is deliberately tiny and
 //! deliberately closed: a body's *content* is always written where that body's
@@ -42,11 +49,13 @@ pub(crate) fn member(name: &str, value: CanonicalJson) -> (String, CanonicalJson
 /// Member names are literal record keys, so they are distinct by construction
 /// and the fallible object constructor would have nothing to report.
 pub(crate) fn body(members: Vec<(String, CanonicalJson)>) -> Vec<u8> {
+    body_with_schema(CANONICAL_RECORD_SCHEMA, members)
+}
+
+/// A top-level record body whose owning family explicitly selects its layout.
+pub(crate) fn body_with_schema(schema: i32, members: Vec<(String, CanonicalJson)>) -> Vec<u8> {
     let mut members = members;
-    members.push(member(
-        "schema",
-        CanonicalJson::integer(CANONICAL_RECORD_SCHEMA),
-    ));
+    members.push(member("schema", CanonicalJson::integer(schema)));
     CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
 }
 
@@ -123,11 +132,19 @@ pub(crate) struct BodyReader<'body> {
 impl<'body> BodyReader<'body> {
     /// Opens a top-level record body, refusing an unrecognized layout schema.
     pub(crate) fn of_record(body: &'body CanonicalJson) -> Result<Self, RecordDecodeError> {
+        Self::of_record_schema(body, CANONICAL_RECORD_SCHEMA)
+    }
+
+    /// Opens a record body for the layout schema its owning family defines.
+    pub(crate) fn of_record_schema(
+        body: &'body CanonicalJson,
+        expected_schema: i32,
+    ) -> Result<Self, RecordDecodeError> {
         let reader = Self {
             members: body.members().ok_or(RecordDecodeError::NotARecordBody)?,
         };
         let schema = reader.integral("schema")?;
-        if schema == i64::from(CANONICAL_RECORD_SCHEMA) {
+        if schema == i64::from(expected_schema) {
             Ok(reader)
         } else {
             Err(RecordDecodeError::UnsupportedSchema(schema))
@@ -346,6 +363,42 @@ mod tests {
             body(Vec::new()),
             br#"{"schema":1}"#.to_vec(),
             "a body with no fields is still a canonical record"
+        );
+    }
+
+    /// Record families move layout versions independently, so the frame lets an
+    /// owning family name its own layout and refuses to read a body as a layout
+    /// it does not claim. Sharing one constant would renumber every family
+    /// whenever one of them changed shape.
+    #[test]
+    fn a_family_that_advances_its_layout_leaves_the_others_where_they_were() {
+        let members = || vec![member("alpha", CanonicalJson::string("first"))];
+
+        let advanced = body_with_schema(2, members());
+        assert_eq!(
+            String::from_utf8(advanced.clone()).expect("canonical bytes are UTF-8"),
+            r#"{"alpha":"first","schema":2}"#
+        );
+        assert_eq!(
+            body(members()),
+            br#"{"alpha":"first","schema":1}"#.to_vec(),
+            "the shared pre-Waking layout is untouched by another family's change"
+        );
+
+        let advanced = parsed(&advanced).expect("the frame writes canonical JSON");
+        assert!(BodyReader::of_record_schema(&advanced, 2).is_ok());
+        assert_eq!(
+            BodyReader::of_record(&advanced).err(),
+            Some(RecordDecodeError::UnsupportedSchema(2)),
+            "layout 2 is not the shared layout, and is not read as one"
+        );
+
+        let shared = parsed(&body(members())).expect("the frame writes canonical JSON");
+        assert!(BodyReader::of_record(&shared).is_ok());
+        assert_eq!(
+            BodyReader::of_record_schema(&shared, 2).err(),
+            Some(RecordDecodeError::UnsupportedSchema(1)),
+            "a superseded layout is refused rather than migrated"
         );
     }
 

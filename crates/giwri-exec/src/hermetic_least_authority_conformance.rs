@@ -68,7 +68,9 @@ use giwri_core::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
 use giwri_definition::{Name, RitualDocument, ValidatedRitual, effective_runtime};
-use giwri_sandbox::{NetworkAuthority, SandboxSpec};
+use giwri_sandbox::{
+    NetworkAuthority, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxKind, SandboxSpec,
+};
 use giwri_store::{ContentStore, LocalObjectStore, MemoryRecordRegistry, RecordTransaction};
 use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};
 use std::collections::BTreeMap;
@@ -297,6 +299,18 @@ fn workspace() -> tempfile::TempDir {
 /// [`EffectiveEnvironment::compose`] — is exercised rather than trivially
 /// empty, exactly as `crate::hermetic_conformance`'s own O4 tests declare one.
 fn published_source(registry: &FixtureRegistry) -> String {
+    published_source_declaring(registry, "least-authority", None)
+}
+
+/// The same publication, under `repository`, additionally declaring the image
+/// config's `User`. GIWRI does not adopt that field — the identity a payload
+/// observes is the sandbox's own fixed invariant — and a specimen that can
+/// vary it is what keeps the non-adoption measurable rather than asserted.
+fn published_source_declaring(
+    registry: &FixtureRegistry,
+    repository: &str,
+    user: Option<&str>,
+) -> String {
     let layers = vec![layer(&[("bin/tool", b"only")])];
     let config = serde_json::to_vec(&ConfigFile {
         architecture: Architecture::default(),
@@ -310,13 +324,77 @@ fn published_source(registry: &FixtureRegistry) -> String {
         },
         config: Some(ImageConfig {
             env: Some(vec!["FROM_IMAGE=least-authority".to_owned()]),
+            user: user.map(str::to_owned),
             ..ImageConfig::default()
         }),
         ..ConfigFile::default()
     })
     .expect("a config file serializes");
-    registry.publish_image_with_config(Some("least-authority"), layers, config);
-    registry.reference("least-authority")
+    registry.publish_image_with_config(Some(repository), layers, config);
+    registry.reference(repository)
+}
+
+/// §3.4's provider-independence law, at the level a provider could reach:
+/// two realizations differing only in the image config's `User` compose the
+/// identical `SandboxSpec`, the field's own text appears nowhere in it, and the
+/// identity the payload observes is the sandbox's fixed engine invariant — a
+/// non-root one — in both cases.
+///
+/// The specification carries no identity member for a provider to have written
+/// into, and that absence is the structural half of the proof: there is nothing
+/// here that adopting `User` could have changed without changing this file.
+#[test]
+fn image_config_user_cannot_choose_the_payload_identity() {
+    let cache = workspace();
+    let root = workspace();
+    let registry = FixtureRegistry::start();
+    let secrets = Vault::holding_everything();
+    let provider = OciRuntimeProvider::plainly_under(cache.path().to_path_buf());
+
+    let composed = |repository: &str, user: Option<&str>| {
+        let source = published_source_declaring(&registry, repository, user);
+        let store = ContentStore::new(
+            LocalObjectStore::create(&root.path().join(repository))
+                .expect("a writable engine root"),
+        );
+        let records = MemoryRecordRegistry::new();
+        spec_for(
+            &store,
+            &records,
+            &provider,
+            &graph(&source),
+            &name("repair"),
+            root.path(),
+            &secrets,
+        )
+    };
+
+    let silent = composed("identity-silent", None);
+    let declaring_root = composed("identity-root", Some("0:0"));
+
+    assert!(
+        !format!("{declaring_root:?}").contains("0:0"),
+        "an unadopted field must not reach the specification at all"
+    );
+    assert_eq!(
+        silent.argv(),
+        declaring_root.argv(),
+        "argv comes from the authored command, never from image configuration"
+    );
+    assert_eq!(
+        silent.working_directory(),
+        declaring_root.working_directory(),
+        "the working directory is view semantics, never image configuration"
+    );
+    assert_eq!(
+        SandboxKind::LinuxNamespaces.effective_identity(),
+        (SANDBOX_PAYLOAD_UID, SANDBOX_PAYLOAD_GID),
+        "the payload identity is GIWRI's invariant, whatever an image declares"
+    );
+    assert_ne!(
+        SANDBOX_PAYLOAD_UID, 0,
+        "an image asking for root cannot be granted what V1 never offers"
+    );
 }
 
 /// §11's central claim, at the specification level: each Runtime's realized

@@ -531,7 +531,7 @@ The first durable implementation should be treated as proven only when conforman
 9. nearest named anchor ancestry remains reconstructable for unnamed failed/parallel descendants;
 10. concurrent Interment and Promotion create explicit lifecycle ambiguity rather than last-writer-wins;
 11. Interment cannot erase project-state ancestry or cancel independent retention obligations;
-12. old versioned identities remain interpretable/verifiable under the compatibility policy governing the version that promises them;
+12. old versioned identities remain interpretable/verifiable under the compatibility policy governing the version that promises them; before `1.0.0`, same-build durability remains strict but development representations may refuse cross-version input unless a narrower policy says otherwise; at `1.0.0`, every supported surface declares its own stability and evolution policy rather than inheriting one blanket rule;
 13. arbitrary project/source states branch/merge without depending on external Git history;
 14. every command Activation's exact immutable input routing is reconstructable, including either its coherent `ResolvedInputSet` or the exact conflict evidence that terminalized it as `input_conflicted`;
 15. retry cannot silently consume a newly recorded branch state and an input-conflicted Activation cannot be mistaken for retryable physical execution;

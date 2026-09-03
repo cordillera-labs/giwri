@@ -95,7 +95,7 @@ mod supervision;
 #[cfg(target_os = "linux")]
 mod unsandboxed;
 
-pub use boundary::{SandboxKind, TerminalOutcome};
+pub use boundary::{SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxKind, TerminalOutcome};
 pub use failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 pub use installation::{
     HELPER_FILE_NAME, HELPER_PATH_VARIABLE, HelperOrigin, HelperResolutionError, HelperSearch,

@@ -10,6 +10,24 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Nested payload-identity kernel measurement on a profiled host (2026-09-02)
+- **Deferred from:** `agent-plans/2026-08-29-payload-user-identity-plan.md` U1.
+- **What remains:** Run the permanent nested payload-identity specimens — `payload_starts_as_the_fixed_non_root_identity_without_construction_capabilities`, `residual_supplementary_groups_are_permission_inert_for_presented_scopes`, `a_projected_payload_runs_as_the_fixed_non_root_identity`, and the packaged-installation assertions — on a host where the helper holds the packaged AppArmor construction grant described by `docs/packaging-and-host-integration.md`, invoked from an account with supplementary groups and a non-empty inheritable capability set. That measurement is what closes U1's remaining items: the residual-group and class-exclusivity proofs, the explicit `CapInh` clearing under a non-empty inheritable set, the emptied `CapBnd` ceiling the PR #63 review added to the same clearing sequence, the root-invoked and containerized host cases, and the projected-userspace compatibility survey.
+- **Why deferred:** This worktree host has `kernel.apparmor_restrict_unprivileged_userns=1`, so an unprofiled development helper is denied a usable user namespace during stage-1 construction and every kernel specimen skips with the established fail-closed diagnosis. The one host that got as far as the payload boundary refused at `payload-setgroups-deny`, which was this slice's own step-ordering defect — the Landlock ruleset grants no write access under `/proc`, so it was denying the nested identity maps — and that ordering is corrected here. The correction is therefore unmeasured rather than measured-and-failing: no available host both permits the namespace and confines the helper, so the specimens remain skipped and `kernel_isolation.rs` retains the skip plus its always-running availability/refusal assertion.
+- **Status:** Pending
+
+## Composite agent workflow as a shipped example (2026-09-02)
+- **Deferred from:** `agent-plans/2026-08-29-payload-user-identity-plan.md` U1 and U5.
+- **What remains:** Ship the composite agent workflow that exposed accidental payload root as an example under `examples/`, run it against the fixed non-root identity, and record the projected-userspace compatibility observations U1 asks for — `getpwuid`, `HOME`, and ordinary tool startup under a userspace whose `/etc/passwd` and home ownership do not match uid 1000. The workflow currently carries no `IS_SANDBOX=1` escape hatch to remove: the repository's shipped examples never had one, so only the out-of-tree workflow can retire it.
+- **Why deferred:** The workflow exists only out of tree and was not preserved in this worktree, and the measurement it would carry needs the same profiled host the nested payload-identity specimens need, so shipping it now would add an example nothing here can run.
+- **Status:** Pending
+
+## Credential-residue provenance for direct external host objects (2026-09-02)
+- **Deferred from:** `agent-plans/2026-08-29-payload-user-identity-plan.md` U2.
+- **What remains:** Reopen whether residual credential provenance belongs in a Waking only when a payload can directly touch a genuine external host object.
+- **Why deferred:** `docs/waking-host-filesystem-boundary.md` §4 and `docs/effect-authority-semantics.md` §5 keep ordinary Wakings behind engine-constructed views. Publish, including future merge/force modes, remains an engine-side transition and does not trigger this Waking-provenance question.
+- **Status:** Pending
+
 ## Declared opt-in for order-sensitive expansion populations (2026-08-25)
 - **Deferred from:** `docs/gather-population-record-encoding.md` item 7.
 - **What remains:** If a real workflow requires order itself to be semantic population content, add an explicit authored opt-in such as `ordered: true` and version the population encoding accordingly. V1 keeps source ordinal out of ordinary population identity; authors can carry an index inside the mapped item when order matters.
