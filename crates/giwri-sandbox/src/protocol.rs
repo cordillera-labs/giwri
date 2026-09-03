@@ -85,6 +85,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// The protocol revision this build speaks.
 ///
@@ -338,7 +339,10 @@ fn message(lines: &[String]) -> String {
 ///
 /// Returns [`SandboxError::Refused`] when the specification cannot be realized;
 /// the encoding never invents an authorization the specification did not carry.
-pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, SandboxError> {
+pub fn encode_request(
+    spec: &SandboxSpec,
+    stage: SetupStage,
+) -> Result<Zeroizing<String>, SandboxError> {
     spec.validate()?;
     let mut lines = vec![
         header_line(REQUEST_HEADER),
@@ -403,7 +407,7 @@ pub fn encode_request(spec: &SandboxSpec, stage: SetupStage) -> Result<String, S
     for argument in spec.argv() {
         lines.push(format!("arg {}", escape(argument)));
     }
-    Ok(message(&lines))
+    Ok(Zeroizing::new(message(&lines)))
 }
 
 /// Reads a request back as the stage it addresses and the sandbox it describes.
@@ -698,6 +702,7 @@ pub fn decode_report(text: &str) -> Result<HelperReport, ProtocolError> {
 mod tests {
     use super::*;
     use std::path::Path;
+    use zeroize::ZeroizeOnDrop;
 
     fn path(value: &str) -> ViewPath {
         ViewPath::new(value).unwrap()
@@ -753,7 +758,7 @@ mod tests {
         let text = encode_request(&spec, SetupStage::RootConstruction).unwrap();
         let (stage, decoded) = decode_request(&text).unwrap();
         assert_eq!(stage, SetupStage::RootConstruction);
-        assert_eq!(decoded, spec, "encoded: {text}");
+        assert_eq!(decoded, spec, "encoded: {}", text.as_str());
         assert_eq!(
             decoded.working_directory().to_authored(),
             "/app/out",
@@ -779,6 +784,22 @@ mod tests {
             Path::new("/views/w0/app/out dir"),
             "a space inside a path is escaped rather than splitting the field"
         );
+    }
+
+    #[test]
+    fn delivered_secrets_and_secret_bearing_requests_zeroize_on_drop() {
+        fn requires_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+
+        let secret = DeliveredSecret::new("credential");
+        requires_zeroize_on_drop(&secret);
+        let request = encode_request(
+            &full_spec().delivering(
+                SecretDelivery::none().telling(BTreeMap::from([("API_KEY".to_owned(), secret)])),
+            ),
+            SetupStage::RootConstruction,
+        )
+        .unwrap();
+        requires_zeroize_on_drop(&request);
     }
 
     /// The ephemeral secret delivery crosses the boundary whole — a facility, a
@@ -972,7 +993,9 @@ mod tests {
     }
 
     fn valid_request() -> String {
-        encode_request(&full_spec(), SetupStage::NamespaceCreation).unwrap()
+        encode_request(&full_spec(), SetupStage::NamespaceCreation)
+            .unwrap()
+            .to_string()
     }
 
     #[test]

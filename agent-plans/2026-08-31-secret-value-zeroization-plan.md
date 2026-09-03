@@ -1,7 +1,7 @@
 # Plan: Zeroizing the resolved secret value
 
 **Date:** 2026-08-31
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Make a resolved credential's plaintext exist in as few places as GIWRI can arrange, and clear the places it does exist when they die. Reshapes `SecretValue` into a non-`Clone`, exact-capacity, zeroize-on-drop type; carries the same discipline through the two delivery adapters and the sandbox request the helper reads on standard input; and states, in the document that already governs secret handling, exactly where GIWRI's control of the plaintext ends. Adopts the `zeroize` crate as a direct dependency rather than hand-rolling the clearing.
 **Consumes:** PR #45 review finding SEC-S1; `DEFERRED.md` "Zeroizing the resolved secret value"; `docs/runtime-environment-and-secret-semantics.md` §8.
 **Unblocks:** closing SEC-S1; a truthful answer to "what happens to a credential after delivery" in the secret-handling document.
@@ -34,29 +34,29 @@ Removing `Clone` is what makes the remaining copies visible. Every place that co
 ## Implementation checklist
 
 ### 1. Tests first
-- [ ] `SecretValue` satisfies `zeroize::ZeroizeOnDrop`, asserted by a function that requires the bound (a compile-time guarantee, exercised at run time so the gate sees it).
-- [ ] A resolved value's buffer capacity equals its length, so no reallocation left an unzeroed predecessor behind.
-- [ ] `expose_for_delivery` still yields exactly what the source resolved, through both adapters, unchanged.
-- [ ] Resolution, delivery, refusal, and provenance behaviour are unchanged: the existing secret-resolution suite passes untouched, including `no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it`.
-- [ ] `giwri_sandbox::DeliveredSecret` and the encoded request satisfy the same drop guarantee.
-- [ ] The dylint rule flags a `Clone`-deriving secret type and a `String`-backed one, with `ui/` fixtures for both the caught and the sanctioned spelling.
+- [x] `SecretValue` satisfies `zeroize::ZeroizeOnDrop`, asserted by a function that requires the bound (a compile-time guarantee, exercised at run time so the gate sees it).
+- [x] A resolved value's buffer capacity equals its length, so no reallocation left an unzeroed predecessor behind.
+- [x] `expose_for_delivery` still yields exactly what the source resolved, through both adapters, unchanged.
+- [x] Resolution, delivery, refusal, and provenance behaviour are unchanged: the existing secret-resolution suite passes untouched, including `no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it`.
+- [x] `giwri_sandbox::DeliveredSecret` and the encoded request satisfy the same drop guarantee.
+- [x] The dylint rule flags a `Clone`-deriving secret type and a `String`-backed one, with `ui/` fixtures for both the caught and the sanctioned spelling.
 
 ### 2. The value
-- [ ] Add `zeroize` to `[workspace.dependencies]` with a comment stating why the crate rather than a hand-rolled clear, and take it as a direct dependency of `giwri-exec` and `giwri-sandbox`.
-- [ ] Reshape `SecretValue` over an exact-capacity zeroizing buffer; remove the derived `Clone`.
-- [ ] Fix every call site the removal breaks, replacing each copy with a borrow or a deliberate, commented re-resolution.
+- [x] Add `zeroize` to `[workspace.dependencies]` with a comment stating why the crate rather than a hand-rolled clear, and take it as a direct dependency of `giwri-exec` and `giwri-sandbox`.
+- [x] Reshape `SecretValue` over an exact-capacity zeroizing buffer; remove the derived `Clone`.
+- [x] Fix every call site the removal breaks, replacing each copy with a borrow or a deliberate, commented re-resolution.
 
 ### 3. The carriers
-- [ ] `DeliveredSecrets`' environment map holds a zeroizing value rather than a bare `String`.
-- [ ] `giwri_sandbox::DeliveredSecret` holds one too, and keeps its redacted `Debug`.
-- [ ] The encoded request buffer is zeroized once the helper has been written to, rather than dropped as an ordinary `String`.
+- [x] `DeliveredSecrets`' environment map holds a zeroizing value rather than a bare `String`.
+- [x] `giwri_sandbox::DeliveredSecret` holds one too, and keeps its redacted `Debug`.
+- [x] The encoded request buffer is zeroized once the helper has been written to, rather than dropped as an ordinary `String`.
 
 ### 4. The regression guard
-- [ ] Add the dylint rule to `lints/giwri_lints` with its motivating incident cited, per the corpus convention.
-- [ ] Record the sanctioned-exception spelling beside it, as the other lints do.
+- [x] Add the dylint rule to `lints/giwri_lints` with its motivating incident cited, per the corpus convention.
+- [x] Record the sanctioned-exception spelling beside it, as the other lints do.
 
 ### 5. Documentation
-- [ ] `docs/runtime-environment-and-secret-semantics.md` §8 states what is cleared, what is not, and why the boundary falls where it does.
+- [x] `docs/runtime-environment-and-secret-semantics.md` §8 states what is cleared, what is not, and why the boundary falls where it does.
 - [ ] `DEFERRED.md`'s SEC-S1 entry moves to Resolved, naming this plan and the commit.
 
 ### 6. Validation

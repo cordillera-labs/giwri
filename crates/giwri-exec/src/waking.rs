@@ -630,7 +630,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             delivered
                 .process_environment_contribution()
                 .iter()
-                .map(|(name, value)| (name.clone(), DeliveredSecret::new(value)))
+                .map(|(name, value)| (name.clone(), DeliveredSecret::new(value.as_str())))
                 .collect(),
         );
         let outcome = self.run(view, plan, sandbox_root, projections, &environment, secrets);

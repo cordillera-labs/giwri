@@ -625,6 +625,29 @@ Hashing a secret is not automatically secret-safe: low-entropy values may become
 
 GIWRI can structurally guarantee that it does not deliberately persist secret values as Runtime configuration/provenance and that unrelated sandboxed Wakings are not granted the secret.
 
+While an engine-owned plaintext value is live, GIWRI keeps it in an
+exact-capacity, zeroize-on-drop buffer. The bootstrap environment carrier, the
+sandbox delivery carrier, and the request written to the helper's standard
+input receive the same drop guarantee. Borrowing a value for either delivery
+adapter does not make another engine-owned copy. This clears GIWRI-owned
+buffers when their delivery lifetime ends; it does not make a claim that every
+copy in the machine has become unreachable.
+
+The boundary is deliberately narrower than the word "secret" alone suggests:
+
+- the operator's original environment value belongs to the process that
+  invoked GIWRI; GIWRI did not allocate it and cannot safely remove it;
+- the kernel owns the pipe buffer while the engine transfers a sandbox request
+  to the helper;
+- the helper owns its separate address space after it reads that request; and
+- a sandbox secret file is on a private `tmpfs` that disappears with its mount
+  namespace, while the bootstrap file follows the recorded cleanup law of
+  §8.0.
+
+Those limits are why buffer clearing is defense in depth at the engine
+boundary, not a promise to erase a credential after it has crossed into a
+process legitimately authorized to receive it.
+
 GIWRI cannot guarantee that a process which legitimately receives a secret will never copy it into stdout, an output file, or a network request. Output redaction/leak scanning may be added later as defense in depth; it is not a substitute for least-authority Runtime selection.
 
 ---

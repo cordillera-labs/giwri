@@ -28,7 +28,7 @@ extern crate rustc_span;
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_ast::LitKind;
 use rustc_hir::def::Res;
-use rustc_hir::{Expr, ExprKind, LetStmt, PatKind, Stmt, StmtKind};
+use rustc_hir::{Expr, ExprKind, Item, ItemKind, LetStmt, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, LintStore};
 use rustc_middle::ty::Ty;
 use rustc_session::declare_lint_pass;
@@ -76,6 +76,38 @@ rustc_session::declare_lint! {
     pub DISCARDED_STORAGE_RESULT,
     Deny,
     "a storage, effect, or verification outcome discarded with `let _ =`"
+}
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
+    /// Flags a `SecretValue` or `DeliveredSecret` type when it derives `Clone`,
+    /// or directly stores a growable `String`.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// PR #45 review finding SEC-S1 found `SecretValue(String)` with a
+    /// derived `Clone`: copies became invisible at call sites and the
+    /// growable buffer could abandon plaintext during reallocation. Secret
+    /// values must use an exact-capacity, zeroize-on-drop buffer instead.
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// #[derive(Clone)]
+    /// struct SecretValue(String);
+    /// ```
+    ///
+    /// Use instead an explicitly non-`Clone` wrapper over a fixed-capacity
+    /// zeroizing buffer. A reviewed exception spells itself beside the type:
+    ///
+    /// ```rust,ignore
+    /// #[cfg_attr(dylint_lib = "giwri_lints", allow(secret_value_hygiene))]
+    /// struct SecretDelivery { /* documented exceptional carrier */ }
+    /// ```
+    pub SECRET_VALUE_HYGIENE,
+    Deny,
+    "a secret value type that derives Clone or stores a growable String"
 }
 
 rustc_session::declare_lint! {
@@ -181,6 +213,7 @@ declare_lint_pass!(GiwriLints => [
     ENV_EMPTY_FALLBACK,
     EFFECT_RESULT_SWALLOWED,
     DROPPED_VERIFICATION_REPORT,
+    SECRET_VALUE_HYGIENE,
 ]);
 
 #[unsafe(no_mangle)]
@@ -191,6 +224,7 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut LintStore)
         ENV_EMPTY_FALLBACK,
         EFFECT_RESULT_SWALLOWED,
         DROPPED_VERIFICATION_REPORT,
+        SECRET_VALUE_HYGIENE,
     ]);
     lint_store.register_late_pass(|_| Box::new(GiwriLints));
 }
@@ -334,7 +368,66 @@ fn is_empty_string_value(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
     }
 }
 
+/// Whether `name` is the repository's narrow plaintext-secret wrapper
+/// vocabulary rather than merely secret-related metadata.
+fn is_secret_value_type(name: &str) -> bool {
+    name.ends_with("SecretValue") || name == "DeliveredSecret"
+}
+
 impl<'tcx> LateLintPass<'tcx> for GiwriLints {
+    fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
+        if let ItemKind::Struct(_, _, variant) = item.kind
+            && is_secret_value_type(cx.tcx.item_name(item.owner_id.def_id).as_str())
+            && variant.fields().iter().any(|field| {
+                cx.tcx
+                    .sess
+                    .source_map()
+                    .span_to_snippet(field.ty.span)
+                    .is_ok_and(|spelling| spelling.trim() == "String")
+            })
+        {
+            span_lint_and_help(
+                cx,
+                SECRET_VALUE_HYGIENE,
+                item.span,
+                "a secret value type stores a growable String",
+                None,
+                "use a non-Clone exact-capacity zeroizing buffer, or state a reviewed exception beside the type",
+            );
+        }
+
+        let ItemKind::Impl(implementation) = item.kind else {
+            return;
+        };
+        let Some(trait_ref) = implementation.of_trait else {
+            return;
+        };
+        let Some(trait_id) = trait_ref.trait_ref.trait_def_id() else {
+            return;
+        };
+        if cx.tcx.item_name(trait_id).as_str() != "Clone" {
+            return;
+        }
+        let self_type = cx
+            .tcx
+            .type_of(item.owner_id)
+            .instantiate_identity()
+            .skip_norm_wip();
+        let Some(secret) = self_type.ty_adt_def() else {
+            return;
+        };
+        if is_secret_value_type(cx.tcx.item_name(secret.did()).as_str()) {
+            span_lint_and_help(
+                cx,
+                SECRET_VALUE_HYGIENE,
+                cx.tcx.def_span(secret.did()),
+                "a secret value type derives Clone",
+                None,
+                "use a non-Clone exact-capacity zeroizing buffer, or state a reviewed exception beside the type",
+            );
+        }
+    }
+
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
         if !matches!(local.pat.kind, PatKind::Wild) {
             return;
