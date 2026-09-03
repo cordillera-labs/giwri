@@ -1170,7 +1170,7 @@ fn anchor_for(destination: &Path) -> io::Result<(Directory, usize)> {
         // anchor rather than a step, so it is skipped.
         Ok((Directory::filesystem_root()?, 1))
     } else {
-        Ok((Directory::current(), 0))
+        Ok((Directory::current()?, 0))
     }
 }
 
@@ -2270,7 +2270,23 @@ mod tests {
     fn the_anchor_is_the_working_directory_or_the_root_and_evidence_stays_verbatim() {
         let (relative, skipped) = anchor_for(Path::new("out/deep")).expect("the anchor opens");
         assert_eq!(skipped, 0, "a relative destination skips no ancestor");
-        assert!(format!("{relative:?}").contains("working directory"));
+        // The working-directory anchor is a held descriptor like every other,
+        // so it is identified by what it lists rather than by a marker: the
+        // entries of `.` at the moment the anchor was opened.
+        assert!(format!("{relative:?}").contains("held descriptor"));
+        let mut listed = relative
+            .entry_names()
+            .expect("the working-directory anchor lists")
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect::<Vec<_>>();
+        listed.sort_unstable();
+        let mut expected = fs::read_dir(".")
+            .expect("the working directory reads")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(listed, expected, "the anchor is the working directory");
 
         let ancestors = required_directories(Path::new("out/deep"));
         let plan = [

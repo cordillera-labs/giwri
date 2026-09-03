@@ -27,6 +27,18 @@
 //! its target bytes, read with [`Directory::read_symlink`], and never the bytes
 //! of whatever it names.
 //!
+//! **A node is classified and consumed through one descriptor.** Resolving a
+//! name to decide what it is and resolving it again to read it are two
+//! resolutions, and between them the name can come to mean a *different node of
+//! the same kind* — which no kind check would catch. So the readers do not take
+//! a classification as input: [`Directory::read_file`] opens the name once and
+//! answers with the regular-file check, the owner-execute bit, and the bytes
+//! all taken from that one descriptor, and [`Directory::read_symlink`] opens
+//! the link itself with `O_PATH` and reads its target from that descriptor. An
+//! earlier [`Directory::inspect`] chooses which reader to call; it never
+//! decides what gets recorded, and a node replaced after it refuses at the
+//! reader rather than contributing half of a record.
+//!
 //! **Creation is exclusive.** `mkdirat`, `openat(O_CREAT | O_EXCL)`, and
 //! `symlinkat` are refusals rather than overwrites when something is already
 //! there. The one tolerated collision is a directory where a directory was
@@ -252,16 +264,6 @@ pub enum Created {
     AlreadyPresent,
 }
 
-/// Which directory an [`Anchor`]'s names resolve against.
-enum Held {
-    /// The process working directory, as `AT_FDCWD` — the anchor a relative
-    /// destination has always had, named rather than resolved so that a
-    /// relative path's recorded evidence stays exactly what the caller wrote.
-    WorkingDirectory,
-    /// A directory this walk holds open.
-    Open(OwnedFd),
-}
-
 /// One directory the walk holds, and the only thing it resolves names against.
 ///
 /// A `Directory` is a capability rather than a location: it cannot be
@@ -270,26 +272,40 @@ enum Held {
 /// capabilities from the anchor down, and the deepest one is what creation
 /// writes through.
 pub struct Directory {
-    held: Held,
+    held: OwnedFd,
 }
 
 impl std::fmt::Debug for Directory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self.held {
-            Held::WorkingDirectory => "Directory(working directory)",
-            Held::Open(_) => "Directory(held descriptor)",
-        })
+        f.write_str("Directory(held descriptor)")
     }
 }
 
 impl Directory {
-    /// The process working directory, which is what a relative path has always
-    /// been resolved against.
-    #[must_use]
-    pub const fn current() -> Self {
-        Self {
-            held: Held::WorkingDirectory,
-        }
+    /// The process working directory, opened once and then held.
+    ///
+    /// A relative path has always been resolved against the working directory,
+    /// and this is still that anchor — but it is resolved *once*, at the moment
+    /// the walk starts, and every name below it is resolved against the
+    /// descriptor that resolution produced. The alternative, naming `AT_FDCWD`
+    /// and letting each syscall re-read the process working directory, would
+    /// make the anchor itself the one component of the walk that is re-resolved
+    /// on every operation: a `chdir` anywhere in the process — or a rename of a
+    /// directory above the old one — would silently move the boundary crossing
+    /// after its pre-flight had already inspected somewhere else. That is the
+    /// exact check-then-use seam this module exists to close, so the anchor is
+    /// closed the same way every other component is.
+    ///
+    /// Evidence paths are unaffected: a relative destination is still recorded
+    /// verbatim as the caller wrote it, because holding the anchor changes what
+    /// the names resolve against and not what they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the working directory cannot
+    /// be opened — it has been removed, or its permissions do not admit it.
+    pub fn current() -> io::Result<Self> {
+        Self::open(Path::new("."))
     }
 
     /// The filesystem root, which is what an absolute path is resolved against.
@@ -319,16 +335,11 @@ impl Directory {
             OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
             Mode::empty(),
         )?;
-        Ok(Self {
-            held: Held::Open(fd),
-        })
+        Ok(Self { held: fd })
     }
 
     fn fd(&self) -> BorrowedFd<'_> {
-        match &self.held {
-            Held::WorkingDirectory => AT_FDCWD,
-            Held::Open(fd) => fd.as_fd(),
-        }
+        self.held.as_fd()
     }
 
     /// What is at `name` inside this directory, without following a link there.
@@ -385,11 +396,9 @@ impl Directory {
     /// Returns the operating system's refusal when the held descriptor cannot
     /// be inspected.
     pub fn observe_self(&self) -> io::Result<NodeState> {
-        // Asked as `.` rather than as the descriptor itself, because the
-        // working-directory anchor is `AT_FDCWD` — a name for "resolve from
-        // here", not a descriptor anything can be read from.
-        let status = fstatat(self.fd(), ".", posix::fcntl::AtFlags::empty())?;
-        Ok(NodeState::of(&status))
+        // Asked of the held descriptor itself. Every anchor is one, so there is
+        // no name here to resolve and nothing for a concurrent rename to move.
+        Ok(NodeState::of(&fstat(&self.held)?))
     }
 
     /// Descends into `name`, holding it open.
@@ -403,9 +412,7 @@ impl Directory {
     /// by which refusal the open produced.
     pub fn descend(&self, name: &OsStr) -> io::Result<Self> {
         let fd = openat(self.fd(), name, DESCEND, Mode::empty())?;
-        Ok(Self {
-            held: Held::Open(fd),
-        })
+        Ok(Self { held: fd })
     }
 
     /// Creates `name` as a directory, tolerating one that is already a
@@ -474,22 +481,34 @@ impl Directory {
         Ok(())
     }
 
-    /// Reads `name`'s bytes, refusing to read through a link and refusing to
-    /// read anything but a regular file.
+    /// Reads `name` as a regular file, answering with its bytes *and* the only
+    /// mode bit a tree record carries — both taken from one descriptor.
     ///
-    /// The open is `O_NONBLOCK` and the descriptor it returns is inspected
-    /// before it is read. An earlier [`Directory::inspect`] answers what was
-    /// there *then*; a FIFO swapped in between would otherwise block the open
-    /// until a writer appeared, turning a concurrent replacement into an
-    /// indefinite hang instead of a refusal. A regular file ignores
-    /// `O_NONBLOCK`, so the ordinary read is unaffected.
+    /// This is the whole of the file arm of a Capture, and it is one call
+    /// rather than a classification followed by a read for a reason. An earlier
+    /// [`Directory::inspect`] answers about whatever `name` meant at that
+    /// instant; a read that resolved `name` a second time would answer about
+    /// whatever it means now. A concurrent writer that replaces one regular
+    /// file with another between the two would then produce a record whose kind
+    /// and owner-execute bit came from the first node and whose bytes came from
+    /// the second — a tree entry describing a file that never existed.
+    ///
+    /// So the name is resolved exactly once. The descriptor that open returned
+    /// is `fstat`ed for the regular-file check and for the execute bit, and is
+    /// the same descriptor the bytes are read from. Whatever the answer
+    /// describes is what the bytes came out of.
+    ///
+    /// The open is `O_NONBLOCK` because a FIFO swapped in at `name` would
+    /// otherwise block until a writer appeared, turning a concurrent
+    /// replacement into an indefinite hang instead of the refusal below. A
+    /// regular file ignores `O_NONBLOCK`, so the ordinary read is unaffected.
     ///
     /// # Errors
     ///
     /// Returns `ELOOP` when `name` is a symbolic link, an `InvalidInput`
     /// refusal when the opened object is not a regular file, and whatever else
     /// the operating system refuses the open or the read with.
-    pub fn read_file(&self, name: &OsStr) -> io::Result<Vec<u8>> {
+    pub fn read_file(&self, name: &OsStr) -> io::Result<(Vec<u8>, bool)> {
         let fd = openat(
             self.fd(),
             name,
@@ -503,19 +522,43 @@ impl Directory {
                 "the opened object is not a regular file",
             ));
         }
+        let executable = status.st_mode & OWNER_EXECUTE != 0;
         let mut bytes = Vec::new();
         File::from(fd).read_to_end(&mut bytes)?;
-        Ok(bytes)
+        Ok((bytes, executable))
     }
 
-    /// Reads `name`'s link target, verbatim and unresolved.
+    /// Reads `name`'s link target, verbatim and unresolved, through a
+    /// descriptor on the link itself.
+    ///
+    /// Held to the same one-resolution rule as [`Self::read_file`], and for the
+    /// same reason: a `readlinkat` on the *name* would read whatever link is
+    /// there now rather than the link the walk classified. `O_PATH | O_NOFOLLOW`
+    /// opens the link as an object without following it or opening what it
+    /// names, `fstat` on that descriptor confirms it really is one, and the
+    /// target is read from that descriptor with an empty path — the kernel's
+    /// documented way (Linux 2.6.39 and later) of saying *this very link*.
     ///
     /// # Errors
     ///
-    /// Returns the operating system's refusal when `name` is not a symbolic
-    /// link or cannot be read.
+    /// Returns an `InvalidInput` refusal when the opened object is not a
+    /// symbolic link, and the operating system's refusal when `name` cannot be
+    /// opened or its target cannot be read.
     pub fn read_symlink(&self, name: &OsStr) -> io::Result<OsString> {
-        Ok(readlinkat(self.fd(), name)?)
+        let fd = openat(
+            self.fd(),
+            name,
+            OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )?;
+        let status = fstat(&fd)?;
+        if SFlag::from_bits_truncate(status.st_mode) & SFlag::S_IFMT != SFlag::S_IFLNK {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the opened object is not a symbolic link",
+            ));
+        }
+        Ok(readlinkat(&fd, "")?)
     }
 
     /// Every entry name in this directory, without `.` and `..`.
@@ -534,13 +577,7 @@ impl Directory {
         // than by reopening `.` through it. Reopening would resolve a name —
         // needing search permission the directory may not grant — and would
         // reintroduce exactly the re-resolution this module exists to remove.
-        // `AT_FDCWD` is not a descriptor and cannot be duplicated, so the
-        // working-directory anchor opens `.`, which is what it means.
-        let listing = match &self.held {
-            Held::WorkingDirectory => Dir::open(".", LIST, Mode::empty()),
-            Held::Open(fd) => Dir::from_fd(fd.try_clone()?),
-        };
-        let mut dir = listing?;
+        let mut dir = Dir::from_fd(self.held.try_clone()?)?;
         let mut names = Vec::new();
         for entry in dir.iter() {
             let entry = entry?;
@@ -559,6 +596,7 @@ mod tests {
     use crate::anchored_walk::{Created, Directory, NodeState, ReservedNamePolicy};
     use posix::errno::Errno;
     use std::ffi::OsStr;
+    use std::ffi::OsString;
     use std::fs;
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
@@ -801,7 +839,8 @@ mod tests {
 
         assert_eq!(
             anchor.read_file(OsStr::new("real")).expect("reads"),
-            b"bytes\n"
+            (b"bytes\n".to_vec(), false),
+            "one descriptor answers with both the bytes and the execute bit"
         );
         let refused = anchor
             .read_file(OsStr::new("aimed"))
@@ -821,6 +860,7 @@ mod tests {
         assert_eq!(names, [std::ffi::OsString::from("a"), "b".into()]);
         assert!(
             !Directory::current()
+                .expect("the working directory opens")
                 .entry_names()
                 .expect("the working directory lists")
                 .is_empty(),
@@ -922,10 +962,19 @@ mod tests {
             .mode(Mode::empty())
             .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
         let kernel_admits = |path: &str| openat2(anchor.fd(), path, how).is_ok();
-        // Where the kernel has no usable `openat2` there is no witness to
-        // disagree with, and every comparison below degrades to `false ==
-        // false` rather than to a skipped test that reads as a pass.
-        let witnessed = kernel_admits("real");
+        // Where the kernel has no usable `openat2` there is no witness to ask,
+        // and a test that quietly turned every comparison into `false == false`
+        // would report a pass while checking nothing. The absence is stated out
+        // loud and the test returns, so a run on such a kernel says it skipped
+        // rather than saying the resolvers agree.
+        if !kernel_admits("real") {
+            eprintln!(
+                "SKIPPED the_component_walk_agrees_with_the_kernels_own_beneath_resolver: \
+                 this kernel has no usable openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS), \
+                 so there is no independent witness to compare the component walk against"
+            );
+            return;
+        }
 
         for (path, components) in [
             ("real", vec!["real"]),
@@ -939,16 +988,83 @@ mod tests {
                 cursor = cursor.and_then(|held| held.descend(OsStr::new(component)).ok());
             }
             assert_eq!(
-                cursor.is_some() && witnessed,
-                kernel_admits(path) && witnessed,
+                cursor.is_some(),
+                kernel_admits(path),
                 "{path}: the component walk and openat2 disagree"
             );
         }
     }
 
+    /// A file arm and a link arm each resolve their name exactly once, and the
+    /// answer they give is the answer that descriptor gave.
+    ///
+    /// The classification and the consumption cannot disagree, because there is
+    /// only one resolution to disagree about: `read_file` reports the execute
+    /// bit of the very descriptor it read the bytes from, and each reader
+    /// refuses outright when the descriptor it opened is not the kind it
+    /// consumes — which is what a same-type-window swap would have to survive.
+    #[test]
+    fn a_reader_classifies_and_consumes_through_one_descriptor() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("plain"), b"plain\n").expect("the fixture file");
+        fs::write(root.path().join("runnable"), b"runnable\n").expect("the fixture file");
+        fs::set_permissions(
+            root.path().join("runnable"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("the fixture is executable");
+        std::os::unix::fs::symlink("plain", root.path().join("aimed")).expect("the fixture link");
+        posix::unistd::mkfifo(
+            &root.path().join("pipe"),
+            posix::sys::stat::Mode::from_bits_truncate(0o644),
+        )
+        .expect("the fixture fifo");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+
+        assert_eq!(
+            anchor.read_file(OsStr::new("plain")).expect("reads"),
+            (b"plain\n".to_vec(), false)
+        );
+        assert_eq!(
+            anchor.read_file(OsStr::new("runnable")).expect("reads"),
+            (b"runnable\n".to_vec(), true),
+            "the execute bit comes from the descriptor the bytes came from"
+        );
+
+        // Not a regular file: refused rather than read, and refused without
+        // blocking, which is what `O_NONBLOCK` buys on a fifo nobody writes to.
+        let refused = anchor
+            .read_file(OsStr::new("pipe"))
+            .expect_err("only a regular file is read as one");
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+
+        assert_eq!(
+            anchor.read_symlink(OsStr::new("aimed")).expect("reads"),
+            OsString::from("plain")
+        );
+        let not_a_link = anchor
+            .read_symlink(OsStr::new("plain"))
+            .expect_err("only a symbolic link has a target");
+        assert_eq!(not_a_link.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    /// Every anchor, the working directory included, is a descriptor the walk
+    /// holds — not a name the kernel re-resolves on each syscall.
     #[test]
     fn the_working_directory_and_the_filesystem_root_are_both_anchors() {
-        let cwd = Directory::current();
+        let cwd = Directory::current().expect("the working directory opens");
+        assert_eq!(format!("{cwd:?}"), "Directory(held descriptor)");
+        let mut listed = cwd.entry_names().expect("the anchor lists");
+        listed.sort_unstable();
+        let mut expected = fs::read_dir(".")
+            .expect("the working directory reads")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(
+            listed, expected,
+            "the held anchor is the working directory it was opened from"
+        );
         assert_eq!(cwd.observe_self().expect("observed"), NodeState::Directory);
         let root = Directory::filesystem_root().expect("the filesystem root opens");
         assert_eq!(root.observe_self().expect("observed"), NodeState::Directory);
