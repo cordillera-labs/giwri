@@ -267,7 +267,8 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **What the real work is:** preventing copies, which no dependency solves either. `String` reallocates as it grows, leaving earlier buffers unzeroed in freed pages; every move memcpys the bytes; and the derived `Clone` makes a copy invisible at the call site. Clearing the final buffer while three earlier ones survive buys very little. Doing this properly means a non-`Clone` type over a fixed-capacity buffer, filled once at resolution and never grown — a design change to how a secret is read, not a `Drop` impl bolted onto the current type.
 - **Bounded today:** nothing durable or rendered carries the value or a stable digest of it — `Debug` is redacted, there is no `Display`, serialization, or digest, and `no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it` asserts that as bytes. The residual exposure is the ordinary Rust-`String` one, not a leak through GIWRI's own surfaces.
 - **Prerequisite:** none external. Planned in `agent-plans/2026-08-31-secret-value-zeroization-plan.md`, which carries the design, the carriers the value's copies live in, and the boundary where GIWRI's control of the plaintext ends.
-- **Status:** Pending
+- **Resolved by:** `agent-plans/2026-08-31-secret-value-zeroization-plan.md`, `e90d2e6` (`feat: zeroize secret delivery buffers`). `SecretValue`, bootstrap environment delivery, sandbox delivery, and the helper request now use zeroize-on-drop carriers; the documented boundary names the operator environment, kernel pipe, helper address space, and namespace-owned file lifetime explicitly.
+- **Status:** Resolved (2026-09-02)
 
 ## Canonical-rendering flag for bare-hex operator surfaces (2026-09-01)
 - **Deferred from:** `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` slice C2.

@@ -389,6 +389,11 @@ impl DeliveredSecret {
     /// The value itself, at the one boundary where it must exist in the clear:
     /// the environment a payload is told, or the bytes of the ephemeral file it
     /// is written into.
+    ///
+    /// # Panics
+    ///
+    /// Never: [`Self::new`] copies only valid UTF-8 and this buffer is not
+    /// mutated before its zeroizing destructor runs.
     #[must_use]
     pub fn expose_for_delivery(&self) -> &str {
         std::str::from_utf8(&self.0).expect("a DeliveredSecret always contains UTF-8")

@@ -1,7 +1,7 @@
 # Plan: Zeroizing the resolved secret value
 
 **Date:** 2026-08-31
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Make a resolved credential's plaintext exist in as few places as GIWRI can arrange, and clear the places it does exist when they die. Reshapes `SecretValue` into a non-`Clone`, exact-capacity, zeroize-on-drop type; carries the same discipline through the two delivery adapters and the sandbox request the helper reads on standard input; and states, in the document that already governs secret handling, exactly where GIWRI's control of the plaintext ends. Adopts the `zeroize` crate as a direct dependency rather than hand-rolling the clearing.
 **Consumes:** PR #45 review finding SEC-S1; `DEFERRED.md` "Zeroizing the resolved secret value"; `docs/runtime-environment-and-secret-semantics.md` §8.
 **Unblocks:** closing SEC-S1; a truthful answer to "what happens to a credential after delivery" in the secret-handling document.
@@ -57,7 +57,7 @@ Removing `Clone` is what makes the remaining copies visible. Every place that co
 
 ### 5. Documentation
 - [x] `docs/runtime-environment-and-secret-semantics.md` §8 states what is cleared, what is not, and why the boundary falls where it does.
-- [ ] `DEFERRED.md`'s SEC-S1 entry moves to Resolved, naming this plan and the commit.
+- [x] `DEFERRED.md`'s SEC-S1 entry moves to Resolved, naming this plan and the commit.
 
 ### 6. Validation
-- [ ] Architecture checks, `cargo fmt --check`, pedantic Clippy with warnings denied, the complete workspace test suite, `scripts/dylint.sh`, all three `cargo deny` policies, and `scripts/coverage.sh`.
+- [x] Architecture checks, `cargo fmt --check`, pedantic Clippy with warnings denied, the complete workspace test suite, `scripts/dylint.sh`, all three `cargo deny` policies, and `scripts/coverage.sh`.

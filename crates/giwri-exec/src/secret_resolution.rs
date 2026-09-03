@@ -103,6 +103,11 @@ impl SecretValue {
     ///
     /// Nothing else may call this. It is not a getter: reading a secret out of
     /// this type is exactly the act §8.3 forbids everywhere except delivery.
+    ///
+    /// # Panics
+    ///
+    /// Never: [`Self::new`] copies only valid UTF-8 and this buffer is not
+    /// mutated before its zeroizing destructor runs.
     #[must_use]
     pub fn expose_for_delivery(&self) -> &str {
         // `new` copies from a valid Rust string and this byte buffer is never
