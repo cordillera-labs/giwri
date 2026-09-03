@@ -89,7 +89,11 @@ nix = { version = "0.31", features = [
 # crate is the generic executor, and its vocabulary rule holds its sources clear
 # of every provider ecosystem's physical model — `nix` among them. The platform
 # crate sharing that spelling is a coincidence of naming, and `giwri-exec` names
-# it for what it is; every other crate keeps the ordinary spelling.
+# it for what it is; every other crate keeps the ordinary spelling. Cargo
+# cannot inherit one workspace dependency under a second key, so this has to be
+# a second declaration of the same package; `scripts/architecture-check.sh`
+# holds the two to one package at one version, which is the only drift Cargo
+# does not prevent on its own — features it unions, because it is one package.
 posix = { package = "nix", version = "0.31" }
 caps = "0.5"
 redb = "4"

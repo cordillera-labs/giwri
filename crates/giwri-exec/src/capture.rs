@@ -557,9 +557,14 @@ where
     )
 }
 
-/// Captures the subtree `selection` names beneath the mutable project state at
+/// Captures the node `selection` names beneath the mutable project state at
 /// `root`, under the project grant refined by that selection, and records one
 /// ordinary observation of it.
+///
+/// The source names a node without saying which kind it is: a directory source
+/// observes its subtree, and a file source observes the single-entry tree
+/// holding exactly that file. §4.1 of the boundary semantics fixes both, and
+/// [`crate::preserve_subtree`] is where the distinction is drawn.
 ///
 /// This is the engine-side half of an explicit Capture boundary Summon, and it
 /// is [`capture`] with a narrower boundary rather than a second Capture. The
@@ -1222,8 +1227,8 @@ mod tests {
         assert!(
             refused
                 .to_string()
-                .contains("is not a directory a Capture source may descend"),
-            "a link is refused by name rather than as a bare errno: {refused}"
+                .contains("is a symlink and an explicit Capture source names a directory"),
+            "a link is refused by its own kind rather than as a bare errno: {refused}"
         );
         assert!(
             refused.to_string().contains("linked"),
@@ -1236,22 +1241,23 @@ mod tests {
         );
     }
 
-    /// A `source` naming a regular file is refused by name too.
+    /// A `source` naming a regular file is the one-entry tree it selects.
     ///
     /// A `CapturePattern` is a path scope and says nothing about what stands
-    /// at the path, and refinement is lexical, so this can only be decided
-    /// against live filesystem state. It is decided at the descent itself,
-    /// which is where the walk would have read through the descriptor, so
-    /// there is no window between deciding and acting — and the refusal names
-    /// the component rather than handing back `ENOTDIR`.
+    /// at the path, and refinement is lexical, so the source kind can only be
+    /// decided against live filesystem state — at the descriptor the walk goes
+    /// on to read through, so there is no window between deciding and acting.
+    /// §4 of the boundary semantics has the Summon produce a tree or a file
+    /// matching that kind, and a regular file has one, so it is observed
+    /// rather than refused.
     #[test]
-    fn a_file_source_is_refused_by_name_rather_than_as_a_bare_errno() {
+    fn a_file_source_is_the_single_entry_tree_it_selects() {
         let store = store();
         let registry = MemoryRecordRegistry::new();
         let root = project();
         let config = config("");
 
-        let refused = capture_within(
+        let preserved = capture_within(
             root.path(),
             &config,
             &CaptureSummon {
@@ -1263,19 +1269,10 @@ mod tests {
             &store,
             &registry,
         )
-        .expect_err("a Capture observes a subtree, and a file is not one");
+        .expect("a file-valued source is observable");
 
-        let rendered = refused.to_string();
-        assert!(
-            rendered.contains("is not a directory a Capture source may descend"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("README.md"), "{rendered}");
-        assert!(
-            std::error::Error::source(&refused).is_some(),
-            "the operating system's own answer stays reachable"
-        );
-        assert!(registry.is_empty(), "nothing was recorded");
+        assert!(store.contains(&preserved.tree()).expect("reads"));
+        assert!(!registry.is_empty(), "an admitted observation is recorded");
     }
 
     /// Invariant 4 under interruption: the observation is admitted only after
@@ -1549,5 +1546,42 @@ mod tests {
         assert_eq!(wrapped.to_string(), error.to_string());
         assert!(std::error::Error::source(&wrapped).is_some());
         assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+
+    /// The subtree seam takes a file-valued source too, and records the
+    /// ordinary observation of it: the tree the record names is the one entry
+    /// the source selects, so an author who wants one file back needs no
+    /// directory spelling for it.
+    #[test]
+    fn capture_within_records_a_file_valued_source_as_the_tree_it_selects() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let config = config("");
+
+        let within = capture_within(
+            root.path(),
+            &config,
+            &CaptureSummon {
+                source: pattern("README.md"),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+            authority(),
+            &store,
+            &registry,
+        )
+        .expect("the file-valued Capture completes");
+
+        let tree = store.load_tree(&within.tree()).expect("loads");
+        assert_eq!(
+            tree.entries().len(),
+            1,
+            "exactly the node that was asked for"
+        );
+        let entry = tree.lookup("README.md").expect("the source is that entry");
+        assert_eq!(store.load(entry.child()).expect("loads"), b"readme\n");
+        assert_eq!(registry.len(), 1, "one ordinary observation");
+        assert!(verify(&store, &registry).is_clean());
     }
 }

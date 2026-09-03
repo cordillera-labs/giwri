@@ -87,7 +87,8 @@ use giwri_core::{
     TreeEntryKind,
 };
 use giwri_definition::{
-    AuthorityEnvelopeError, CanonicalJson, Disposition, authority_envelope, read_authority_envelope,
+    AuthorityEnvelopeError, CanonicalJson, Disposition, ENGINE_RESERVED_CAPTURE_SEGMENTS,
+    authority_envelope, read_authority_envelope,
 };
 use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
@@ -780,7 +781,7 @@ where
     let mut plan = Vec::new();
     plan_tree(content, source_tree, Path::new(""), &mut plan)?;
 
-    refuse_dot_segments(destination)?;
+    refuse_unpublishable_spelling(destination)?;
     let ancestors = required_directories(destination);
     let (anchor, anchored) = anchor_for(destination)
         .refused_at(destination)
@@ -889,7 +890,7 @@ where
     // because a bare file synthesizes no directories. That is what absorbs the
     // old separate `metadata(parent)` check-then-use — the descriptor this
     // descent ends on is the descriptor the creation writes through.
-    refuse_dot_segments(destination)?;
+    refuse_unpublishable_spelling(destination)?;
     let ancestors = required_directories(destination);
     let (anchor, anchored) = anchor_for(destination)
         .refused_at(destination)
@@ -1050,26 +1051,56 @@ fn require_available<P: PhysicalObjectStore>(
     )))
 }
 
-/// Refuses a destination that spells a `.` or `..` segment.
+/// Refuses a destination whose spelling disqualifies it, before anything
+/// external is observed.
 ///
-/// The anchored walk resolves one component at a time against a held
-/// descriptor, and `..` asked of a descriptor means that directory's *parent*
-/// — a step that leaves the inspected chain and defeats the walk's
-/// no-re-resolution guarantee. A lexical `.` segment likewise makes the
-/// spelled path and the descended chain different statements about the same
-/// destination. Both are spelling questions, so both are refused before
-/// anything external is observed, and the refusal is recorded evidence-shaped
-/// like every other destination refusal.
-fn refuse_dot_segments(destination: &Path) -> Result<(), PublishFailure> {
-    let spelled = destination.as_os_str().as_bytes();
-    if spelled
-        .split(|byte| *byte == b'/')
-        .any(|segment| segment == b"." || segment == b"..")
-    {
-        return Err(PublishFailure::Destination(Refusal {
+/// Two questions are asked of the same one pass over the segments, because
+/// both are questions about the text the caller wrote rather than about what
+/// is on the filesystem — and an attempt refused here is a destination in
+/// exactly the state its owner left it.
+///
+/// **A `.` or `..` segment.** The anchored walk resolves one component at a
+/// time against a held descriptor, and `..` asked of a descriptor means that
+/// directory's *parent* — a step that leaves the inspected chain and defeats
+/// the walk's no-re-resolution guarantee. A lexical `.` segment likewise makes
+/// the spelled path and the descended chain different statements about the
+/// same destination.
+///
+/// **An engine-reserved segment.** `docs/boundary-summon-semantics.md` §5
+/// makes `.giwri`, `.git`, and the engine state beneath them invalid Publish
+/// destinations outright, and §5.1 fixes the depth the refusal applies at: a
+/// standalone destination is the operator-anchored reading — its anchor is the
+/// filesystem root or the working directory, never one project's root — so a
+/// reserved name at *any* depth is somebody's engine-private or repository
+/// state rather than content, and creating beneath it would mutate state no
+/// Publish was granted. Whether the reserved directory is already there is
+/// beside the point, which is why this is answered from the spelling: an
+/// absent `.giwri` would otherwise be synthesized on the way to a leaf.
+///
+/// The names are [`ENGINE_RESERVED_CAPTURE_SEGMENTS`] — the one authored
+/// vocabulary the Capture walk consumes — read here rather than restated, and
+/// matched as whole segments, so an ordinary `.gitignore` stays ordinary.
+fn refuse_unpublishable_spelling(destination: &Path) -> Result<(), PublishFailure> {
+    let refuse = |message: &str| {
+        Err(PublishFailure::Destination(Refusal {
             path: destination.to_path_buf(),
-            message: "destination spells a `.` or `..` segment".to_owned(),
-        }));
+            message: message.to_owned(),
+        }))
+    };
+    for segment in destination
+        .as_os_str()
+        .as_bytes()
+        .split(|byte| *byte == b'/')
+    {
+        if segment == b"." || segment == b".." {
+            return refuse("destination spells a `.` or `..` segment");
+        }
+        if ENGINE_RESERVED_CAPTURE_SEGMENTS
+            .iter()
+            .any(|reserved| segment == reserved.as_bytes())
+        {
+            return refuse("destination spells an engine-reserved segment");
+        }
     }
     Ok(())
 }
@@ -3268,5 +3299,88 @@ mod tests {
         assert_eq!(wrapped.to_string(), error.to_string());
         assert!(std::error::Error::source(&wrapped).is_some());
         assert!(format!("{wrapped:?}").contains("Storage"));
+    }
+
+    /// The engine-reserved names are invalid destinations whatever stands at
+    /// them: §5 of the boundary semantics states that outright, and §5.1 fixes
+    /// the depth the refusal applies at. A standalone destination is the
+    /// operator-anchored reading — its anchor is the filesystem root or the
+    /// working directory, never a project root — so a reserved name anywhere
+    /// along it is somebody's engine-private or repository state, and the
+    /// refusal is a spelling question answered before the destination is
+    /// inspected at all.
+    #[test]
+    fn an_engine_reserved_destination_segment_is_refused_unobserved() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let project = project();
+        let source = source(&store, project.path());
+        let file_source = store
+            .preserve(DigestDomain::FileContent, b"bytes\n")
+            .expect("the fixture value preserves")
+            .digest();
+        let workspace = TempDir::new().expect("a temporary workspace");
+        // One reserved root really is there and one is not: neither the
+        // traversable one nor the absent one is authority to publish beneath.
+        fs::create_dir_all(workspace.path().join(".git/hooks")).expect("the fixture reserved root");
+
+        for spelled in [
+            ".git/hooks/out",
+            ".giwri/cache/out",
+            "dist/.giwri/out",
+            "dist/.git",
+        ] {
+            let destination = workspace.path().join(spelled);
+            let refused = publish_safe(
+                &source,
+                &destination,
+                authority(),
+                &store,
+                &cache(project.path()),
+                &registry,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&refused, PublishFailure::Destination(refusal)
+                    if refusal.path() == destination.as_path()
+                        && refusal.message().contains("engine-reserved")),
+                "{spelled} is a reserved-destination refusal: {refused}"
+            );
+            let refused =
+                publish_safe_file(file_source, &destination, authority(), &store, &registry)
+                    .unwrap_err();
+            assert!(
+                matches!(&refused, PublishFailure::Destination(refusal)
+                    if refusal.path() == destination.as_path()
+                        && refusal.message().contains("engine-reserved")),
+                "{spelled} is refused for a bare file too: {refused}"
+            );
+        }
+
+        assert!(
+            !workspace.path().join(".git/hooks/out").exists(),
+            "nothing was created beneath the reserved root that was there"
+        );
+        assert!(
+            !workspace.path().join(".giwri").exists(),
+            "and the absent reserved root was never brought into existence"
+        );
+        assert!(
+            !workspace.path().join("dist").exists(),
+            "nor any ancestor of a reserved destination"
+        );
+        assert!(registry.is_empty(), "a spelling refusal records no attempt");
+
+        // A name that merely spells a reserved one inside it is ordinary
+        // content: the vocabulary is whole segments, not substrings.
+        fs::create_dir_all(workspace.path().join("gitlike/.github")).expect("the fixture parent");
+        for spelled in [".gitignore", ".giwri-notes", "gitlike/.github/out"] {
+            let destination = workspace.path().join(spelled);
+            let published =
+                publish_safe_file(file_source, &destination, authority(), &store, &registry)
+                    .expect("an ordinary destination publishes");
+            assert_eq!(published.outcome().keyword(), "created", "{spelled}");
+            assert_eq!(fs::read(&destination).expect("the file reads"), b"bytes\n");
+        }
     }
 }

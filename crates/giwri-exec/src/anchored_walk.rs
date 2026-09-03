@@ -180,32 +180,6 @@ impl std::fmt::Display for NodeState {
     }
 }
 
-/// One node's kind together with the only mode bit a canonical tree record
-/// carries.
-///
-/// Owner-execute is the whole of the mode vocabulary a GIWRI tree admits, so it
-/// travels with the kind rather than sending the caller back to the filesystem
-/// for a second look at a node that may no longer be the one it inspected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Node {
-    state: NodeState,
-    executable: bool,
-}
-
-impl Node {
-    /// What kind of node it is.
-    #[must_use]
-    pub const fn state(self) -> NodeState {
-        self.state
-    }
-
-    /// Whether the owner-execute bit is set.
-    #[must_use]
-    pub const fn executable(self) -> bool {
-        self.executable
-    }
-}
-
 /// The owner-execute bit, the only mode information a tree record carries.
 const OWNER_EXECUTE: u32 = 0o100;
 
@@ -366,12 +340,14 @@ impl Directory {
     /// # Errors
     ///
     /// Returns the operating system's refusal, absence included.
-    pub fn inspect(&self, name: &OsStr) -> io::Result<Node> {
-        let status = self.stat(name)?;
-        Ok(Node {
-            state: NodeState::of(&status),
-            executable: status.st_mode & OWNER_EXECUTE != 0,
-        })
+    /// The answer is the kind alone. The owner-execute bit — the only mode
+    /// information a canonical tree record carries — deliberately does *not*
+    /// travel with it: carrying it here would invite a caller to record a mode
+    /// taken from this resolution beside bytes taken from a later one, which is
+    /// the very two-resolution seam this module closes. [`Directory::read_file`]
+    /// answers with the bit and the bytes from one descriptor instead.
+    pub fn inspect(&self, name: &OsStr) -> io::Result<NodeState> {
+        Ok(NodeState::of(&self.stat(name)?))
     }
 
     fn stat(&self, name: &OsStr) -> posix::Result<FileStat> {
@@ -594,6 +570,7 @@ mod tests {
     use std::fs;
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
     use tempfile::TempDir;
 
     /// The inspect-to-read race, staged at its seam: what `inspect` classified
@@ -656,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn inspection_carries_the_one_mode_bit_a_tree_records_and_refuses_absence() {
+    fn inspection_answers_the_kind_alone_and_refuses_absence() {
         let root = TempDir::new().expect("a temporary root");
         fs::write(root.path().join("plain"), b"").expect("the fixture file");
         fs::write(root.path().join("runnable"), b"").expect("the fixture file");
@@ -667,15 +644,18 @@ mod tests {
         .expect("the execute bit");
         let anchor = Directory::open(root.path()).expect("the anchor opens");
 
-        let plain = anchor.inspect(OsStr::new("plain")).expect("inspected");
-        assert_eq!(plain.state(), NodeState::File);
-        assert!(!plain.executable());
-        assert!(
-            anchor
-                .inspect(OsStr::new("runnable"))
-                .expect("inspected")
-                .executable()
+        assert_eq!(
+            anchor.inspect(OsStr::new("plain")).expect("inspected"),
+            NodeState::File
         );
+        let (_, executable) = anchor
+            .read_file(OsStr::new("runnable"))
+            .expect("the runnable file reads");
+        assert!(executable, "the execute bit travels with the bytes");
+        let (_, plain) = anchor
+            .read_file(OsStr::new("plain"))
+            .expect("the plain file reads");
+        assert!(!plain, "and a plain file carries none");
 
         let vanished = anchor
             .inspect(OsStr::new("never"))
@@ -935,46 +915,69 @@ mod tests {
     /// pins that it decides the same way the kernel's own beneath-and-no-links
     /// resolver does.
     ///
-    /// `openat2` is deliberately *not* production code: one resolver with one
-    /// behavior everywhere is worth more than a fallback matrix nobody can hold
-    /// in their head. It is used here, and only here, as an independent witness
-    /// — so this check skips cleanly rather than failing where the kernel has
-    /// no `openat2` to ask.
+    /// Where the kernel has no usable `openat2` there is no witness to ask, so
+    /// the check states its skip and stops rather than comparing a refusal
+    /// with a refusal and reporting that as agreement.
     #[test]
     fn the_component_walk_agrees_with_the_kernels_own_beneath_resolver() {
-        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
-        use posix::sys::stat::Mode;
-
         let root = TempDir::new().expect("a temporary root");
         fs::create_dir_all(root.path().join("real/deep")).expect("the fixture directories");
         std::os::unix::fs::symlink("real", root.path().join("aimed")).expect("the fixture link");
         std::os::unix::fs::symlink("/etc", root.path().join("outward")).expect("the fixture link");
-        let anchor = Directory::open(root.path()).expect("the anchor opens");
 
+        // The probe is the witness's own baseline: a kernel that admits the
+        // plainest possible descent has a usable `openat2` to be compared
+        // against, and one that refuses it has none.
+        let witnessed = openat2_admits(root.path(), "real");
+        assert_eq!(
+            compare_with_openat2(root.path(), witnessed),
+            witnessed,
+            "the comparison runs exactly where there is a witness to run it against"
+        );
+        // And the skip itself is walked on every host, witness or not, so the
+        // arm that carries this test through a kernel without `openat2` cannot
+        // rot unnoticed on the hosts that do have one.
+        assert!(
+            !compare_with_openat2(root.path(), false),
+            "an unwitnessed run compares nothing and says so"
+        );
+    }
+
+    /// Whether the kernel's own beneath-and-no-links resolver admits `path`
+    /// from an anchor at `root`.
+    ///
+    /// `openat2` is deliberately *not* production code: one resolver with one
+    /// behavior everywhere is worth more than a fallback matrix nobody can
+    /// hold in their head. It is used here, and only here, as an independent
+    /// witness.
+    fn openat2_admits(root: &Path, path: &str) -> bool {
+        use posix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
+        use posix::sys::stat::Mode;
+
+        let anchor = Directory::open(root).expect("the anchor opens");
         let how = OpenHow::new()
             .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
             .mode(Mode::empty())
             .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
-        beneath_resolver_agreement(root.path(), &|path| openat2(anchor.fd(), path, how).is_ok());
+        openat2(anchor.fd(), path, how).is_ok()
     }
 
-    /// The agreement check, against whatever witness the kernel offers.
+    /// Compares the per-component descent against the witness at every fixture
+    /// path, and reports whether it compared anything at all.
     ///
-    /// Where the witness reports no usable `openat2` there is nothing to
-    /// compare against, and a check that quietly turned every comparison into
-    /// `false == false` would report a pass while checking nothing. The
-    /// absence is stated out loud and the check returns, so a run on such a
-    /// kernel says it skipped rather than saying the resolvers agree.
-    fn beneath_resolver_agreement(root: &std::path::Path, kernel_admits: &dyn Fn(&str) -> bool) {
-        if !kernel_admits("real") {
-            eprintln!(
-                "SKIPPED the beneath-resolver agreement: this kernel has no usable \
-                 openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS), so there is no \
-                 independent witness to compare the component walk against"
+    /// Returning that is what keeps the skip honest. Where there is no witness
+    /// there is nothing to disagree with, and folding the missing witness into
+    /// the assertion — `walked && witnessed == admitted && witnessed` — makes
+    /// both sides `false` and reports a pass nobody checked. The comparison is
+    /// asserted directly instead, and the absence of a witness leaves through
+    /// its own stated exit.
+    fn compare_with_openat2(root: &Path, witnessed: bool) -> bool {
+        if !witnessed {
+            println!(
+                "SKIPPED the openat2 agreement: this kernel has no usable openat2 to witness with"
             );
-            return;
+            return false;
         }
-
         for (path, components) in [
             ("real", vec!["real"]),
             ("real/deep", vec!["real", "deep"]),
@@ -988,18 +991,11 @@ mod tests {
             }
             assert_eq!(
                 cursor.is_some(),
-                kernel_admits(path),
+                openat2_admits(root, path),
                 "{path}: the component walk and openat2 disagree"
             );
         }
-    }
-
-    /// A kernel with no witness is a stated skip, not a silent pass.
-    #[test]
-    fn a_missing_beneath_witness_is_a_stated_skip_rather_than_a_silent_pass() {
-        let root = TempDir::new().expect("a temporary root");
-        fs::create_dir_all(root.path().join("real/deep")).expect("the fixture directories");
-        beneath_resolver_agreement(root.path(), &|_| false);
+        true
     }
 
     /// Reading a link that is not there is the operating system's own refusal,

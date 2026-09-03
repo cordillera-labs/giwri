@@ -4187,57 +4187,54 @@ mod boundary_tests {
         );
     }
 
-    /// A `source` naming a regular file, or a symbolic link, is refused by
-    /// name rather than dying on a bare errno or resolving through the link.
+    /// A `source` naming a symbolic link is refused by kind rather than
+    /// resolved through, while a `source` naming a regular file is the
+    /// single-entry tree that file selects.
     ///
-    /// The authored surface accepts both spellings — a `CapturePattern` is a
-    /// path scope, and refinement is lexical — so the refusal has to happen
-    /// where the filesystem is actually consulted. It happens at the descent
-    /// itself, under `O_DIRECTORY|O_NOFOLLOW`, so there is no window between
-    /// deciding and acting.
+    /// The authored surface accepts every spelling — a `CapturePattern` is a
+    /// path scope, and refinement is lexical — so what a source names is only
+    /// decided where the filesystem is actually consulted. §4 of the boundary
+    /// semantics has a Capture Summon produce a tree or a file matching the
+    /// source kind, so a directory and a regular file are both sources with a
+    /// value, and a link has none: honouring an alias would let path spelling,
+    /// rather than the project grant, decide which content leaves the project.
     #[test]
-    fn a_capture_source_that_is_not_a_directory_is_refused_by_name() {
-        // A regular file at the source.
-        let file = project();
-        fs::write(file.path().join("incoming"), b"not a directory\n").expect("the fixture file");
-        refuses_the_source(&file, "a regular file");
-
+    fn a_capture_source_is_read_by_kind_and_never_through_an_alias() {
         // A symbolic link at the source, aimed at a perfectly ordinary
         // directory: it is refused for being a link, not for where it points.
         let link = project();
         fs::create_dir(link.path().join("real")).expect("the fixture directory");
         fs::write(link.path().join("real/note.txt"), b"note\n").expect("written");
         std::os::unix::fs::symlink("real", link.path().join("incoming")).expect("the fixture link");
-        refuses_the_source(&link, "a symbolic link to a directory");
-    }
-
-    /// Awakens `CAPTURES` over `project` and asserts the Capture Activation
-    /// refused its source by name, observing nothing.
-    fn refuses_the_source(project: &Project, what: &str) {
-        let (payload, sound) = awaken(project, CAPTURES);
-        assert!(!sound, "{what}: {payload:?}");
-        assert_eq!(
-            disposition_of(&payload, "observe"),
-            "execution_failed",
-            "{what}"
-        );
+        let (payload, sound) = awaken(&link, CAPTURES);
+        assert!(!sound, "{payload:?}");
+        assert_eq!(disposition_of(&payload, "observe"), "execution_failed");
         let visit = payload
             .visits
             .iter()
             .find(|visit| visit.summon == "observe")
             .expect("the Activation was visited");
         assert!(
-            visit.diagnostic.as_ref().is_some_and(
-                |reason| reason.contains("is not a directory a Capture source may descend")
-            ),
-            "{what}: {visit:?}"
+            visit.diagnostic.as_ref().is_some_and(|reason| reason
+                .contains("is a symlink and an explicit Capture source names a directory")),
+            "{visit:?}"
         );
-
-        let boundary = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+        let boundary = recorded(link.path(), RecordKind::Capture, CaptureRecord::decode)
             .into_iter()
             .filter(|record| caused_by(record.authority()).is_some())
             .count();
-        assert_eq!(boundary, 0, "{what}: nothing was observed");
+        assert_eq!(boundary, 0, "an alias observed nothing");
+
+        // A regular file at the source is observed as the one-entry tree it
+        // selects, so the crossing resolves rather than refusing.
+        let file = project();
+        fs::write(file.path().join("incoming"), b"not a directory\n").expect("the fixture file");
+        let (payload, _) = awaken(&file, CAPTURES);
+        assert_eq!(
+            disposition_of(&payload, "observe"),
+            "resolved",
+            "{payload:?}"
+        );
     }
 
     /// §5: an absent destination is created safely, the attempt is recorded
