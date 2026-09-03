@@ -40,11 +40,12 @@
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_core::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
+use giwri_core::{AuthorityContext, InvocationCause};
 use giwri_exec::{
-    ActivationResolutionFacts, ExecutionFrontier, InputConflictFact, ProviderFacts,
-    RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet,
-    RuntimeResolution, RuntimeResolutionResult, Waking, WakingResultEvidence, reconstruct,
-    recorded_family, relation_keyword,
+    ActivationResolutionFacts, CaptureRecord, ExecutionFrontier, InputConflictFact, ProviderFacts,
+    PublishAttempt, RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput,
+    ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, Waking, WakingResultEvidence,
+    reconstruct, recorded_family, relation_keyword,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
@@ -69,6 +70,8 @@ pub enum RecordedQuestion {
     Activation,
     /// The deterministic witness of one Activation's input contradiction.
     InputConflict,
+    /// What one engine-side boundary crossing did at the mutable filesystem.
+    Boundary,
     /// What one Runtime-provider operation recorded.
     RuntimeResolution,
 }
@@ -82,6 +85,7 @@ impl RecordedQuestion {
             Self::Waking => "why.waking",
             Self::Activation => "why.activation",
             Self::InputConflict => "why.input-conflict",
+            Self::Boundary => "why.boundary",
             Self::RuntimeResolution => "why.runtime-resolution",
         }
     }
@@ -341,6 +345,77 @@ pub struct WhyActivation {
     pub conflict: Option<WhyConflictSummary>,
 }
 
+/// The provenance envelope one boundary crossing recorded, as this surface
+/// states it: whose authority was exercised, what caused the operation, and
+/// which execution environment physically performed it. The three stay
+/// separate here exactly as they do in the record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyAuthority {
+    /// The run the boundary Activation belonged to.
+    pub continuation: String,
+    /// The kind of actor whose authority was exercised.
+    pub principal: String,
+    /// How the recorded principal was established.
+    pub selection_source: String,
+    /// The strength of the evidence behind it.
+    pub assurance: String,
+    /// The execution environment that performed the crossing, absent for an
+    /// operation no engine executed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
+}
+
+/// The answer to `why boundary <activation-id>`: what one engine-side
+/// filesystem crossing did, and what it left behind.
+///
+/// No Waking appears anywhere in it, because none exists: a boundary
+/// Activation is executed by the engine itself. What takes a Waking's place is
+/// the recorded crossing — a `CaptureRecord` for an observation, a
+/// `PublishAttempt` for an application — and its own cause.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyBoundary {
+    pub activation: String,
+    /// Which direction the boundary was crossed in: `capture` or `publish`.
+    pub kind: String,
+    /// The record that says so.
+    pub record: String,
+    /// The frontier row's stable keyword.
+    pub state: String,
+    /// The recorded outcome's own keyword, as the crossing's family spells it.
+    pub outcome: String,
+    /// Where the crossing touched the mutable filesystem.
+    pub location: String,
+    /// The immutable value the crossing produced or applied.
+    pub value: String,
+    /// Every destination path a Publish brought into existence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created: Vec<String>,
+    /// Whether the destination may now differ from both its prior state and
+    /// the complete intended state.
+    pub ambiguous: bool,
+    /// What an operator may do about an ambiguous destination. Present only
+    /// when the crossing was ambiguous, because there is nothing to guide
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<String>,
+    pub authority: WhyAuthority,
+    /// The engine's own account of the crossing.
+    pub statement: String,
+}
+
+/// What an operator may do about a destination GIWRI could not establish.
+///
+/// `docs/boundary-summon-semantics.md` §6: there is no automatic replay and no
+/// automatic cleanup, and a second Publish must never be triggered from
+/// `publish_ambiguous` as a retry shortcut. Control policy may route
+/// diagnosis, Capture, notification, or human review — and the graph layer
+/// refuses to author a Publish successor at all.
+const AMBIGUITY_GUIDANCE: &str = "the destination may differ from both its prior state and the \
+                                  complete intended state; there is no automatic replay and no \
+                                  automatic cleanup — route diagnosis, a Capture of the \
+                                  destination, notification, or human review, never a second \
+                                  Publish";
+
 /// The short form of a contradiction: which record witnesses it, and which
 /// nodes disagree. The whole witness is `why input-conflict`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,6 +491,11 @@ pub struct Recorded {
     input_sets: Vec<ResolvedInputSet>,
     runtime_resolutions: Vec<RuntimeResolution>,
     runtime_resolution_results: Vec<RuntimeResolutionResult>,
+    /// Every recorded Capture observation. Only the boundary-caused ones name
+    /// an Activation, and the cause is where that association lives.
+    captures: Vec<CaptureRecord>,
+    /// Every recorded Publish attempt, likewise.
+    attempts: Vec<PublishAttempt>,
     frontier: ExecutionFrontier,
 }
 
@@ -498,6 +578,12 @@ impl Recorded {
             Ok(frontier) => frontier,
             Err(error) => return Err(unreadable(location, &error)),
         };
+        // Read after the frontier, not before: reconstruction is the read that
+        // must fail first for a history that does not verify, because its
+        // refusal is the one that speaks for the whole of it rather than for
+        // one family this surface happens to ask about.
+        let captures = reads.family(RecordKind::Capture, CaptureRecord::decode)?;
+        let attempts = reads.family(RecordKind::PublishAttempt, PublishAttempt::decode)?;
         Ok(Self {
             wakings,
             evidence,
@@ -506,6 +592,8 @@ impl Recorded {
             input_sets,
             runtime_resolutions,
             runtime_resolution_results,
+            captures,
+            attempts,
             frontier,
         })
     }
@@ -1093,6 +1181,165 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
     })
 }
 
+/// The Activation one boundary-caused record names, when a boundary
+/// Activation caused it at all.
+fn boundary_cause(authority: &AuthorityContext) -> Option<(String, ActivationId)> {
+    match authority.invocation() {
+        InvocationCause::Boundary {
+            continuation,
+            activation,
+        } => Some((continuation.to_string(), *activation)),
+        InvocationCause::Direct { .. } | InvocationCause::Workflow { .. } => None,
+    }
+}
+
+/// The provenance envelope of one boundary crossing, rendered.
+fn why_authority(continuation: String, authority: &AuthorityContext) -> WhyAuthority {
+    let used = authority.principal();
+    WhyAuthority {
+        continuation,
+        principal: giwri_definition::PRINCIPAL_KINDS
+            .iter()
+            .find(|(kind, _)| *kind == used.principal().kind())
+            .map_or("unknown", |(_, spelling)| *spelling)
+            .to_owned(),
+        selection_source: giwri_definition::SELECTION_SOURCES
+            .iter()
+            .find(|(source, _)| *source == used.selection_source())
+            .map_or("unknown", |(_, spelling)| *spelling)
+            .to_owned(),
+        assurance: giwri_definition::ASSURANCES
+            .iter()
+            .find(|(assurance, _)| *assurance == used.assurance())
+            .map_or("asserted", |(_, spelling)| *spelling)
+            .to_owned(),
+        executor: authority.executor().map(|executor| executor.to_string()),
+    }
+}
+
+/// Answers `why boundary <activation-id>`: what one engine-side filesystem
+/// crossing did at the mutable filesystem, and what it left behind.
+///
+/// The association is read out of the crossing's own recorded cause. No second
+/// record family names it, and none needs to: the cause *is* where a boundary
+/// Activation says which operation it performed.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] when the identity is unreadable, names no recorded
+/// Activation, names a recorded fact of another family, or names an Activation
+/// that crossed no filesystem boundary.
+pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary, GiwriError> {
+    let id = resolve_activation(recorded, RecordedQuestion::Boundary.location(), value)?;
+    let state = recorded.frontier.of(id);
+
+    if let Some(observation) = recorded
+        .captures
+        .iter()
+        .find(|record| boundary_cause(record.authority()).is_some_and(|(_, named)| named == id))
+    {
+        let (continuation, _) =
+            boundary_cause(observation.authority()).expect("the record was found by its cause");
+        return Ok(WhyBoundary {
+            activation: id.to_string(),
+            kind: "capture".to_owned(),
+            record: observation.id().to_string(),
+            state: state.keyword().to_owned(),
+            outcome: "observed".to_owned(),
+            location: observation.source().root().display().to_string(),
+            value: observation.tree().to_string(),
+            created: Vec::new(),
+            ambiguous: false,
+            guidance: None,
+            authority: why_authority(continuation, observation.authority()),
+            statement: format!(
+                "the Activation observed {} and preserved it as {}",
+                observation.source().root().display(),
+                observation.tree()
+            ),
+        });
+    }
+
+    if let Some(attempt) = recorded
+        .attempts
+        .iter()
+        .find(|attempt| boundary_cause(attempt.authority()).is_some_and(|(_, named)| named == id))
+    {
+        let (continuation, _) =
+            boundary_cause(attempt.authority()).expect("the record was found by its cause");
+        let ambiguous = giwri_exec::safe_publish_disposition(attempt.outcome())
+            == giwri_definition::Disposition::PublishAmbiguous;
+        return Ok(WhyBoundary {
+            activation: id.to_string(),
+            kind: "publish".to_owned(),
+            record: attempt.id().to_string(),
+            state: state.keyword().to_owned(),
+            outcome: attempt.outcome().keyword().to_owned(),
+            location: attempt.destination().root().display().to_string(),
+            value: attempt.source().to_string(),
+            created: attempt
+                .outcome()
+                .created()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
+            ambiguous,
+            guidance: ambiguous.then(|| AMBIGUITY_GUIDANCE.to_owned()),
+            authority: why_authority(continuation, attempt.authority()),
+            statement: format!(
+                "the Activation published {} to {} in {} mode: {}",
+                attempt.source(),
+                attempt.destination().root().display(),
+                attempt.mode(),
+                attempt.outcome()
+            ),
+        });
+    }
+
+    Err(GiwriError::from(ExecError::new(
+        RecordedQuestion::Boundary.location(),
+        ExecErrorKind::ActivationNotBoundary {
+            activation: id.to_string(),
+            state: state.keyword(),
+        },
+    )))
+}
+
+/// Renders one boundary crossing for a person.
+#[must_use]
+pub fn render_boundary(answer: &WhyBoundary) -> String {
+    let mut lines = vec![
+        format!("activation {}: {}", answer.activation, answer.statement),
+        format!(
+            "  {} {} recorded as {}, frontier state '{}'",
+            answer.kind, answer.outcome, answer.record, answer.state
+        ),
+        format!("  at {}", answer.location),
+        "  no Waking: the engine performed this crossing itself".to_owned(),
+    ];
+    if !answer.created.is_empty() {
+        lines.push(format!("  created {} path(s):", answer.created.len()));
+        for path in &answer.created {
+            lines.push(format!("    {path}"));
+        }
+    }
+    lines.push(format!(
+        "  caused by the boundary Activation of continuation {}, under a {} principal ({}, {})",
+        answer.authority.continuation,
+        answer.authority.principal,
+        answer.authority.selection_source,
+        answer.authority.assurance
+    ));
+    match &answer.authority.executor {
+        Some(executor) => lines.push(format!("  performed by executor {executor}")),
+        None => lines.push("  no executor was recorded for it".to_owned()),
+    }
+    if let Some(guidance) = &answer.guidance {
+        lines.push(format!("  ambiguous: {guidance}"));
+    }
+    lines.join("\n")
+}
+
 /// Answers `why input-conflict <activation-id>`: the whole deterministic
 /// witness §4.2 preserves for exactly this question.
 ///
@@ -1403,6 +1650,15 @@ pub fn run(
                 render_input_conflict,
             ))
         }
+        RecordedQuestion::Boundary => {
+            let answer = explain_boundary(&recorded, id)?;
+            Ok(crate::execute::render_success(
+                json,
+                Vec::new(),
+                answer,
+                render_boundary,
+            ))
+        }
         RecordedQuestion::RuntimeResolution => {
             let answer = explain_runtime_resolution(&recorded, id)?;
             Ok(crate::execute::render_success(
@@ -1446,6 +1702,20 @@ mod tests {
         "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
         "slots.report = { path = \"/out/report.txt\", kind = \"file\" }\n",
+    );
+
+    /// A Capture crossing followed by a Publish of the same subtree, so one
+    /// project records both directions of the boundary.
+    const CROSSINGS: &str = concat!(
+        "giwri_schema = \"0.3.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"ci\"\nentries = [\"observe\"]\n\n",
+        "[ritual.summon.observe]\n",
+        "capture = { source = \"incoming/\" }\n",
+        "slots.snapshot = { kind = \"tree\" }\n\n",
+        "[ritual.summon.release]\n",
+        "publish = { from = \"observe.snapshot\", destination = \"released/\" }\n",
+        "after = [\"observe\"]\n",
     );
 
     /// One Summon whose declared contract is only half satisfied: the attempt
@@ -4261,5 +4531,162 @@ mod tests {
         ];
         let distinct: std::collections::BTreeSet<&str> = locations.into_iter().collect();
         assert_eq!(distinct.len(), locations.len());
+    }
+
+    /// `why boundary` explains one engine-side crossing from the crossing's own
+    /// recorded fact — the observation for a Capture, the attempt for a
+    /// Publish — with the boundary Activation as the cause and no Waking
+    /// anywhere, because none exists.
+    #[test]
+    fn why_boundary_explains_both_directions_from_their_own_records() {
+        let (root, ritual) = project(CROSSINGS);
+        fs::create_dir(root.path().join("incoming")).unwrap();
+        fs::write(root.path().join("incoming/note.txt"), b"note\n").unwrap();
+        assert!(awaken(root.path(), &ritual, &[]), "both crossings resolve");
+
+        let recorded = reopen(root.path());
+        let observed = activation_on(&recorded, "boundary_resolved");
+        let capture = explain_boundary(&recorded, &observed.to_string()).unwrap();
+        assert_eq!(capture.kind, "capture");
+        assert_eq!(capture.state, "boundary_resolved");
+        assert_eq!(capture.outcome, "observed");
+        assert!(!capture.ambiguous);
+        assert_eq!(capture.guidance, None);
+        assert!(capture.created.is_empty());
+        assert!(capture.authority.executor.is_some());
+        assert_eq!(capture.authority.principal, "unknown");
+        let rendered = render_boundary(&capture);
+        assert!(
+            rendered.contains("no Waking: the engine performed this crossing itself"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("ambiguous:"), "{rendered}");
+
+        let published = recorded
+            .attempts
+            .iter()
+            .find_map(|attempt| boundary_cause(attempt.authority()))
+            .expect("the Publish recorded its cause")
+            .1;
+        let publish = explain_boundary(&recorded, &published.to_string()).unwrap();
+        assert_eq!(publish.kind, "publish");
+        assert_eq!(publish.outcome, "created");
+        assert!(!publish.created.is_empty());
+        assert!(!publish.ambiguous);
+        assert_eq!(publish.guidance, None);
+        assert_eq!(
+            publish.state, "terminal_without_value",
+            "a Publish produces no value slot, so its resolved row carries none"
+        );
+        let rendered = render_boundary(&publish);
+        assert!(rendered.contains("created"), "{rendered}");
+        assert!(rendered.contains("performed by executor"), "{rendered}");
+
+        // The whole answer serializes, and the run() surface renders it.
+        let json = serde_json::to_string(&publish).unwrap();
+        assert!(json.contains("\"kind\":\"publish\""), "{json}");
+        assert!(
+            crate::why_execution_command::run(
+                true,
+                root.path(),
+                RecordedQuestion::Boundary,
+                &published.to_string(),
+            )
+            .unwrap()
+            .contains("publish")
+        );
+    }
+
+    /// An ambiguous Publish carries the one thing an operator cannot infer:
+    /// that the destination moved and that nothing may replay it.
+    #[test]
+    fn why_boundary_guides_an_operator_through_an_ambiguous_destination() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (root, ritual) = project(&CROSSINGS.replace("released/", "released/inner/"));
+        fs::create_dir(root.path().join("incoming")).unwrap();
+        fs::write(root.path().join("incoming/note.txt"), b"note\n").unwrap();
+        let sealed = root.path().join("released");
+        fs::create_dir(&sealed).unwrap();
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(
+            !awaken(root.path(), &ritual, &[]),
+            "the Publish did not resolve"
+        );
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let recorded = reopen(root.path());
+        let published = recorded
+            .attempts
+            .iter()
+            .find_map(|attempt| boundary_cause(attempt.authority()))
+            .expect("the Publish recorded its cause")
+            .1;
+        let answer = explain_boundary(&recorded, &published.to_string()).unwrap();
+        assert_eq!(answer.outcome, "partial");
+        assert!(answer.ambiguous);
+        let guidance = answer.guidance.as_ref().expect("an ambiguous crossing");
+        assert!(guidance.contains("never a second"), "{guidance}");
+        assert!(guidance.contains("no automatic replay"), "{guidance}");
+        assert!(render_boundary(&answer).contains("ambiguous:"));
+    }
+
+    /// A crossing with no executor recorded says so rather than rendering an
+    /// empty field. An engine-executed boundary Activation always names one,
+    /// so this is the rendering of a record that named none — a standalone
+    /// operation's shape reaching a reader that asked about a crossing.
+    #[test]
+    fn a_crossing_with_no_executor_renders_its_absence() {
+        let rendered = render_boundary(&WhyBoundary {
+            activation: "an-activation".to_owned(),
+            kind: "capture".to_owned(),
+            record: "capture:an-id".to_owned(),
+            state: "boundary_resolved".to_owned(),
+            outcome: "observed".to_owned(),
+            location: "/p/incoming".to_owned(),
+            value: "tree-1".to_owned(),
+            created: Vec::new(),
+            ambiguous: false,
+            guidance: None,
+            authority: WhyAuthority {
+                continuation: "a-continuation".to_owned(),
+                principal: "unknown".to_owned(),
+                selection_source: "unknown".to_owned(),
+                assurance: "asserted".to_owned(),
+                executor: None,
+            },
+            statement: "the Activation observed /p/incoming".to_owned(),
+        });
+        assert!(
+            rendered.contains("no executor was recorded for it"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("created"), "{rendered}");
+    }
+
+    /// An Activation that crossed no boundary is refused with the row its
+    /// recorded facts actually put it on, rather than answered emptily.
+    #[test]
+    fn why_boundary_refuses_an_activation_that_crossed_nothing() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let resolved = activation_on(&recorded, "resolved");
+
+        let refused = explain_boundary(&recorded, &resolved.to_string()).unwrap_err();
+        assert_eq!(refused.location(), "why.boundary");
+        assert_eq!(crate::error_code::code(&refused), "activation_not_boundary");
+        assert!(
+            refused.to_string().contains("no boundary crossing"),
+            "{refused}"
+        );
+
+        // And a Waking's own explanation still never reads a Publish record.
+        let answer =
+            explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
+        assert!(!render_waking(&answer).to_lowercase().contains("publish"));
     }
 }

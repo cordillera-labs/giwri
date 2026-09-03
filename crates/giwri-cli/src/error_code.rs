@@ -122,6 +122,7 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
             "collection_slot_is_not_a_collection"
         }
         GraphErrorKind::TemplateIsNotASummon(_) => "template_is_not_a_summon",
+        GraphErrorKind::TemplateIsABoundarySummon(_) => "template_is_a_boundary_summon",
         GraphErrorKind::UndeclaredExpansion(_) => "undeclared_expansion",
         GraphErrorKind::UndeclaredMemberSlot { .. } => "undeclared_member_slot",
         GraphErrorKind::UndeclaredSuccessor(_) => "undeclared_successor",
@@ -197,6 +198,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
+        ExecErrorKind::BoundaryTerminal(_) => "boundary_terminal_unrecorded",
         ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
         ExecErrorKind::ExecutionRuntimeUnavailable(_) => "execution_runtime_unavailable",
         ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
@@ -222,6 +224,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
+        ExecErrorKind::ActivationNotBoundary { .. } => "activation_not_boundary",
         ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
         ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
         ExecErrorKind::IdleThresholdRefused(_) => "reclaim_idle_threshold_refused",
@@ -605,6 +608,10 @@ mod tests {
                 "template_is_not_a_summon",
             ),
             (
+                GraphErrorKind::TemplateIsABoundarySummon(name("a")),
+                "template_is_a_boundary_summon",
+            ),
+            (
                 GraphErrorKind::UndeclaredExpansion(name("a")),
                 "undeclared_expansion",
             ),
@@ -985,6 +992,10 @@ mod tests {
                 ExecErrorKind::InputConflicted(String::new()),
                 "input_conflicted",
             ),
+            (
+                ExecErrorKind::BoundaryTerminal(String::new()),
+                "boundary_terminal_unrecorded",
+            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
@@ -1128,6 +1139,13 @@ mod tests {
                     state: "resolved",
                 },
                 "activation_not_conflicted",
+            ),
+            (
+                ExecErrorKind::ActivationNotBoundary {
+                    activation: String::new(),
+                    state: "resolved",
+                },
+                "activation_not_boundary",
             ),
             (
                 ExecErrorKind::UnreadableRecordedHistory(String::new()),

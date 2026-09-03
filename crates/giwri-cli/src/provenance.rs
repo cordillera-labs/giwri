@@ -5,15 +5,25 @@
 //! recorded as unknown because it *is* unknown, and every execution-surface
 //! command records the same shape of authority for the operations it performs
 //! against the project's shared engine substrate.
+//!
+//! The dimensions stay independent here exactly as they do in the type. What
+//! varies between a person typing `giwri capture` and an engine executing a
+//! boundary Activation is the *cause* and the *executor*, never the principal
+//! and never the clock: both operations are performed under the same unknown
+//! principal, and one of them additionally names the Activation that asked for
+//! it and the executor instance that physically performed it. So there is one
+//! constructor, parameterized by those two dimensions, rather than two envelopes
+//! that could disagree about the rest.
 
 use giwri_core::{
-    Assurance, AuthorityContext, ClockQuality, Interface, InvocationCause, ObservationTimestamp,
-    PrincipalRef, PrincipalUse, SelectionSource,
+    ActivationId, Assurance, AuthorityContext, ClockQuality, ExecutionContinuationId,
+    ExecutorInstanceId, Interface, InvocationCause, ObservationTimestamp, PrincipalRef,
+    PrincipalUse, SelectionSource,
 };
 
-/// The authority context this invocation performs its operation under.
-#[must_use]
-pub fn invocation_authority() -> AuthorityContext {
+/// The authority context this invocation performs `cause` under, executed by
+/// `executor` where one applies.
+fn authority_for(cause: InvocationCause, executor: Option<ExecutorInstanceId>) -> AuthorityContext {
     AuthorityContext::new(
         ObservationTimestamp::observe(ClockQuality::Unknown),
         PrincipalUse::new(
@@ -21,9 +31,43 @@ pub fn invocation_authority() -> AuthorityContext {
             SelectionSource::Unknown,
             Assurance::Asserted,
         ),
+        cause,
+    )
+    .with_executor(executor)
+}
+
+/// The authority context this invocation performs a directly requested
+/// operation under. No executor: a person asking for a Capture is not an
+/// execution environment.
+#[must_use]
+pub fn invocation_authority() -> AuthorityContext {
+    authority_for(
         InvocationCause::Direct {
             interface: Interface::Cli,
         },
+        None,
+    )
+}
+
+/// The authority context one engine-side boundary Activation performs its
+/// filesystem crossing under.
+///
+/// `docs/boundary-summon-semantics.md` §8 requires the boundary Activation as
+/// the immediate workflow cause and the executor that physically performed the
+/// operation. There is no Waking to name, so the cause names the Activation
+/// itself together with the run identity the engine minted for it.
+#[must_use]
+pub fn boundary_authority(
+    continuation: ExecutionContinuationId,
+    activation: ActivationId,
+    executor: ExecutorInstanceId,
+) -> AuthorityContext {
+    authority_for(
+        InvocationCause::Boundary {
+            continuation,
+            activation,
+        },
+        Some(executor),
     )
 }
 
@@ -36,5 +80,35 @@ mod tests {
         let authority = invocation_authority();
         assert_eq!(authority.message(), None);
         assert!(format!("{authority:?}").contains("Cli"));
+        assert!(
+            authority.executor().is_none(),
+            "a directly requested operation names no execution environment"
+        );
+    }
+
+    /// A boundary Activation records the Activation as the cause and the
+    /// executor that performed it, while the principal and its evidence stay
+    /// exactly what a direct invocation would have recorded.
+    #[test]
+    fn a_boundary_activation_names_its_cause_and_its_executor() {
+        let continuation = ExecutionContinuationId::generate();
+        let activation = ActivationId::generate();
+        let executor = ExecutorInstanceId::generate();
+        let authority = boundary_authority(continuation, activation, executor);
+
+        assert_eq!(
+            authority.invocation(),
+            &InvocationCause::Boundary {
+                continuation,
+                activation,
+            }
+        );
+        assert_eq!(authority.executor(), Some(executor));
+        assert_eq!(
+            authority.principal(),
+            invocation_authority().principal(),
+            "the cause changes; whose authority is exercised does not"
+        );
+        assert_eq!(authority.message(), None);
     }
 }

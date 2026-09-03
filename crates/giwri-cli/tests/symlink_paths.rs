@@ -94,13 +94,7 @@ mod unix {
     #[test]
     fn a_symlinked_subdirectory_parent_component_escapes_the_project() {
         let project = TempDir::new().unwrap();
-        // The escaped-to parent is itself a private fixture: `elsewhere` sits
-        // inside `outer`, so `sub/../ci.toml` lands in `outer` — never in the
-        // shared system temporary directory, where a fixed name could collide
-        // with, truncate, or be redirected by another process's file.
-        let outer = TempDir::new().unwrap();
-        let elsewhere = outer.path().join("elsewhere");
-        fs::create_dir(&elsewhere).unwrap();
+        let elsewhere = TempDir::new().unwrap();
 
         write_file(project.path(), "ci.toml", BASE);
         write_file(
@@ -110,10 +104,11 @@ mod unix {
         );
         // Put the file where sub/../ci.toml will actually land after the
         // symlink is resolved: elsewhere's parent directory.
-        write_file(outer.path(), "ci.toml", BASE);
+        let target_parent = elsewhere.path().parent().unwrap();
+        write_file(target_parent, "ci.toml", BASE);
 
         // sub/ is a symlink to a directory outside the project.
-        std::os::unix::fs::symlink(&elsewhere, project.path().join("sub")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), project.path().join("sub")).unwrap();
 
         // sub/../ci.toml — the filesystem follows the symlink, then ..
         // goes to elsewhere's parent, which is outside the project.

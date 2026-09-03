@@ -308,6 +308,10 @@ pub enum WhyQuestion {
     Activation { id: String },
     /// The deterministic witness of one Activation's input contradiction.
     InputConflict { id: String },
+    /// What one engine-side boundary Activation did at the mutable
+    /// filesystem: which direction it crossed, what it observed or created,
+    /// and — for an ambiguous Publish — what may be done about it.
+    Boundary { id: String },
     /// What one Runtime-provider operation recorded: a resolved realization,
     /// a provider refusal with no Waking, or an ambiguous operation with
     /// neither.
@@ -357,6 +361,7 @@ impl WhyQuestion {
             Self::Waking { id } => WhyTarget::Recorded(RecordedQuestion::Waking, id),
             Self::Activation { id } => WhyTarget::Recorded(RecordedQuestion::Activation, id),
             Self::InputConflict { id } => WhyTarget::Recorded(RecordedQuestion::InputConflict, id),
+            Self::Boundary { id } => WhyTarget::Recorded(RecordedQuestion::Boundary, id),
             Self::RuntimeResolution { id } => {
                 WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
             }
@@ -388,6 +393,7 @@ mod tests {
                     WhyQuestion::Waking { .. } => "waking",
                     WhyQuestion::Activation { .. } => "activation",
                     WhyQuestion::InputConflict { .. } => "input-conflict",
+                    WhyQuestion::Boundary { .. } => "boundary",
                     WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
                 }
             ),
@@ -552,6 +558,10 @@ mod tests {
                 "recorded why.activation i",
             ),
             (
+                WhyQuestion::Boundary { id: named("i") },
+                "recorded why.boundary i",
+            ),
+            (
                 WhyQuestion::InputConflict { id: named("i") },
                 "recorded why.input-conflict i",
             ),
@@ -590,6 +600,7 @@ mod tests {
             ("waking", "why.waking"),
             ("activation", "why.activation"),
             ("input-conflict", "why.input-conflict"),
+            ("boundary", "why.boundary"),
             ("runtime-resolution", "why.runtime-resolution"),
         ] {
             let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();

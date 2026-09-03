@@ -44,6 +44,12 @@ pub enum ExecErrorKind {
     InputResolution(String),
     /// The declared inputs of one Activation contradict each other.
     InputConflicted(String),
+    /// A boundary Activation's terminal disposition could not be recorded.
+    ///
+    /// Distinct from the disposition itself: a Capture that could not observe
+    /// its source and a Publish that refused a collision both *reached* a
+    /// disposition, and this is the record path for that disposition failing.
+    BoundaryTerminal(String),
     /// The private execution view could not be staged.
     ExecutionStaging(String),
     /// The bootstrap Runtime an unsandboxed attempt would run under (R3)
@@ -134,6 +140,14 @@ pub enum ExecErrorKind {
         /// The frontier row its recorded facts put it on instead.
         state: &'static str,
     },
+    /// The Activation asked about crossed no filesystem boundary — no Capture
+    /// observation and no Publish attempt names it.
+    ActivationNotBoundary {
+        /// The Activation that was asked about.
+        activation: String,
+        /// The frontier row its recorded facts put it on instead.
+        state: &'static str,
+    },
     /// Recorded history could not be read back, so no question about it can be
     /// answered truthfully.
     UnreadableRecordedHistory(String),
@@ -193,6 +207,10 @@ impl fmt::Display for ExecErrorKind {
             Self::InputConflicted(message) => {
                 write!(f, "the declared inputs contradict: {message}")
             }
+            Self::BoundaryTerminal(message) => write!(
+                f,
+                "the boundary Activation's terminal disposition could not be recorded: {message}"
+            ),
             Self::EventStream(message) => write!(
                 f,
                 "the --events stream could not be written: {message}; the emitted lines are \
@@ -279,6 +297,11 @@ impl fmt::Display for ExecErrorKind {
             Self::ActivationNotConflicted { activation, state } => write!(
                 f,
                 "no input-conflict fact terminalized Activation '{activation}'; its recorded \
+                 facts leave it '{state}'"
+            ),
+            Self::ActivationNotBoundary { activation, state } => write!(
+                f,
+                "no boundary crossing was recorded for Activation '{activation}'; its recorded \
                  facts leave it '{state}'"
             ),
             Self::UnreadableRecordedHistory(message) => {
@@ -397,6 +420,10 @@ mod tests {
             (
                 ExecErrorKind::InputConflicted("bad".to_owned()),
                 "the declared inputs contradict: bad",
+            ),
+            (
+                ExecErrorKind::BoundaryTerminal("bad".to_owned()),
+                "the boundary Activation's terminal disposition could not be recorded: bad",
             ),
             (ExecErrorKind::ExecutionStaging("bad".to_owned()), "bad"),
             (
@@ -527,6 +554,14 @@ mod tests {
                  leave it 'resolved'",
             ),
             (
+                ExecErrorKind::ActivationNotBoundary {
+                    activation: "018f".to_owned(),
+                    state: "resolved",
+                },
+                "no boundary crossing was recorded for Activation '018f'; its recorded facts \
+                 leave it 'resolved'",
+            ),
+            (
                 ExecErrorKind::UnreadableRecordedHistory("bad".to_owned()),
                 "recorded history could not be read: bad",
             ),
@@ -576,6 +611,7 @@ mod tests {
             ExecErrorKind::GraphInstanceAdmission("bad".to_owned()),
             ExecErrorKind::InputResolution("bad".to_owned()),
             ExecErrorKind::InputConflicted("bad".to_owned()),
+            ExecErrorKind::BoundaryTerminal("bad".to_owned()),
             ExecErrorKind::ExecutionStaging("bad".to_owned()),
             ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
             ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
@@ -610,6 +646,10 @@ mod tests {
                 found: "Waking",
             },
             ExecErrorKind::ActivationNotConflicted {
+                activation: "018f".to_owned(),
+                state: "resolved",
+            },
+            ExecErrorKind::ActivationNotBoundary {
                 activation: "018f".to_owned(),
                 state: "resolved",
             },

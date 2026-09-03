@@ -44,13 +44,19 @@ use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::{shadowed_helper_warning, unconfined_helper_warning};
-use giwri_core::{ActivationId, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind};
-use giwri_definition::{Disposition, Name, SlotKind, ValidatedRitual};
+use giwri_core::{
+    ActivationId, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
+};
+use giwri_definition::{
+    BoundarySummon, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon, SlotKind,
+    SlotRef, ValidatedRitual, ValueSource,
+};
 use giwri_exec::{
     ActivationDecider, ActivationFate, ActivationPlan, ActivationResolution, BoundScope,
     ExecutionFailure, Executor, ImmutableValue, MaterializationCache, MaterializationSource,
-    PredecessorValue, Resolution, RoutedInput, TerminalDisposition, Traversal, TraversalError,
-    ViewSpec, record_input_conflict, record_resolved_inputs, resolve_inputs, traverse,
+    PredecessorValue, PublishFailure, Resolution, RoutedInput, TerminalDisposition, Traversal,
+    TraversalError, ViewSpec, record_boundary_terminal, record_input_conflict,
+    record_resolved_inputs, resolve_inputs, safe_publish_disposition, traverse,
 };
 use giwri_protocol::{EventEnvelope, MachineWarning};
 use giwri_sandbox::{
@@ -222,6 +228,12 @@ pub struct AwakenVisit {
     /// every attempt whose payload actually ran.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub diagnostic: Option<String>,
+    /// How many destination paths an engine-side boundary crossing brought
+    /// into existence. Absent for every ordinary command Activation, which
+    /// creates nothing outside its own private view — so a reader never has to
+    /// tell "created nothing" from "is not a boundary crossing".
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub created: Option<usize>,
 }
 
 fn disposition_keyword(disposition: Disposition) -> &'static str {
@@ -249,6 +261,7 @@ fn payload(
     sandbox: SandboxKind,
     traversal: &Traversal,
     diagnostics: &BTreeMap<Name, String>,
+    boundaries: &BTreeMap<Name, BoundaryProgress>,
 ) -> AwakenPayload {
     AwakenPayload {
         entries: entries.to_vec(),
@@ -261,6 +274,9 @@ fn payload(
                 disposition: disposition_keyword(visit.disposition()).to_owned(),
                 attempted: visit.attempted(),
                 diagnostic: diagnostics.get(visit.summon()).cloned(),
+                created: boundaries
+                    .get(visit.summon())
+                    .map(|progress| progress.created),
             })
             .collect(),
     }
@@ -295,11 +311,23 @@ fn summary_line(payload: &AwakenPayload) -> String {
             .visits
             .iter()
             .filter(|visit| visit.attempted && visit.disposition != "resolved")
-            .map(|visit| match &visit.diagnostic {
-                Some(diagnostic) => {
-                    format!("{} ({}: {diagnostic})", visit.summon, visit.disposition)
+            .map(|visit| {
+                let mut rendered = match &visit.diagnostic {
+                    Some(diagnostic) => {
+                        format!("{} ({}: {diagnostic})", visit.summon, visit.disposition)
+                    }
+                    None => format!("{} ({})", visit.summon, visit.disposition),
+                };
+                // An ambiguous Publish is the one disposition whose meaning an
+                // operator cannot act on without being told what it implies:
+                // the destination moved, and nothing may replay it.
+                if visit.disposition == disposition_keyword(Disposition::PublishAmbiguous) {
+                    rendered.push_str(
+                        " [the destination may have changed; no automatic replay — route \
+                         diagnosis, Capture, notification, or review]",
+                    );
                 }
-                None => format!("{} ({})", visit.summon, visit.disposition),
+                rendered
             })
             .collect();
         format!(
@@ -324,6 +352,9 @@ struct EventFact {
     /// realization, payload-secret status, and weak-enforcement warning for
     /// this attempt are one `giwri why waking <id>` call away.
     waking: Option<giwri_core::WakingId>,
+    /// What a boundary Activation did at the mutable filesystem. Absent for
+    /// every ordinary Waking terminal and every skip.
+    boundary: Option<BoundaryProgress>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +364,16 @@ struct EventDetail {
     disposition: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waking: Option<String>,
+    /// How many destination paths a boundary Publish brought into existence.
+    /// Absent for every fact that is not a boundary terminal, so the lines the
+    /// stream already emitted are byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created: Option<usize>,
+    /// Whether the destination may now differ from both its prior state and
+    /// the complete intended state. Carried rather than derived, so a consumer
+    /// never has to know which disposition keyword means that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ambiguous: Option<bool>,
 }
 
 /// Writes one event line, whose failure is the caller's to report: the
@@ -344,6 +385,8 @@ fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), ExecError> {
         activation: fact.activation.to_string(),
         disposition: disposition_keyword(fact.disposition).to_owned(),
         waking: fact.waking.map(|waking| waking.to_string()),
+        created: fact.boundary.map(|progress| progress.created),
+        ambiguous: fact.boundary.map(|progress| progress.ambiguous),
     };
     let envelope = EventEnvelope::new(fact.kind, detail);
     let rendered = serde_json::to_string(&envelope).expect("an event envelope always serializes");
@@ -383,7 +426,7 @@ fn admit_graph_instance(
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
     warnings: &mut Vec<MachineWarning>,
-) -> Result<AdmissionCapture, GiwriError> {
+) -> Result<(AdmissionCapture, ProjectConfig), GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
             project_root.display().to_string(),
@@ -407,10 +450,28 @@ fn admit_graph_instance(
     )
     .map_err(|error| admission(error.to_string()))?;
 
-    Ok(AdmissionCapture {
-        observation: outcome.record().id(),
-        tree: outcome.tree(),
-    })
+    Ok((
+        AdmissionCapture {
+            observation: outcome.record().id(),
+            tree: outcome.tree(),
+        },
+        config,
+    ))
+}
+
+/// One boundary Capture Activation's completed observation, as the decider
+/// supplies it to a consumer.
+///
+/// This is a second producer map beside [`Engine::resolutions`] rather than a
+/// second kind of resolution: a boundary Activation mints no
+/// [`ActivationResolution`], because that record's `basis` names the Waking
+/// that produced the values and a boundary Activation has none. The recorded
+/// Capture observation *is* the fact that resolved the slot, and it is what
+/// dataflow routes by.
+#[derive(Debug, Clone, Copy)]
+struct BoundaryCapture {
+    observation: RecordId,
+    tree: ContentDigest,
 }
 
 /// Composes the settled dataflow, reuse, and Waking machinery into one
@@ -420,14 +481,74 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     executor: Executor<'engine, LocalObjectStore, DurableRecordRegistry, S>,
     continuation: ExecutionContinuationId,
     resolutions: BTreeMap<Name, ActivationResolution>,
+    /// What each completed boundary Capture Activation observed, by Summon.
+    captures: BTreeMap<Name, BoundaryCapture>,
     content: &'engine ContentStore<LocalObjectStore>,
     registry: &'engine DurableRecordRegistry,
+    /// The mutable project root every boundary crossing is anchored at.
+    ///
+    /// Holding it here is the executor-bound law of
+    /// `docs/boundary-summon-semantics.md` §5 in its strongest available form:
+    /// a boundary Summon's source and destination are project-relative
+    /// `CapturePattern`s, which cannot name anything outside this root, so a
+    /// boundary Activation is not merely *stamped* with an executor identity —
+    /// it has no expressible target other than the filesystem this engine
+    /// process is running on.
+    project_root: &'engine Path,
+    /// The project's `[capture]` grant, read once at admission. An explicit
+    /// Capture Summon refines it and can never widen it.
+    config: &'engine ProjectConfig,
+    /// The expansion tier a Publish reads its source bytes through. It sits
+    /// beneath the *source* project's engine-private root, never beneath a
+    /// destination.
+    cache: &'engine MaterializationCache,
+    /// The execution environment that physically performs every boundary
+    /// crossing of this run.
+    executor_instance: ExecutorInstanceId,
     /// The instance-initial project state, pinned once at admission.
     admission: AdmissionCapture,
     events: Option<&'ev mut dyn Write>,
     /// The live never-launched reason per Summon, kept for the operator
     /// report. See [`AwakenVisit::diagnostic`] — annotation, never authority.
     diagnostics: BTreeMap<Name, String>,
+    /// What each boundary Activation did at the mutable filesystem, kept for
+    /// the operator report. The recorded crossing is the authority; this is
+    /// what the run still held when it finished.
+    boundaries: BTreeMap<Name, BoundaryProgress>,
+}
+
+/// What one boundary Activation actually did at the mutable filesystem, for
+/// the operator-facing report and the `--events` stream.
+///
+/// `created` is a count rather than the paths themselves because the paths are
+/// already exact in the recorded `PublishAttempt`; what a stream consumer needs
+/// is the anchor and the magnitude. `ambiguous` is carried beside the
+/// disposition rather than derived from it, so a consumer never has to know
+/// which disposition keyword means "the destination may have moved".
+#[derive(Debug, Clone, Copy)]
+struct BoundaryProgress {
+    created: usize,
+    ambiguous: bool,
+}
+
+/// What one Activation's decision reached, and what stood behind it.
+#[derive(Debug)]
+struct Decided {
+    disposition: Disposition,
+    /// The Waking the Activation was attempted under — absent for an input
+    /// conflict, which is decided before any Waking exists, and for every
+    /// boundary Activation, which creates none at all.
+    waking: Option<giwri_core::WakingId>,
+    /// Present exactly when this was a boundary Activation.
+    boundary: Option<BoundaryProgress>,
+}
+
+/// One immutable value a declared slot reference resolved to.
+#[derive(Debug)]
+struct Supplied {
+    source: ValueSource,
+    provenance: RecordId,
+    value: ImmutableValue,
 }
 
 impl<S: Sandbox> Engine<'_, '_, S> {
@@ -447,30 +568,63 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .collect()
     }
 
-    /// Routes one declared input, refusing the three shapes this slice does
-    /// not resolve (`project.capture`, `evidence-from`, and `collection`
-    /// slots) before ever reaching a stored resolution.
-    ///
-    /// Every `.expect()` below asserts an invariant this module's own
-    /// composition already guarantees rather than something this input could
-    /// violate: [`traverse`] refuses any graph with a non-Summon producer
-    /// before `decide` is ever called, static graph validation already
-    /// proved every declared `from` reference names a real producer slot
-    /// compatible with the disposition that can activate it, this method's
-    /// own `Ok(Disposition::Resolved)` path is the only place a resolution is
-    /// inserted, and `resolution.value`/`ImmutableValue`/`PredecessorValue`/
-    /// `RoutedInput` are all fed values this method derived from that same
-    /// resolution one line above. None of these can actually fail for an
-    /// input this method reaches; each `.expect()` names which upstream
-    /// guarantee is standing behind it.
+    /// Routes one declared input, refusing the two shapes this slice does not
+    /// resolve (`evidence-from` and `collection` slots) before ever reaching a
+    /// stored value.
     fn route_one_input(
         &self,
         name: &Name,
         input: &giwri_definition::InputEntry,
     ) -> Result<RoutedInput, ExecError> {
-        let location = format!("ritual.summon.{name}");
+        if input.source.is_evidence() {
+            return Err(ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::UnsupportedEvidenceInput {
+                    producer: input.source.slot_ref().producer.as_str().to_owned(),
+                    consumer: name.as_str().to_owned(),
+                },
+            ));
+        }
 
         let reference = input.source.slot_ref();
+        let supplied = self.produced_value(name, reference)?;
+        let binding = giwri_definition::EdgeBinding {
+            slot: reference.slot.clone(),
+            source: supplied.source,
+            target: input.target.clone(),
+            access: input.access,
+        };
+        let supply = PredecessorValue::new(
+            supplied.source,
+            supplied.provenance,
+            reference.slot.clone(),
+            supplied.value,
+        )
+        .expect("each source class is paired here with the record family it resolves against");
+        Ok(RoutedInput::new(binding, supply)
+            .expect("the binding and its supply were built from the same source and slot"))
+    }
+
+    /// The immutable value one declared slot reference names, together with the
+    /// source class it carries and the recorded fact that made it
+    /// authoritative.
+    ///
+    /// This is the one place a `producer.slot` becomes a value, shared by an
+    /// ordinary input edge and by a Publish Summon's `from`. A Publish consumes
+    /// its source "through `from` on the ordinary resolved-value dataflow path"
+    /// (`docs/boundary-summon-semantics.md` §5), and this is that path rather
+    /// than a second reading of it.
+    ///
+    /// Every `.expect()` below asserts an invariant this module's own
+    /// composition already guarantees rather than something this reference
+    /// could violate: static graph validation already proved every declared
+    /// reference names a real producer slot compatible with the disposition
+    /// that can activate it, an activated edge is only ever routed on
+    /// `resolved`, and this decider records a producer's value the moment its
+    /// Activation reaches it. Each names which upstream guarantee stands
+    /// behind it.
+    fn produced_value(&self, consumer: &Name, reference: &SlotRef) -> Result<Supplied, ExecError> {
+        let location = format!("ritual.summon.{consumer}");
         let producer = &reference.producer;
         let slot = &reference.slot;
 
@@ -478,33 +632,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             // Static validation already proved the only reserved slot is the
             // one this instance pinned at admission, so there is no second
             // reserved value to distinguish here.
-            let binding = giwri_definition::EdgeBinding {
-                slot: slot.clone(),
-                source: giwri_definition::ValueSource::Capture,
-                target: input.target.clone(),
-                access: input.access,
-            };
-            let supply = PredecessorValue::new(
-                giwri_definition::ValueSource::Capture,
-                self.admission.observation,
-                slot.clone(),
-                ImmutableValue::tree(self.admission.tree)
+            return Ok(Supplied {
+                source: ValueSource::Capture,
+                provenance: self.admission.observation,
+                value: ImmutableValue::tree(self.admission.tree)
                     .expect("an admission Capture always preserves a tree"),
-            )
-            .expect(
-                "a Capture observation is the provenance family the Capture class resolves against",
-            );
-            return Ok(RoutedInput::new(binding, supply)
-                .expect("the binding and its supply were built from the same slot"));
-        }
-        if input.source.is_evidence() {
-            return Err(ExecError::new(
-                location,
-                ExecErrorKind::UnsupportedEvidenceInput {
-                    producer: producer.as_str().to_owned(),
-                    consumer: name.as_str().to_owned(),
-                },
-            ));
+            });
         }
 
         let producer_summon = self
@@ -513,6 +646,28 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .summons
             .get(producer)
             .expect("static validation already proved this producer is a declared Summon");
+
+        if producer_summon
+            .boundary()
+            .and_then(BoundarySummon::capture)
+            .is_some()
+        {
+            // A boundary Capture supplies its slot through the same
+            // `ValueSource::Capture` seam `derive_edges` already classifies its
+            // edge as, from the observation it recorded. No
+            // `ActivationResolution` exists to look up, and none is minted.
+            let observed = self.captures.get(producer).expect(
+                "a Capture edge is only ever routed on 'resolved', and this decider records the \
+                 observation the moment its Activation reaches it",
+            );
+            return Ok(Supplied {
+                source: ValueSource::Capture,
+                provenance: observed.observation,
+                value: ImmutableValue::tree(observed.tree)
+                    .expect("an engine-side Capture always preserves a tree"),
+            });
+        }
+
         let slot_kind = producer_summon
             .slots
             .get(slot)
@@ -546,21 +701,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
         .expect("slot observation already proved this digest's domain matches its declared kind");
 
-        let binding = giwri_definition::EdgeBinding {
-            slot: slot.clone(),
-            source: giwri_definition::ValueSource::Resolution,
-            target: input.target.clone(),
-            access: input.access,
-        };
-        let supply = PredecessorValue::new(
-            giwri_definition::ValueSource::Resolution,
-            resolution.id(),
-            slot.clone(),
+        Ok(Supplied {
+            source: ValueSource::Resolution,
+            provenance: resolution.id(),
             value,
-        )
-        .expect("the source and its provenance record kind are both fixed to Resolution here");
-        Ok(RoutedInput::new(binding, supply)
-            .expect("the binding and its supply were built from the same source and slot"))
+        })
     }
 
     fn view_spec(
@@ -595,14 +740,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         ViewSpec::new(scopes)
     }
 
-    /// The disposition this Activation reached, and the Waking it was
-    /// attempted under — absent for an input conflict, which is decided
-    /// before any Waking exists.
+    /// What this Activation reached, and what stood behind it.
     fn decide_inner(
         &mut self,
         name: &Name,
         activation: ActivationId,
-    ) -> Result<(Disposition, Option<giwri_core::WakingId>), ExecError> {
+    ) -> Result<Decided, ExecError> {
         // `traverse` builds its visitation order from this same graph's own
         // `summons()` (minus expansion templates), so every name it ever
         // hands `decide` already names a declared Summon.
@@ -612,6 +755,14 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .summons
             .get(name)
             .expect("traverse only ever decides a declared Summon of the same graph");
+
+        // Forked before input resolution and before any Runtime is consulted.
+        // A boundary Summon declares no inputs and no Runtime by authored law,
+        // so reaching either would be asking a question the graph forbade.
+        if let Some(boundary) = summon.boundary() {
+            let boundary = boundary.clone();
+            return self.decide_boundary(name, activation, &boundary);
+        }
 
         let routed = self.routed_inputs(name, summon)?;
         let resolution = resolve_inputs(self.content, activation, &routed)
@@ -635,7 +786,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 );
                 record_input_conflict(self.content, self.registry, &fact, &terminal)
                     .map_err(|error| map_input_conflict_error(name, &error))?;
-                return Ok((Disposition::InputConflicted, None));
+                return Ok(Decided {
+                    disposition: Disposition::InputConflicted,
+                    waking: None,
+                    boundary: None,
+                });
             }
         };
 
@@ -685,8 +840,218 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         if let Some(ActivationFate::Resolved(resolution)) = attempt.fate() {
             self.resolutions.insert(name.clone(), resolution.clone());
         }
-        Ok((disposition, Some(waking)))
+        Ok(Decided {
+            disposition,
+            waking: Some(waking),
+            boundary: None,
+        })
     }
+
+    /// Executes one engine-side boundary Activation: a mutable/immutable
+    /// filesystem crossing performed here, in this process, under the invoking
+    /// host credentials, with no Runtime, no sandbox, no Waking, no reuse
+    /// substitution, no timeout, and no retry.
+    ///
+    /// None of that machinery is reachable from here, and deliberately so:
+    /// `docs/boundary-summon-semantics.md` §§4–5 say a boundary Summon
+    /// executes with none of it, and the way to keep that true is for this
+    /// path not to exist beside a "just in case" branch into the Waking
+    /// executor.
+    fn decide_boundary(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+        boundary: &BoundarySummon,
+    ) -> Result<Decided, ExecError> {
+        let (disposition, progress) = match boundary {
+            BoundarySummon::Capture(capture) => self.cross_capture(name, activation, capture),
+            BoundarySummon::Publish(publish) => self.cross_publish(name, activation, publish),
+        };
+
+        // Every boundary disposition but a resolved Capture is recorded as an
+        // ordinary `TerminalDisposition`. A resolved Capture is not: its
+        // observation *is* the operation, so the recorded `CaptureRecord`
+        // caused by this Activation already says it completed, and a second
+        // fact saying the same thing would be a second thing to keep in
+        // agreement with it.
+        if !matches!(
+            (boundary, disposition),
+            (BoundarySummon::Capture(_), Disposition::Resolved)
+        ) {
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                activation,
+                disposition,
+            );
+            record_boundary_terminal(self.content, self.registry, &terminal).map_err(|error| {
+                ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::BoundaryTerminal(error.to_string()),
+                )
+            })?;
+        }
+
+        self.boundaries.insert(name.clone(), progress);
+        Ok(Decided {
+            disposition,
+            waking: None,
+            boundary: Some(progress),
+        })
+    }
+
+    /// Performs one explicit Capture Summon's observation.
+    ///
+    /// A fresh observation every Activation, because observing current mutable
+    /// state is the operation's whole purpose; the instance-initial state is
+    /// what `project.capture` is for. The selection refines the project grant
+    /// and is refused at the located seam before the filesystem is touched if
+    /// it would widen it.
+    fn cross_capture(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+        capture: &CaptureSummon,
+    ) -> (Disposition, BoundaryProgress) {
+        let none = BoundaryProgress {
+            created: 0,
+            ambiguous: false,
+        };
+        let failed = |engine: &mut Self, reason: String| {
+            engine.diagnostics.insert(name.clone(), reason);
+            (Disposition::ExecutionFailed, none)
+        };
+
+        // §4: the Summon produces exactly one immutable slot "matching the
+        // captured source kind". An engine-side Capture observes a subtree and
+        // therefore always produces a tree, so a `file` slot names a value this
+        // crossing cannot truthfully produce.
+        let declared = self
+            .graph
+            .ritual()
+            .summons
+            .get(name)
+            .expect("traverse only ever decides a declared Summon of the same graph")
+            .slots
+            .values()
+            .next()
+            .map(|slot| slot.kind)
+            .expect("a Capture Summon declares exactly one slot");
+        if declared != SlotKind::Tree {
+            return failed(
+                self,
+                format!(
+                    "the Capture of '{}' observes a subtree and produces a tree, which does not \
+                     match the declared '{declared}' slot",
+                    capture.source.to_authored()
+                ),
+            );
+        }
+
+        let authority = crate::provenance::boundary_authority(
+            self.continuation,
+            activation,
+            self.executor_instance,
+        );
+        match giwri_exec::capture_within(
+            self.project_root,
+            self.config,
+            capture,
+            authority,
+            self.content,
+            self.registry,
+        ) {
+            Ok(outcome) => {
+                self.captures.insert(
+                    name.clone(),
+                    BoundaryCapture {
+                        observation: outcome.record().id(),
+                        tree: outcome.tree(),
+                    },
+                );
+                (Disposition::Resolved, none)
+            }
+            Err(failure) => failed(self, failure.to_string()),
+        }
+    }
+
+    /// Performs one Publish Summon's safe, create-only application of an
+    /// immutable value to the mutable project destination.
+    fn cross_publish(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+        publish: &PublishSummon,
+    ) -> (Disposition, BoundaryProgress) {
+        let none = BoundaryProgress {
+            created: 0,
+            ambiguous: false,
+        };
+        // The one shape `produced_value` refuses is a collection slot, and
+        // graph validation already refuses one at `publish.from` — a Publish
+        // consumes exactly one file or tree value — so there is no second
+        // refusal for this crossing to report.
+        let source = self
+            .produced_value(name, &publish.from)
+            .expect("static validation already proved a Publish's `from` is not a collection")
+            .value;
+
+        let destination = self.project_root.join(publish.destination.path().as_str());
+        let authority = crate::provenance::boundary_authority(
+            self.continuation,
+            activation,
+            self.executor_instance,
+        );
+        let applied = if matches!(source.kind(), giwri_core::TreeEntryKind::Directory) {
+            giwri_exec::publish_safe(
+                &source.content(),
+                &destination,
+                authority,
+                self.content,
+                self.cache,
+                self.registry,
+            )
+        } else {
+            giwri_exec::publish_safe_file(
+                source.content(),
+                &destination,
+                authority,
+                self.content,
+                self.registry,
+            )
+        };
+
+        match applied {
+            Ok(outcome) => {
+                let disposition = safe_publish_disposition(outcome.outcome());
+                if disposition != Disposition::Resolved {
+                    self.diagnostics
+                        .insert(name.clone(), outcome.outcome().to_string());
+                }
+                (
+                    disposition,
+                    BoundaryProgress {
+                        created: outcome.outcome().created().len(),
+                        ambiguous: disposition == Disposition::PublishAmbiguous,
+                    },
+                )
+            }
+            // Every `PublishFailure` is established before the destination is
+            // touched — an unproducible source, a source of the wrong kind, an
+            // uninspectable destination, or a record path that could not
+            // preserve the attempt. §6: `execution_failed` is exactly the
+            // disposition for a failure with no uncertain external mutation.
+            Err(failure) => {
+                self.diagnostics
+                    .insert(name.clone(), publish_failure_reason(&failure));
+                (Disposition::ExecutionFailed, none)
+            }
+        }
+    }
+}
+
+/// The operator-facing reason one Publish never reached an outcome.
+fn publish_failure_reason(failure: &PublishFailure) -> String {
+    format!("the Publish did not reach the destination: {failure}")
 }
 
 impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
@@ -697,20 +1062,29 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         summon: &Name,
         activation: ActivationId,
     ) -> Result<Disposition, Self::Error> {
-        let (disposition, waking) = self.decide_inner(summon, activation)?;
+        let decided = self.decide_inner(summon, activation)?;
         if let Some(out) = self.events.as_deref_mut() {
             write_event(
                 out,
                 &EventFact {
-                    kind: "waking_terminal",
+                    // A boundary Activation reports under its own kind because
+                    // it is not a Waking terminal: there is no attempt behind
+                    // it, and a consumer that read it as one would be told an
+                    // attempt id was merely absent rather than impossible.
+                    kind: if decided.boundary.is_some() {
+                        "boundary_terminal"
+                    } else {
+                        "waking_terminal"
+                    },
                     summon: summon.as_str().to_owned(),
                     activation,
-                    disposition,
-                    waking,
+                    disposition: decided.disposition,
+                    waking: decided.waking,
+                    boundary: decided.boundary,
                 },
             )?;
         }
-        Ok(disposition)
+        Ok(decided.disposition)
     }
 
     fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
@@ -723,6 +1097,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     activation,
                     disposition: Disposition::Skipped,
                     waking: None,
+                    boundary: None,
                 },
             )?;
         }
@@ -1002,25 +1377,38 @@ fn run_observed(
     // Admission precedes the traversal that decides any order at all, so the
     // pinned project state cannot depend on which entry, branch, or consumer
     // happened to reach it first.
-    let admission = admit_graph_instance(project_root, content.as_ref(), &registry, warnings)?;
+    let (admission, config) =
+        admit_graph_instance(project_root, content.as_ref(), &registry, warnings)?;
 
     let mut engine = Engine {
         graph: &loaded.graph,
         executor,
         continuation: ExecutionContinuationId::generate(),
         resolutions: BTreeMap::new(),
+        captures: BTreeMap::new(),
         content: content.as_ref(),
         registry: &registry,
+        project_root,
+        config: &config,
+        cache: &cache,
+        executor_instance,
         admission,
         events: events_out,
         diagnostics: BTreeMap::new(),
+        boundaries: BTreeMap::new(),
     };
 
     let traversal =
         traverse(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
 
     let entries = effective_entries(&loaded.graph, &selected);
-    let rendered_payload = payload(&entries, sandbox_kind, &traversal, &engine.diagnostics);
+    let rendered_payload = payload(
+        &entries,
+        sandbox_kind,
+        &traversal,
+        &engine.diagnostics,
+        &engine.boundaries,
+    );
     let sound = is_sound(&rendered_payload);
     // The completed path, stated rather than implied. Every early return above
     // removes the same directory through the same guard.
@@ -1084,13 +1472,13 @@ mod tests {
     /// the Waking already exists — are told apart in a test: the Waking's
     /// own admission is one registry transaction, and the terminal group's is
     /// the next.
-    struct StopAtNthTransaction {
+    pub(super) struct StopAtNthTransaction {
         point: RegistryFailPoint,
         remaining: AtomicU32,
     }
 
     impl StopAtNthTransaction {
-        fn new(point: RegistryFailPoint, n: u32) -> Self {
+        pub(super) fn new(point: RegistryFailPoint, n: u32) -> Self {
             Self {
                 point,
                 remaining: AtomicU32::new(n),
@@ -1141,10 +1529,10 @@ mod tests {
     /// when it fails to. The disposal is `giwri_exec::discard_tree`, the same
     /// primitive the engine discards a view with: write authority is restored
     /// first so read scopes cannot refuse their own disposal.
-    struct Project(TempDir);
+    pub(super) struct Project(TempDir);
 
     impl Project {
-        fn path(&self) -> &Path {
+        pub(super) fn path(&self) -> &Path {
             self.0.path()
         }
     }
@@ -1160,7 +1548,7 @@ mod tests {
     /// An initialized project: the `giwri.toml` every real project root
     /// carries, because admission Capture reads the `[capture]` envelope from
     /// it before any entry runs.
-    fn project() -> Project {
+    pub(super) fn project() -> Project {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
@@ -1170,7 +1558,7 @@ mod tests {
         Project(directory)
     }
 
-    fn write_ritual(project: &Path, text: &str) -> std::path::PathBuf {
+    pub(super) fn write_ritual(project: &Path, text: &str) -> std::path::PathBuf {
         let path = project.join("r.toml");
         fs::write(&path, text).unwrap();
         path
@@ -3413,5 +3801,643 @@ mod tests {
             assert_eq!(value["detail"]["summon"], visit.summon);
             assert_eq!(value["detail"]["disposition"], visit.disposition);
         }
+    }
+}
+
+/// The engine-side boundary crossings: an explicit Capture Summon that observes
+/// mutable project state at a causal point, and a safe Publish Summon that
+/// applies an immutable value to a mutable project destination. Both execute
+/// here, in this process, with no Waking anywhere.
+#[cfg(test)]
+mod boundary_tests {
+    use super::tests::*;
+    use super::*;
+    use giwri_core::{InvocationCause, RecordKind};
+    use giwri_exec::{CaptureRecord, PublishAttempt, recorded_family};
+    use giwri_store::{
+        DurabilityObservation, DurableRecordRegistry, RecordRegistry, RegistryFailPoint,
+    };
+    use std::fs;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    /// A Capture Summon that observes a subtree and hands it to a command.
+    const CAPTURES: &str = concat!(
+        "giwri_schema = \"0.3.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"ci\"\nentries = [\"observe\"]\n\n",
+        "[ritual.summon.observe]\n",
+        "capture = { source = \"incoming/\" }\n",
+        "slots.snapshot = { kind = \"tree\" }\n",
+        "policy.resolved = [\"report\"]\n\n",
+        "[ritual.summon.report]\n",
+        "command = [\"sh\", \"-c\", \"cat in/note.txt > out/report.txt\"]\n",
+        "input = [{ from = \"observe.snapshot\", target = \"/in/\", access = \"read\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.report = { path = \"/out/report.txt\", kind = \"file\" }\n",
+    );
+
+    /// The same shape with a `file` slot, which an engine-side Capture of a
+    /// subtree cannot truthfully produce.
+    const CAPTURES_A_FILE: &str = concat!(
+        "giwri_schema = \"0.3.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"ci\"\nentries = [\"observe\"]\n\n",
+        "[ritual.summon.observe]\n",
+        "capture = { source = \"incoming/\" }\n",
+        "slots.snapshot = { kind = \"file\" }\n",
+    );
+
+    /// A build whose artifacts are published to a project destination, with a
+    /// successor routed from each disposition the crossing can reach.
+    fn publishes(destination: &str) -> String {
+        format!(
+            concat!(
+                "giwri_schema = \"0.3.0\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"ci\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\n",
+                "command = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
+                "binding = [{{ kind = \"create\", path = \"/dist/\" }}]\n",
+                "slots.artifacts = {{ path = \"/dist/\", kind = \"tree\" }}\n",
+                "policy.resolved = [\"release\"]\n\n",
+                "[ritual.summon.release]\n",
+                "publish = {{ from = \"build.artifacts\", destination = \"{destination}\" }}\n",
+                "policy.resolved = [\"announce\"]\n",
+                "policy.execution_failed = [\"diagnose\"]\n",
+                "policy.publish_ambiguous = [\"diagnose\"]\n\n",
+                "[ritual.summon.announce]\ncommand = [\"true\"]\n\n",
+                "[ritual.summon.diagnose]\ncommand = [\"true\"]\n",
+            ),
+            destination = destination
+        )
+    }
+
+    fn awaken(project: &Project, text: &str) -> (AwakenPayload, bool) {
+        let path = write_ritual(project.path(), text);
+        run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+            .expect("the engine infrastructure answers")
+    }
+
+    fn disposition_of<'a>(payload: &'a AwakenPayload, summon: &str) -> &'a str {
+        payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == summon)
+            .map_or("<never visited>", |visit| visit.disposition.as_str())
+    }
+
+    /// Every record of one family this project recorded, read back through the
+    /// decoder that sits beside its encoder.
+    fn recorded<T>(
+        project: &Path,
+        kind: RecordKind,
+        decode: impl Fn(&[u8]) -> Result<T, giwri_exec::RecordDecodeError>,
+    ) -> Vec<T> {
+        let (content, index) =
+            open_content_substrate(project, &DurabilityObservation::unobserved())
+                .expect("the substrate opens");
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            content.clone(),
+            DurabilityObservation::unobserved(),
+            index.as_ref(),
+        );
+        recorded_family(content.as_ref(), &registry, kind, decode).expect("the family reads")
+    }
+
+    /// The Activation a boundary-caused record names, and the continuation it
+    /// ran under.
+    fn caused_by(authority: &giwri_core::AuthorityContext) -> Option<(String, String)> {
+        match authority.invocation() {
+            InvocationCause::Boundary {
+                continuation,
+                activation,
+            } => Some((continuation.to_string(), activation.to_string())),
+            InvocationCause::Direct { .. } | InvocationCause::Workflow { .. } => None,
+        }
+    }
+
+    fn incoming(project: &Project, bytes: &[u8]) {
+        let directory = project.path().join("incoming");
+        if !directory.exists() {
+            fs::create_dir(&directory).expect("the fixture directory");
+        }
+        fs::write(directory.join("note.txt"), bytes).expect("the fixture is written");
+    }
+
+    /// §4: a Capture Summon performs a fresh observation for every Activation,
+    /// because observing current mutable state is the operation's purpose. Two
+    /// Activations over a mutated project are two distinct observations of two
+    /// distinct trees; over an unmutated one they are two distinct observations
+    /// that converge on one content identity.
+    #[test]
+    fn each_capture_activation_observes_the_project_as_it_stands_now() {
+        let project = project();
+        incoming(&project, b"first\n");
+        let (first, sound) = awaken(&project, CAPTURES);
+        assert!(sound, "{first:?}");
+        assert_eq!(disposition_of(&first, "observe"), "resolved");
+        assert_eq!(disposition_of(&first, "report"), "resolved");
+
+        incoming(&project, b"second\n");
+        let (second, sound) = awaken(&project, CAPTURES);
+        assert!(sound, "{second:?}");
+
+        let boundary: Vec<CaptureRecord> =
+            recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+                .into_iter()
+                .filter(|record| caused_by(record.authority()).is_some())
+                .collect();
+        assert_eq!(boundary.len(), 2, "one fresh observation per Activation");
+        assert_ne!(
+            boundary[0].tree(),
+            boundary[1].tree(),
+            "the mutated project was observed as it stood, twice"
+        );
+        assert_ne!(
+            boundary[0].observation(),
+            boundary[1].observation(),
+            "and each observation is its own historical fact"
+        );
+
+        // Unchanged bytes converge on one content identity while staying two
+        // observations: an observation is not its content.
+        let (third, _) = awaken(&project, CAPTURES);
+        assert_eq!(disposition_of(&third, "observe"), "resolved");
+        let converged: Vec<CaptureRecord> =
+            recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+                .into_iter()
+                .filter(|record| caused_by(record.authority()).is_some())
+                .collect();
+        assert_eq!(converged.len(), 3);
+        assert_eq!(converged[1].tree(), converged[2].tree());
+        assert_ne!(converged[1].observation(), converged[2].observation());
+    }
+
+    /// §8: the observation records the boundary Activation as its immediate
+    /// cause and the executor that physically performed it — never a Waking,
+    /// which no boundary Activation has.
+    #[test]
+    fn a_boundary_capture_records_its_activation_and_executor() {
+        let project = project();
+        incoming(&project, b"note\n");
+        let (payload, sound) = awaken(&project, CAPTURES);
+        assert!(sound, "{payload:?}");
+
+        let records = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode);
+        let admission: Vec<&CaptureRecord> = records
+            .iter()
+            .filter(|record| caused_by(record.authority()).is_none())
+            .collect();
+        assert_eq!(admission.len(), 1, "the admission Capture stays direct");
+        assert!(admission[0].authority().executor().is_none());
+
+        let boundary: Vec<&CaptureRecord> = records
+            .iter()
+            .filter(|record| caused_by(record.authority()).is_some())
+            .collect();
+        assert_eq!(boundary.len(), 1);
+        let (continuation, activation) =
+            caused_by(boundary[0].authority()).expect("a boundary cause");
+        assert!(!continuation.is_empty() && !activation.is_empty());
+        assert!(
+            boundary[0].authority().executor().is_some(),
+            "the executor that performed the crossing is recorded"
+        );
+
+        // No Waking exists for a boundary Activation, and none was created.
+        assert!(
+            !render_summary(&payload).contains("not resolved"),
+            "{payload:?}"
+        );
+    }
+
+    /// §3: a selection may only ever refine the project grant. A widening
+    /// `source` is refused at the located seam before the filesystem is
+    /// touched at all, and the Activation terminalizes `execution_failed`.
+    #[test]
+    fn a_widening_capture_selection_is_refused_before_anything_is_observed() {
+        let project = project();
+        fs::write(
+            project.path().join("giwri.toml"),
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
+        )
+        .expect("the fixture configuration is written");
+        fs::create_dir(project.path().join("allowed")).expect("the fixture directory");
+        fs::write(project.path().join("allowed/kept.txt"), b"kept\n").expect("written");
+        // The widening source is never even read, so it need not exist.
+
+        let (payload, sound) = awaken(
+            &project,
+            &CAPTURES.replace("source = \"incoming/\"", "source = \"elsewhere/\""),
+        );
+        assert!(!sound, "{payload:?}");
+        assert_eq!(disposition_of(&payload, "observe"), "execution_failed");
+        assert_eq!(
+            disposition_of(&payload, "report"),
+            "skipped",
+            "a Capture that did not resolve routes no value to its successor"
+        );
+        assert!(
+            !project.path().join("elsewhere").exists(),
+            "the refused selection touched no filesystem"
+        );
+
+        let boundary = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+            .into_iter()
+            .filter(|record| caused_by(record.authority()).is_some())
+            .count();
+        assert_eq!(boundary, 0, "a refused Capture recorded no observation");
+    }
+
+    /// §4: the Summon produces one slot "matching the captured source kind".
+    /// An engine-side Capture observes a subtree and produces a tree, so a
+    /// `file` slot names a value the crossing cannot truthfully produce.
+    #[test]
+    fn a_capture_slot_that_does_not_match_the_observed_kind_fails_the_activation() {
+        let project = project();
+        incoming(&project, b"note\n");
+        let (payload, sound) = awaken(&project, CAPTURES_A_FILE);
+        assert!(!sound, "{payload:?}");
+        assert_eq!(disposition_of(&payload, "observe"), "execution_failed");
+        let visit = payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "observe")
+            .expect("the Activation was visited");
+        assert!(
+            visit
+                .diagnostic
+                .as_ref()
+                .is_some_and(|reason| reason.contains("does not match the declared 'file' slot")),
+            "{visit:?}"
+        );
+    }
+
+    /// A `source` naming a regular file, or a symbolic link, is refused by
+    /// name rather than dying on a bare errno or resolving through the link.
+    ///
+    /// The authored surface accepts both spellings — a `CapturePattern` is a
+    /// path scope, and refinement is lexical — so the refusal has to happen
+    /// where the filesystem is actually consulted. It happens at the descent
+    /// itself, under `O_DIRECTORY|O_NOFOLLOW`, so there is no window between
+    /// deciding and acting.
+    #[test]
+    fn a_capture_source_that_is_not_a_directory_is_refused_by_name() {
+        // A regular file at the source.
+        let file = project();
+        fs::write(file.path().join("incoming"), b"not a directory\n").expect("the fixture file");
+        refuses_the_source(&file, "a regular file");
+
+        // A symbolic link at the source, aimed at a perfectly ordinary
+        // directory: it is refused for being a link, not for where it points.
+        let link = project();
+        fs::create_dir(link.path().join("real")).expect("the fixture directory");
+        fs::write(link.path().join("real/note.txt"), b"note\n").expect("written");
+        std::os::unix::fs::symlink("real", link.path().join("incoming")).expect("the fixture link");
+        refuses_the_source(&link, "a symbolic link to a directory");
+    }
+
+    /// Awakens `CAPTURES` over `project` and asserts the Capture Activation
+    /// refused its source by name, observing nothing.
+    fn refuses_the_source(project: &Project, what: &str) {
+        let (payload, sound) = awaken(project, CAPTURES);
+        assert!(!sound, "{what}: {payload:?}");
+        assert_eq!(
+            disposition_of(&payload, "observe"),
+            "execution_failed",
+            "{what}"
+        );
+        let visit = payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "observe")
+            .expect("the Activation was visited");
+        assert!(
+            visit.diagnostic.as_ref().is_some_and(
+                |reason| reason.contains("is not a directory a Capture source may descend")
+            ),
+            "{what}: {visit:?}"
+        );
+
+        let boundary = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+            .into_iter()
+            .filter(|record| caused_by(record.authority()).is_some())
+            .count();
+        assert_eq!(boundary, 0, "{what}: nothing was observed");
+    }
+
+    /// §5: an absent destination is created safely, the attempt is recorded
+    /// with the boundary Activation as its cause, and the Publish's terminal
+    /// disposition routes ordinary control successors.
+    #[test]
+    fn a_publish_to_an_absent_destination_resolves_and_routes_its_successor() {
+        let project = project();
+        let (payload, sound) = awaken(&project, &publishes("released/"));
+        assert!(sound, "{payload:?}");
+        assert_eq!(disposition_of(&payload, "release"), "resolved");
+        assert_eq!(disposition_of(&payload, "announce"), "resolved");
+        assert_eq!(disposition_of(&payload, "diagnose"), "skipped");
+        assert_eq!(
+            fs::read(project.path().join("released/out.txt")).expect("published"),
+            b"hi\n"
+        );
+
+        let attempts = recorded(
+            project.path(),
+            RecordKind::PublishAttempt,
+            PublishAttempt::decode,
+        );
+        assert_eq!(attempts.len(), 1);
+        assert!(caused_by(attempts[0].authority()).is_some());
+        assert!(attempts[0].authority().executor().is_some());
+        assert_eq!(attempts[0].outcome().keyword(), "created");
+    }
+
+    /// §6: a collision established before any mutation is `execution_failed`
+    /// with the destination unchanged — never `publish_ambiguous`, which
+    /// claims uncertainty that does not exist here.
+    #[test]
+    fn an_established_collision_fails_the_activation_and_leaves_the_destination_alone() {
+        let project = project();
+        fs::create_dir(project.path().join("released")).expect("the fixture directory");
+        fs::write(project.path().join("released/out.txt"), b"mine\n").expect("written");
+
+        let (payload, sound) = awaken(&project, &publishes("released/"));
+        assert!(!sound, "{payload:?}");
+        assert_eq!(disposition_of(&payload, "release"), "execution_failed");
+        assert_eq!(disposition_of(&payload, "diagnose"), "resolved");
+        assert_eq!(disposition_of(&payload, "announce"), "skipped");
+        assert_eq!(
+            fs::read(project.path().join("released/out.txt")).expect("still there"),
+            b"mine\n",
+            "the destination is exactly as its owner left it"
+        );
+
+        let attempts = recorded(
+            project.path(),
+            RecordKind::PublishAttempt,
+            PublishAttempt::decode,
+        );
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].outcome().keyword(), "refused_collision");
+        assert!(attempts[0].outcome().created().is_empty());
+    }
+
+    /// §6 and invariants 20–22: an attempt refused after creation had begun is
+    /// `publish_ambiguous`. Its progress is retained, its successors route, and
+    /// no second Publish follows automatically — the graph layer refuses to
+    /// author one at all.
+    #[test]
+    fn a_publish_stopped_mid_creation_is_ambiguous_and_keeps_its_progress() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = project();
+        let sealed = project.path().join("released");
+        fs::create_dir(&sealed).expect("the fixture directory");
+        // The pre-flight finds the destination free beneath a directory it
+        // cannot write into, so the very first creation is refused after the
+        // attempt has already begun.
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).expect("sealed");
+
+        let (payload, sound) = awaken(&project, &publishes("released/inner/"));
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+
+        assert!(!sound, "{payload:?}");
+        assert_eq!(disposition_of(&payload, "release"), "publish_ambiguous");
+        assert_eq!(
+            disposition_of(&payload, "diagnose"),
+            "resolved",
+            "diagnosis, notification and review are ordinary successors"
+        );
+
+        let attempts = recorded(
+            project.path(),
+            RecordKind::PublishAttempt,
+            PublishAttempt::decode,
+        );
+        assert_eq!(attempts.len(), 1, "and no second Publish was attempted");
+        assert_eq!(attempts[0].outcome().keyword(), "partial");
+        assert!(attempts[0].outcome().refusal().is_some());
+    }
+
+    /// A Publish that never reached its destination at all — a bare-file
+    /// source publishes exactly one file and synthesizes no parent — is
+    /// `execution_failed`: the failure is established with no external
+    /// mutation whatsoever, which is precisely the line §6 draws.
+    #[test]
+    fn a_publish_that_never_reached_its_destination_is_a_plain_failure() {
+        let project = project();
+        let ritual = concat!(
+            "giwri_schema = \"0.3.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"ci\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\n",
+            "command = [\"sh\", \"-c\", \"echo hi > out/one.txt\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.only = { path = \"/out/one.txt\", kind = \"file\" }\n",
+            "policy.resolved = [\"release\"]\n\n",
+            "[ritual.summon.release]\n",
+            "publish = { from = \"build.only\", destination = \"absent/one.txt\" }\n",
+        );
+        let (payload, sound) = awaken(&project, ritual);
+        assert!(!sound, "{payload:?}");
+        assert_eq!(disposition_of(&payload, "release"), "execution_failed");
+        let visit = payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "release")
+            .expect("the Publish was visited");
+        assert!(
+            visit
+                .diagnostic
+                .as_ref()
+                .is_some_and(|reason| reason.contains("did not reach the destination")),
+            "{visit:?}"
+        );
+        assert_eq!(
+            visit.created,
+            Some(0),
+            "a crossing that reached nothing created nothing"
+        );
+        assert!(!project.path().join("absent").exists());
+    }
+
+    /// The record path failing is not the disposition failing. A boundary
+    /// Activation whose terminal disposition cannot be made durable is an
+    /// engine fault, located at the Summon and coded for a machine.
+    #[test]
+    fn a_boundary_terminal_that_cannot_be_recorded_fails_the_invocation() {
+        let project = project();
+        let path = write_ritual(project.path(), &publishes("released/"));
+        let workspace = TempDir::new().expect("a temporary workspace");
+
+        // Two Wakings run before the Publish (`build`), each with its own
+        // admissions; the terminal group of the boundary Activation is the
+        // last registry transaction this run performs.
+        let mut reached = None;
+        for nth in 1..40 {
+            let recorder = Arc::new(StopAtNthTransaction::new(
+                RegistryFailPoint::BeforeFinalizationBarrier,
+                nth,
+            ));
+            let attempt = run_observed(
+                project.path(),
+                &path,
+                &[],
+                true,
+                &[],
+                None,
+                DurabilityObservation::by(recorder),
+                workspace.path(),
+                &mut Vec::new(),
+            );
+            if let Err(error) = attempt
+                && crate::error_code::code(&error) == "boundary_terminal_unrecorded"
+            {
+                reached = Some(error);
+                break;
+            }
+        }
+        let error = reached.expect("an interruption reached the boundary terminal group");
+        assert!(
+            error.to_string().contains("could not be recorded"),
+            "{error}"
+        );
+    }
+
+    /// The `--events` stream reports a boundary Activation under its own kind,
+    /// with no Waking id and with the destination progress a consumer needs.
+    /// Ordinary Waking terminals keep exactly the fields they already had.
+    #[test]
+    fn a_boundary_activation_reports_its_own_event_kind() {
+        let project = project();
+        let path = write_ritual(project.path(), &publishes("released/"));
+        let mut buffer = Vec::new();
+        let (payload, sound) = run(
+            project.path(),
+            &path,
+            &[],
+            true,
+            &[],
+            Some(&mut buffer),
+            &mut Vec::new(),
+        )
+        .expect("the engine answers");
+        assert!(sound, "{payload:?}");
+
+        let lines: Vec<serde_json::Value> = String::from_utf8(buffer)
+            .expect("UTF-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("one event per line"))
+            .collect();
+        let release = lines
+            .iter()
+            .find(|line| line["detail"]["summon"] == "release")
+            .expect("the Publish reported");
+        assert_eq!(release["kind"], "boundary_terminal");
+        assert_eq!(release["detail"]["disposition"], "resolved");
+        assert_eq!(release["detail"]["created"], 2);
+        assert_eq!(release["detail"]["ambiguous"], false);
+        assert!(release["detail"].get("waking").is_none());
+
+        let build = lines
+            .iter()
+            .find(|line| line["detail"]["summon"] == "build")
+            .expect("the command reported");
+        assert_eq!(build["kind"], "waking_terminal");
+        assert!(build["detail"].get("created").is_none());
+        assert!(build["detail"].get("ambiguous").is_none());
+    }
+
+    /// The operator report distinguishes a boundary crossing from ordinary
+    /// work: it carries the destination paths the crossing created, and an
+    /// ambiguous Publish's summary says what the disposition actually means
+    /// for the destination.
+    #[test]
+    fn the_report_renders_what_a_boundary_activation_did() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let project = project();
+        let (resolved, _) = awaken(&project, &publishes("released/"));
+        let release = resolved
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "release")
+            .expect("the Publish was visited");
+        assert_eq!(
+            release.created,
+            Some(2),
+            "the crossing reports what it brought into existence"
+        );
+        let build = resolved
+            .visits
+            .iter()
+            .find(|visit| visit.summon == "build")
+            .expect("the command was visited");
+        assert_eq!(
+            build.created, None,
+            "ordinary work creates nothing outside its own private view"
+        );
+        assert!(render_summary(&resolved).starts_with("awakened: 3/3"));
+
+        let unstable = super::tests::project();
+        let sealed = unstable.path().join("released");
+        fs::create_dir(&sealed).expect("the fixture directory");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).expect("sealed");
+        let (ambiguous, _) = awaken(&unstable, &publishes("released/inner/"));
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
+
+        assert_eq!(disposition_of(&ambiguous, "release"), "publish_ambiguous");
+        let summary = render_summary(&ambiguous);
+        assert!(summary.contains("publish_ambiguous"), "{summary}");
+        assert!(summary.contains("no automatic replay"), "{summary}");
+        assert!(
+            summary.contains("route diagnosis, Capture, notification, or review"),
+            "{summary}"
+        );
+    }
+
+    /// A boundary Activation mints no `ActivationResolution` — its `basis`
+    /// names a Waking, and there is none — and creates no Waking of any kind.
+    #[test]
+    fn a_boundary_activation_creates_no_waking_and_no_activation_resolution() {
+        let project = project();
+        incoming(&project, b"note\n");
+        let capture_only = CAPTURES
+            .replace("policy.resolved = [\"report\"]\n", "")
+            .split("[ritual.summon.report]")
+            .next()
+            .expect("the Capture half")
+            .to_owned();
+        let (payload, sound) = awaken(&project, &capture_only);
+        assert!(sound, "{payload:?}");
+        assert_eq!(payload.visits.len(), 1);
+
+        let (content, index) =
+            open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+                .expect("the substrate opens");
+        let registry = DurableRecordRegistry::observed_by_with_content_index(
+            content.clone(),
+            DurabilityObservation::unobserved(),
+            index.as_ref(),
+        );
+        for absent in [
+            RecordKind::Waking,
+            RecordKind::WakingResult,
+            RecordKind::ActivationResolution,
+        ] {
+            assert!(
+                registry.enumerate(Some(absent)).expect("reads").is_empty(),
+                "a boundary Activation records no {absent}"
+            );
+        }
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::TerminalDisposition))
+                .expect("reads")
+                .is_empty(),
+            "a resolved boundary Capture's observation is its own resolution fact"
+        );
     }
 }

@@ -528,10 +528,20 @@ fn declares_slot(declared: bool, reference: &SlotRef) -> Result<(), GraphErrorKi
 /// Resolves every expansion site's template and collection reference.
 fn resolve_expansions(ritual: &Ritual) -> Result<(), GraphError> {
     for (name, expansion) in &ritual.expansions {
-        if !ritual.summons.contains_key(&expansion.template) {
+        let Some(template) = ritual.summons.get(&expansion.template) else {
             return Err(GraphError::new(
                 format!("ritual.expansion.{name}.template"),
                 GraphErrorKind::TemplateIsNotASummon(expansion.template.clone()),
+            ));
+        };
+        // A boundary Summon is refused as a template here rather than being
+        // expanded into member Activations the frozen population encoding
+        // cannot describe. Nothing motivates population-shaped boundary work,
+        // and admitting it would move bytes in a record family that is frozen.
+        if template.boundary().is_some() {
+            return Err(GraphError::new(
+                format!("ritual.expansion.{name}.template"),
+                GraphErrorKind::TemplateIsABoundarySummon(expansion.template.clone()),
             ));
         }
 
@@ -1839,6 +1849,31 @@ mod tests {
                  key = \"id\"\nitem = {{ target = \"/item.json\", access = \"read\" }}\n"
             )
         };
+
+        // A boundary Summon is a template nothing can expand: the frozen
+        // population encoding describes a member attempt, and a Capture or
+        // Publish Activation has none.
+        for boundary in [
+            concat!(
+                "[ritual.summon.snapshot]\n",
+                "capture = { source = \"incoming/\" }\n",
+                "slots.tree = { kind = \"tree\" }\n",
+            ),
+            concat!(
+                "[ritual.summon.snapshot]\n",
+                "publish = { from = \"run.result\", destination = \"dist/\" }\n",
+            ),
+        ] {
+            let refused = error(&format!(
+                "{}{boundary}",
+                site("template = \"snapshot\"\ncollection = \"list.items\"\n")
+            ));
+            assert_eq!(refused.location(), "ritual.expansion.runs.template");
+            assert_eq!(
+                refused.kind(),
+                &GraphErrorKind::TemplateIsABoundarySummon(name("snapshot"))
+            );
+        }
 
         let unknown = error(&site(
             "template = \"absent\"\ncollection = \"list.items\"\n",
