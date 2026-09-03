@@ -466,13 +466,10 @@ fn payload_starts_as_the_fixed_non_root_identity_without_construction_capabiliti
         "CapEff=0000000000000000",
         "CapInh=0000000000000000",
         "CapAmb=0000000000000000",
+        "CapBnd=0000000000000000",
     ] {
         assert!(said.contains(capability), "missing {capability}: {said}");
     }
-    assert!(
-        said.contains("CapBnd="),
-        "the bounding set is observed separately: {said}"
-    );
     assert!(
         said.contains("owner-only"),
         "the 0700/0600 secret remains owner-readable: {said}"

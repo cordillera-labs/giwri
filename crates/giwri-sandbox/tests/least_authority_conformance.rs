@@ -569,16 +569,13 @@ fn a_projected_payload_runs_as_the_fixed_non_root_identity() {
         "CapEff=0000000000000000",
         "CapInh=0000000000000000",
         "CapAmb=0000000000000000",
+        "CapBnd=0000000000000000",
     ] {
         assert!(
             said.contains(cleared),
             "construction authority must not reach the payload, missing {cleared}: {said}"
         );
     }
-    assert!(
-        said.contains("CapBnd="),
-        "the bounding set is observed and reported, never claimed empty: {said}"
-    );
 
     let written = std::fs::metadata(fixture.at("out").join("identity-output"))
         .expect("the payload wrote through its writable scope");

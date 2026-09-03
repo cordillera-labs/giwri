@@ -682,9 +682,16 @@ mod linux {
         )?;
 
         // A newly created user namespace grants construction capabilities to
-        // its creator. The payload boundary has no use for them: clear every
-        // process-visible set except the separately observed bounding set.
+        // its creator. The payload boundary has no use for any of them, so
+        // every process-visible set is cleared, the bounding ceiling included.
+        //
+        // The order within this loop is load-bearing. Clearing the bounding set
+        // is `PR_CAPBSET_DROP` once per capability, and the kernel gates each
+        // drop on `CAP_SETPCAP` being effective in the current user namespace.
+        // The namespace this stage just created still grants it, so the ceiling
+        // must fall before Effective and Permitted give that authority up.
         for set in [
+            caps::CapSet::Bounding,
             caps::CapSet::Inheritable,
             caps::CapSet::Ambient,
             caps::CapSet::Effective,

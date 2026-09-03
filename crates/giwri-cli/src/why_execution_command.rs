@@ -277,9 +277,9 @@ pub struct WhyWaking {
     pub summon: String,
     pub continuation: String,
     pub executor: String,
-    /// Numeric uid the payload observed.
+    /// Numeric uid the payload was authorized to run as.
     pub effective_uid: u32,
-    /// Numeric gid the payload observed.
+    /// Numeric gid the payload was authorized to run as.
     pub effective_gid: u32,
     pub attempt_ordinal: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1785,7 +1785,13 @@ mod tests {
         assert_eq!(answer.inputs, Some(Vec::new()));
         let rendered = render_waking(&answer);
         assert!(rendered.contains("routes no value"), "{rendered}");
-        assert!(rendered.contains("payload identity: uid "), "{rendered}");
+        assert!(
+            rendered.contains(&format!(
+                "payload identity: uid {} gid {} ({})",
+                answer.effective_uid, answer.effective_gid, answer.envelope.sandbox
+            )),
+            "{rendered}"
+        );
     }
 
     #[test]

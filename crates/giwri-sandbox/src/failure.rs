@@ -296,7 +296,8 @@ impl UnavailableReason {
             | SetupStep::PayloadUserNamespace
             | SetupStep::PayloadSetgroupsDeny
             | SetupStep::PayloadUidMap
-            | SetupStep::PayloadGidMap => Self::UsernsDenied,
+            | SetupStep::PayloadGidMap
+            | SetupStep::PayloadCapabilities => Self::UsernsDenied,
             SetupStep::PrivateRoot
             | SetupStep::RootTmpfs
             | SetupStep::BindSource
@@ -619,6 +620,19 @@ mod tests {
             UnavailableReason::of_step(SetupStep::GidMap),
             UnavailableReason::UsernsDenied
         );
+        for step in [
+            SetupStep::PayloadUserNamespace,
+            SetupStep::PayloadSetgroupsDeny,
+            SetupStep::PayloadUidMap,
+            SetupStep::PayloadGidMap,
+            SetupStep::PayloadCapabilities,
+        ] {
+            assert_eq!(
+                UnavailableReason::of_step(step),
+                UnavailableReason::UsernsDenied,
+                "{step} is refused by the same host restriction as the namespace it nests in"
+            );
+        }
         for step in [
             SetupStep::PrivateRoot,
             SetupStep::RootTmpfs,

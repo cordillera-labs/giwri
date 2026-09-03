@@ -214,8 +214,8 @@ The fixed payload-identity boundary then moved it to version 4, because the
 semantics of the payload the helper launches changed rather than the transport. Stage 2 keeps the helper profile
 while it constructs the root, then enters the nested payload user namespace,
 maps the fixed `1000:1000` identity, and clears the payload's permitted,
-effective, inheritable and ambient capability sets — all before arbitrary
-payload code is executed. A helper built before that boundary and an engine
+effective, inheritable, ambient and bounding capability sets — all before
+arbitrary payload code is executed. A helper built before that boundary and an engine
 built after it would disagree about what a payload is, and the build
 fingerprint alone cannot tell them apart within one crate version, so the
 protocol version does. The payload profile transition still applies at the
