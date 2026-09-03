@@ -197,6 +197,21 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Publish { content_ref, to } => {
             return dispatch_publish(&cli, content_ref, to, out, err);
         }
+        Command::Reclaim {
+            target: crate::cli::ReclaimTarget::RuntimeCache { form },
+        } => {
+            let (asked, idle_days) = form.asked();
+            return match crate::project_resolution::resolve_project(cli.project.as_deref()) {
+                Ok(root) => report_rendered(
+                    crate::reclaim_command::run(cli.json, &root, asked, idle_days)
+                        .map(|(rendered, _)| rendered),
+                    cli.json,
+                    out,
+                    err,
+                ),
+                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+            };
+        }
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
         // The `why` family splits here rather than downstream. A
@@ -831,6 +846,63 @@ mod tests {
             String::from_utf8(err).unwrap(),
             status,
         )
+    }
+
+    /// The scoped reclamation verb reaches its command, resolves `--project`
+    /// as a project root, and reports through the ordinary envelope in both
+    /// modes — including when the operator is refused.
+    #[test]
+    fn reclaim_runtime_cache_dispatches_through_the_ordinary_envelope() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "reclaim",
+            "runtime-cache",
+            "plan",
+        ]);
+        assert!(stderr.is_empty(), "{stderr}");
+        assert!(stdout.contains("holds nothing"), "{stdout}");
+        assert_eq!(
+            format!("{status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+
+        let (refused, _, refused_status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "reclaim",
+            "runtime-cache",
+            "apply",
+            "--idle-days",
+            "0",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&refused).unwrap();
+        assert_eq!(value["error"]["code"], "reclaim_idle_threshold_refused");
+        assert_eq!(
+            format!("{refused_status:?}"),
+            format!("{:?}", ExitCode::from(EXIT_FAILURE))
+        );
+
+        // `--project` names a project root here, exactly as it does for the
+        // other execution-surface verbs, so an uninitialized one is the
+        // existing refusal rather than a new one.
+        let bare = tempfile::tempdir().unwrap();
+        let (_, uninitialized, _) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            bare.path().to_str().unwrap(),
+            "reclaim",
+            "runtime-cache",
+            "plan",
+        ]);
+        assert!(uninitialized.contains("giwri init"), "{uninitialized}");
     }
 
     fn assert_usage_error(args: &[&str], expected: &str) {

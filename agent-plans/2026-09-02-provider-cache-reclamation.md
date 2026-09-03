@@ -279,7 +279,7 @@ Stop-points in Phases 1–2 return to the owner; they are never ticked past.
 - [x] `.partial.` entries live via the reused residue predicate; plan form performs no destructive open sweep (test observes residue untouched); reconstruction-class annotation for both spellings; sweep fenced to `roots/`.
 
 ### Phase 5 — implementation
-- [ ] The public `giwri-exec` API of §1.5, the two sweeps, the verb, envelopes and error codes — to green, exactly as the tests state.
+- [x] The public `giwri-exec` API of §1.5, the two sweeps, the verb, envelopes and error codes — to green, exactly as the tests state.
 
 ### Phase 6 — documentation and bookkeeping
 - [ ] Rewrite `FUTURE_SCALING_CONCERNS.md`'s roots entry per §1.1 (attributed), adding the scan-cost note and the per-project-cache-root completeness invariant.

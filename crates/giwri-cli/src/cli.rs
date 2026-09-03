@@ -124,6 +124,13 @@ pub enum Command {
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
     },
+    /// Release engine-held provider realization content the recorded history
+    /// says nothing is standing on any more. Durable records are never
+    /// touched, and nothing here happens on a timer.
+    Reclaim {
+        #[command(subcommand)]
+        target: ReclaimTarget,
+    },
     /// Preserve the mutable project root's current state as one immutable,
     /// durably recorded observation.
     Capture,
@@ -136,6 +143,66 @@ pub enum Command {
         #[arg(long = "to")]
         to: PathBuf,
     },
+}
+
+/// What a `reclaim` invocation is asking to release.
+///
+/// Scoped from the start, and deliberately. `giwri reclaim` on its own belongs
+/// to the wider reclamation of durable payload copies that preservation policy
+/// governs; this is engine-private provider residency, which no preservation
+/// root governs. Naming the target here means the later, larger verb never has
+/// to repurpose a spelling that already meant something narrower.
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum ReclaimTarget {
+    /// Engine-held provider realization content: Nix garbage-collection roots
+    /// and materialized OCI root filesystems.
+    #[command(name = "runtime-cache")]
+    RuntimeCache {
+        #[command(subcommand)]
+        form: RuntimeCacheForm,
+    },
+}
+
+/// Whether a runtime-cache invocation reports or acts.
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum RuntimeCacheForm {
+    /// Report what could be released, and change nothing at all.
+    Plan {
+        #[command(flatten)]
+        idle: IdleArgs,
+    },
+    /// Recompute from scratch and release. Whatever an earlier `plan` printed
+    /// is advisory: a Waking authorized since then keeps its content.
+    Apply {
+        #[command(flatten)]
+        idle: IdleArgs,
+    },
+}
+
+impl RuntimeCacheForm {
+    /// The form and threshold this invocation asked for.
+    #[must_use]
+    pub const fn asked(&self) -> (crate::reclaim_command::Form, u32) {
+        match self {
+            Self::Plan { idle } => (crate::reclaim_command::Form::Plan, idle.idle_days),
+            Self::Apply { idle } => (crate::reclaim_command::Form::Apply, idle.idle_days),
+        }
+    }
+}
+
+/// The one operator-chosen threshold this surface has.
+///
+/// Stated once and flattened into both forms rather than declared twice: a
+/// `plan` and the `apply` that follows it must mean the same thing by the same
+/// flag, and the surest way to keep that true is for there to be one flag.
+#[derive(Debug, PartialEq, clap::Args)]
+pub struct IdleArgs {
+    /// How long an entry's newest evidence must have been idle before its
+    /// content may be released. `0` is refused: releasing content the moment
+    /// nothing is using it is the automatic reclamation this surface exists
+    /// not to perform.
+    #[arg(long = "idle-days", default_value_t = giwri_exec::IdleThreshold::DEFAULT_DAYS)]
+    pub idle_days: u32,
 }
 
 /// One operation against the definition-revision store for a tracked Ritual.
@@ -339,7 +406,61 @@ mod tests {
             Command::Awaken { .. } => "awaken".to_owned(),
             Command::Capture => "capture".to_owned(),
             Command::Publish { .. } => "publish".to_owned(),
+            Command::Reclaim {
+                target: ReclaimTarget::RuntimeCache { form },
+            } => format!(
+                "reclaim.runtime-cache.{}",
+                match form {
+                    RuntimeCacheForm::Plan { .. } => "plan",
+                    RuntimeCacheForm::Apply { .. } => "apply",
+                }
+            ),
         }
+    }
+
+    /// The verb is scoped, both forms parse, and the threshold defaults to the
+    /// one the library states rather than to a second copy of it.
+    #[test]
+    fn reclaim_names_its_target_and_its_form() {
+        let planned =
+            Cli::try_parse_from(["giwri", "reclaim", "runtime-cache", "plan"]).unwrap();
+        assert_eq!(shape(&planned.command), "reclaim.runtime-cache.plan");
+
+        let applied = Cli::try_parse_from([
+            "giwri",
+            "reclaim",
+            "runtime-cache",
+            "apply",
+            "--idle-days",
+            "30",
+        ])
+        .unwrap();
+        assert_eq!(shape(&applied.command), "reclaim.runtime-cache.apply");
+        let Command::Reclaim {
+            target: ReclaimTarget::RuntimeCache { form },
+        } = &applied.command
+        else {
+            unreachable!("the shape above already established this")
+        };
+        assert_eq!(form.asked(), (crate::reclaim_command::Form::Apply, 30));
+
+        let Command::Reclaim {
+            target: ReclaimTarget::RuntimeCache { form },
+        } = &planned.command
+        else {
+            unreachable!("the shape above already established this")
+        };
+        assert_eq!(
+            form.asked(),
+            (
+                crate::reclaim_command::Form::Plan,
+                giwri_exec::IdleThreshold::DEFAULT_DAYS
+            )
+        );
+
+        // A bare `giwri reclaim` names no target and is a usage error, so the
+        // wider reclamation M3 brings can claim that spelling later.
+        assert!(Cli::try_parse_from(["giwri", "reclaim"]).is_err());
     }
 
     /// The one-way migration names no document: it reads whatever retired

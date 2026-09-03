@@ -2402,4 +2402,87 @@ mod tests {
             .expect("the provider answered");
         assert_eq!(acquisition, RuntimeAcquisition::Resolved);
     }
+
+    /// The tolerant survey keeps exactly the three histories
+    /// [`provider_operations`] refuses, and reports each as itself.
+    #[test]
+    fn the_tolerant_survey_reports_rivalry_unauthorized_work_and_unreadable_bodies() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let realization = WholeTreeRuntime::exactly("one", "/held");
+
+        let (resolution, _) = record_runtime_resolution(
+            &content,
+            &registry,
+            &QueuedProvider::answering("held", vec![Ok(realization.clone())]),
+            &ResolutionRequest::new(
+                crate::runtime_fixture::any_effective_runtime(),
+                ExecutionContinuationId::generate(),
+                ExecutorInstanceId::generate(),
+            ),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        )
+        .expect("the authorization is durable");
+
+        // Two rival results for one operation, which `provider_operations`
+        // refuses outright.
+        for _ in 0..2 {
+            let result = RuntimeResolutionResult::resolved(
+                RecordId::generate(RecordKind::RuntimeResolutionResult),
+                resolution.id(),
+                RealizationFacts::of(&realization),
+                ObservationTimestamp::new(1_724_700_001_000, ClockQuality::Synchronized),
+            );
+            record_runtime_resolution_result(&content, &registry, &result)
+                .expect("the result is durable");
+        }
+        // One result whose authorization is not here at all.
+        let orphan = RuntimeResolutionResult::resolved(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            RecordId::generate(RecordKind::RuntimeResolution),
+            RealizationFacts::of(&realization),
+            ObservationTimestamp::new(1_724_700_002_000, ClockQuality::Synchronized),
+        );
+        record_runtime_resolution_result(&content, &registry, &orphan)
+            .expect("the result is durable");
+        // And one body this build cannot read.
+        let broken = RecordId::generate(RecordKind::RuntimeResolution);
+        let preserved = content
+            .preserve(RuntimeResolution::DOMAIN, b"{\"schema\":1}")
+            .expect("an available store");
+        let mut transaction = registry.begin().expect("an open registry");
+        transaction
+            .admit(broken, preserved)
+            .expect("a fresh identity");
+        transaction.finalize().expect("the admission is durable");
+
+        assert!(
+            provider_operations(&content, &registry).is_err(),
+            "the strict reader still refuses this history"
+        );
+
+        let survey = survey_provider_operations(&content, &registry).expect("the survey reads");
+        assert_eq!(survey.operations().len(), 1, "the unreadable one is not one");
+        assert_eq!(
+            survey.operation(resolution.id()).map(SurveyedOperation::authorized_at),
+            Some(ObservationTimestamp::new(
+                1_724_700_000_000,
+                ClockQuality::Synchronized
+            ))
+        );
+        assert_eq!(survey.claimants(resolution.id()).count(), 2);
+        assert!(
+            survey
+                .claimants(resolution.id())
+                .all(|claimant| claimant.realization().is_some()
+                    && claimant.resolution() == resolution.id())
+        );
+        assert_eq!(survey.unauthorized(), &[orphan.id()]);
+        assert_eq!(survey.undecodable(), &[broken]);
+        assert_eq!(survey.results().len(), 3);
+        assert_eq!(survey.operation(broken), None);
+        assert_eq!(survey.clone(), survey);
+        assert!(format!("{survey:?}").contains("ProviderSurvey"));
+    }
+
 }

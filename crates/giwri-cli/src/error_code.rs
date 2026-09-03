@@ -210,6 +210,9 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
         ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
         ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
+        ExecErrorKind::IdleThresholdRefused(_) => "reclaim_idle_threshold_refused",
+        ExecErrorKind::RegistryBusy(_) => "reclaim_registry_busy",
+        ExecErrorKind::ReclaimHistoryUnreadable(_) => "reclaim_history_unreadable",
     }
 }
 

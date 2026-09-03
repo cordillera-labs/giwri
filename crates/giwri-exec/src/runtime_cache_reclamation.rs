@@ -441,6 +441,13 @@ impl ReclamationEntry {
         self.clock
     }
 
+    /// The stable keyword that clock quality is named by — the same spelling
+    /// a durable record uses, never a second one.
+    #[must_use]
+    pub fn clock_keyword(&self) -> &'static str {
+        crate::record_encoding::clock_keyword(ObservationTimestamp::new(0, self.clock))
+    }
+
     /// How long since its newest evidence, when that could be measured.
     #[must_use]
     pub const fn idle_ms(&self) -> Option<i64> {
@@ -546,7 +553,9 @@ pub struct StagedReclamation {
 /// One renamed entry, and the report entry that will say what became of it.
 #[derive(Debug)]
 struct StagedRemoval {
-    entry: usize,
+    /// The report entry a failed removal downgrades, absent for an entry an
+    /// earlier invocation staged and this one merely finishes.
+    entry: Option<usize>,
     path: PathBuf,
 }
 
@@ -572,7 +581,10 @@ impl StagedReclamation {
                 std::fs::remove_file(&removal.path)
             };
             if let Err(error) = removed {
-                if let Some(entry) = self.report.entries.get_mut(removal.entry) {
+                if let Some(entry) = removal
+                    .entry
+                    .and_then(|index| self.report.entries.get_mut(index))
+                {
                     entry.disposition = Disposition::Retained;
                     entry.reasons.push(HoldReason::new(
                         REMOVAL_REFUSED,
@@ -607,11 +619,11 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    let _ = (content, registry, cache_root, threshold, now);
+    let (assessed, _) = assess_cache(content, registry, cache_root, threshold, now)?;
     Ok(ReclamationReport {
         form: ReclamationForm::Plan,
         idle_days: threshold.days(),
-        entries: Vec::new(),
+        entries: assessed.into_iter().map(Assessed::planned).collect(),
     })
 }
 
@@ -636,16 +648,691 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    let _ = (content, registry, cache_root, threshold, now);
+    let (assessed, abandoned) = assess_cache(content, registry, cache_root, threshold, now)?;
+
+    // An entry an earlier invocation renamed and could not delete holds
+    // nothing and explains nothing. It goes, whoever staged it.
+    let mut staged: Vec<StagedRemoval> = abandoned
+        .into_iter()
+        .map(|path| StagedRemoval { entry: None, path })
+        .collect();
+    let mut entries = Vec::with_capacity(assessed.len());
+
+    for assessment in assessed {
+        let index = entries.len();
+        let Assessed { mut entry, paths } = assessment;
+        if entry.disposition == Disposition::Held {
+            entry.disposition = Disposition::Retained;
+            entries.push(entry);
+            continue;
+        }
+
+        let mut refused: Option<HoldReason> = None;
+        let mut renamed = Vec::with_capacity(paths.len());
+        for path in &paths {
+            // The name is minted once and used twice: renaming to one name and
+            // then deleting another would leave every release half-done.
+            let staging = staging_beside(path);
+            match std::fs::rename(path, &staging) {
+                Ok(()) => renamed.push(staging),
+                Err(error) => {
+                    refused.get_or_insert_with(|| {
+                        HoldReason::new(
+                            GROUP_INCOMPLETE,
+                            format!(
+                                "{} could not be moved aside, so nothing this entry holds is \
+                                 released and the next invocation retries it: {error}",
+                                path.display()
+                            ),
+                        )
+                    });
+                }
+            }
+        }
+
+        // A rename that happened is not undone: the entry it moved is already
+        // unrooted and engine-private, and removing it is convergent. What the
+        // group *reports* is the truth — that it did not free what it names.
+        let complete = refused.is_none();
+        for path in renamed {
+            staged.push(StagedRemoval {
+                entry: complete.then_some(index),
+                path,
+            });
+        }
+        if let Some(reason) = refused {
+            entry.disposition = Disposition::Retained;
+            entry.reasons.push(reason);
+        } else {
+            entry.disposition = Disposition::Released;
+        }
+        entries.push(entry);
+    }
+
     Ok(StagedReclamation {
         report: ReclamationReport {
             form: ReclamationForm::Apply,
             idle_days: threshold.days(),
-            entries: Vec::new(),
+            entries,
         },
-        staged: Vec::new(),
+        staged,
     })
 }
+
+/// The engine-private name `path` wears between being decided releasable and
+/// being gone. No adapter writes or reads it, and no two writes anywhere share
+/// one.
+fn staging_beside(path: &Path) -> PathBuf {
+    let name = format!(
+        "{RELEASING}{}.{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    );
+    path.with_file_name(name)
+}
+
+/// One assessed unit of residency: what the report will say, and what would
+/// have to be renamed to make it true.
+struct Assessed {
+    entry: ReclamationEntry,
+    paths: Vec<PathBuf>,
+}
+
+impl Assessed {
+    fn planned(self) -> ReclamationEntry {
+        self.entry
+    }
+}
+
+/// Everything both sweeps read of the recorded history, read once.
+struct Evidence {
+    survey: ProviderSurvey,
+    wakings: Vec<Waking>,
+    /// The identities of the Wakings no terminal fact reports.
+    unreported: Vec<RecordId>,
+    /// Every body in any of the four families that would not decode.
+    undecodable: Vec<RecordId>,
+}
+
+/// What the recorded history says about one operation's content.
+struct Assessment {
+    reasons: Vec<HoldReason>,
+    clock: ClockQuality,
+    idle_ms: Option<i64>,
+}
+
+impl Evidence {
+    fn read<P, R>(content: &ContentStore<P>, registry: &R) -> Result<Self, ReclamationError>
+    where
+        P: PhysicalObjectStore,
+        R: RecordRegistry,
+    {
+        let survey = survey_provider_operations(content, registry)?;
+        let wakings =
+            tolerantly_recorded_family(content, registry, RecordKind::Waking, Waking::decode)?;
+        let results = tolerantly_recorded_family(
+            content,
+            registry,
+            RecordKind::WakingResult,
+            WakingResultFacts::decode,
+        )?;
+
+        let mut undecodable = survey.undecodable().to_vec();
+        undecodable.extend_from_slice(wakings.undecodable());
+        undecodable.extend_from_slice(results.undecodable());
+
+        Ok(Self {
+            unreported: unreported_wakings(wakings.decoded(), results.decoded())
+                .into_iter()
+                .map(Waking::id)
+                .collect(),
+            wakings: wakings.decoded().to_vec(),
+            survey,
+            undecodable,
+        })
+    }
+
+    /// The one reason that holds *everything*, when this build could not read
+    /// part of the history that explains the cache.
+    ///
+    /// Deliberately not narrowed to the entries a particular unreadable record
+    /// might have explained: what a body would have said is exactly what could
+    /// not be read, so which content it protects is unknowable. Holding
+    /// everything is the only answer that cannot release something a live
+    /// Waking depends on, and the report names the records so an operator can
+    /// see why the verb has gone quiet rather than wondering.
+    fn unreadable(&self) -> Option<HoldReason> {
+        if self.undecodable.is_empty() {
+            return None;
+        }
+        let named: Vec<String> = self
+            .undecodable
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        Some(HoldReason::new(
+            EVIDENCE_UNDECODABLE,
+            format!(
+                "this build could not read {}, so what it explains cannot be ruled out: {}",
+                if named.len() == 1 {
+                    "one recorded body".to_owned()
+                } else {
+                    format!("{} recorded bodies", named.len())
+                },
+                named.join(", ")
+            ),
+        ))
+    }
+
+    /// Every result claiming `resolution`, rivals included.
+    fn claimants(&self, resolution: RecordId) -> Vec<&SurveyedResult> {
+        self.survey.claimants(resolution).collect()
+    }
+
+    /// Whether anything is still standing on what `resolution` realized, and
+    /// how long since anything was.
+    fn assess(
+        &self,
+        resolution: RecordId,
+        threshold: IdleThreshold,
+        now: ObservationTimestamp,
+    ) -> Assessment {
+        let Some(operation) = self.survey.operation(resolution) else {
+            // Evidence may well exist — an unauthorized result's Wakings are
+            // still evidence — but none of it can age this entry, because the
+            // authorization that would date it is not here. It holds, and it
+            // keeps holding.
+            return Assessment {
+                reasons: vec![HoldReason::new(
+                    NO_RECORD,
+                    format!(
+                        "no durable RuntimeResolution {resolution} explains this entry, so \
+                         nothing dates it and nothing releases it"
+                    ),
+                )],
+                clock: ClockQuality::Unknown,
+                idle_ms: None,
+            };
+        };
+
+        let claimed: Vec<RecordId> = self
+            .claimants(resolution)
+            .iter()
+            .map(|result| result.id())
+            .collect();
+        let naming: Vec<&Waking> = self
+            .wakings
+            .iter()
+            .filter(|waking| claimed.contains(&waking.runtime_resolution_result()))
+            .collect();
+
+        let mut reasons = Vec::new();
+        if let Some(live) = naming
+            .iter()
+            .find(|waking| self.unreported.contains(&waking.id()))
+        {
+            reasons.push(HoldReason::new(
+                WAKING_UNREPORTED,
+                format!(
+                    "{} has no terminal fact, so a payload may still be running against this \
+                     content",
+                    live.waking()
+                ),
+            ));
+        }
+
+        // The newest evidence that anything was still using this realization —
+        // or, where nothing ever was, the authorization itself, which is what
+        // protects the window before the first Waking exists.
+        let newest = naming
+            .iter()
+            .map(|waking| waking.authorized_at())
+            .max_by_key(|observed| observed.utc_ms())
+            .unwrap_or_else(|| operation.authorized_at());
+
+        let idle_ms = idle_since(now, newest);
+        match idle_ms {
+            None => reasons.push(HoldReason::new(
+                TIMESTAMP_UNUSABLE,
+                format!(
+                    "the newest evidence is stamped {}, which measures no age against {}",
+                    newest.utc_ms(),
+                    now.utc_ms()
+                ),
+            )),
+            Some(elapsed) if elapsed < threshold.milliseconds() => {
+                reasons.push(HoldReason::new(
+                    NOT_IDLE,
+                    format!(
+                        "the newest evidence is {} day(s) old, inside the {} day(s) asked for",
+                        elapsed / MILLISECONDS_PER_DAY,
+                        threshold.days()
+                    ),
+                ));
+            }
+            Some(_) => {}
+        }
+
+        Assessment {
+            reasons,
+            clock: newest.clock(),
+            idle_ms,
+        }
+    }
+}
+
+/// How long since `evidence`, measured by `now`, when that is a measurement at
+/// all.
+///
+/// Arithmetic saturates rather than wrapping, and a reading at either
+/// representable extreme or ahead of the present measures nothing: an absurd
+/// stamp must hold content rather than age it instantly.
+fn idle_since(now: ObservationTimestamp, evidence: ObservationTimestamp) -> Option<i64> {
+    let (present, seen) = (now.utc_ms(), evidence.utc_ms());
+    if present == i64::MIN
+        || present == i64::MAX
+        || seen == i64::MIN
+        || seen == i64::MAX
+        || seen > present
+    {
+        return None;
+    }
+    Some(present.saturating_sub(seen))
+}
+
+/// Every entry of both sweeps, and the abandoned staging names an earlier
+/// invocation left behind.
+fn assess_cache<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    cache_root: &Path,
+    threshold: IdleThreshold,
+    now: ObservationTimestamp,
+) -> Result<(Vec<Assessed>, Vec<PathBuf>), ReclamationError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let evidence = Evidence::read(content, registry)?;
+    let unreadable = evidence.unreadable();
+    let mut abandoned = Vec::new();
+    let mut assessed = assess_held_roots(
+        &cache_root.join(HELD_ROOTS),
+        &evidence,
+        threshold,
+        now,
+        &mut abandoned,
+    );
+    assessed.extend(assess_materializations(
+        &cache_root.join(ROOTS),
+        &evidence,
+        threshold,
+        now,
+        &mut abandoned,
+    ));
+
+    if let Some(reason) = unreadable {
+        for entry in &mut assessed {
+            entry.entry.disposition = Disposition::Held;
+            entry.entry.reasons.push(reason.clone());
+        }
+    }
+    Ok((assessed, abandoned))
+}
+
+/// Every ordinary entry of one sweep directory, in name order, with the
+/// abandoned staging names taken out of the way.
+///
+/// A directory that does not exist is not an error and is not created: a
+/// project that never realized anything holds nothing, and saying so must not
+/// bring an engine-private tree into being.
+fn sweep(directory: &Path, abandoned: &mut Vec<PathBuf>) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if name.starts_with(RELEASING) {
+            abandoned.push(path);
+        } else {
+            found.push((name, path));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Whether `name` is an unfinished transfer, and what to do about it.
+///
+/// The predicate is the blob cache's own, not a second spelling of it. A
+/// transfer another process is still writing is live workspace and is
+/// reported as held; one whose writer is gone is the provider's own residue,
+/// which its opening sweep owns and this verb never touches.
+fn in_flight(name: &str) -> Option<bool> {
+    is_partial(name).then(|| !is_dead_residue(name))
+}
+
+/// One entry that stands alone: it groups with nothing, and holds for a reason
+/// the recorded history had no part in.
+fn standalone(
+    provider: &'static str,
+    name: &str,
+    reason: HoldReason,
+) -> Assessed {
+    Assessed {
+        entry: ReclamationEntry {
+            provider,
+            key: name.to_owned(),
+            holds: vec![name.to_owned()],
+            disposition: Disposition::Held,
+            reasons: vec![reason],
+            reconstruction: Reconstruction::Reference,
+            clock: ClockQuality::Unknown,
+            idle_ms: None,
+        },
+        paths: Vec::new(),
+    }
+}
+
+/// One link's contribution to the output it names.
+struct HeldLink {
+    name: String,
+    path: PathBuf,
+    reasons: Vec<HoldReason>,
+    clock: ClockQuality,
+    idle_ms: Option<i64>,
+}
+
+/// The Nix sweep: every engine-held root, grouped by the store output it
+/// actually names.
+fn assess_held_roots(
+    directory: &Path,
+    evidence: &Evidence,
+    threshold: IdleThreshold,
+    now: ObservationTimestamp,
+    abandoned: &mut Vec<PathBuf>,
+) -> Vec<Assessed> {
+    let mut grouped: BTreeMap<String, Vec<HeldLink>> = BTreeMap::new();
+    let mut standalones = Vec::new();
+
+    for (name, path) in sweep(directory, abandoned) {
+        if let Some(live) = in_flight(&name) {
+            if live {
+                standalones.push(standalone(
+                    NIX_PROVIDER,
+                    &name,
+                    HoldReason::new(
+                        IN_FLIGHT_WORKSPACE,
+                        "another process is still writing this entry",
+                    ),
+                ));
+            }
+            continue;
+        }
+
+        // `readlink` is the authority, because it answers for the two states a
+        // record cannot see: an operation that failed after `nix build` wrote
+        // the link, and an output the host has already collected.
+        let Ok(target) = std::fs::read_link(&path) else {
+            standalones.push(standalone(
+                NIX_PROVIDER,
+                &name,
+                HoldReason::new(
+                    UNEXPECTED_ENTRY,
+                    "this is not a symlink, so it is not a garbage-collection root this \
+                     engine wrote",
+                ),
+            ));
+            continue;
+        };
+        let named = target.display().to_string();
+
+        let (mut reasons, clock, idle_ms) = match name.parse::<RecordId>() {
+            Ok(resolution) => {
+                let assessed = evidence.assess(resolution, threshold, now);
+                let mut reasons = assessed.reasons;
+                reasons.extend(disagreement(evidence, resolution, &named));
+                (reasons, assessed.clock, assessed.idle_ms)
+            }
+            Err(_) => (
+                vec![HoldReason::new(
+                    NO_RECORD,
+                    format!("'{name}' is no record identity, so nothing explains this entry"),
+                )],
+                ClockQuality::Unknown,
+                None,
+            ),
+        };
+        reasons.dedup();
+        grouped.entry(named).or_default().push(HeldLink {
+            name,
+            path,
+            reasons,
+            clock,
+            idle_ms,
+        });
+    }
+
+    let mut assessed: Vec<Assessed> = grouped
+        .into_iter()
+        .map(|(output, links)| grouped_output(&output, links))
+        .collect();
+    assessed.extend(standalones);
+    assessed.sort_by(|one, other| one.entry.key.cmp(&other.entry.key));
+    assessed
+}
+
+/// What the recorded realization identity says about a link naming `target`,
+/// when it says anything.
+///
+/// Corroboration only. The record never overrules `readlink`, and a
+/// disagreement is never resolved in either direction.
+fn disagreement(evidence: &Evidence, resolution: RecordId, target: &str) -> Option<HoldReason> {
+    evidence
+        .claimants(resolution)
+        .iter()
+        .filter_map(|result| result.realization())
+        .filter(|facts| facts.class().as_str() == NIX_REALIZATION_CLASS)
+        .find_map(|facts| match facts.identity() {
+            RealizationIdentity::Strong(recorded) if recorded.as_str() != target => {
+                Some(HoldReason::new(
+                    IDENTITY_DISAGREEMENT,
+                    format!(
+                        "the link names {target} and the recorded realization identity is {}",
+                        recorded.as_str()
+                    ),
+                ))
+            }
+            RealizationIdentity::Strong(_) | RealizationIdentity::Weak => None,
+        })
+}
+
+/// One store output and every link pinning it, as one entry.
+///
+/// Releasing part of the group would free nothing, so the group's verdict is
+/// the strictest of its links' and its age is its youngest evidence.
+fn grouped_output(output: &str, links: Vec<HeldLink>) -> Assessed {
+    let mut reasons: Vec<HoldReason> = Vec::new();
+    for link in &links {
+        for reason in &link.reasons {
+            if !reasons.contains(reason) {
+                reasons.push(reason.clone());
+            }
+        }
+    }
+    let idle_ms = links
+        .iter()
+        .try_fold(i64::MAX, |least, link| link.idle_ms.map(|idle| least.min(idle)));
+    let clock = links
+        .iter()
+        .filter(|link| link.idle_ms == idle_ms)
+        .map(|link| link.clock)
+        .next()
+        .unwrap_or_default();
+
+    Assessed {
+        entry: ReclamationEntry {
+            provider: NIX_PROVIDER,
+            key: output.to_owned(),
+            holds: links.iter().map(|link| link.name.clone()).collect(),
+            disposition: if reasons.is_empty() {
+                Disposition::Releasable
+            } else {
+                Disposition::Held
+            },
+            reasons,
+            // A Nix installable names what to build, never bytes: even a
+            // locked one is a reference, and N0 measured that it re-realizes
+            // to the same output rather than promising to.
+            reconstruction: Reconstruction::Reference,
+            clock,
+            idle_ms,
+        },
+        paths: links.into_iter().map(|link| link.path).collect(),
+    }
+}
+
+/// The OCI sweep: every materialized root filesystem, and the recorded results
+/// that hold it.
+fn assess_materializations(
+    directory: &Path,
+    evidence: &Evidence,
+    threshold: IdleThreshold,
+    now: ObservationTimestamp,
+    abandoned: &mut Vec<PathBuf>,
+) -> Vec<Assessed> {
+    let mut assessed = Vec::new();
+    for (name, path) in sweep(directory, abandoned) {
+        if let Some(live) = in_flight(&name) {
+            if live {
+                assessed.push(standalone(
+                    OCI_PROVIDER,
+                    &name,
+                    HoldReason::new(
+                        IN_FLIGHT_WORKSPACE,
+                        "another process is still writing this materialization",
+                    ),
+                ));
+            }
+            continue;
+        }
+        if !std::fs::symlink_metadata(&path).is_ok_and(|entry| entry.is_dir()) {
+            assessed.push(standalone(
+                OCI_PROVIDER,
+                &name,
+                HoldReason::new(
+                    UNEXPECTED_ENTRY,
+                    "this is not a directory, so it is not a materialization this engine wrote",
+                ),
+            ));
+            continue;
+        }
+
+        // The comparison flattens the recorded identity; the directory name is
+        // never un-flattened. The class gate is what keeps one ecosystem's
+        // identities out of the other's comparison entirely.
+        let holders: Vec<&SurveyedResult> = evidence
+            .survey
+            .results()
+            .iter()
+            .filter(|result| {
+                result.realization().is_some_and(|facts| {
+                    facts.class().as_str() == REALIZATION_CLASS
+                        && matches!(
+                            facts.identity(),
+                            RealizationIdentity::Strong(recorded)
+                                if flattened_name(recorded.as_str()) == name
+                        )
+                })
+            })
+            .collect();
+
+        if holders.is_empty() {
+            assessed.push(standalone(
+                OCI_PROVIDER,
+                &name,
+                HoldReason::new(
+                    NO_RECORD,
+                    "no recorded realization of this manifest explains this materialization",
+                ),
+            ));
+            continue;
+        }
+
+        let mut reasons: Vec<HoldReason> = Vec::new();
+        let mut idle_ms = Some(i64::MAX);
+        let mut clock = ClockQuality::Unknown;
+        for holder in &holders {
+            let held = evidence.assess(holder.resolution(), threshold, now);
+            for reason in held.reasons {
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
+            match (idle_ms, held.idle_ms) {
+                (Some(least), Some(idle)) if idle < least => {
+                    idle_ms = Some(idle);
+                    clock = held.clock;
+                }
+                (Some(_), None) => idle_ms = None,
+                _ => {}
+            }
+        }
+
+        assessed.push(Assessed {
+            entry: ReclamationEntry {
+                provider: OCI_PROVIDER,
+                key: name.clone(),
+                holds: vec![name],
+                disposition: if reasons.is_empty() {
+                    Disposition::Releasable
+                } else {
+                    Disposition::Held
+                },
+                reasons,
+                reconstruction: reconstruction_of(&holders),
+                clock,
+                idle_ms: idle_ms.filter(|idle| *idle != i64::MAX),
+            },
+            paths: vec![path],
+        });
+    }
+    assessed
+}
+
+/// How exactly the authored references of `holders` re-obtain what they hold.
+///
+/// Annotation, never a gate: a `@sha256:` reference re-obtains the identical
+/// content or refuses, and a tag may since have moved. One holder resolved
+/// through a tag is enough to make the weaker claim the honest one.
+fn reconstruction_of(holders: &[&SurveyedResult]) -> Reconstruction {
+    let pinned = holders.iter().all(|holder| {
+        holder.realization().is_some_and(|facts| {
+            facts
+                .provenance()
+                .get(&SOURCE_FACT.with(Clone::clone))
+                .is_some_and(|source| source.as_str().contains("@sha256:"))
+        })
+    });
+    if pinned {
+        Reconstruction::DigestPinned
+    } else {
+        Reconstruction::Reference
+    }
+}
+
+thread_local! {
+    /// The provenance fact both adapters record the authored reference under.
+    static SOURCE_FACT: giwri_definition::Name =
+        giwri_definition::Name::new("source").expect("a canonical fact name");
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -1569,6 +2256,43 @@ mod tests {
         assert!(!provider_cache_root(root.path()).exists());
     }
 
+    /// A plan's own report is available before anything is deleted, which is
+    /// what lets a caller say what it is about to do.
+    #[test]
+    fn a_staged_reclamation_states_its_decision_before_removing_anything() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+
+        let staged = stage_reclamation(
+            &project.content,
+            &project.registry,
+            &project.cache(),
+            week(),
+            now(),
+        )
+        .expect("the history reads");
+
+        assert_eq!(staged.decided().counted(Disposition::Released), 1);
+        assert_eq!(staged.decided().form(), ReclamationForm::Apply);
+        assert!(
+            !project.nix().join(output.file_name().unwrap()).exists(),
+            "nothing named by an adapter is left where the adapter looks"
+        );
+        assert_eq!(staged.remove().counted(Disposition::Released), 1);
+    }
+
+    /// Storage that cannot answer is not an empty cache, and says so.
+    #[test]
+    fn a_history_that_cannot_be_read_is_a_refusal_rather_than_an_empty_report() {
+        let error = ReclamationError::from(RecoveryFailure::Integrity(
+            giwri_store::IntegrityFailureKind::PartiallyVisibleGroup,
+        ));
+        assert!(error.to_string().contains("nothing may be released"));
+        assert!(std::error::Error::source(&error).is_some());
+        assert!(format!("{error:?}").contains("Unreadable"));
+    }
+
     /// The reported vocabulary is stable, and every value prints.
     #[test]
     fn the_reported_vocabulary_is_stable() {
@@ -1585,5 +2309,19 @@ mod tests {
         assert_eq!(reason.detail(), "seen yesterday");
         assert_eq!(reason.to_string(), "not_idle: seen yesterday");
         assert!(format!("{:?}", week()).contains("IdleThreshold"));
+        assert_eq!(
+            ReclamationEntry {
+                provider: NIX_PROVIDER,
+                key: String::new(),
+                holds: Vec::new(),
+                disposition: Disposition::Held,
+                reasons: Vec::new(),
+                reconstruction: Reconstruction::Reference,
+                clock: ClockQuality::Synchronized,
+                idle_ms: None,
+            }
+            .clock_keyword(),
+            "synchronized"
+        );
     }
 }
