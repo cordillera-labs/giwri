@@ -282,7 +282,9 @@ impl fmt::Display for ExecErrorKind {
             Self::Storage(message) => write!(f, "could not open the engine substrate: {message}"),
             Self::RegistryBusy(message) => write!(
                 f,
-                "another giwri invocation holds this project's record registry, and reclamation                  needs it exclusively; wait for that invocation to finish and ask again                  ({message})"
+                "another giwri invocation holds this project's record registry, and reclamation \
+                 needs it exclusively; wait for that invocation to finish and ask again \
+                 ({message})"
             ),
         }
     }
@@ -423,6 +425,12 @@ mod tests {
             (
                 ExecErrorKind::Storage("bad".to_owned()),
                 "could not open the engine substrate: bad",
+            ),
+            (
+                ExecErrorKind::RegistryBusy("held by pid 41".to_owned()),
+                "another giwri invocation holds this project's record registry, and reclamation \
+                 needs it exclusively; wait for that invocation to finish and ask again \
+                 (held by pid 41)",
             ),
         ];
         for (kind, message) in cases {

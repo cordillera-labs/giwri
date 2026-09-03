@@ -91,7 +91,7 @@ pub fn run(
     project_root: &Path,
     form: Form,
     idle_days: u32,
-) -> Result<(String, bool), GiwriError> {
+) -> Result<String, GiwriError> {
     let threshold = IdleThreshold::of_days(idle_days).map_err(|refused| {
         GiwriError::from(ExecError::new(
             "--idle-days",
@@ -106,11 +106,11 @@ pub fn run(
     };
 
     let payload = payload_of(&report);
-    Ok((
-        crate::execute::render_success(json, Vec::new(), payload.clone(), |payload| {
-            render(payload)
-        }),
-        true,
+    Ok(crate::execute::render_success(
+        json,
+        Vec::new(),
+        payload.clone(),
+        render,
     ))
 }
 
@@ -315,9 +315,7 @@ mod tests {
         let root = project();
 
         for form in [Form::Plan, Form::Apply] {
-            let (rendered, sound) =
-                run(false, root.path(), form, 7).expect("a project holding nothing");
-            assert!(sound);
+            let rendered = run(false, root.path(), form, 7).expect("a project holding nothing");
             assert!(rendered.contains("holds nothing"), "{rendered}");
             assert!(
                 !engine_state(root.path()).exists(),
@@ -344,14 +342,14 @@ mod tests {
         fs::create_dir_all(&held).expect("a writable cache");
         fs::write(held.join("stray"), b"not a root").expect("a writable cache");
 
-        let (rendered, _) = run(false, root.path(), Form::Apply, 7).expect("the history reads");
+        let rendered = run(false, root.path(), Form::Apply, 7).expect("the history reads");
 
         assert!(rendered.contains("retained: 1"), "{rendered}");
         assert!(rendered.contains(RELIQUARIAN), "{rendered}");
         assert!(rendered.contains("unexpected_entry"), "{rendered}");
         assert!(held.join("stray").exists());
 
-        let (machine, _) = run(true, root.path(), Form::Plan, 30).expect("the history reads");
+        let machine = run(true, root.path(), Form::Plan, 30).expect("the history reads");
         let envelope: serde_json::Value =
             serde_json::from_str(&machine).expect("the envelope parses");
         let payload = &envelope["payload"];

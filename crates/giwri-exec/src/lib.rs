@@ -364,9 +364,10 @@ pub use runtime_resolution::{
 pub use runtime_cache_reclamation::{
     Disposition as ReclamationDisposition, EVIDENCE_UNDECODABLE, GROUP_INCOMPLETE, HoldReason,
     IDENTITY_DISAGREEMENT, IN_FLIGHT_WORKSPACE, IdleThreshold, NIX_PROVIDER, NO_RECORD, NOT_IDLE,
-    OCI_PROVIDER, REMOVAL_REFUSED, ReclamationEntry, ReclamationError, ReclamationForm,
-    ReclamationRefusal, ReclamationReport, Reconstruction, StagedReclamation, TIMESTAMP_UNUSABLE,
-    UNEXPECTED_ENTRY, WAKING_UNREPORTED, plan_reclamation, provider_cache_root, stage_reclamation,
+    OCI_PROVIDER, REMOVAL_REFUSED, RESTORE_REFUSED, ReclamationEntry, ReclamationError,
+    ReclamationForm, ReclamationRefusal, ReclamationReport, Reconstruction, StagedReclamation,
+    TIMESTAMP_UNUSABLE, UNEXPECTED_ENTRY, WAKING_UNREPORTED, plan_reclamation, provider_cache_root,
+    stage_reclamation,
 };
 
 pub use projection::{

@@ -217,7 +217,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **What O2 landed:** GIWRI owns its provider cache, so GIWRI reclaims the residue the composed tooling never does. The spike measured `oci-client` leaving a `.partial.<pid>` file behind after every killed acquisition and never reclaiming it (§6.2); `BlobCache::open` sweeps both blob and root-filesystem residue of dead writing processes at provider startup — residue naming a live process is another executor's transfer in progress and is left alone — opportunistically and without failing for having been unable to. A cached blob is trusted only after being re-hashed against the digest that names it.
 - **What has since landed:** `giwri reclaim runtime-cache plan|apply` releases *materialized root filesystems* no live Waking depends on and whose newest evidence is older than an operator-stated threshold (`agent-plans/2026-09-02-provider-cache-reclamation.md`; `docs/retention-residency-and-archive-semantics.md` §7.3, now rewritten). The concern that a sweep might race a live Waking is answered rather than argued away: an entry whose Waking has no terminal fact is never a release candidate, whatever its age.
 - **What remains:** Two narrower questions, each with its own entry: "Reclamation of OCI layer blobs" and "Handling of provider cache entries no record explains".
-- **Status:** Superseded by the two entries above
+- **Status:** Superseded by "Reclamation of OCI layer blobs" and "Handling of provider cache entries no record explains" below
 
 ## `private` intent flag for tree entries and the mutation codec for `--merge`/`--force` Publish (2026-08-29)
 - **Deferred from:** `docs/portable-tree-and-effect-semantics.md` §2.4 and §4.

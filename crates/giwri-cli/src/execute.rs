@@ -386,8 +386,7 @@ fn report_reclaim(
     let (asked, idle_days) = form.asked();
     match crate::project_resolution::resolve_project(cli.project.as_deref()) {
         Ok(root) => report_rendered(
-            crate::reclaim_command::run(cli.json, &root, asked, idle_days)
-                .map(|(rendered, _)| rendered),
+            crate::reclaim_command::run(cli.json, &root, asked, idle_days),
             cli.json,
             out,
             err,

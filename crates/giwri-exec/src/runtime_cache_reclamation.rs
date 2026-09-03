@@ -56,11 +56,15 @@
 //!    might still be running. The window between a durable `RuntimeResolution`
 //!    and the first Waking, where no Waking exists to be unreported, is
 //!    protected by question 2 instead: an operation with no Waking ages by its
-//!    own `authorized_at`, which is necessarily fresh there.
+//!    own `authorized_at`, and where not even a result claims it yet — the
+//!    window a realization of any duration sits in — by the newer of that and
+//!    the stamp the filesystem put on the entry the provider wrote.
 //! 2. **Idle.** The newest `authorized_at` across every Waking naming any
-//!    claimant result — or the operation's own when no Waking ever did — is
-//!    older than the operator's threshold. Arithmetic saturates; a reading
-//!    from the future or at the representable extremes is unusable and holds.
+//!    claimant result — or, when no Waking ever did, the operation's own,
+//!    taken together with the entry's own filesystem stamp for as long as no
+//!    result claims the operation — is older than the operator's threshold.
+//!    Arithmetic saturates; a reading from the future or at the representable
+//!    extremes is unusable and holds.
 //!    Clock quality is reported per entry and **gates nothing**: every
 //!    production stamp today is [`ClockQuality::Unknown`], so gating on it
 //!    would make this verb a permanent no-op.
@@ -116,6 +120,7 @@ use crate::instance_recovery::{RecoveryFailure, tolerantly_recorded_family, unre
 use crate::runtime_realization::RealizationIdentity;
 use crate::runtime_resolution::{ProviderSurvey, SurveyedResult, survey_provider_operations};
 use giwri_core::{ClockQuality, EnginePrivateRoot, ObservationTimestamp, RecordId, RecordKind};
+use giwri_definition::{OciImmutability, OciReference};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -175,6 +180,10 @@ pub const TIMESTAMP_UNUSABLE: &str = "timestamp_unusable";
 /// Part of an output's link group could not be released, so the group frees
 /// nothing and every link in it stays.
 pub const GROUP_INCOMPLETE: &str = "group_incomplete";
+
+/// The filesystem refused to move a moved-aside link of an incomplete group
+/// back to the name it held under; the next invocation clears it.
+pub const RESTORE_REFUSED: &str = "restore_refused";
 
 /// The filesystem refused to remove a staged entry; the next invocation
 /// retries it.
@@ -657,7 +666,27 @@ where
     R: RecordRegistry,
 {
     let (assessed, abandoned) = assess_cache(content, registry, cache_root, threshold, now)?;
+    Ok(stage(assessed, abandoned, threshold, &|from, to| {
+        std::fs::rename(from, to)
+    }))
+}
 
+/// The staging itself, over an already-assessed cache.
+///
+/// `rename` is the move aside, and the move back: a group only partly moved
+/// aside is restored through the same operation that moved it. It is a
+/// parameter because the invariant this function protects most loudly — a
+/// group frees nothing until it frees everything — is reachable only when one
+/// sibling of a group moves and another does not, and every link of one group
+/// shares a directory, so no permission this test suite can set refuses one
+/// rename without refusing them all. The production caller passes
+/// [`std::fs::rename`] and nothing else does.
+fn stage(
+    assessed: Vec<Assessed>,
+    abandoned: Vec<PathBuf>,
+    threshold: IdleThreshold,
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> StagedReclamation {
     // An entry an earlier invocation renamed and could not delete holds
     // nothing and explains nothing. It goes, whoever staged it.
     let mut staged: Vec<StagedRemoval> = abandoned
@@ -676,13 +705,13 @@ where
         }
 
         let mut refused: Option<HoldReason> = None;
-        let mut renamed = Vec::with_capacity(paths.len());
+        let mut renamed: Vec<(&PathBuf, PathBuf)> = Vec::with_capacity(paths.len());
         for path in &paths {
             // The name is minted once and used twice: renaming to one name and
             // then deleting another would leave every release half-done.
             let staging = staging_beside(path);
-            match std::fs::rename(path, &staging) {
-                Ok(()) => renamed.push(staging),
+            match rename(path, &staging) {
+                Ok(()) => renamed.push((path, staging)),
                 Err(error) => {
                     refused.get_or_insert_with(|| {
                         HoldReason::new(
@@ -698,33 +727,46 @@ where
             }
         }
 
-        // A rename that happened is not undone: the entry it moved is already
-        // unrooted and engine-private, and removing it is convergent. What the
-        // group *reports* is the truth — that it did not free what it names.
-        let complete = refused.is_none();
-        for path in renamed {
-            staged.push(StagedRemoval {
-                entry: complete.then_some(index),
-                path,
-            });
-        }
         if let Some(reason) = refused {
+            // The group frees nothing, so nothing of it is removed and nothing
+            // of it stays moved aside: a sibling that did move is moved back,
+            // under the name whose target the host still honours as a hold.
+            // Leaving it renamed would unpin exactly the content the report is
+            // about to say was not released, and the next invocation would
+            // delete it as residue.
             entry.disposition = Disposition::Retained;
             entry.reasons.push(reason);
+            for (path, staging) in renamed {
+                if let Err(error) = rename(&staging, path) {
+                    entry.reasons.push(HoldReason::new(
+                        RESTORE_REFUSED,
+                        format!(
+                            "{} was moved aside and could not be moved back from {}, so this \
+                             link pins nothing until the next invocation clears it: {error}",
+                            path.display(),
+                            staging.display()
+                        ),
+                    ));
+                }
+            }
         } else {
             entry.disposition = Disposition::Released;
+            staged.extend(renamed.into_iter().map(|(_, path)| StagedRemoval {
+                entry: Some(index),
+                path,
+            }));
         }
         entries.push(entry);
     }
 
-    Ok(StagedReclamation {
+    StagedReclamation {
         report: ReclamationReport {
             form: ReclamationForm::Apply,
             idle_days: threshold.days(),
             entries,
         },
         staged,
-    })
+    }
 }
 
 /// The engine-private name `path` wears between being decided releasable and
@@ -840,6 +882,7 @@ impl Evidence {
         resolution: RecordId,
         threshold: IdleThreshold,
         now: ObservationTimestamp,
+        witness: Option<ObservationTimestamp>,
     ) -> Assessment {
         let Some(operation) = self.survey.operation(resolution) else {
             // Evidence may well exist — an unauthorized result's Wakings are
@@ -888,11 +931,29 @@ impl Evidence {
         // The newest evidence that anything was still using this realization —
         // or, where nothing ever was, the authorization itself, which is what
         // protects the window before the first Waking exists.
-        let newest = naming
+        let recorded = naming
             .iter()
             .map(|waking| waking.authorized_at())
             .max_by_key(|observed| observed.utc_ms())
             .unwrap_or_else(|| operation.authorized_at());
+
+        // Nothing bounds how long a realization takes, and the admission is
+        // stamped before it starts, so an operation whose `nix build` has run
+        // longer than the operator's threshold would age by a reading taken
+        // before the content it is about to depend on existed. Until a result
+        // is durable, the only witness that the realization is still happening
+        // is the entry the provider has already written, and the newer of the
+        // two dates the entry: a link a slow build has just written is fresh
+        // however old its admission, and an operation abandoned before it
+        // recorded anything still ages, because the stamp it left stopped
+        // moving with it. Once a result claims the operation the durable
+        // records are the whole evidence again, so nothing a host does to a
+        // cache entry's timestamps can revive or prolong a hold. Timestamps
+        // are advisory selection input here as everywhere in this module.
+        let newest = match witness {
+            Some(written) if claimed.is_empty() && written.utc_ms() > recorded.utc_ms() => written,
+            _ => recorded,
+        };
 
         let idle_ms = idle_since(now, newest);
         match idle_ms {
@@ -1022,6 +1083,24 @@ fn in_flight(name: &str) -> Option<bool> {
     is_partial(name).then(|| !is_dead_residue(name))
 }
 
+/// When the provider wrote `path`, as the filesystem recorded it.
+///
+/// Read with `symlink_metadata`, so a held root's own stamp is read rather
+/// than its target's, and a dangling link still answers. A filesystem that
+/// will not say, or says something no wall-clock reading represents, simply
+/// witnesses nothing: this is corroboration for one window, never the only
+/// thing standing between content and release.
+fn written_at(path: &Path) -> Option<ObservationTimestamp> {
+    let written = std::fs::symlink_metadata(path)
+        .and_then(|entry| entry.modified())
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(written.as_millis())
+        .ok()
+        .map(|utc_ms| ObservationTimestamp::new(utc_ms, ClockQuality::Unknown))
+}
+
 /// One entry that stands alone: it groups with nothing, and holds for a reason
 /// the recorded history had no part in.
 fn standalone(provider: &'static str, name: &str, reason: HoldReason) -> Assessed {
@@ -1095,7 +1174,7 @@ fn assess_held_roots(
 
         let (mut reasons, clock, idle_ms) = match name.parse::<RecordId>() {
             Ok(resolution) => {
-                let assessed = evidence.assess(resolution, threshold, now);
+                let assessed = evidence.assess(resolution, threshold, now, written_at(&path));
                 let mut reasons = assessed.reasons;
                 reasons.extend(disagreement(evidence, resolution, &named));
                 (reasons, assessed.clock, assessed.idle_ms)
@@ -1109,6 +1188,13 @@ fn assess_held_roots(
                 None,
             ),
         };
+        // Consecutive-only deduplication is enough *here* and nowhere else in
+        // this file: one link's reasons come from two sources that cannot
+        // produce an equal pair — an assessment states each of its codes at
+        // most once, and `disagreement` states a code neither of them does. The
+        // merges that fold several links or holders together use the
+        // containment test instead, because there equal reasons genuinely
+        // arrive apart.
         reasons.dedup();
         grouped.entry(named).or_default().push(HeldLink {
             name,
@@ -1269,7 +1355,11 @@ fn assess_materializations(
         let mut idle_ms = Some(i64::MAX);
         let mut clock = ClockQuality::Unknown;
         for holder in &holders {
-            let held = evidence.assess(holder.resolution(), threshold, now);
+            // No witness: a materialization no durable result explains is
+            // already held as recordless, so the window a witness would close
+            // cannot be reached here — the holders that got this far are
+            // exactly the durable results the records do explain.
+            let held = evidence.assess(holder.resolution(), threshold, now, None);
             for reason in held.reasons {
                 if !reasons.contains(&reason) {
                     reasons.push(reason);
@@ -1308,16 +1398,26 @@ fn assess_materializations(
 
 /// How exactly the authored references of `holders` re-obtain what they hold.
 ///
-/// Annotation, never a gate: a `@sha256:` reference re-obtains the identical
-/// content or refuses, and a tag may since have moved. One holder resolved
-/// through a tag is enough to make the weaker claim the honest one.
+/// Annotation, never a gate: a digest-pinned reference re-obtains the
+/// identical content or refuses, and a tag may since have moved. One holder
+/// resolved through a tag is enough to make the weaker claim the honest one.
+///
+/// The recorded source is parsed by the one parser that defines what an OCI
+/// reference is, and the answer is that parser's own
+/// [`OciImmutability`] verdict rather than a substring hunt for `@sha256:` —
+/// a second spelling of the rule is a way for the two to disagree, and text
+/// carrying the digest separator somewhere other than the pin point would be
+/// annotated as pinned when it is not. A source this parser does not accept
+/// makes the weaker claim, which is the honest one for a reference nothing
+/// here can read.
 fn reconstruction_of(holders: &[&SurveyedResult]) -> Reconstruction {
     let pinned = holders.iter().all(|holder| {
         holder.realization().is_some_and(|facts| {
             facts
                 .provenance()
                 .get(&SOURCE_FACT.with(Clone::clone))
-                .is_some_and(|source| source.as_str().contains("@sha256:"))
+                .and_then(|source| OciReference::parse(source.as_str()).ok())
+                .is_some_and(|reference| reference.immutability() == OciImmutability::Immutable)
         })
     });
     if pinned {
@@ -1523,10 +1623,30 @@ mod tests {
             );
         }
 
-        /// The engine-held root `resolution` writes, pointing at `target`.
+        /// The engine-held root `resolution` writes, pointing at `target`,
+        /// written in this specimen's present.
         fn link(&self, resolution: RecordId, target: &Path) {
-            std::os::unix::fs::symlink(target, self.nix().join(resolution.to_string()))
-                .expect("a writable cache");
+            self.link_at(resolution, target, NOW_MS);
+        }
+
+        /// The same link, written at `utc_ms`.
+        ///
+        /// The stamp is set deliberately rather than left to the host clock,
+        /// because a real clock and this specimen's [`NOW_MS`] are years
+        /// apart: an entry the fixture wrote "just now" would otherwise
+        /// witness an age no test intended.
+        fn link_at(&self, resolution: RecordId, target: &Path, utc_ms: i64) {
+            let link = self.nix().join(resolution.to_string());
+            std::os::unix::fs::symlink(target, &link).expect("a writable cache");
+            let stamp = nix::sys::time::TimeSpec::new(utc_ms / 1_000, utc_ms % 1_000 * 1_000_000);
+            nix::sys::stat::utimensat(
+                nix::fcntl::AT_FDCWD,
+                &link,
+                &stamp,
+                &stamp,
+                nix::sys::stat::UtimensatFlags::NoFollowSymlink,
+            )
+            .expect("a settable stamp");
         }
 
         fn plan(&self, threshold: IdleThreshold) -> ReclamationReport {
@@ -1562,6 +1682,24 @@ mod tests {
         project.reported(&waking);
         project.link(resolution, output);
         resolution
+    }
+
+    /// The same staging `apply` performs, over a `rename` that refuses what
+    /// no permission this suite can set would refuse: one link of a group and
+    /// not its sibling, which share a directory.
+    fn staged_with(
+        project: &Project,
+        rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    ) -> StagedReclamation {
+        let (assessed, abandoned) = assess_cache(
+            &project.content,
+            &project.registry,
+            &project.cache(),
+            week(),
+            now(),
+        )
+        .expect("the history reads");
+        stage(assessed, abandoned, week(), rename)
     }
 
     // ---- Nix -------------------------------------------------------------
@@ -1744,6 +1882,51 @@ mod tests {
 
         assert_eq!(entry.disposition(), Disposition::Held);
         assert!(entry.held_for(NOT_IDLE), "{:?}", entry.reasons());
+    }
+
+    /// Nothing bounds how long `realize()` takes, and the admission is
+    /// stamped before it starts. An operation admitted long ago whose
+    /// realization has only just written its root — no result, no Waking — is
+    /// inside the window, and the entry the provider wrote says so.
+    #[test]
+    fn a_realization_that_outran_the_threshold_holds_the_root_it_has_just_written() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(days_ago(90));
+        project.link(resolution, &output);
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert_eq!(
+            entry.disposition(),
+            Disposition::Held,
+            "a root a long realization has just written is not idle content"
+        );
+        assert!(entry.held_for(NOT_IDLE), "{:?}", entry.reasons());
+    }
+
+    /// The same shape, abandoned rather than running: the operation recorded
+    /// no result and the root it left stopped moving with it, so it ages by
+    /// the newest thing that ever spoke for it and releases.
+    #[test]
+    fn a_resolution_abandoned_before_it_recorded_a_result_still_ages_to_release() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        let resolution = project.resolution(days_ago(90));
+        project.link_at(resolution, &output, days_ago(90));
+
+        assert_eq!(
+            project
+                .plan(week())
+                .entry(&output.display().to_string())
+                .expect("one entry")
+                .disposition(),
+            Disposition::Releasable
+        );
     }
 
     /// An operation that never authorized one ages by its own timestamp.
@@ -1971,6 +2154,94 @@ mod tests {
         );
     }
 
+    /// A group frees nothing until it frees everything. When one link of an
+    /// output's group cannot be moved aside, the sibling that did move is
+    /// moved back to the name the host honours, no link of the group is
+    /// removed, and the report says the group released nothing.
+    #[test]
+    fn a_group_one_rename_refuses_releases_no_link_of_itself() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        settled(&project, &output, 60);
+
+        let attempts = std::cell::Cell::new(0_u32);
+        let report = staged_with(&project, &|from, to| {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 2 {
+                return Err(std::io::Error::other("this link is not moving"));
+            }
+            std::fs::rename(from, to)
+        })
+        .remove();
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(entry.held_for(GROUP_INCOMPLETE), "{:?}", entry.reasons());
+        assert!(!entry.held_for(RESTORE_REFUSED), "{:?}", entry.reasons());
+        for held in entry.holds() {
+            assert!(
+                std::fs::symlink_metadata(project.nix().join(held)).is_ok(),
+                "{held} still pins what the report says was not released"
+            );
+        }
+
+        project.apply(week());
+        assert_eq!(
+            std::fs::read_dir(project.nix())
+                .expect("a readable cache")
+                .count(),
+            0,
+            "the next invocation converges on the release the first could not finish"
+        );
+    }
+
+    /// A restoration the filesystem also refuses is stated rather than
+    /// hidden: the moved-aside link pins nothing until the next invocation
+    /// clears it as residue, and the report says exactly that.
+    #[test]
+    fn a_restoration_the_filesystem_refuses_is_reported_and_converges() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        settled(&project, &output, 60);
+
+        let attempts = std::cell::Cell::new(0_u32);
+        let report = staged_with(&project, &|from, to| {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 1 {
+                return std::fs::rename(from, to);
+            }
+            Err(std::io::Error::other("this link is not moving"))
+        })
+        .remove();
+
+        let entry = report
+            .entry(&output.display().to_string())
+            .expect("one entry");
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(entry.held_for(GROUP_INCOMPLETE), "{:?}", entry.reasons());
+        assert!(entry.held_for(RESTORE_REFUSED), "{:?}", entry.reasons());
+        assert_eq!(
+            std::fs::read_dir(project.nix())
+                .expect("a readable cache")
+                .count(),
+            2,
+            "the moved-aside link was removed by nothing"
+        );
+
+        project.apply(week());
+        assert_eq!(
+            std::fs::read_dir(project.nix())
+                .expect("a readable cache")
+                .count(),
+            0,
+            "the next invocation clears the residue and finishes the release"
+        );
+    }
+
     /// Applying to an already-released cache is not an error and reports
     /// nothing left to do.
     #[test]
@@ -2183,6 +2454,27 @@ mod tests {
 
         assert_eq!(
             tagged
+                .plan(week())
+                .entry(&flattened_name(MANIFEST))
+                .expect("one entry")
+                .reconstruction(),
+            Reconstruction::Reference
+        );
+
+        // The reference is parsed, never scanned for a separator: text
+        // carrying `@sha256:` that no reference parser accepts pins nothing,
+        // and the weaker claim is the honest one.
+        let unparsed = Project::new();
+        materialized(&unparsed, MANIFEST);
+        oci_holder(
+            &unparsed,
+            MANIFEST,
+            "example.test/base@sha256:not-a-digest",
+            90,
+        );
+
+        assert_eq!(
+            unparsed
                 .plan(week())
                 .entry(&flattened_name(MANIFEST))
                 .expect("one entry")
