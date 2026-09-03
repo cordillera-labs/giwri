@@ -94,7 +94,16 @@ mod unix {
     #[test]
     fn a_symlinked_subdirectory_parent_component_escapes_the_project() {
         let project = TempDir::new().unwrap();
-        let elsewhere = TempDir::new().unwrap();
+        // The escape lands on the link target's *parent*, so that parent has to
+        // be a directory this test owns: taking the process-wide temporary root
+        // instead would write a fixed `ci.toml` into a directory shared with
+        // every other test process on the host, race with them for it, and
+        // leave it behind when the test's own temporary directories are
+        // removed. One owned parent holding a named child is the same scenario
+        // with nothing outside it touched.
+        let outside = TempDir::new().unwrap();
+        let elsewhere = outside.path().join("target");
+        fs::create_dir(&elsewhere).unwrap();
 
         write_file(project.path(), "ci.toml", BASE);
         write_file(
@@ -103,12 +112,11 @@ mod unix {
             "giwri_schema = \"0.3.0\"\n\n[project]\nname = \"p\"\n",
         );
         // Put the file where sub/../ci.toml will actually land after the
-        // symlink is resolved: elsewhere's parent directory.
-        let target_parent = elsewhere.path().parent().unwrap();
-        write_file(target_parent, "ci.toml", BASE);
+        // symlink is resolved: the link target's own parent.
+        write_file(outside.path(), "ci.toml", BASE);
 
         // sub/ is a symlink to a directory outside the project.
-        std::os::unix::fs::symlink(elsewhere.path(), project.path().join("sub")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, project.path().join("sub")).unwrap();
 
         // sub/../ci.toml — the filesystem follows the symlink, then ..
         // goes to elsewhere's parent, which is outside the project.

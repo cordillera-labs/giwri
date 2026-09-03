@@ -309,7 +309,7 @@ Two consequences are worth stating explicitly, because they are what a boundary 
 
 The standalone `giwri capture` / `giwri publish` operations are the same implementations reached from a direct invocation rather than a workflow one; the difference between them and a boundary Activation is the recorded cause and the executor, not the transition.
 
-The `file` half of §4's slot law is not executable at `0.3.0`: an engine-side Capture observes a subtree and produces a tree, and the `CaptureRecord` family names a tree. A `source` naming a regular file — or a symbolic link, which the descent never follows — is refused at the descent by name, and a Summon declaring a `file` slot is refused before the filesystem is consulted at all. Both terminalize `execution_failed` with a diagnosis naming the mismatch, rather than recording a value of a kind the record cannot state or dying on a bare `ENOTDIR`. See `DEFERRED.md`.
+The `file` half of §4's slot law is not executable at `0.3.0`: the `CaptureRecord` family names a tree, so a Capture Activation fills a `tree` slot whichever kind its `source` names. A regular-file `source` is therefore observed — as the single-entry tree that file selects — while a Summon declaring a `file` slot is refused before the filesystem is consulted at all, terminalizing `execution_failed` with a diagnosis naming the mismatch rather than recording a value of a kind the record cannot state. A `source` of neither kind — a symbolic link, which the descent never follows, or a socket, fifo, or device node — is refused by kind rather than dying on a bare `ENOTDIR`. See `DEFERRED.md`.
 
 ---
 

@@ -345,10 +345,31 @@ pub fn preserve_root<P: PhysicalObjectStore, B: Boundary + Copy>(
     boundary: B,
 ) -> Result<Preserved, CaptureError> {
     let anchor = Directory::open(root).map_err(unreadable(root))?;
+    preserve_root_at(store, &anchor, root, boundary)
+}
+
+/// [`preserve_root`] against an anchor the caller already holds.
+///
+/// A caller with earlier stages to bind to this same directory — a Capture that
+/// read the project's configuration and opened its substrate before walking —
+/// opens the root once and walks it here, rather than handing over a pathname
+/// this would resolve for itself. `at` names the anchor for diagnostics only and
+/// is never resolved.
+///
+/// # Errors
+///
+/// The refusals [`preserve_root`] returns, less the one for a root that cannot
+/// be opened: the caller already holds it open.
+pub fn preserve_root_at<P: PhysicalObjectStore, B: Boundary + Copy>(
+    store: &ContentStore<P>,
+    anchor: &Directory,
+    at: &Path,
+    boundary: B,
+) -> Result<Preserved, CaptureError> {
     preserve_directory(
         store,
-        &anchor,
-        root,
+        anchor,
+        at,
         "",
         boundary,
         ReservedNamePolicy::FirstSegment,

@@ -498,6 +498,43 @@ impl Directory {
         Ok((bytes, executable))
     }
 
+    /// The `(device, inode)` pair naming the directory this descriptor holds.
+    ///
+    /// Taken from the descriptor rather than from any pathname, so it names the
+    /// directory itself: whatever a path may come to mean later, this is the
+    /// object the walk is holding open.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal when the held descriptor cannot
+    /// be `fstat`ed.
+    pub fn identity(&self) -> io::Result<(u64, u64)> {
+        let status = fstat(self.fd())?;
+        Ok((status.st_dev, status.st_ino))
+    }
+
+    /// Whether `path` still resolves to the very directory this descriptor
+    /// holds.
+    ///
+    /// A held descriptor cannot be redirected, but a *pathname* can: any
+    /// component of it may be renamed or replaced, and every stage of an
+    /// operation that resolves the same path again may therefore be looking at
+    /// a different directory than the stage before it. Where a pathname must
+    /// still be handed to something that only takes one — an external program,
+    /// a store that opens its own files — this is what binds that stage back to
+    /// the anchor: the path is stated to name this directory, or the operation
+    /// refuses rather than describing two places as one.
+    ///
+    /// It is a point-in-time check and it says so: it closes the window between
+    /// stages, not the instant inside a stage that resolves the path itself.
+    /// A crossing that can hold the descriptor instead should hold it.
+    #[must_use]
+    pub fn still_names(&self, path: &Path) -> bool {
+        let held = self.identity();
+        let named = Self::open(path).and_then(|opened| opened.identity());
+        matches!((held, named), (Ok(held), Ok(named)) if held == named)
+    }
+
     /// Reads `name`'s link target, verbatim and unresolved, through a
     /// descriptor on the link itself.
     ///

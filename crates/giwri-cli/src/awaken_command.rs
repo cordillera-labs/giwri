@@ -415,19 +415,17 @@ struct AdmissionCapture {
 /// Activation exists.
 ///
 /// The project's `[capture]` envelope is the maximum authority to import
-/// project filesystem state, so the configuration is read here rather than
-/// derived: `giwri.toml` is the single authority, and an invocation that
-/// cannot read it has not established what it is allowed to observe.
-///
-/// Useless-narrowing warnings reach `warnings` the moment the configuration
-/// parses — before the Capture runs — so they stay visible whether or not the
-/// Capture itself goes on to fail.
+/// project filesystem state, and `config` is the one reading of it this
+/// invocation took. It is passed in rather than read again here: a second read
+/// would be a second `giwri.toml`, free to differ from the one the invocation
+/// already pre-flighted and warned about, and admission is precisely the moment
+/// at which the authority has to be the one the invocation established.
 fn admit_graph_instance(
     project_root: &Path,
+    config: &ProjectConfig,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
-    warnings: &mut Vec<MachineWarning>,
-) -> Result<(AdmissionCapture, ProjectConfig), GiwriError> {
+) -> Result<AdmissionCapture, GiwriError> {
     let admission = |message: String| {
         GiwriError::from(ExecError::new(
             project_root.display().to_string(),
@@ -435,33 +433,19 @@ fn admit_graph_instance(
         ))
     };
 
-    let config_path = project_root.join("giwri.toml");
-    let text =
-        std::fs::read_to_string(&config_path).map_err(|error| admission(error.to_string()))?;
-    let config = giwri_definition::ProjectConfig::parse(&text)
-        .map_err(|error| admission(error.to_string()))?;
-    // Admission is the one reader of the project configuration on this path,
-    // so it is the one owner of the authored-narrowing warnings: every caller
-    // — the CLI dispatch and a direct `run` alike — receives each warning
-    // exactly once, from here.
-    warnings.extend(crate::capture_warning_report::capture_warnings(&config));
-
     let outcome = giwri_exec::capture(
         project_root,
-        &config,
+        config,
         crate::provenance::invocation_authority(),
         content,
         registry,
     )
     .map_err(|error| admission(error.to_string()))?;
 
-    Ok((
-        AdmissionCapture {
-            observation: outcome.record().id(),
-            tree: outcome.tree(),
-        },
-        config,
-    ))
+    Ok(AdmissionCapture {
+        observation: outcome.record().id(),
+        tree: outcome.tree(),
+    })
 }
 
 /// One boundary Capture Activation's completed observation, as the decider
@@ -1412,6 +1396,23 @@ fn run_observed(
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let secrets = secret_source(secret)?;
+    // The project configuration is read exactly once, here, and the value is
+    // carried to every stage that needs it.
+    //
+    // It is read first because it is the invocation's own authority: the
+    // `[capture]` envelope is the maximum this run may import from the mutable
+    // root, and an invocation that cannot establish that has not established
+    // what it is allowed to do. Reading it twice — once to pre-flight and again
+    // to admit — would be two reads of a file that can change between them, so
+    // the pre-flight could pass on one configuration while admission ran on
+    // another; one read makes that impossible to spell.
+    //
+    // The authored-narrowing warnings are seeded from it immediately, before
+    // any stage that can fail. They belong to the configuration rather than to
+    // whatever happens next, so they must survive a sandbox that cannot be
+    // selected, a document that will not load, and every refusal below.
+    let config = crate::document_loading::load_project(&project_root.join("giwri.toml"))?;
+    warnings.extend(crate::capture_warning_report::capture_warnings(&config));
     let loaded = crate::document_loading::load(ritual_path)?;
 
     let mut selected = std::collections::BTreeSet::new();
@@ -1462,15 +1463,7 @@ fn run_observed(
         index.as_ref(),
     );
     let cache = MaterializationCache::under(project_root);
-    // Boundary Summons never dispatch a payload.  Do not resolve (or probe) a
-    // helper merely to construct an executor they cannot ask to launch.
-    let has_command = loaded
-        .graph
-        .ritual()
-        .summons
-        .values()
-        .any(|summon| summon.boundary.is_none());
-    let sandbox = if has_command {
+    let sandbox = if launches_a_payload(&loaded.graph, &selected) {
         select_sandbox(unsandboxed, &workspace, warnings)?
     } else {
         AnySandbox::None(Unsandboxed::new())
@@ -1490,8 +1483,7 @@ fn run_observed(
     // Admission precedes the traversal that decides any order at all, so the
     // pinned project state cannot depend on which entry, branch, or consumer
     // happened to reach it first.
-    let (admission, config) =
-        admit_graph_instance(project_root, content.as_ref(), &registry, warnings)?;
+    let admission = admit_graph_instance(project_root, &config, content.as_ref(), &registry)?;
 
     let mut engine = Engine {
         graph: &loaded.graph,
@@ -1536,6 +1528,36 @@ fn run_observed(
 /// entry, by `giwri-exec`'s own selection rule. The terminal payload
 /// reports this rather than echoing the raw `--entry` argv, so an implicit
 /// selection and a repeated flag both read as what actually executed.
+/// Whether this invocation can put an ordinary command in front of the engine,
+/// and therefore needs a sandbox to run it in.
+///
+/// Boundary Summons never dispatch a payload: a Capture observes the mutable
+/// root and a Publish applies an immutable value, both inside the engine and
+/// neither through a Runtime. So an invocation that reaches no ordinary command
+/// must not resolve — or probe — a sandbox helper merely to construct an
+/// executor it will never ask to launch anything.
+///
+/// The question is asked of the Summons this invocation can *reach*, not of
+/// every Summon the Ritual declares. A Ritual holding a boundary entry beside
+/// an unrelated build entry is an ordinary shape, and an invocation selecting
+/// only the boundary entry launches nothing — so deciding from every declared
+/// Summon would let the unselected branch's requirements fail a crossing that
+/// never had any, on a host with no helper at all. The reach comes from
+/// [`giwri_exec::reachable_from`], which resolves the selection by the
+/// traversal's own rule, so this asks about exactly the Summons the traversal
+/// is about to walk.
+fn launches_a_payload(
+    graph: &ValidatedRitual,
+    selected: &std::collections::BTreeSet<Name>,
+) -> bool {
+    let reachable = giwri_exec::reachable_from(graph, selected);
+    graph
+        .ritual()
+        .summons
+        .iter()
+        .any(|(name, summon)| summon.boundary.is_none() && reachable.contains(name))
+}
+
 fn effective_entries(
     graph: &ValidatedRitual,
     selected: &std::collections::BTreeSet<Name>,
@@ -1938,6 +1960,15 @@ mod tests {
         // already created beneath the first project would be writable whatever
         // the project directory's own mode says.
         let refusing = TempDir::new().unwrap();
+        // The invocation establishes what it may observe before it opens any
+        // substrate, so the refused project still needs the configuration that
+        // says so — the refusal under test is the unwritable substrate, not a
+        // missing envelope.
+        fs::write(
+            refusing.path().join("giwri.toml"),
+            "giwri_schema = \"0.3.0\"\n[project]\nname = \"p\"\n",
+        )
+        .unwrap();
         let refused_path = write_ritual(refusing.path(), LINEAR);
         let mut permissions = fs::metadata(refusing.path()).unwrap().permissions();
         permissions.set_mode(0o555);
@@ -2725,17 +2756,23 @@ mod tests {
         );
     }
 
-    /// Admission is a precondition of execution, not a hidden Activation: a
-    /// project whose `[capture]` envelope cannot be read never reaches a
-    /// traversal, so no entry runs and no Waking is attempted.
+    /// What an invocation may observe is established before anything else it
+    /// does: a project whose `[capture]` envelope cannot be read never opens a
+    /// substrate, never admits an instance, and never reaches a traversal, so
+    /// no entry runs and no Waking is attempted.
+    ///
+    /// The refusal is the ordinary unreadable-file one every command gives for
+    /// the same file, because it is the same reading — taken once, here, and
+    /// carried to admission rather than taken again there.
     #[test]
-    fn an_unadmittable_graph_instance_never_begins_execution() {
+    fn an_unreadable_capture_envelope_never_begins_execution() {
         let project = project();
-        fs::remove_file(project.path().join("giwri.toml")).unwrap();
+        let configuration = project.path().join("giwri.toml");
+        fs::remove_file(&configuration).unwrap();
         let path = write_ritual(project.path(), LINEAR);
         let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
-        assert_eq!(error.location(), project.path().display().to_string());
+        assert_eq!(crate::error_code::code(&error), "unreadable_file");
+        assert_eq!(error.location(), configuration.display().to_string());
     }
 
     /// An envelope that reads fine but a Capture that cannot be made durable
@@ -2764,16 +2801,21 @@ mod tests {
         assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
     }
 
-    /// A malformed `giwri.toml` is the same admission failure: what an
-    /// invocation is allowed to observe has not been established, so nothing
-    /// observes anything.
+    /// A malformed `giwri.toml` stops the invocation for the same reason and in
+    /// the same place: what it is allowed to observe has not been established,
+    /// so nothing observes anything.
     #[test]
-    fn an_unparseable_capture_envelope_is_an_admission_failure() {
+    fn an_unparseable_capture_envelope_never_begins_execution() {
         let project = project();
         fs::write(project.path().join("giwri.toml"), "giwri_schema = ").unwrap();
         let path = write_ritual(project.path(), LINEAR);
         let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+        assert_ne!(
+            crate::error_code::code(&error),
+            "graph_instance_admission",
+            "the envelope is refused where it is read, before an instance is admitted"
+        );
+        assert!(!error.to_string().is_empty());
     }
 
     /// A useless authored narrowing is a warning on an admission that
@@ -2803,6 +2845,29 @@ mod tests {
         .unwrap();
         assert!(sound);
         assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, "exclude_refines_no_include");
+
+        // And the same warning survives an invocation that never gets as far as
+        // admitting anything. The warning belongs to the configuration, which
+        // is read first; a stage that fails after it — a document that will not
+        // load, a sandbox helper the host will not provide — has nothing to say
+        // about whether the narrowing was useless.
+        let mut warnings = Vec::new();
+        run(
+            project.path(),
+            &project.path().join("absent.toml"),
+            &["a".to_owned()],
+            true,
+            &[],
+            None,
+            &mut warnings,
+        )
+        .expect_err("there is no such Ritual document");
+        assert_eq!(
+            warnings.len(),
+            1,
+            "the configuration's warning outlives the refusal that followed it"
+        );
         assert_eq!(warnings[0].code, "exclude_refines_no_include");
     }
 
@@ -4184,6 +4249,49 @@ mod boundary_tests {
                 .as_ref()
                 .is_some_and(|reason| reason.contains("does not match the declared 'file' slot")),
             "{visit:?}"
+        );
+    }
+
+    /// A sandbox is arranged for the payloads this invocation can reach, and
+    /// for no others.
+    ///
+    /// Helper resolution can probe the host and can fail, so an invocation that
+    /// launches nothing must never be made to depend on it. Boundary crossings
+    /// launch nothing, and an entry the invocation did not select is not this
+    /// invocation's concern however ordinary its command is.
+    #[test]
+    fn a_sandbox_is_arranged_only_for_the_payloads_this_invocation_can_reach() {
+        let forked = concat!(
+            "giwri_schema = \"0.3.0\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"ci\"\nentries = [\"observe\", \"build\"]\n\n",
+            "[ritual.summon.observe]\n",
+            "capture = { source = \"incoming/\" }\n",
+            "slots.snapshot = { kind = \"tree\" }\n\n",
+            "[ritual.summon.build]\ncommand = [\"make\"]\n",
+            "slots.out = { path = \"/dist\", kind = \"tree\" }\n\n",
+            "[ritual.summon.package]\ncommand = [\"pack\"]\n",
+            "input = [{ from = \"build.out\", target = \"/dist\", access = \"read\" }]\n",
+        );
+        let ritual = giwri_definition::RitualDocument::parse(forked)
+            .expect("the fixture parses")
+            .ritual;
+        let graph = giwri_definition::ValidatedRitual::validate(ritual).expect("it validates");
+        let entry = |value: &str| {
+            std::collections::BTreeSet::from([Name::new(value).expect("a canonical name")])
+        };
+
+        assert!(
+            !launches_a_payload(&graph, &entry("observe")),
+            "a boundary-only selection launches nothing, whatever the other branch declares"
+        );
+        assert!(
+            launches_a_payload(&graph, &entry("build")),
+            "and the branch that does declare commands still arranges one"
+        );
+        assert!(
+            !launches_a_payload(&graph, &std::collections::BTreeSet::new()),
+            "an invocation this Ritual will refuse for want of a selection reaches nothing"
         );
     }
 

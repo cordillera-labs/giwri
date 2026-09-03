@@ -316,10 +316,12 @@ pub use bootstrap_runtime::{
     AmbientHost, BootstrapProvider, BootstrapRealization, HostObservation,
 };
 pub use boundary_failure::{
-    BoundaryCrossing, BoundaryFailure, BoundaryFailureError, record_boundary_terminal,
+    BoundaryCrossing, BoundaryFailure, BoundaryFailureError, BoundaryPairError,
+    record_boundary_terminal,
 };
 pub use capture::{
-    CaptureFailure, CaptureOutcome, CaptureRecord, SourceRootEvidence, capture, capture_within,
+    CaptureFailure, CaptureOutcome, CaptureRecord, ProjectAnchor, SourceRootEvidence, capture,
+    capture_at, capture_within,
 };
 pub use capture_walk::{
     Boundary, CaptureBoundary, CaptureError, Participation, RefinedBoundary, preserve_root,
@@ -391,7 +393,9 @@ pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
     relation_keyword,
 };
-pub use scheduler::{ActivationDecider, Traversal, TraversalError, Visit, traverse};
+pub use scheduler::{
+    ActivationDecider, Traversal, TraversalError, Visit, reachable_from, traverse,
+};
 pub use secret_placement::{
     EphemeralSecretDirectory, PlacementBoundary, PlacementError, PlacementRefusal,
     SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE, sandbox_facility_placement,
