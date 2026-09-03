@@ -575,7 +575,13 @@ impl StagedReclamation {
     #[must_use]
     pub fn remove(mut self) -> ReclamationReport {
         for removal in &self.staged {
-            let removed = if removal.path.is_dir() {
+            // `symlink_metadata`, never `is_dir`: a Nix root is a symlink into
+            // a store this engine does not own, and following it would ask the
+            // filesystem to delete the realization itself rather than the hold
+            // on it. A link is unlinked; only a real directory is descended.
+            let directory = std::fs::symlink_metadata(&removal.path)
+                .is_ok_and(|entry| entry.file_type().is_dir());
+            let removed = if directory {
                 std::fs::remove_dir_all(&removal.path)
             } else {
                 std::fs::remove_file(&removal.path)
@@ -1800,11 +1806,7 @@ mod tests {
             .clone();
 
         assert_eq!(entry.disposition(), Disposition::Held);
-        assert!(
-            entry.held_for(IDENTITY_DISAGREEMENT),
-            "{:?}",
-            entry.reasons()
-        );
+        assert!(entry.held_for(IDENTITY_DISAGREEMENT), "{entry:?}");
     }
 
     /// A held-root entry that is not a symlink is not something this engine
@@ -1841,18 +1843,13 @@ mod tests {
             .clone();
 
         assert_eq!(entry.disposition(), Disposition::Held);
-        assert!(
-            entry.held_for(EVIDENCE_UNDECODABLE),
-            "{:?}",
-            entry.reasons()
-        );
+        assert!(entry.held_for(EVIDENCE_UNDECODABLE), "{entry:?}");
         assert!(
             entry
                 .reasons()
                 .iter()
                 .any(|reason| reason.detail().contains(&broken.to_string())),
-            "the report names the record that stopped it: {:?}",
-            entry.reasons()
+            "the report names the record that stopped it: {entry:?}"
         );
     }
 
@@ -1950,8 +1947,7 @@ mod tests {
         assert_eq!(entry.disposition(), Disposition::Retained);
         assert!(
             entry.held_for(GROUP_INCOMPLETE) || entry.held_for(REMOVAL_REFUSED),
-            "{:?}",
-            entry.reasons()
+            "{entry:?}"
         );
 
         project.apply(week());
@@ -2287,6 +2283,226 @@ mod tests {
         assert!(error.to_string().contains("nothing may be released"));
         assert!(std::error::Error::source(&error).is_some());
         assert!(format!("{error:?}").contains("Unreadable"));
+    }
+
+    /// A removal the filesystem refuses *after* the rename succeeded leaves
+    /// the entry staged under its engine-private name, reported as retained,
+    /// for the next invocation to finish.
+    #[test]
+    fn a_removal_refused_after_staging_is_reported_and_left_for_the_next_invocation() {
+        let project = Project::new();
+        materialized(&project, MANIFEST);
+        oci_holder(&project, MANIFEST, "example.test/base:3", 90);
+
+        let staged = stage_reclamation(
+            &project.content,
+            &project.registry,
+            &project.cache(),
+            week(),
+            now(),
+        )
+        .expect("the history reads");
+        assert_eq!(staged.decided().counted(Disposition::Released), 1);
+
+        let open = std::fs::metadata(project.oci())
+            .expect("a readable cache")
+            .permissions();
+        std::fs::set_permissions(project.oci(), std::fs::Permissions::from_mode(0o500))
+            .expect("a settable mode");
+        let report = staged.remove();
+        std::fs::set_permissions(project.oci(), open).expect("a settable mode");
+
+        let entry = report
+            .entry(&flattened_name(MANIFEST))
+            .expect("one entry")
+            .clone();
+        assert_eq!(entry.disposition(), Disposition::Retained);
+        assert!(entry.held_for(REMOVAL_REFUSED), "{entry:?}");
+
+        project.apply(week());
+        assert_eq!(
+            std::fs::read_dir(project.oci())
+                .expect("a readable cache")
+                .count(),
+            0,
+            "the next invocation removes what the first staged and could not"
+        );
+    }
+
+    /// Every family the scan reads is one it may fail to read, and a family
+    /// storage cannot answer for stops the whole invocation rather than
+    /// reading as an empty cache.
+    #[test]
+    fn a_family_the_store_cannot_answer_for_stops_the_whole_scan() {
+        for (family, domain) in [
+            (RecordKind::RuntimeResolution, RuntimeResolution::DOMAIN),
+            (
+                RecordKind::RuntimeResolutionResult,
+                RuntimeResolutionResult::DOMAIN,
+            ),
+            (RecordKind::Waking, Waking::DOMAIN),
+            (RecordKind::WakingResult, WakingResult::DOMAIN),
+        ] {
+            let objects = tempfile::tempdir().expect("a temporary store");
+            let content = ContentStore::new(
+                giwri_store::LocalObjectStore::create(objects.path()).expect("a writable store"),
+            );
+            let registry = MemoryRecordRegistry::new();
+            let preserved = content
+                .preserve(domain, b"{\"schema\":1}")
+                .expect("an available store");
+            let mut transaction = registry.begin().expect("an open registry");
+            transaction
+                .admit(RecordId::generate(family), preserved)
+                .expect("a fresh identity");
+            transaction.finalize().expect("the admission is durable");
+
+            // The body is gone from under the registry that still names it.
+            std::fs::remove_dir_all(
+                objects.path().join(
+                    giwri_core::EnginePrivateRoot::giwri_state()
+                        .location()
+                        .as_str(),
+                ),
+            )
+            .expect("the store is ours");
+
+            let refused = plan_reclamation(&content, &registry, Path::new(""), week(), now())
+                .expect_err("the family cannot be read");
+            assert!(
+                matches!(refused, ReclamationError::Unreadable(_)),
+                "{family:?}: {refused}"
+            );
+        }
+    }
+
+    /// Several unreadable bodies are counted rather than listed as one.
+    #[test]
+    fn several_unreadable_bodies_are_counted_in_the_report() {
+        let project = Project::new();
+        let output = project.output("aaa-env");
+        settled(&project, &output, 90);
+        for _ in 0..2 {
+            project.admit(
+                RecordId::generate(RecordKind::RuntimeResolution),
+                RuntimeResolution::DOMAIN,
+                b"{\"schema\":1}",
+            );
+        }
+
+        let entry = project
+            .plan(week())
+            .entry(&output.display().to_string())
+            .expect("one entry")
+            .clone();
+
+        assert!(
+            entry
+                .reasons()
+                .iter()
+                .any(|reason| reason.detail().contains("2 recorded bodies")),
+            "{entry:?}"
+        );
+    }
+
+    /// An entry an earlier invocation renamed and could not delete holds
+    /// nothing and explains nothing; it goes, whoever staged it.
+    #[test]
+    fn an_entry_an_earlier_invocation_staged_is_finished_by_this_one() {
+        let project = Project::new();
+        let abandoned = project.nix().join("releasing.1.0");
+        std::os::unix::fs::symlink(project.output("aaa-env"), &abandoned)
+            .expect("a writable cache");
+
+        let report = project.plan(week());
+        assert!(
+            report.entries().is_empty(),
+            "a staged entry is not residency anybody holds: {report:?}"
+        );
+        assert!(abandoned.exists(), "and planning removes nothing");
+
+        project.apply(week());
+        assert!(!abandoned.exists());
+    }
+
+    /// The residue predicate governs both sweeps, not only the one whose
+    /// adapter spells it.
+    #[test]
+    fn an_unfinished_transfer_beneath_the_held_roots_is_live_workspace_too() {
+        let project = Project::new();
+        let live = format!("aaa.partial.{}.0", std::process::id());
+        std::fs::write(project.nix().join(&live), b"in flight").expect("a writable cache");
+        let dead = "bbb.partial.999999999.0";
+        std::fs::write(project.nix().join(dead), b"residue").expect("a writable cache");
+
+        let report = project.plan(week());
+
+        let entry = report.entry(&live).expect("the in-flight entry").clone();
+        assert_eq!(entry.provider(), NIX_PROVIDER);
+        assert!(entry.held_for(IN_FLIGHT_WORKSPACE), "{entry:?}");
+        assert_eq!(
+            report.entry(dead),
+            None,
+            "abandoned residue belongs to the provider's own sweep"
+        );
+        assert!(project.nix().join(dead).exists());
+    }
+
+    /// A `roots/` entry that is not a directory is not a materialization this
+    /// engine wrote.
+    #[test]
+    fn an_entry_beneath_the_materializations_that_is_not_a_directory_is_held() {
+        let project = Project::new();
+        std::fs::write(project.oci().join("stray"), b"not a tree").expect("a writable cache");
+
+        let entry = project
+            .plan(week())
+            .entry("stray")
+            .expect("the stray entry is reported")
+            .clone();
+
+        assert_eq!(entry.provider(), OCI_PROVIDER);
+        assert!(entry.held_for(UNEXPECTED_ENTRY), "{entry:?}");
+        assert!(project.oci().join("stray").exists());
+    }
+
+    /// Several results hold one materialization. The group's age is its
+    /// youngest evidence, and a holder nothing can date makes the whole group
+    /// undatable.
+    #[test]
+    fn a_materialization_several_results_hold_takes_its_age_from_the_youngest() {
+        let dated = Project::new();
+        materialized(&dated, MANIFEST);
+        oci_holder(&dated, MANIFEST, "example.test/base:3", 90);
+        oci_holder(&dated, MANIFEST, "example.test/base:3", 60);
+
+        let entry = dated
+            .plan(week())
+            .entry(&flattened_name(MANIFEST))
+            .expect("one entry")
+            .clone();
+        assert_eq!(entry.disposition(), Disposition::Releasable);
+        assert_eq!(entry.idle_ms(), Some(60 * MILLISECONDS_PER_DAY));
+
+        let undatable = Project::new();
+        materialized(&undatable, MANIFEST);
+        oci_holder(&undatable, MANIFEST, "example.test/base:3", 90);
+        let unrecorded = RecordId::generate(RecordKind::RuntimeResolution);
+        undatable.resolved(
+            unrecorded,
+            REALIZATION_CLASS,
+            MANIFEST,
+            "example.test/base:3",
+        );
+
+        let entry = undatable
+            .plan(week())
+            .entry(&flattened_name(MANIFEST))
+            .expect("one entry")
+            .clone();
+        assert_eq!(entry.disposition(), Disposition::Held);
+        assert!(entry.held_for(NO_RECORD), "{entry:?}");
+        assert_eq!(entry.idle_ms(), None);
     }
 
     /// The reported vocabulary is stable, and every value prints.

@@ -2476,6 +2476,7 @@ mod tests {
                 ClockQuality::Synchronized
             ))
         );
+        assert_eq!(survey.operations()[0].resolution(), resolution.id());
         assert_eq!(survey.claimants(resolution.id()).count(), 2);
         assert!(
             survey

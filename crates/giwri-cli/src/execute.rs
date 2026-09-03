@@ -143,41 +143,24 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     // shares one `FileArgs` and is narrowed to a [`DocumentCommand`], so
     // nothing downstream of this match ever has to consider `Ritual` again.
     let (file, document_command) = match &cli.command {
-        Command::Ritual { action } => {
-            return match ritual_command::run(cli.json, cli.project.as_deref(), action) {
-                Ok(report) => {
-                    let _ = writeln!(out, "{}", report.rendered);
-                    ExitCode::from(if report.sound {
-                        EXIT_SUCCESS
-                    } else {
-                        EXIT_FAILURE
-                    })
-                }
-                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
-            };
+        Command::Ritual { action } => return dispatch_ritual(&cli, action, out, err),
+        Command::Awaken {
+            path,
+            entry,
+            events,
+            unsandboxed,
+            secret,
+        } => {
+            return dispatch_awaken(&cli, path, entry, *events, *unsandboxed, secret, out, err);
         }
-        Command::Awaken { .. } => {
-            return dispatch_awaken(&cli, out, err);
-        }
-        Command::Init => {
-            let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
-            let rendered = crate::init_command::run(cli.json, &project_root);
-            return report_rendered(rendered, cli.json, out, err);
-        }
-        Command::Capture => {
-            return match crate::project_resolution::resolve_project(cli.project.as_deref()) {
-                Ok(root) => report_capture(cli.json, &root, out, err),
-                Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
-            };
-        }
+        Command::Init => return dispatch_init(&cli, out, err),
+        Command::Capture => return dispatch_capture(&cli, out, err),
         Command::Publish { content_ref, to } => {
             return dispatch_publish(&cli, content_ref, to, out, err);
         }
         Command::Reclaim {
             target: crate::cli::ReclaimTarget::RuntimeCache { form },
-        } => {
-            return report_reclaim(&cli, form, out, err);
-        }
+        } => return report_reclaim(&cli, form, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
         // The `why` family splits here rather than downstream. A
@@ -189,11 +172,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         // either is resolved.
         Command::Why { file, question } => match question.target() {
             WhyTarget::Recorded(recorded, id) => {
-                let project_root = match resolved_project(&cli, out, err) {
-                    Ok(root) => root,
-                    Err(reported) => return reported,
-                };
-                return report_recorded_why(cli.json, &project_root, recorded, id, out, err);
+                return dispatch_recorded_why(&cli, recorded, id, out, err);
             }
             WhyTarget::Static(question) => (file, DocumentCommand::Why(question)),
         },
@@ -292,23 +271,87 @@ fn report_awaken(
     render_awaken_result(render_json, result, warnings, out, err)
 }
 
+/// Runs one `ritual` operation against the definition-revision store and
+/// reports it.
+///
+/// Its report can fail the invocation without being an error: `ritual verify`
+/// audits a store, and what it found is the answer rather than a failure to
+/// produce one.
+fn dispatch_ritual(
+    cli: &Cli,
+    action: &crate::cli::RitualCommand,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match ritual_command::run(cli.json, cli.project.as_deref(), action) {
+        Ok(report) => {
+            let _ = writeln!(out, "{}", report.rendered);
+            ExitCode::from(if report.sound {
+                EXIT_SUCCESS
+            } else {
+                EXIT_FAILURE
+            })
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+/// Establishes a project root, which is the one command whose `--project` is
+/// the directory to create rather than one that must already exist.
+fn dispatch_init(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let project_root = cli.project.clone().unwrap_or(PathBuf::from("."));
+    report_rendered(
+        crate::init_command::run(cli.json, &project_root),
+        cli.json,
+        out,
+        err,
+    )
+}
+
+/// Preserves the mutable project root and reports it.
+fn dispatch_capture(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    match crate::project_resolution::resolve_project(cli.project.as_deref()) {
+        Ok(root) => report_capture(cli.json, &root, out, err),
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+/// Answers one recorded-history `why` question, which reads `--project` as the
+/// root the engine substrate lives beneath.
+fn dispatch_recorded_why(
+    cli: &Cli,
+    recorded: crate::why_execution_command::RecordedQuestion,
+    id: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let project_root = match resolved_project(cli, out, err) {
+        Ok(root) => root,
+        Err(reported) => return reported,
+    };
+    report_recorded_why(cli.json, &project_root, recorded, id, out, err)
+}
+
 /// Resolves the project root an `awaken` invocation runs against and runs it.
 ///
 /// Split out of [`execute`] so the dispatch table stays a table: the two
 /// mutually exclusive output modes and the project resolution are this
 /// invocation's own concerns rather than the argument dispatcher's.
-fn dispatch_awaken(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let Command::Awaken {
-        path,
-        entry,
-        events,
-        unsandboxed,
-        secret,
-    } = &cli.command
-    else {
-        unreachable!("only the awaken arm reaches this")
-    };
-    if cli.json && *events {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "these are the `awaken` invocation's own arguments, carried one step               rather than re-matched out of the parsed command; grouping them behind               a struct would only give the same argument list another name."
+)]
+fn dispatch_awaken(
+    cli: &Cli,
+    path: &Path,
+    entry: &[String],
+    events: bool,
+    unsandboxed: bool,
+    secret: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if cli.json && events {
         let _ = writeln!(err, "--json and --events cannot both be given");
         return ExitCode::from(EXIT_USAGE);
     }
@@ -321,8 +364,8 @@ fn dispatch_awaken(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         &project_root,
         path,
         entry,
-        *events,
-        *unsandboxed,
+        events,
+        unsandboxed,
         secret,
         out,
         err,

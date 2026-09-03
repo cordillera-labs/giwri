@@ -418,6 +418,19 @@ mod tests {
         }
     }
 
+    /// The form and threshold `command` asked for, when it is the one command
+    /// that asks. Written as a total function over `Command` rather than as a
+    /// refutable destructuring, so the non-matching answer is a value a test
+    /// can produce rather than an arm nothing reaches.
+    fn asked(command: &Command) -> Option<(crate::reclaim_command::Form, u32)> {
+        match command {
+            Command::Reclaim {
+                target: ReclaimTarget::RuntimeCache { form },
+            } => Some(form.asked()),
+            _ => None,
+        }
+    }
+
     /// The verb is scoped, both forms parse, and the threshold defaults to the
     /// one the library states rather than to a second copy of it.
     #[test]
@@ -435,26 +448,21 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(shape(&applied.command), "reclaim.runtime-cache.apply");
-        let Command::Reclaim {
-            target: ReclaimTarget::RuntimeCache { form },
-        } = &applied.command
-        else {
-            unreachable!("the shape above already established this")
-        };
-        assert_eq!(form.asked(), (crate::reclaim_command::Form::Apply, 30));
-
-        let Command::Reclaim {
-            target: ReclaimTarget::RuntimeCache { form },
-        } = &planned.command
-        else {
-            unreachable!("the shape above already established this")
-        };
         assert_eq!(
-            form.asked(),
-            (
+            asked(&applied.command),
+            Some((crate::reclaim_command::Form::Apply, 30))
+        );
+        assert_eq!(
+            asked(&planned.command),
+            Some((
                 crate::reclaim_command::Form::Plan,
                 giwri_exec::IdleThreshold::DEFAULT_DAYS
-            )
+            ))
+        );
+        assert_eq!(
+            asked(&Cli::try_parse_from(["giwri", "init"]).unwrap().command),
+            None,
+            "no other command asks this question"
         );
 
         // A bare `giwri reclaim` names no target and is a usage error, so the

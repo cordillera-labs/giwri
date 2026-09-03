@@ -309,7 +309,8 @@ impl ScriptedNix {
         }
         let arguments: Vec<&str> = invocation.arguments().iter().map(String::as_str).collect();
         match (invocation.tool(), arguments.as_slice()) {
-            (NixTool::Nix, ["build", ..]) => {
+            (NixTool::Nix, ["build", "--out-link", root, ..]) => {
+                let root = (*root).to_owned();
                 let realization = if script.queued.is_empty() {
                     script.last.clone()
                 } else {
@@ -319,7 +320,7 @@ impl ScriptedNix {
                 script.last = Some(realization.clone());
                 Ok(match realization {
                     Realization::Prints(printed) => {
-                        link_out(&arguments, &printed);
+                        link_out(&root, &printed);
                         NixAnswer::new(NixStatus::Succeeded, printed)
                     }
                     Realization::Fails => NixAnswer::new(NixStatus::Failed(1), ""),
@@ -375,16 +376,14 @@ impl ScriptedNix {
 /// an output path and wrote no link would let a reclamation test pass over a
 /// cache that never held anything.
 ///
+/// `root` is the `--out-link` argument of the frozen realization invocation,
+/// matched positionally where the answer is composed rather than searched for
+/// here: GIWRI always spells it, and a build that did not would not be the
+/// command surface under test.
+///
 /// Failures are discarded exactly as a fixture's are: a script that printed
 /// something other than one path is measuring GIWRI's refusal, not this.
-fn link_out(arguments: &[&str], printed: &str) {
-    let Some(root) = arguments
-        .iter()
-        .position(|argument| *argument == "--out-link")
-        .and_then(|option| arguments.get(option + 1))
-    else {
-        return;
-    };
+fn link_out(root: &str, printed: &str) {
     let mut lines = printed
         .lines()
         .map(str::trim)

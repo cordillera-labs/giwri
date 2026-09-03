@@ -1610,12 +1610,14 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
 }
 
 /// What each engine-held root beneath `roots` points at, sorted.
+///
+/// The directory is read rather than probed for: the adapter establishes it
+/// before Nix is asked for anything, so a specimen that could not read it has
+/// measured something other than what it meant to.
 #[cfg(test)]
 fn held_roots(roots: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let Ok(entries) = std::fs::read_dir(roots) else {
-        return Vec::new();
-    };
-    let mut targets: Vec<std::path::PathBuf> = entries
+    let mut targets: Vec<std::path::PathBuf> = std::fs::read_dir(roots)
+        .expect("the adapter established this directory before building")
         .flatten()
         .filter_map(|entry| std::fs::read_link(entry.path()).ok())
         .collect();
